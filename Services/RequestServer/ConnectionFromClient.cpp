@@ -9,6 +9,7 @@
 #include <AK/Math.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/WeakPtr.h>
+#include <AK/kmalloc.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Socket.h>
 #include <LibHTTP/Cache/DiskCache.h>
@@ -182,6 +183,8 @@ void ConnectionFromClient::request_complete(Badge<Request>, Request const& reque
                 self->m_active_revalidation_requests.remove(request_id);
             else
                 self->m_active_requests.remove(request_id);
+            if (self->m_active_requests.is_empty() && self->m_active_revalidation_requests.is_empty())
+                ak_kmalloc_collect();
         }
     });
 }
