@@ -182,18 +182,24 @@ void SkiaBackendContext::perform_post_flush_cleanup()
     }
     m_idle_cleanup_timer->restart();
 
-    size_t resource_bytes = 0;
-    context->getResourceCacheUsage(nullptr, &resource_bytes);
-    if (resource_bytes < skia_resource_cache_high_watermark)
-        return;
     if (s_last_aggressive_cleanup.has_value() && now - *s_last_aggressive_cleanup < skia_aggressive_cleanup_interval)
         return;
 
-    s_last_aggressive_cleanup = now;
-    context->performDeferredCleanup(std::chrono::milliseconds(0));
+    size_t resource_bytes = 0;
     context->getResourceCacheUsage(nullptr, &resource_bytes);
-    if (resource_bytes >= skia_resource_cache_critical_watermark)
-        context->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
+    if (resource_bytes >= skia_resource_cache_high_watermark) {
+        s_last_aggressive_cleanup = now;
+        context->performDeferredCleanup(std::chrono::milliseconds(0));
+        context->getResourceCacheUsage(nullptr, &resource_bytes);
+        if (resource_bytes >= skia_resource_cache_critical_watermark)
+            context->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
+        return;
+    }
+
+    // During continuous video playback or animations, m_idle_cleanup_timer keeps resetting and never fires.
+    // Periodically purge unlocked scratch resources so transient Metal textures do not stay resident indefinitely.
+    s_last_aggressive_cleanup = now;
+    context->purgeUnlockedResources(GrPurgeResourceOptions::kScratchResourcesOnly);
 }
 
 size_t SkiaBackendContext::resource_cache_bytes() const

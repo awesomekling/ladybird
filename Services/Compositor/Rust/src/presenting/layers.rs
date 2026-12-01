@@ -71,10 +71,10 @@ use std::sync::Arc;
 // every cell a rect of the viewport's size can touch, which a viewport smaller than a cell needs whole. The layers of a
 // page show two or three viewports of tiles. A frame whose plan shows more is drawn as one layer, which shows no more
 // than one such layer.
-const MAXIMUM_LAYERS_OF_TILES_A_PLAN_SHOWS: u64 = 16;
+const MAXIMUM_LAYERS_OF_TILES_A_PLAN_SHOWS: u64 = 6;
 // Each shown tile costs work whatever part of its cell it shows, so a frame drawn with a plan may show at most this many
 // tiles per cell that one such layer can touch. The pages of the tests show at most about twenty.
-const MAXIMUM_TILES_A_PLAN_SHOWS_PER_CELL_ONE_LAYER_SHOWS: u64 = 64;
+const MAXIMUM_TILES_A_PLAN_SHOWS_PER_CELL_ONE_LAYER_SHOWS: u64 = 24;
 
 // Growing damage over what composited effects read takes a pass over them for each one it newly reaches. Past this many
 // passes, the damage grows over all they read, which holds what more passes would add.
