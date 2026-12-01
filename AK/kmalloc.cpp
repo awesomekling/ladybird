@@ -234,9 +234,10 @@ void ak_release_idle_thread_memory()
     for (auto& slot : s_idle_thread_memory_releases) {
         auto* release = slot.load();
         if (!release)
-            return;
+            break;
         release();
     }
+    ak_kmalloc_collect();
 }
 
 extern "C" void ladybird_release_idle_thread_memory()
