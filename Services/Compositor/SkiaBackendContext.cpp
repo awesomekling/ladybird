@@ -50,14 +50,14 @@ constexpr bool AllocatedWithSystemAllocator<skgpu::VulkanExtensions> = true;
 namespace Gfx {
 
 #if defined(AK_OS_MACOS) || defined(USE_DIRECTX) || defined(USE_VULKAN)
-static constexpr size_t skia_resource_cache_limit = 256 * MiB;
+static constexpr size_t skia_resource_cache_limit = 64 * MiB;
 #endif
 static constexpr auto skia_deferred_cleanup_interval = AK::Duration::from_seconds(1);
-static constexpr auto skia_aggressive_cleanup_interval = AK::Duration::from_seconds(5);
-static constexpr auto skia_deferred_cleanup_resource_age = std::chrono::seconds(5);
-static constexpr auto skia_idle_cleanup_delay = AK::Duration::from_seconds(6);
-static constexpr auto skia_resource_cache_high_watermark = 384 * MiB;
-static constexpr auto skia_resource_cache_critical_watermark = 512 * MiB;
+static constexpr auto skia_aggressive_cleanup_interval = AK::Duration::from_seconds(2);
+static constexpr auto skia_deferred_cleanup_resource_age = std::chrono::seconds(2);
+static constexpr auto skia_idle_cleanup_delay = AK::Duration::from_seconds(4);
+static constexpr auto skia_resource_cache_high_watermark = 96 * MiB;
+static constexpr auto skia_resource_cache_critical_watermark = 128 * MiB;
 
 static auto& main_thread_context()
 {
