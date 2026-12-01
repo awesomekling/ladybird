@@ -332,7 +332,7 @@ sk_sp<SkImage> DisplayListRasterCache::repeated_tile_raster(u64 tile_key, Gfx::I
 
 void DisplayListRasterCache::add_repeated_tile_raster(u64 tile_key, Gfx::IntSize tile_size, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, sk_sp<SkImage> image)
 {
-    constexpr size_t max_repeated_tile_raster_bytes = 64 * MiB;
+    constexpr size_t max_repeated_tile_raster_bytes = 8 * MiB;
     auto raster = make<RepeatedTileRaster>(tile_size, skia_backend_context, move(image));
     if (m_repeated_tile_raster_bytes + raster->byte_size() > max_repeated_tile_raster_bytes) {
         m_repeated_tile_rasters.clear();
@@ -393,7 +393,7 @@ bool DisplayListRasterCache::reserve_vector_image_raster(DisplayListResourceId i
     // caching this raster instead of evicting hot entries, so an oversized page degrades to direct replay for
     // the overflow instead of thrashing the whole cache. Additions are rare by design, so the total is simply
     // recomputed here instead of being tracked incrementally.
-    constexpr size_t max_vector_image_raster_cache_bytes = 512 * MiB;
+    constexpr size_t max_vector_image_raster_cache_bytes = 32 * MiB;
     auto raster_bytes = static_cast<size_t>(rect_in_raster_pixels.width()) * rect_in_raster_pixels.height() * 4;
     auto total_bytes = raster_bytes + m_vector_image_raster_cache_reserved_bytes;
     for (auto const& it : m_vector_image_rasters)
@@ -489,7 +489,7 @@ static sk_sp<SkTextBlob> make_text_blob(Gfx::Font const& font, float scale, Read
 
 sk_sp<SkTextBlob> DisplayListRasterCache::text_blob(Gfx::Font const& font, FontResourceId font_id, float scale, ReadonlySpan<DisplayListGlyph> glyphs, u8 font_smoothing, bool uses_lcd_text)
 {
-    constexpr size_t max_text_blob_cache_bytes = 16 * MiB;
+    constexpr size_t max_text_blob_cache_bytes = 4 * MiB;
     constexpr auto text_blob_idle_duration = AK::Duration::from_milliseconds(250);
 
     ReadonlyBytes glyph_bytes { reinterpret_cast<u8 const*>(glyphs.data()), glyphs.size() * sizeof(DisplayListGlyph) };
