@@ -16,7 +16,7 @@ pub(crate) const MAX_THREAD_COUNT: usize = 16;
 /// The most threads a pass runs on where none are asked for. Beyond this many, passes over
 /// a thousand elements take no less time, while each thread more faults in pages of its own and
 /// keeps a stack and an allocator heap.
-const DEFAULT_MAX_THREAD_COUNT: usize = 8;
+const DEFAULT_MAX_THREAD_COUNT: usize = 4;
 
 /// How many threads a pass runs on where none are asked for: three of every four logical
 /// processors, leaving the others to the main thread and the rest of the process, and at least one.
@@ -29,54 +29,41 @@ pub(crate) fn default_thread_count() -> usize {
 }
 
 /// The pool of threads style and layout passes run on besides the calling thread.
-pub(crate) enum StyleLayoutPool {
-    /// The threads of the process, started with the owner of its render states, before any page can run script. How
-    /// many there are never changes after that. There are none where a pass runs on the calling thread alone.
-    OfProcess(Option<Arc<rayon::ThreadPool>>),
-    /// The threads of an engine no render state holds, such as a test's, started once a pass first asks for them.
-    OfEngine(Mutex<Option<Arc<rayon::ThreadPool>>>),
+pub(crate) struct StyleLayoutPool {
+    /// Started lazily when a parallel pass first asks for workers so small processes (such as hidden iframes)
+    /// do not pay for worker stacks and per-thread allocator heaps.
+    pool: Mutex<Option<Arc<rayon::ThreadPool>>>,
 }
 
 impl StyleLayoutPool {
-    /// The threads of the process, which this starts: as many as `LIBWEB_STYLE_THREADS` asks for, or the default number
-    /// for the machine where it names no number of them.
+    /// The threads of the process, started lazily when a parallel pass first asks for them.
     pub(crate) fn of_process() -> Self {
-        let workers = workers_for_threads(threads_from_environment());
-        Self::OfProcess((workers > 0).then(|| Arc::new(start_threads(workers))))
+        Self { pool: Mutex::new(None) }
     }
 
     /// The threads of an engine, which the first pass to ask for them starts.
     pub(crate) fn of_engine() -> Self {
-        Self::OfEngine(Mutex::new(None))
+        Self { pool: Mutex::new(None) }
     }
 
-    /// The pool a pass on `threads` threads runs on besides the calling thread, or none for a pass on one thread. The
-    /// threads of the process stay as they are, however many a pass asks for.
+    /// The pool a pass on `threads` threads runs on besides the calling thread, or none for a pass on one thread.
     pub(crate) fn for_threads(&self, threads: u32) -> Option<Arc<rayon::ThreadPool>> {
         let workers = workers_for_threads(threads);
         if workers == 0 {
             return None;
         }
-        match self {
-            Self::OfProcess(pool) => pool.clone(),
-            Self::OfEngine(pool) => {
-                let mut pool = pool.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(pool) = pool.as_ref().filter(|pool| pool.current_num_threads() == workers) {
-                    return Some(pool.clone());
-                }
-                let started = Arc::new(start_threads(workers));
-                *pool = Some(started.clone());
-                Some(started)
-            }
+        let mut pool = self.pool.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(pool) = pool.as_ref().filter(|pool| pool.current_num_threads() == workers) {
+            return Some(pool.clone());
         }
+        let started = Arc::new(start_threads(workers));
+        *pool = Some(started.clone());
+        Some(started)
     }
 
     /// The threads of the pool, whatever their number, where they have started.
     pub(crate) fn started(&self) -> Option<Arc<rayon::ThreadPool>> {
-        match self {
-            Self::OfProcess(pool) => pool.clone(),
-            Self::OfEngine(pool) => pool.lock().unwrap_or_else(PoisonError::into_inner).clone(),
-        }
+        self.pool.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
