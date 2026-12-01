@@ -2474,7 +2474,9 @@ void Heap::idle_gc_on_timer()
         }
         return;
     case IdleCollectionPolicy::Decision::Park:
-        // Nothing left to collect; the next allocation will re-arm the timer.
+        // Nothing left to collect; the next allocation will re-arm the timer. Still release any freed allocator
+        // pages so small processes that never hit a GC threshold (such as idle iframes) trim their footprint.
+        schedule_release_of_allocator_memory();
         m_idle_gc_timer->stop();
         return;
     case IdleCollectionPolicy::Decision::Collect:
