@@ -1412,19 +1412,32 @@ impl DocumentHost {
         if let Some(rows) = held.as_ref().filter(|rows| self.knows_rows_read_as_arena(rows)) {
             return Rc::clone(rows);
         }
+        // OPTIMIZATION: Where nothing but the host holds its rows, the owner gets them, and lets go of them before it
+        //               publishes the next ones. The rows the owner writes for those then change in place: with the
+        //               old rows alive, every chunk it writes would be copied first, for rows nobody reads again.
+        drop(held);
+        let (lent, held) = match self.rows.borrow_mut().take().map(Rc::try_unwrap) {
+            Some(Ok(rows)) => (Some(rows), None),
+            Some(Err(rows)) => (None, Some(rows)),
+            None => (None, None),
+        };
+        let held = held.filter(|rows| rows.measured_overflow() >= overflow_to_measure);
         let held_version = held.as_ref().map(|rows| rows.version());
-        let published = self.ask(wait, |state| {
+        let published = self.ask(wait, move |state| {
             let arena = state.arena_mut();
-            (held_version != Some(arena.rows_version())).then(|| arena.publish_row_snapshot(overflow_to_measure))
-        });
-        match published {
-            Some(rows) => {
-                let rows = Rc::new(rows);
-                *self.rows.borrow_mut() = Some(Rc::clone(&rows));
-                rows
+            let version = arena.rows_version();
+            let lent = lent.filter(|rows| rows.measured_overflow() >= overflow_to_measure && rows.reads_as(version));
+            match lent {
+                Some(rows) => Some(rows),
+                None => (held_version != Some(version)).then(|| arena.publish_row_snapshot(overflow_to_measure)),
             }
+        });
+        let rows = match published {
+            Some(rows) => Rc::new(rows),
             None => held.expect("the owner keeps only rows the host holds"),
-        }
+        };
+        *self.rows.borrow_mut() = Some(Rc::clone(&rows));
+        rows
     }
 
     /// Keeps `rows`, which the render state published as a job of the host's ended, as the rows it holds.
