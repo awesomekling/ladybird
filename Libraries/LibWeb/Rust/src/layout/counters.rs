@@ -251,6 +251,15 @@ impl CountersSets {
 
     /// Drops the sets of an element and its pseudo-elements, once its identity is retired.
     pub(crate) fn forget(&mut self, element: StyleNodeID) {
+        // OPTIMIZATION: Most elements never hold a set, and their bit says so without a lookup for each of their owners.
+        let slot = element.element_slot();
+        let may_hold = self
+            .may_hold_sets
+            .get(slot / 64)
+            .is_some_and(|word| word & (1 << (slot % 64)) != 0);
+        if !may_hold {
+            return;
+        }
         for owner in CounterOwner::every_owner_of(element) {
             self.sets.remove(&owner);
         }

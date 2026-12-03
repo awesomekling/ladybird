@@ -81,6 +81,9 @@ impl GeneratedContent {
 
     /// Drops everything kept for an element's pseudo-elements, once its identity is retired.
     pub(crate) fn forget(&mut self, element: StyleNodeID) {
+        if self.accessible_texts.is_empty() && self.content_counter_styles_in_use.is_empty() {
+            return;
+        }
         // NB: One lookup per owner, not a walk over every pseudo-element of the document: a removed
         //     subtree retires its identities one at a time.
         for owner in CounterOwner::every_owner_of(element) {

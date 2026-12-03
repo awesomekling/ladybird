@@ -296,8 +296,8 @@ impl<K: Clone + Eq + Hash, V: Clone> CowMap<K, V> {
         K: Borrow<Q>,
         Q: Eq + Hash + ?Sized,
     {
-        let hash = hash_of(key);
         let root = self.root.as_mut()?;
+        let hash = hash_of(key);
         Node::get(root.as_ref(), hash, key)?;
         let removed = Node::remove(root, hash, 0, key);
         self.len -= 1;
