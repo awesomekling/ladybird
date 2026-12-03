@@ -1499,8 +1499,11 @@ impl<'pass> InlineContentPreparer<'pass> {
         while !node.is_invalid() {
             let facts = self.facts(node);
             if !facts.is_text_node() {
-                let style = self.style(node);
-                if style.direction() == direction::RTL || style.unicode_bidi() != unicode_bidi::NORMAL {
+                // OPTIMIZATION: A box that isolates, embeds or overrides in the left-to-right direction leaves every level
+                //               even where no text holds a right-to-left or explicit formatting character, so only its
+                //               direction is asked. List items and other elements that isolate by default are inline
+                //               often.
+                if self.style(node).direction() == direction::RTL {
                     return false;
                 }
             } else if self.pass.text_content(node).may_require_bidi_processing {
