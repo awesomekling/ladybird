@@ -4,13 +4,41 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/ByteString.h>
+#include <AK/Diagnostics.h>
+#include <AK/HashMap.h>
 #include <LibUnicode/ICU.h>
 #include <LibUnicode/TextMapping.h>
+#include <unicode/brkiter.h>
 #include <unicode/casemap.h>
 #include <unicode/edits.h>
 #include <unicode/stringoptions.h>
 
 namespace Unicode {
+
+// OPTIMIZATION: Without an iterator of its own, icu::CaseMap::toTitle() builds a word break iterator for the locale on
+//               every call, which costs far more than mapping a short text. This is the iterator it would build.
+static icu::BreakIterator& title_break_iterator_for(char const* locale_name)
+{
+    using Cache = HashMap<ByteString, NonnullOwnPtr<icu::BreakIterator>>;
+    // NB: Destroy each thread's ICU objects when that thread exits.
+#ifdef AK_COMPILER_CLANG
+    AK_IGNORE_DIAGNOSTIC("-Wexit-time-destructors", static thread_local Cache s_iterators)
+#else
+    static thread_local Cache s_iterators;
+#endif
+
+    StringView key { locale_name, __builtin_strlen(locale_name) };
+    if (auto iterator = s_iterators.get(key); iterator.has_value())
+        return **iterator;
+
+    UErrorCode status = U_ZERO_ERROR;
+    auto iterator = adopt_own_if_nonnull(icu::BreakIterator::createWordInstance(icu::Locale { locale_name }, status));
+    verify_icu_success(status);
+    auto& result = *iterator;
+    s_iterators.set(key, iterator.release_nonnull());
+    return result;
+}
 
 static void apply_case_mapping_to(Utf16View const& string, CaseMapping mapping, Optional<Utf16View> const& locale, bool preserve_existing, UnicodeTextMappingOutput output)
 {
@@ -37,7 +65,7 @@ static void apply_case_mapping_to(Utf16View const& string, CaseMapping mapping, 
             u32 options = 0;
             if (preserve_existing)
                 options |= U_TITLECASE_NO_LOWERCASE;
-            return icu::CaseMap::toTitle(locale_name, options, nullptr, source, source_length, destination, destination_capacity, edits, status);
+            return icu::CaseMap::toTitle(locale_name, options, &title_break_iterator_for(locale_name), source, source_length, destination, destination_capacity, edits, status);
         }
         }
         VERIFY_NOT_REACHED();
