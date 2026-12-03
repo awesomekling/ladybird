@@ -1894,9 +1894,12 @@ impl Live {
             (follower.visits, follower.tests)
         };
 
-        let needs_pool = moves.len() > MOVES_PER_TASK
-            || new_previous_siblings.len() > MOVES_PER_TASK
-            || changes.len() > CHANGES_PER_TASK;
+        // NB: Handing work to the pool wakes its threads and waits for them, which costs more than following a few
+        //     hundred moves and changes here.
+        const TASKS_WORTH_THE_POOL: usize = 64;
+        let needs_pool = moves.len() > MOVES_PER_TASK * TASKS_WORTH_THE_POOL
+            || new_previous_siblings.len() > MOVES_PER_TASK * TASKS_WORTH_THE_POOL
+            || changes.len() > CHANGES_PER_TASK * TASKS_WORTH_THE_POOL;
         let (followed_visits, followed_tests) = match pool.as_deref() {
             Some(pool) if needs_pool => {
                 use rayon::prelude::*;
