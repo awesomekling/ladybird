@@ -2635,7 +2635,8 @@ unsafe impl Send for Scratch<'_> {}
 /// The scratch of every thread of the pool, plus one for a traversal on the calling thread.
 struct Scratches<'a> {
     pool: Option<&'a rayon::ThreadPool>,
-    slots: Vec<Mutex<Option<Scratch<'a>>>>,
+    /// Boxed, as a scratch is large, and a small pass would spend most of its time moving it otherwise.
+    slots: Vec<Mutex<Option<Box<Scratch<'a>>>>>,
 }
 
 impl<'a> Scratches<'a> {
@@ -2648,7 +2649,7 @@ impl<'a> Scratches<'a> {
             .lock()
             .expect("a thread's scratch is only ever held by that thread");
         run(slot.get_or_insert_with(|| {
-            let mut scratch = Scratch::new(context);
+            let mut scratch = Box::new(Scratch::new(context));
             if context.uses_caches
                 && let Some(cache) = context.group_caches.and_then(|caches| caches.get(index))
             {
@@ -3079,7 +3080,7 @@ fn style_queued<T: Sync>(
             *cache.lock().expect("no thread panicked while styling") = std::mem::take(&mut scratch.groups).kept();
             styled_threads |= 1 << index;
         }
-        statistics.add(scratch);
+        statistics.add(&mut scratch);
     }
     // NB: The caches of the threads that sat the pass out count it as a small one too, so the room a large pass left
     //     them goes back while only the calling thread styles, as it does for an animation.
@@ -3109,7 +3110,7 @@ pub(super) fn style_chain(context: &PassContext<'_>, chain: &[StyleNodeID]) -> S
         }
     }
     let mut statistics = Statistics::default();
-    statistics.add(scratch);
+    statistics.add(&mut scratch);
     statistics.cache_audit.conclude(context.cache_audit);
     statistics
 }
@@ -3246,11 +3247,11 @@ impl Statistics {
     }
 
     /// Add what a thread's scratch measured and gathered.
-    fn add(&mut self, scratch: Scratch<'_>) {
+    fn add(&mut self, scratch: &mut Scratch<'_>) {
         self.match_counters.add(&scratch.matcher.counters());
         self.cascade_counters.add(&scratch.cascade.statistics);
-        self.add_round(scratch.statistics);
-        if let Some(audit) = scratch.cache_audit {
+        self.add_round(std::mem::take(&mut scratch.statistics));
+        if let Some(audit) = scratch.cache_audit.take() {
             self.cache_audit.add(*audit);
         }
     }
