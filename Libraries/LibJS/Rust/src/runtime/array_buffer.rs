@@ -703,7 +703,12 @@ pub struct ArrayBuffer {
     // but are required to be available for the use of various harnesses like the Test262 test runner.
     detach_key: Cell<Value>,
     /// The views that cache the offset of this buffer's data in the cage, which has to be invalidated once the data
-    /// moves or goes away.
+    /// moves or goes away: the first one, and the others.
+    ///
+    /// OPTIMIZATION: Most buffers have one view, like those that typed arrays allocate for themselves, so the first
+    ///               one is kept apart, where it takes no allocation of a list.
+    #[gc(untraced)]
+    first_cached_view: RefCell<Option<GcWeak<TypedArrayBase>>>,
     #[gc(untraced)]
     cached_views: RefCell<Vec<GcWeak<TypedArrayBase>>>,
 }
@@ -763,6 +768,7 @@ impl ArrayBuffer {
             data_block: GcRefCell::new(DataBlock::new(buffer, is_shared)),
             max_byte_length: Cell::new(None),
             detach_key: Cell::new(Value::UNDEFINED),
+            first_cached_view: RefCell::new(None),
             cached_views: RefCell::new(Vec::new()),
         }
     }
@@ -779,6 +785,7 @@ impl ArrayBuffer {
             data_block: GcRefCell::new(DataBlock::empty(is_shared)),
             max_byte_length: Cell::new(None),
             detach_key: Cell::new(Value::UNDEFINED),
+            first_cached_view: RefCell::new(None),
             cached_views: RefCell::new(Vec::new()),
         }
     }
@@ -1163,6 +1170,11 @@ impl ArrayBuffer {
 
     pub fn register_cached_typed_array_view(&self, vm: &Vm, view: Gc<TypedArrayBase>) {
         let view = GcWeak::new(vm.heap(), view);
+        let mut first_cached_view = self.first_cached_view.borrow_mut();
+        if first_cached_view.as_ref().is_none_or(|view| view.get().is_none()) {
+            *first_cached_view = Some(view);
+            return;
+        }
         let mut cached_views = self.cached_views.borrow_mut();
         // NB: Views that died stay in the list until it is full, which keeps registering amortized constant time.
         if cached_views.len() == cached_views.capacity() {
@@ -1172,8 +1184,9 @@ impl ArrayBuffer {
     }
 
     fn invalidate_cached_typed_array_view_offsets(&self) {
+        let first_cached_view = self.first_cached_view.take();
         let cached_views = self.cached_views.replace(Vec::new());
-        for cached_view in &cached_views {
+        for cached_view in first_cached_view.iter().chain(&cached_views) {
             if let Some(view) = cached_view.get()
                 && core::ptr::eq(view.viewed_array_buffer().as_ptr(), self)
             {
