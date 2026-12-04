@@ -1266,6 +1266,10 @@ pub(crate) struct LayoutNodeArena {
     /// the ancestors the marks propagate to: until a round lays them out, the committed geometry of such a box may stand
     /// for a style it no longer has. `None` once there were too many to keep.
     pub(crate) rows_marked_for_layout_ahead_of_layout: Option<Vec<NodeSlotId>>,
+    /// The boxes marked to be laid out since a layout round last left layout up to date for a change of their content
+    /// alone, such as a child entering or leaving their child list, while they keep their style. `None` once there were
+    /// too many to keep.
+    pub(crate) rows_with_content_marked_for_layout_ahead_of_layout: Option<Vec<NodeSlotId>>,
     /// The size of the viewport the last layout round that left layout up to date laid the document out in, in raw CSS
     /// pixels.
     pub(crate) settled_viewport_size: Option<(i32, i32)>,
@@ -1474,6 +1478,7 @@ impl LayoutNodeArena {
             links_held_apart_from_their_containing_blocks: Default::default(),
             boxes_removed_ahead_of_layout: false,
             rows_marked_for_layout_ahead_of_layout: Some(Vec::new()),
+            rows_with_content_marked_for_layout_ahead_of_layout: Some(Vec::new()),
             settled_viewport_size: None,
             pre_order_labels: ForkVec::default(),
             free_list: ForkVec::default(),
@@ -3559,6 +3564,7 @@ impl LayoutNodeArena {
         if self.layout_is_up_to_date(false) {
             self.boxes_removed_ahead_of_layout = false;
             self.rows_marked_for_layout_ahead_of_layout = Some(Vec::new());
+            self.rows_with_content_marked_for_layout_ahead_of_layout = Some(Vec::new());
             self.settled_viewport_size = Some(viewport_size);
         }
     }

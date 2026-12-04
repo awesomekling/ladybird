@@ -2222,6 +2222,9 @@ static QueryResult query_client_rects_after_layout_update(Element const& element
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document };
+    // NB: A box whose committed rect holds is in no transformed or scrolled box, so its rects need no visual context.
+    if (auto const* layout_node = const_cast<Document&>(document).box_whose_committed_rect_answers_read(element, read))
+        return query(*layout_node, Layout::RustFFI::FfiViewportMapping {});
     const_cast<Document&>(document).update_layout_if_needed_for_node(element, UpdateLayoutReason::ElementGetClientRects);
 
     // 1. If the element on which it was invoked does not have an associated layout box return an empty DOMRectList

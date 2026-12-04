@@ -113,6 +113,76 @@ pub unsafe extern "C" fn render_state_committed_box_size_is_independent_of_conte
     })
 }
 
+/// Whether the committed border box of the box `node` of `host`'s document, its size and its place, holds while the
+/// document's pending layout work is for other boxes, in `read`: see
+/// [`LayoutNodeArena::committed_box_rect_is_independent_of_pending_changes`]. `chain`, `marked` and the viewport are as
+/// for [`render_state_committed_box_size_is_independent_of_content`].
+///
+/// # Safety
+/// `chain` and `marked` must point at `chain_length` and `marked_length` readable style node IDs.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn render_state_committed_box_rect_is_independent_of_pending_changes(
+    host: &DocumentHost,
+    read: &BegunRead,
+    node: NodeSlotId,
+    chain: *const u32,
+    chain_length: usize,
+    marked: *const u32,
+    marked_length: usize,
+    viewport_inline_size_raw: i32,
+    viewport_block_size_raw: i32,
+    in_quirks_mode: bool,
+) -> bool {
+    use super::content_independent_position::PendingLayoutTreeUpdateMark;
+    // SAFETY: Guaranteed by the caller.
+    let (chain, marked) = unsafe {
+        (
+            crate::css::style::bridge::borrow(chain, chain_length),
+            crate::css::style::bridge::borrow(marked, marked_length),
+        )
+    };
+    // NB: Past this many marked nodes, a read takes the full layout update rather than a long search.
+    const MOST_MARKED_NODES: usize = 512;
+    let pending_marks = host.read_marks(|marks| {
+        let any_marked_to_build_box_again = marked
+            .iter()
+            .any(|&raw| StyleNodeID::from_raw(raw).is_none_or(|node| marks.may_build_box_again(node)));
+        let dirty_nodes = marks.dirty_nodes();
+        if any_marked_to_build_box_again || dirty_nodes.len() > MOST_MARKED_NODES {
+            return None;
+        }
+        Some(
+            dirty_nodes
+                .iter()
+                .filter(|&&node| marks.needs(node))
+                .map(|&node| PendingLayoutTreeUpdateMark {
+                    node,
+                    reuse_reasons: marks.reuse_reasons(node),
+                    moves_generated_content_after: marks.generated_content_changed(node)
+                        || marks.list_item_changed(node),
+                })
+                .collect::<Vec<_>>(),
+        )
+    });
+    let Some(pending_marks) = pending_marks else {
+        return false;
+    };
+    crate::css::style::engine_calls::with_engine_and_arena(read, host, |engine, arena| {
+        // NB: The style of an element that a size query or a container-relative unit decided moves with the layout of
+        //     its container, which may be anywhere.
+        !engine.may_have_styles_decided_by_size_containers()
+            && arena.committed_box_rect_is_independent_of_pending_changes(
+                engine,
+                &pending_marks,
+                node,
+                chain,
+                (viewport_inline_size_raw, viewport_block_size_raw),
+                in_quirks_mode,
+            )
+    })
+}
+
 /// The document-side steps of a layout update. Each callback receives the registered
 /// `context`, the owning document, first and answers synchronously; any of them may run the
 /// layout update of another document, so the loop holds no arena borrow across a call. The

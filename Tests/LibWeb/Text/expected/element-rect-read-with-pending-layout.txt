@@ -1,10 +1,10 @@
-text change in a later sibling: read=0,20 200x30 fresh=0,20 200x30 laid out=true PASS
+text change in a later sibling: read=0,20 200x30 fresh=0,20 200x30 laid out=false PASS
 element appended after the target: read=0,20 200x30 fresh=0,20 200x30 laid out=true PASS
-text change in a fixed-height header before: read=0,30 200x30 fresh=0,30 200x30 laid out=true PASS
-list replaced in an absolutely positioned box before: read=0,0 200x30 fresh=0,0 200x30 laid out=true PASS
-text change in a fixed-size flow-root before: read=0,40 200x30 fresh=0,40 200x30 laid out=true PASS
-absolutely positioned target, change in a sibling before: read=10,5 20x20 fresh=10,5 20x20 laid out=true PASS
-canvas target after a fixed-height header: read=0,30 100x50 fresh=0,30 100x50 laid out=true PASS
+text change in a fixed-height header before: read=0,30 200x30 fresh=0,30 200x30 laid out=false PASS
+list replaced in an absolutely positioned box before: read=0,0 200x30 fresh=0,0 200x30 laid out=false PASS
+text change in a fixed-size flow-root before: read=0,40 200x30 fresh=0,40 200x30 laid out=false PASS
+absolutely positioned target, change in a sibling before: read=10,5 20x20 fresh=10,5 20x20 laid out=false PASS
+canvas target after a fixed-height header: read=0,30 100x50 fresh=0,30 100x50 laid out=false PASS
 block inside an inline after a fixed-height header: read=0,30 200x30 fresh=0,30 200x30 laid out=true PASS
 block inside an inline, text change before it in the inline: read=0,288 200x30 fresh=0,288 200x30 laid out=true PASS
 text change in an auto-height sibling before: read=0,160 200x30 fresh=0,160 200x30 laid out=true PASS
@@ -31,5 +31,5 @@ counter change before the target: read=0,20 300x30 fresh=0,20 300x30 laid out=tr
 display: contents element before the target gains a child: read=0,30 200x30 fresh=0,30 200x30 laid out=true PASS
 target margin changed: read=0,27 200x30 fresh=0,27 200x30 laid out=true PASS
 body read with content added: read=0,0 800x489 fresh=0,0 800x489 laid out=true PASS
-change before the target in a shadow tree: read=0,30 200x30 fresh=0,30 200x30 laid out=true PASS
+change before the target in a shadow tree: read=0,30 200x30 fresh=0,30 200x30 laid out=false PASS
 shadow host with a fixed height before the target: read=0,45 200x30 fresh=0,45 200x30 laid out=true PASS

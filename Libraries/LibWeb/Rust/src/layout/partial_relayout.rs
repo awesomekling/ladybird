@@ -719,6 +719,17 @@ impl LayoutNodeArena {
         self.set_needs_layout_update_with(node, propagate_through_ancestors, AnonymousChildren::Mark);
     }
 
+    /// Marks the box `node` to be laid out for a change of its content alone, as [`Self::set_needs_layout_update`]
+    /// does, where the box keeps its style.
+    pub(crate) fn set_needs_layout_update_for_content_change(
+        &mut self,
+        node: NodeSlotId,
+        propagate_through_ancestors: bool,
+    ) {
+        self.note_row_with_content_marked_for_layout_ahead_of_layout(node);
+        self.set_needs_layout_update_with(node, propagate_through_ancestors, AnonymousChildren::Mark);
+    }
+
     fn set_needs_layout_update_with(
         &mut self,
         node: NodeSlotId,

@@ -2560,6 +2560,11 @@ Document::CommittedLayoutRead Document::prepare_read_of_committed_layout(Element
             return CommittedLayoutRead::LayoutIsUpToDate;
     }
 
+    // NB: The committed layout answers no read where a size container decides a style, as the style moves with the
+    //     layout of the container, so the usual path updates style and layout without a style update ahead of it.
+    if (CSS::StyleEngineFFI::style_engine_may_have_styles_decided_by_size_containers(style_computer().style_engine().host(), &read))
+        return CommittedLayoutRead::LayOut;
+
     // NB: Where layout is up to date, the pending style may move it, and the usual path would update style and layout
     //     both. The style update tells whether it does.
     flush_throttled_animation_style_update_for_node(element);
@@ -2569,6 +2574,29 @@ Document::CommittedLayoutRead Document::prepare_read_of_committed_layout(Element
     if (known_layout_staleness() == KnownLayoutStaleness::NoneKnown && layout_is_up_to_date())
         return CommittedLayoutRead::LayoutIsUpToDate;
     return CommittedLayoutRead::Stale;
+}
+
+// Collects the elements the element inherits its style through, from the element itself up, into `inherited_from`, and
+// those of them that generate boxes, which are the ones its box is laid out in, into `laid_out_in`. Answers false where
+// one of them has no style yet, or displays nothing.
+static bool collect_elements_box_is_laid_out_in(Element const& element, Vector<u32, 32>& inherited_from, Vector<u32, 32>& laid_out_in)
+{
+    for (Node const* chain_node = &element; chain_node; chain_node = chain_node->flat_tree_parent()) {
+        auto const* chain_element = as_if<Element>(*chain_node);
+        if (!chain_element)
+            continue;
+        auto style_node = chain_element->style_node_id();
+        auto const& installed = chain_element->installed_style();
+        if (style_node == 0 || !installed || !installed.groups())
+            return false;
+        inherited_from.append(style_node.value());
+        auto display = CSS::display_from_ffi_display(CSS::style_record_group<CSS::ComputedValues::BoxValues>(installed.groups()).display);
+        if (display.is_none())
+            return false;
+        if (!display.is_contents())
+            laid_out_in.append(style_node.value());
+    }
+    return true;
 }
 
 // OPTIMIZATION: The size of an element whose box and the boxes it is laid out in take their sizes from their own styles
@@ -2582,25 +2610,10 @@ Layout::NodeWithStyle const* Document::box_whose_committed_size_answers_read(Ele
     if (prepare_read_of_committed_layout(element, read) != CommittedLayoutRead::Stale)
         return nullptr;
 
-    // The chain holds the elements the element inherits its style through, from the element itself up. Those that
-    // generate boxes are the ones its box is laid out in.
     Vector<u32, 32> inherited_from;
     Vector<u32, 32> laid_out_in;
-    for (Node const* chain_node = &element; chain_node; chain_node = chain_node->flat_tree_parent()) {
-        auto const* chain_element = as_if<Element>(*chain_node);
-        if (!chain_element)
-            continue;
-        auto style_node = chain_element->style_node_id();
-        auto const& installed = chain_element->installed_style();
-        if (style_node == 0 || !installed || !installed.groups())
-            return nullptr;
-        inherited_from.append(style_node.value());
-        auto display = CSS::display_from_ffi_display(CSS::style_record_group<CSS::ComputedValues::BoxValues>(installed.groups()).display);
-        if (display.is_none())
-            return nullptr;
-        if (!display.is_contents())
-            laid_out_in.append(style_node.value());
-    }
+    if (!collect_elements_box_is_laid_out_in(element, inherited_from, laid_out_in))
+        return nullptr;
 
     // NB: The layout is not up to date, so the box is taken as the committed layout left it, which the check below
     //     holds to the box the element generates now.
@@ -2611,6 +2624,38 @@ Layout::NodeWithStyle const* Document::box_whose_committed_size_answers_read(Ele
     if (!Layout::RustFFI::render_state_committed_box_size_is_independent_of_content(m_layout_node_arena->host(), &read, Layout::Node::slot_id(layout_node),
             laid_out_in.data(), laid_out_in.size(), inherited_from.data(), inherited_from.size(), viewport.width().raw_value(), viewport.height().raw_value(),
             reads_block_size, in_quirks_mode()))
+        return nullptr;
+    return layout_node;
+}
+
+// OPTIMIZATION: In block flow, a box is placed by the boxes it is laid out in and by the content before it. Once the style
+//               is up to date, where the box keeps its size as for a size read, the boxes it is laid out in are placed
+//               in block flow, and every pending change is after it or shut inside a box that keeps its margin box and
+//               lets nothing out, the committed layout answers a read of its client rects, and the pending layout is
+//               left to the next rendering update.
+Layout::NodeWithStyle const* Document::box_whose_committed_rect_answers_read(Element const& element, Layout::BegunRead const& read)
+{
+    if (prepare_read_of_committed_layout(element, read) != CommittedLayoutRead::Stale)
+        return nullptr;
+
+    Vector<u32, 32> inherited_from;
+    Vector<u32, 32> laid_out_in;
+    if (!collect_elements_box_is_laid_out_in(element, inherited_from, laid_out_in))
+        return nullptr;
+
+    // NB: The layout is not up to date, so the box is taken as the committed layout left it, which the checks below hold
+    //     to the box the element generates now.
+    auto const* layout_node = element.unsafe_layout_node(read);
+    if (!layout_node || !Painting::has_committed_box(*layout_node))
+        return nullptr;
+    auto navigable = this->navigable();
+    auto const viewport_scroll_offset_is_zero = !navigable || navigable->viewport_scroll_offset().is_zero();
+    if (!Layout::RustFFI::layout_script_committed_box_rect_reads_as_laid_out(m_layout_node_arena->host(), Layout::Node::slot_id(layout_node), viewport_scroll_offset_is_zero))
+        return nullptr;
+    auto viewport = viewport_rect();
+    if (!Layout::RustFFI::render_state_committed_box_rect_is_independent_of_pending_changes(m_layout_node_arena->host(), &read, Layout::Node::slot_id(layout_node),
+            laid_out_in.data(), laid_out_in.size(), inherited_from.data(), inherited_from.size(), viewport.width().raw_value(), viewport.height().raw_value(),
+            in_quirks_mode()))
         return nullptr;
     return layout_node;
 }

@@ -153,6 +153,48 @@ pub extern "C" fn layout_script_can_compute_client_rects_without_visual_context_
     })
 }
 
+/// Whether the committed box of `layout_node` is one border box, in block flow boxes that are not empty, whose client
+/// rect the committed layout gives without a visual context update: see
+/// [`crate::painting::client_rects::can_compute_client_rects_without_visual_context_update`].
+#[unsafe(no_mangle)]
+pub extern "C" fn layout_script_committed_box_rect_reads_as_laid_out(
+    host: &DocumentHost,
+    layout_node: NodeSlotId,
+    viewport_scroll_offset_is_zero: bool,
+) -> bool {
+    read_rows(host, |arena| {
+        if !crate::painting::client_rects::can_compute_client_rects_without_visual_context_update(
+            arena,
+            layout_node,
+            viewport_scroll_offset_is_zero,
+        ) || crate::painting::paintable_geometry::fragment_count(arena, layout_node) != 1
+        {
+            return false;
+        }
+        // NB: An empty box lets the margins around it collapse through it, with those of the boxes after it, which moves
+        //     it and the boxes it is in.
+        let mut node = layout_node;
+        while let Some(row) = arena.node(node) {
+            if row.kind == super::node_data::NodeKind::Viewport {
+                return true;
+            }
+            // NB: The block-level boxes in an inline box are laid out in the block container the inline box is in.
+            if row.kind == super::node_data::NodeKind::InlineNode {
+                node = row.parent();
+                continue;
+            }
+            if !arena.paintable_row_is_populated(node)
+                || crate::painting::paintable_geometry::absolute_border_box_rect(arena, node).height
+                    <= CssPixels::default()
+            {
+                return false;
+            }
+            node = row.parent();
+        }
+        false
+    })
+}
+
 /// # Safety
 ///
 /// The callback must be sound to call with `context`.

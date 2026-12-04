@@ -661,6 +661,9 @@ public:
     // The box of the element, where the committed layout answers a read of its size for the reason, which brings the
     // style up to date; otherwise null.
     Layout::NodeWithStyle const* box_whose_committed_size_answers_read(Element const&, UpdateLayoutReason, Layout::BegunRead const&);
+    // The box of the element, where the committed layout answers a read of its client rects, which brings the style up
+    // to date; otherwise null.
+    Layout::NodeWithStyle const* box_whose_committed_rect_answers_read(Element const&, Layout::BegunRead const&);
     [[nodiscard]] bool layout_is_up_to_date() const;
     // Whether anything the document's style depends on may have moved since its last style update.
     [[nodiscard]] bool has_style_work(Layout::BegunRead const&) const;

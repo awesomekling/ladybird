@@ -129,6 +129,12 @@ impl LayoutTreeUpdateMarks {
         self.update(node, |marks| marks | bit);
     }
 
+    /// The nodes whose own mark was set since the build took the list last, some of them more than once, and some with
+    /// their marks retired since.
+    pub(crate) fn dirty_nodes(&self) -> &[StyleNodeID] {
+        &self.dirty
+    }
+
     /// Whether a node was marked since the build took the marked nodes last: the build has something to do, but where
     /// every such mark was retired since.
     pub(crate) fn need_build(&self) -> bool {
@@ -418,14 +424,22 @@ impl LayoutNodeArena {
                 .note_generated_content_change(node, change);
         }
         let classification = self.classify_layout_tree_update(row, mark.is_structural_boundary_self_rebuild);
+        // NB: A mark that changes the child list or the pseudo-elements of the box keeps the box and its style.
+        let changes_content_alone = !builds_box_again;
         if classification.marks_partial_relayout_boundary_self_only {
-            self.set_needs_layout_update(row, false);
+            match changes_content_alone {
+                true => self.set_needs_layout_update_for_content_change(row, false),
+                false => self.set_needs_layout_update(row, false),
+            }
         } else if mark.is_child_list_insertion {
             // NB: What a child entering or leaving the list invalidates depends on the boxes the build attaches or
             //     drops, which the build's change of the list invalidates.
             self.child_list_changes_await_build = true;
         } else {
-            self.set_needs_layout_update(row, true);
+            match changes_content_alone {
+                true => self.set_needs_layout_update_for_content_change(row, true),
+                false => self.set_needs_layout_update(row, true),
+            }
         }
     }
 

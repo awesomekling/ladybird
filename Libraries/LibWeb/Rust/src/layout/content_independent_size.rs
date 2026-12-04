@@ -44,7 +44,7 @@ fn size_is_extrinsic(size: &ComputedSize, allows_auto: bool, allows_none: bool) 
 }
 
 /// Whether `size` resolves to a length without a containing block.
-fn size_is_fixed(size: &ComputedSize) -> bool {
+pub(super) fn size_is_fixed(size: &ComputedSize) -> bool {
     size_is_extrinsic(size, false, false) && !size.contains_percentage()
 }
 
@@ -58,6 +58,21 @@ impl LayoutNodeArena {
         };
         if rows.len() >= MOST_ROWS_KEPT {
             self.rows_marked_for_layout_ahead_of_layout = None;
+            return;
+        }
+        rows.push(row);
+    }
+
+    /// Notes that the box `row` was marked to be laid out ahead of the next layout round for a change of its content
+    /// alone, while it keeps its style.
+    pub(crate) fn note_row_with_content_marked_for_layout_ahead_of_layout(&mut self, row: NodeSlotId) {
+        // NB: Past this many, a read takes the full layout update rather than a long search.
+        const MOST_ROWS_KEPT: usize = 256;
+        let Some(rows) = &mut self.rows_with_content_marked_for_layout_ahead_of_layout else {
+            return;
+        };
+        if rows.len() >= MOST_ROWS_KEPT {
+            self.rows_with_content_marked_for_layout_ahead_of_layout = None;
             return;
         }
         rows.push(row);
@@ -154,7 +169,7 @@ impl LayoutNodeArena {
 
     /// Whether `node` is the box of an inline element, which a block-level box inside it interrupts: such a box is laid
     /// out in the block container the inline box is in, and takes nothing of its size from the inline box.
-    fn is_inline_box_blocks_lay_out_through(&self, node: NodeSlotId) -> bool {
+    pub(super) fn is_inline_box_blocks_lay_out_through(&self, node: NodeSlotId) -> bool {
         let data = self.data(node);
         if data.kind.get() != NodeKind::InlineNode
             || node_facts::has_flag(data, NodeFlag::Anonymous)
@@ -171,7 +186,7 @@ impl LayoutNodeArena {
     }
 
     /// Whether the inline size of the box `node` follows from its style and the inline size of its containing block.
-    fn inline_size_is_independent_of_content(&self, node: NodeSlotId) -> bool {
+    pub(super) fn inline_size_is_independent_of_content(&self, node: NodeSlotId) -> bool {
         let Some(style) = self.style_of_box_sized_by_its_style(node) else {
             return false;
         };
@@ -226,7 +241,7 @@ impl LayoutNodeArena {
 
     /// Whether the block size of the box `node` follows from its style and the sizes of its containing blocks: a fixed
     /// length, or a percentage of a containing block whose own block size does.
-    fn block_size_is_independent_of_content(&self, node: NodeSlotId, in_quirks_mode: bool) -> bool {
+    pub(super) fn block_size_is_independent_of_content(&self, node: NodeSlotId, in_quirks_mode: bool) -> bool {
         let mut current = node;
         // NB: Each step goes to a containing block, which is an ancestor, so the walk ends at the viewport.
         loop {
