@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<style>
+    body { margin: 0; }
+    .float { float: left; width: 100px; height: 200px; }
+    .counted::before { content: counter(item) ". "; }
+    .counting { counter-increment: item; }
+    .pushed { margin-top: 10px; }
+</style>
+<div id="area"></div>
+<script src="include.js"></script>
+<script>
+    function rectString(rect) {
+        return `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+    }
+
+    // Reads the rect of the target after the change, tells whether the read laid the document out, and compares the
+    // rect with one read once layout is up to date.
+    function runCase(name, build, mutate) {
+        const area = document.getElementById("area");
+        area.innerHTML = "";
+        const target = build(area);
+        internals.updateLayoutForTesting();
+        mutate(target, area);
+        internals.beginLayoutTrace();
+        const read = rectString(target.getBoundingClientRect());
+        const laidOut = internals.takeLayoutTrace() !== "";
+        internals.updateLayoutForTesting();
+        const fresh = rectString(target.getBoundingClientRect());
+        println(`${name}: read=${read} fresh=${fresh} laid out=${laidOut} ${read === fresh ? "PASS" : "FAIL"}`);
+    }
+
+    function block(parent, style = "", tagName = "div") {
+        const element = document.createElement(tagName);
+        element.style.cssText = style;
+        parent.appendChild(element);
+        return element;
+    }
+
+    // A header of a fixed height with a heading in it, and a target after it.
+    function headerBefore(area, headerStyle = "height: 30px", target = "width: 200px; height: 30px", targetTagName = "div") {
+        const wrapper = block(area, "width: 400px");
+        const header = block(wrapper, headerStyle);
+        const heading = block(header, "margin: 0", "h2");
+        heading.textContent = "Title";
+        return block(wrapper, target, targetTagName);
+    }
+
+    test(() => {
+        runCase("text change in a later sibling", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            const target = block(wrapper, "width: 200px; height: 30px");
+            block(wrapper).textContent = "Later";
+            return target;
+        }, (target) => {
+            target.nextSibling.textContent = "Later text ".repeat(40);
+        });
+
+        runCase("element appended after the target", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "width: 50%; height: 30px");
+        }, (target, area) => {
+            block(target.parentNode, "height: 40px");
+            block(area, "height: 40px");
+        });
+
+        runCase("text change in a fixed-height header before", headerBefore, (target) => {
+            target.previousSibling.firstChild.textContent = "A much longer title ".repeat(10);
+        });
+
+        runCase("list replaced in an absolutely positioned box before", area => {
+            const wrapper = block(area, "position: relative; width: 400px");
+            const navigation = block(wrapper, "position: absolute; top: 0; right: 0", "nav");
+            navigation.innerHTML = "<ul><li><a>One</a></li></ul>";
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            const list = target.parentNode.querySelector("ul");
+            list.innerHTML = "<li><a>One</a></li><li><a>Two</a></li><li><a>Three</a></li>";
+        });
+
+        runCase("text change in a fixed-size flow-root before", area => {
+            return headerBefore(area, "display: flow-root; width: 200px; height: 40px");
+        }, (target) => {
+            target.previousSibling.firstChild.textContent = "A much longer title ".repeat(10);
+        });
+
+        runCase("absolutely positioned target, change in a sibling before", area => {
+            const wrapper = block(area, "position: relative; width: 400px; height: 200px");
+            block(wrapper, "position: absolute; top: 0; left: 0").textContent = "Sibling";
+            return block(wrapper, "position: absolute; left: 10px; top: 5px; width: 20px; height: 20px");
+        }, (target) => {
+            target.previousSibling.textContent = "Sibling text ".repeat(30);
+        });
+
+        runCase("canvas target after a fixed-height header", area => {
+            return headerBefore(area, "height: 30px", "display: block; width: 100px; height: 50px", "canvas");
+        }, (target) => {
+            target.previousSibling.firstChild.textContent = "A much longer title ".repeat(10);
+        });
+
+        runCase("block inside an inline after a fixed-height header", area => {
+            const wrapper = block(area, "width: 400px");
+            const header = block(wrapper, "height: 30px");
+            block(header, "margin: 0", "h2").textContent = "Title";
+            return block(block(wrapper, "", "span"), "width: 200px; height: 30px");
+        }, (target) => {
+            target.parentNode.previousSibling.firstChild.textContent = "A much longer title ".repeat(10);
+        });
+
+        runCase("block inside an inline, text change before it in the inline", area => {
+            const wrapper = block(area, "width: 400px");
+            const inline = block(wrapper, "", "span");
+            inline.textContent = "Text";
+            return block(inline, "width: 200px; height: 30px");
+        }, (target) => {
+            target.previousSibling.data = "A much longer text ".repeat(40);
+        });
+
+        runCase("text change in an auto-height sibling before", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper).textContent = "Before";
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.previousSibling.textContent = "Before text ".repeat(40);
+        });
+
+        runCase("element inserted before the target", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            const inserted = document.createElement("div");
+            inserted.style.height = "25px";
+            target.parentNode.insertBefore(inserted, target);
+        });
+
+        runCase("element inserted before an ancestor of the target", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target, area) => {
+            const inserted = document.createElement("div");
+            inserted.style.height = "25px";
+            area.insertBefore(inserted, target.parentNode);
+        });
+
+        runCase("first child removed before the target", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.parentNode.firstChild.remove();
+        });
+
+        runCase("middle child removed before the target", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            block(wrapper, "height: 15px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.previousSibling.remove();
+        });
+
+        runCase("heading in a fixed-height header gets a top margin", headerBefore, (target) => {
+            target.previousSibling.firstChild.style.marginTop = "10px";
+        });
+
+        runCase("child with a top margin inserted in a fixed-height header", headerBefore, (target) => {
+            const header = target.previousSibling;
+            header.insertBefore(document.createElement("div"), header.firstChild).className = "pushed";
+        });
+
+        runCase("fixed-height header gains a float", area => {
+            return headerBefore(area, "height: 30px", "clear: left; width: 200px; height: 30px");
+        }, (target) => {
+            block(target.previousSibling).className = "float";
+        });
+
+        runCase("float removed from a fixed-height header", area => {
+            const target = headerBefore(area, "height: 30px", "clear: left; width: 200px; height: 30px");
+            block(target.previousSibling).className = "float";
+            return target;
+        }, (target) => {
+            target.previousSibling.lastChild.remove();
+        });
+
+        runCase("target in a flex container", area => {
+            const wrapper = block(area, "display: flex; width: 400px");
+            block(wrapper).textContent = "Item";
+            return block(wrapper, "width: 50px; height: 30px; flex-shrink: 0");
+        }, (target) => {
+            target.previousSibling.textContent = "A much longer item";
+        });
+
+        runCase("target in a grid", area => {
+            const wrapper = block(area, "display: grid; grid-template-columns: auto auto; width: 400px");
+            block(wrapper).textContent = "Item";
+            return block(wrapper, "width: 50px; height: 30px");
+        }, (target) => {
+            target.previousSibling.textContent = "A much longer item";
+        });
+
+        runCase("target in a table cell", area => {
+            const table = block(area, "", "table");
+            const row = table.insertRow();
+            row.insertCell().textContent = "Cell";
+            return block(row.insertCell(), "width: 50px; height: 30px");
+        }, (target) => {
+            target.closest("table").rows[0].cells[0].textContent = "A much longer cell";
+        });
+
+        runCase("target in a multi-column container", area => {
+            const wrapper = block(area, "columns: 2; width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "width: 50px; height: 30px");
+        }, (target) => {
+            block(target.parentNode, "height: 100px");
+        });
+
+        runCase("inline-level target after text", area => {
+            const wrapper = block(area, "width: 400px");
+            wrapper.appendChild(document.createTextNode("Text "));
+            return block(wrapper, "display: inline-block; width: 50px; height: 30px", "span");
+        }, (target) => {
+            target.previousSibling.data = "A much longer text ";
+        });
+
+        runCase("ancestor that aligns its content, content added after", area => {
+            const wrapper = block(area, "width: 400px; height: 300px; align-content: center");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            block(target.parentNode, "height: 60px");
+        });
+
+        runCase("target inset from the bottom of an auto-height box, content added after", area => {
+            const wrapper = block(area, "position: relative; width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "position: absolute; left: 0; bottom: 0; width: 20px; height: 20px");
+        }, (target) => {
+            block(target.parentNode, "height: 50px");
+        });
+
+        runCase("ancestor offset by a percentage, content added after", area => {
+            const container = block(area, "width: 400px");
+            const wrapper = block(container, "position: relative; top: 10%");
+            const target = block(wrapper, "width: 200px; height: 30px");
+            block(container, "height: 20px");
+            return target;
+        }, (target) => {
+            block(target.parentNode.parentNode, "height: 200px");
+        });
+
+        runCase("ancestor translated by a percentage, content added after", area => {
+            const wrapper = block(area, "width: 400px; transform: translateY(50%)");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            block(target.parentNode, "height: 60px");
+        });
+
+        runCase("ancestor gets a transform, content added after", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.parentNode.style.transform = "translateX(30px)";
+            block(target.parentNode, "height: 60px");
+        });
+
+        runCase("scrolled container, content after removed", area => {
+            const scroller = block(area, "width: 400px; height: 100px; overflow: auto");
+            const target = block(scroller, "width: 200px; height: 30px");
+            block(scroller, "height: 300px");
+            return target;
+        }, (target) => {
+            target.parentNode.scrollTop = 80;
+            internals.updateLayoutForTesting();
+            target.nextSibling.remove();
+        });
+
+        runCase("counter change before the target", area => {
+            const wrapper = block(area, "width: 400px; counter-reset: item");
+            block(wrapper, "height: 20px");
+            const counted = block(wrapper, "width: 300px; height: 30px");
+            counted.className = "counted";
+            return counted;
+        }, (target) => {
+            target.previousSibling.className = "counting";
+        });
+
+        runCase("display: contents element before the target gains a child", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "display: contents");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            block(target.previousSibling, "height: 30px");
+        });
+
+        runCase("target margin changed", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 20px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.style.marginTop = "7px";
+        });
+
+        runCase("body read with content added", area => {
+            block(area, "height: 20px");
+            return document.body;
+        }, (target, area) => {
+            block(area, "height: 40px");
+        });
+
+        runCase("change before the target in a shadow tree", area => {
+            const host = block(area, "width: 400px");
+            const shadow = host.attachShadow({ mode: "open" });
+            shadow.innerHTML = `<div id="header" style="height: 30px"><h2 style="margin: 0">Title</h2></div><div id="target" style="width: 200px; height: 30px"></div>`;
+            return shadow.getElementById("target");
+        }, (target) => {
+            target.previousSibling.firstChild.textContent = "A much longer title ".repeat(10);
+        });
+
+        runCase("shadow host with a fixed height before the target", area => {
+            const wrapper = block(area, "width: 400px");
+            const host = block(wrapper, "height: 30px");
+            host.attachShadow({ mode: "open" }).innerHTML = `<h2 style="margin: 0">Title</h2>`;
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            const heading = target.previousSibling.shadowRoot.firstChild;
+            heading.style.marginTop = "15px";
+        });
+    });
+</script>
