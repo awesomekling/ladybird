@@ -7,6 +7,7 @@
 //! Compiled bytecode together with everything needed to run it, as owned Rust values.
 
 use core::num::NonZeroU32;
+use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use ak::Utf16String;
@@ -193,7 +194,8 @@ impl StrictRange {
 
 /// One compiled script, module or function body: everything about it that does not depend on where it runs. Nothing
 /// here changes once it is compiled, so any number of [`Executable`]s can link it, each with caches, constants and
-/// functions of its own, and they all run the same bytecode.
+/// functions of its own, and they all run the same bytecode. The one exception is a hint for the JIT, which tells the
+/// executables of later links that an earlier one got hot.
 ///
 /// Nested functions are compiled lazily: unless an entry of
 /// `shared_function_data` was precompiled, it describes the function that gets
@@ -207,6 +209,9 @@ pub struct ExecutableData {
     pub number_of_registers: u32,
     pub number_of_arguments: u32,
     pub is_strict: bool,
+    /// Whether the JIT installed code for an executable of this code, in any realm. The executables of later links
+    /// start closer to their tier-up (see `jit::tier_up::initial_tier()`).
+    was_compiled_by_jit: AtomicBool,
     cache_slot_counts: CacheSlotCounts,
     /// The index of the length in the property key table, plus one.
     length_identifier: Option<NonZeroU32>,
@@ -229,7 +234,7 @@ pub struct ExecutableData {
     pub link_tables: SliceBlock,
 }
 
-// NB: Every compiled function has these bytes.
+// NB: Every compiled function has these bytes. The JIT hint fits in what was padding.
 const _: () = assert!(size_of::<ExecutableData>() == 136);
 
 /// The parts of code that few codes have.
@@ -335,6 +340,7 @@ impl ExecutableData {
             number_of_registers,
             number_of_arguments,
             is_strict,
+            was_compiled_by_jit: AtomicBool::new(false),
             cache_slot_counts: CacheSlotCounts {
                 property_lookup: CacheSlotCounts::compact(cache_counts.property_lookup),
                 global_variable: CacheSlotCounts::compact(cache_counts.global_variable),
@@ -378,6 +384,16 @@ impl ExecutableData {
             call_feedback: CacheSlotCounts::expand(counts.call_feedback),
             keyed_feedback: CacheSlotCounts::expand(counts.keyed_feedback),
         }
+    }
+
+    /// Whether the JIT installed code for an executable of this code, in any realm.
+    pub fn was_compiled_by_jit(&self) -> bool {
+        self.was_compiled_by_jit.load(Ordering::Relaxed)
+    }
+
+    /// Notes that the JIT installed code for an executable of this code.
+    pub fn note_compiled_by_jit(&self) {
+        self.was_compiled_by_jit.store(true, Ordering::Relaxed);
     }
 
     pub fn length_identifier(&self) -> Option<PropertyKeyTableIndex> {

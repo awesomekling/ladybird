@@ -1929,7 +1929,7 @@ impl Vm {
     }
 
     pub fn register_executable(&self, executable: Gc<Executable>) {
-        let (tier, tier_up_budget) = tier_up::initial_tier(&self.jit);
+        let (tier, tier_up_budget) = tier_up::initial_tier(&self.jit, &executable);
         executable.set_interpreter_tier(tier);
         executable.head.tier_up_budget.set(tier_up_budget);
         executable.allocate_jit_entry_slot(self);

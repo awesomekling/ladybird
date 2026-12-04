@@ -54,15 +54,30 @@ pub fn initial_tier_up_budget(jit: &JitState) -> i32 {
 }
 
 /// The interpreter tier and the tier-up budget a new executable starts with. While the JIT is on, new executables warm
-/// up before the interpreter collects feedback for them, unless there is no warmup.
-pub fn initial_tier(jit: &JitState) -> (InterpreterTier, i32) {
-    if jit.options.collects_feedback() && jit.options.warmup == 0 {
+/// up before the interpreter collects feedback for them, unless there is no warmup, or the JIT compiled an executable
+/// of the same code before.
+pub fn initial_tier(jit: &JitState, executable: &Executable) -> (InterpreterTier, i32) {
+    if jit.options.collects_feedback() && executable.code().was_compiled_by_jit() {
+        // OPTIMIZATION: Code that got hot in one realm tends to get hot again in the next realm that links it, like
+        //               the scripts of a document that reloads, so it collects feedback from the start and compiles
+        //               after a quarter of the threshold.
+        (InterpreterTier::Profiling, compiled_before_budget(jit))
+    } else if jit.options.collects_feedback() && jit.options.warmup == 0 {
         (InterpreterTier::Profiling, initial_tier_up_budget(jit))
     } else if jit.options.collects_feedback() {
         (InterpreterTier::WarmingUp, warmup_budget(jit))
     } else {
         (InterpreterTier::Plain, initial_tier_up_budget(jit))
     }
+}
+
+/// The budget of a new executable whose code the JIT compiled before, in this realm or another one: a quarter of
+/// `threshold` invocations, enough for its feedback to see the types it ran with.
+fn compiled_before_budget(jit: &JitState) -> i32 {
+    randomized_budget(
+        jit,
+        (threshold_budget(&jit.options) / 4).max(tier_up_costs::FUNCTION_ENTRY),
+    )
 }
 
 /// The budget of an executable that warms up (see `InterpreterTier::WarmingUp`).
@@ -396,6 +411,7 @@ fn install(
     //     code before. Those frames keep counting, so that they continue in the code at its on-stack replacement
     //     entry rather than run in the interpreter until they return.
     executable.install_jit_code(vm, code, compile_wait_budget(&vm.jit.options), defer_gc);
+    executable.code().note_compiled_by_jit();
 }
 
 type SnapshotExecutables = Vec<SnapshotExecutable>;
