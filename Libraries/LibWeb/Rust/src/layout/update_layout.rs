@@ -91,18 +91,30 @@ pub unsafe extern "C" fn render_state_committed_box_size_is_independent_of_conte
             crate::css::style::bridge::borrow(marked, marked_length),
         )
     };
-    let any_marked_to_build_box_again = host.read_marks(|marks| {
-        marked
-            .iter()
-            .any(|&raw| StyleNodeID::from_raw(raw).is_none_or(|node| marks.may_build_box_again(node)))
+    // NB: The rows list speaks for the box of a restyled element, which a restyle that keeps the inputs to its size
+    //     leaves out of it, but not for an element without a box.
+    let restyled = host.read_marks(|marks| {
+        let mut restyled: smallvec::SmallVec<[StyleNodeID; 4]> = smallvec::SmallVec::new();
+        for &raw in marked {
+            let node = StyleNodeID::from_raw(raw)?;
+            if !marks.may_build_box_again(node) {
+                continue;
+            }
+            if marks.reuse_reasons(node) == 0 {
+                return None;
+            }
+            restyled.push(node);
+        }
+        Some(restyled)
     });
-    if any_marked_to_build_box_again {
+    let Some(restyled) = restyled else {
         return false;
-    }
+    };
     crate::css::style::engine_calls::with_engine_and_arena(read, host, |engine, arena| {
         // NB: The style of an element that a size query or a container-relative unit decided moves with the layout of
         //     its container, which may be anywhere.
         !engine.may_have_styles_decided_by_size_containers()
+            && restyled.iter().all(|&node| !arena.bound_row(node).is_invalid())
             && arena.committed_box_size_is_independent_of_content(
                 node,
                 chain,

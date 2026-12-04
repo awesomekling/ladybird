@@ -719,6 +719,16 @@ impl LayoutNodeArena {
         self.set_needs_layout_update_with(node, propagate_through_ancestors, AnonymousChildren::Mark);
     }
 
+    /// Marks the box `node` to be laid out for a restyle that keeps every input to its size, as
+    /// [`Self::set_needs_layout_update`] does, without noting the box as one whose committed size may no longer hold.
+    pub(crate) fn set_needs_layout_update_for_size_neutral_restyle(
+        &mut self,
+        node: NodeSlotId,
+        propagate_through_ancestors: bool,
+    ) {
+        self.set_needs_layout_update_with(node, propagate_through_ancestors, AnonymousChildren::Mark);
+    }
+
     /// Marks the box `node` to be laid out for a change of its content alone, as [`Self::set_needs_layout_update`]
     /// does, where the box keeps its style.
     pub(crate) fn set_needs_layout_update_for_content_change(

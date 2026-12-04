@@ -401,7 +401,11 @@ impl LayoutNodeArena {
         if row.is_invalid() {
             return;
         }
-        if builds_box_again {
+        // OPTIMIZATION: A restyle that keeps every input to the box's size leaves its committed size standing for its new
+        //               style, so a read of the size need not lay the box out.
+        let restyle_keeps_size_inputs = mark.reuse_reason & layout_tree_update_reuse_reason::RESTYLE != 0
+            && node.is_some_and(|node| self.restyle_keeps_size_inputs(node, row));
+        if builds_box_again && !restyle_keeps_size_inputs {
             self.note_row_marked_for_layout_ahead_of_layout(row);
         }
         // NB: A box whose style the arena derived from its element's takes no other record while the build keeps it, so
@@ -427,20 +431,35 @@ impl LayoutNodeArena {
         // NB: A mark that changes the child list or the pseudo-elements of the box keeps the box and its style.
         let changes_content_alone = !builds_box_again;
         if classification.marks_partial_relayout_boundary_self_only {
-            match changes_content_alone {
-                true => self.set_needs_layout_update_for_content_change(row, false),
-                false => self.set_needs_layout_update(row, false),
+            match (changes_content_alone, restyle_keeps_size_inputs) {
+                (true, _) => self.set_needs_layout_update_for_content_change(row, false),
+                (false, true) => self.set_needs_layout_update_for_size_neutral_restyle(row, false),
+                (false, false) => self.set_needs_layout_update(row, false),
             }
         } else if mark.is_child_list_insertion {
             // NB: What a child entering or leaving the list invalidates depends on the boxes the build attaches or
             //     drops, which the build's change of the list invalidates.
             self.child_list_changes_await_build = true;
         } else {
-            match changes_content_alone {
-                true => self.set_needs_layout_update_for_content_change(row, true),
-                false => self.set_needs_layout_update(row, true),
+            match (changes_content_alone, restyle_keeps_size_inputs) {
+                (true, _) => self.set_needs_layout_update_for_content_change(row, true),
+                (false, true) => self.set_needs_layout_update_for_size_neutral_restyle(row, true),
+                (false, false) => self.set_needs_layout_update(row, true),
             }
         }
+    }
+
+    /// Whether the element `node` takes the same inputs to the size of its box `row` from its published style as from
+    /// the style the box was laid out with.
+    fn restyle_keeps_size_inputs(&self, node: StyleNodeID, row: NodeSlotId) -> bool {
+        let Some(old) = crate::layout::node_facts::node_style_view(self.data(row)) else {
+            return false;
+        };
+        self.with_style_store(|engine| {
+            engine
+                .published_style_view(node, None)
+                .is_some_and(|new| super::content_independent_size::style_change_keeps_size_inputs(old, new))
+        })
     }
 
     /// What the style the element `node` or one of its `::before`, `::after` and `::marker` pseudo-elements has now does

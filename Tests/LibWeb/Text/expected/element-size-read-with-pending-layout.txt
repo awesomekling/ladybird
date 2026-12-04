@@ -42,9 +42,9 @@ pending color change with a transition declared: offset=200x30 fresh=200x30 laid
 transition after the read: 1 running
 shadow root attached to an empty host: offset=200x40 fresh=200x40 laid out=false tree matches a full rebuild=true PASS
 shadow root attached to an empty inline host, :host makes it a block: offset=400x20 fresh=400x20 laid out=true tree matches a full rebuild=true PASS
-shadow root attached to an empty host, :host makes it relative: offset=300x20 fresh=300x20 laid out=true tree matches a full rebuild=true PASS
+shadow root attached to an empty host, :host makes it relative: offset=300x20 fresh=300x20 laid out=false tree matches a full rebuild=true PASS
 shadow root attached to a host with light children: offset=300x0 fresh=300x0 laid out=true tree matches a full rebuild=true PASS
 shadow root attached to an empty replaced host: offset=50x50 fresh=50x50 laid out=false tree matches a full rebuild=true PASS
-class makes the target relative: offset=200x30 fresh=200x30 laid out=true tree matches a full rebuild=true PASS
+class makes the target relative: offset=200x30 fresh=200x30 laid out=false tree matches a full rebuild=true PASS
 class makes the target wider: offset=300x30 fresh=300x30 laid out=true tree matches a full rebuild=true PASS
 display: contents ancestor becomes a sized block: offset=50x10 fresh=50x10 laid out=true tree matches a full rebuild=true PASS

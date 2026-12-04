@@ -43,6 +43,45 @@ fn size_is_extrinsic(size: &ComputedSize, allows_auto: bool, allows_none: bool) 
     size.is_length_percentage() && !size.contains_anchor_function() && size.calc_size().is_none()
 }
 
+/// Whether a box laid out with the style `old` takes the same inputs to its size from the style `new`, as far as this
+/// module reads them, and stays in flow: a restyle from one to the other moves no committed size it answers for.
+/// NB: Keep in step with `style_of_box_sized_by_its_style`, `inline_size_is_independent_of_content` and
+///     `block_size_is_independent_of_content`.
+pub(crate) fn style_change_keeps_size_inputs(old: ComputedValuesView<'_>, new: ComputedValuesView<'_>) -> bool {
+    use crate::css::css_enums::positioning;
+    let in_flow =
+        |style: ComputedValuesView<'_>| matches!(style.position(), positioning::STATIC | positioning::RELATIVE);
+    let borders_match = {
+        let (old_border, new_border) = (old.border(), new.border());
+        [
+            (&old_border.border_left, &new_border.border_left),
+            (&old_border.border_top, &new_border.border_top),
+            (&old_border.border_right, &new_border.border_right),
+            (&old_border.border_bottom, &new_border.border_bottom),
+        ]
+        .into_iter()
+        .all(|(old_side, new_side)| old_side.width == new_side.width && old_side.line_style == new_side.line_style)
+    };
+    in_flow(old)
+        && in_flow(new)
+        && old.box_values() == new.box_values()
+        && old.sizing() == new.sizing()
+        && old.surround().margin == new.surround().margin
+        && old.surround().padding == new.surround().padding
+        && borders_match
+        && old.anchor() == new.anchor()
+        && old.float_() == new.float_()
+        && old.clear() == new.clear()
+        && old.box_sizing() == new.box_sizing()
+        && old.overflow_x() == new.overflow_x()
+        && old.overflow_y() == new.overflow_y()
+        && old.writing_mode() == new.writing_mode()
+        && old.direction() == new.direction()
+        && old.effective_zoom() == new.effective_zoom()
+        && old.content_visibility() == new.content_visibility()
+        && old.own_style_establishes_block_formatting_context() == new.own_style_establishes_block_formatting_context()
+}
+
 /// Whether `size` resolves to a length without a containing block.
 pub(super) fn size_is_fixed(size: &ComputedSize) -> bool {
     size_is_extrinsic(size, false, false) && !size.contains_percentage()
