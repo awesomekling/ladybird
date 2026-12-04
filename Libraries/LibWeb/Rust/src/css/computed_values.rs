@@ -3901,9 +3901,28 @@ const GROUP_LONGHANDS: [[u64; crate::css::property_metadata::LONGHAND_WORD_COUNT
     groups
 };
 
+/// The longhands whose values the bits beside the groups hold, one bit per longhand from the first.
+const BIT_LONGHANDS: [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT] = {
+    let mut longhands = [0; crate::css::property_metadata::LONGHAND_WORD_COUNT];
+    let mut longhand = 0;
+    while longhand < LONGHAND_COUNT {
+        let property = crate::css::property_metadata::FIRST_LONGHAND_PROPERTY_ID + longhand as u16;
+        if !is_logical_alias(property) && GROUP_VALUE_LAYOUT.places[longhand].group == LonghandPlace::BITS_GROUP {
+            longhands[longhand / 64] |= 1 << (longhand % 64);
+        }
+        longhand += 1;
+    }
+    longhands
+};
+
 impl GroupValueLayout {
     pub(crate) fn get() -> &'static Self {
         &GROUP_VALUE_LAYOUT
+    }
+
+    /// The longhands whose values the bits beside the groups hold, one bit per longhand from the first.
+    pub(crate) fn bit_longhands() -> &'static [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT] {
+        &BIT_LONGHANDS
     }
 
     /// The longhands whose values each group holds, one bit per longhand from the first.

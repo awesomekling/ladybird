@@ -92,11 +92,13 @@ impl<'a> StyleRecordView<'a> {
 pub(crate) struct ViewLonghands<'a>(&'a super::pipeline::Record);
 
 /// The longhands two records hold the very same computed values of, being in groups the records
-/// share.
+/// share or in the bits they hold alike.
 #[derive(Clone, Copy)]
 pub(crate) struct SharedLonghands {
     /// The groups the records share, one bit per group.
     shared_groups: u32,
+    /// Whether the records hold the same bits beside their groups.
+    shared_bits: bool,
 }
 
 impl SharedLonghands {
@@ -105,8 +107,14 @@ impl SharedLonghands {
         let layout = crate::css::computed_values::GroupValueLayout::get();
         let longhand = crate::css::computed_values::LonghandID::new(property);
         let place = layout.place(longhand);
-        // NB: The inherited bits are no group's: the records' values of them compare by value.
-        layout.holds_value(longhand) && place.bit_field().is_none() && self.shared_groups & (1 << place.group()) != 0
+        if !layout.holds_value(longhand) {
+            return false;
+        }
+        // NB: The bits are no group's: the records hold the same value of each where they hold the same bits.
+        if place.bit_field().is_some() {
+            return self.shared_bits;
+        }
+        self.shared_groups & (1 << place.group()) != 0
     }
 
     /// The longhands whose values the records may hold differently, one bit per longhand from the
@@ -121,6 +129,14 @@ impl SharedLonghands {
                 for (word, group_word) in longhands.iter_mut().zip(group_words) {
                     *word &= !group_word;
                 }
+            }
+        }
+        // OPTIMIZATION: Most moves change no bit, and the bits hold the values of many longhands, which one comparison
+        //               of the bits then answers for.
+        if self.shared_bits {
+            let bit_longhands = crate::css::computed_values::GroupValueLayout::bit_longhands();
+            for (word, bit_word) in longhands.iter_mut().zip(bit_longhands) {
+                *word &= !bit_word;
             }
         }
         longhands
@@ -159,8 +175,13 @@ impl<'a> ViewLonghands<'a> {
     /// The longhands whose computed values these and `other` hold as one, where both are the engine
     /// records sharing any group.
     pub(crate) fn shared_with(self, other: Self) -> Option<SharedLonghands> {
-        let shared_groups = self.0.value_groups().shared_group_mask(other.0.value_groups());
-        (shared_groups != 0).then_some(SharedLonghands { shared_groups })
+        let (groups, other_groups) = (self.0.value_groups(), other.0.value_groups());
+        let shared_groups = groups.shared_group_mask(other_groups);
+        let shared_bits = groups.style_bits() == other_groups.style_bits();
+        (shared_groups != 0 || shared_bits).then_some(SharedLonghands {
+            shared_groups,
+            shared_bits,
+        })
     }
 
     /// Whether these are the longhands of `record`.
