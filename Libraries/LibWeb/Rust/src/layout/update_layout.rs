@@ -60,6 +60,59 @@ fn read_arena<A, R>(host: &DocumentHost, read: &BegunRead, args: A, answer: fn(&
     host.ask(read, |state| answer(state.arena_mut(), args))
 }
 
+/// Whether the committed size of the box `node` of `host`'s document holds while the document's pending layout work is
+/// for other boxes than it and the boxes it is laid out in, in `read`: see
+/// [`LayoutNodeArena::committed_box_size_is_independent_of_content`]. `chain` names the elements whose boxes the box is
+/// laid out in, from its own element up, and `marked` every element the box's element inherits its style through, none
+/// of which may be marked to have its box built again. The viewport is the one the document is shown in now, in raw CSS
+/// pixels.
+///
+/// # Safety
+/// `chain` and `marked` must point at `chain_length` and `marked_length` readable style node IDs.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn render_state_committed_box_size_is_independent_of_content(
+    host: &DocumentHost,
+    read: &BegunRead,
+    node: NodeSlotId,
+    chain: *const u32,
+    chain_length: usize,
+    marked: *const u32,
+    marked_length: usize,
+    viewport_inline_size_raw: i32,
+    viewport_block_size_raw: i32,
+    reads_block_size: bool,
+    in_quirks_mode: bool,
+) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let (chain, marked) = unsafe {
+        (
+            crate::css::style::bridge::borrow(chain, chain_length),
+            crate::css::style::bridge::borrow(marked, marked_length),
+        )
+    };
+    let any_marked_to_build_box_again = host.read_marks(|marks| {
+        marked
+            .iter()
+            .any(|&raw| StyleNodeID::from_raw(raw).is_none_or(|node| marks.may_build_box_again(node)))
+    });
+    if any_marked_to_build_box_again {
+        return false;
+    }
+    crate::css::style::engine_calls::with_engine_and_arena(read, host, |engine, arena| {
+        // NB: The style of an element that a size query or a container-relative unit decided moves with the layout of
+        //     its container, which may be anywhere.
+        !engine.may_have_styles_decided_by_size_containers()
+            && arena.committed_box_size_is_independent_of_content(
+                node,
+                chain,
+                (viewport_inline_size_raw, viewport_block_size_raw),
+                reads_block_size,
+                in_quirks_mode,
+            )
+    })
+}
+
 /// The document-side steps of a layout update. Each callback receives the registered
 /// `context`, the owning document, first and answers synchronously; any of them may run the
 /// layout update of another document, so the loop holds no arena borrow across a call. The
@@ -767,10 +820,11 @@ impl LayoutRoundJob {
     /// Runs the round over `state`, and resolves what it owes the host as it ends.
     pub(crate) fn run(self, state: &mut ArenaHandle) -> LayoutRoundAnswer {
         let work = OwedHostWork::default();
+        let viewport_size = (self.facts.viewport_inline_size_raw, self.facts.viewport_block_size_raw);
         let mut answer = self.run_with(state, &work);
         answer.work = work.resolve(state.arena_mut());
         answer.owed_images = OwedImage::take_from(state.arena_mut());
-        state.arena_mut().note_layout_round_ended();
+        state.arena_mut().note_layout_round_ended(viewport_size);
         answer
     }
 

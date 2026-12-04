@@ -2341,10 +2341,13 @@ int Element::client_width() const
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document() };
-    const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
+    auto const* layout_node = const_cast<Document&>(document()).box_whose_committed_size_answers_read(*this, UpdateLayoutReason::ElementClientWidth, read);
+    if (!layout_node) {
+        const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientWidth);
+        layout_node = this->layout_node(read);
+    }
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
-    auto const* layout_node = this->layout_node(read);
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
 
@@ -2369,10 +2372,13 @@ int Element::client_height() const
 
     // NOTE: Ensure that layout is up-to-date before looking at metrics.
     Layout::ForcedReadScope read { document() };
-    const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
+    auto const* layout_node = const_cast<Document&>(document()).box_whose_committed_size_answers_read(*this, UpdateLayoutReason::ElementClientHeight, read);
+    if (!layout_node) {
+        const_cast<Document&>(document()).update_layout_if_needed_for_node(*this, UpdateLayoutReason::ElementClientHeight);
+        layout_node = this->layout_node(read);
+    }
 
     // 1. If the element has no associated CSS layout box or if the CSS layout box is inline, return zero.
-    auto const* layout_node = this->layout_node(read);
     if (!layout_node || layout_node->is_fragmented_inline() || !Painting::has_committed_box(*layout_node))
         return 0;
 

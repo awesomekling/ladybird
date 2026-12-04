@@ -2479,6 +2479,90 @@ bool Document::is_clean_for_layout_geometry_read(Layout::BegunRead const& read) 
         && m_elements_with_pending_top_layer_membership_change.is_empty();
 }
 
+// Whether every document up the container chain is clean for a layout geometry read.
+bool Document::embedding_document_chain_is_clean_for_layout_geometry_read() const
+{
+    auto const* embedded_document = this;
+    while (auto navigable = embedded_document->navigable()) {
+        auto embedding_document = navigable->container_document();
+        if (!embedding_document || embedding_document.ptr() == embedded_document)
+            return true;
+        // The embedding document's state is that document's own read.
+        Layout::ForcedReadScope embedding_read { *embedding_document };
+        if (!embedding_document->is_clean_for_layout_geometry_read(embedding_read))
+            return false;
+        embedded_document = embedding_document.ptr();
+    }
+    return true;
+}
+
+// OPTIMIZATION: The size of an element whose box and the boxes it is laid out in take their sizes from their own styles
+//               and the viewport alone moves only with the style of one of those boxes. Once the style is up to date,
+//               where no style change has asked one of them to be laid out or built again, the committed layout answers
+//               a read of the size, and the pending layout is left to the next rendering update.
+Layout::NodeWithStyle const* Document::box_whose_committed_size_answers_read(Element const& element, UpdateLayoutReason reason, Layout::BegunRead const& read)
+{
+    auto const reads_block_size = reason == UpdateLayoutReason::ElementClientHeight || reason == UpdateLayoutReason::HTMLElementOffsetHeight;
+    VERIFY(reads_block_size || reason == UpdateLayoutReason::ElementClientWidth || reason == UpdateLayoutReason::HTMLElementOffsetWidth);
+    if (!element.is_connected())
+        return nullptr;
+
+    auto layout_waits_for_more_than_style = [&] {
+        auto staleness = known_layout_staleness();
+        return !m_has_completed_style_update
+            || m_reads_layout_as_it_flew
+            || staleness == KnownLayoutStaleness::FlownStyleUpdate
+            || staleness == KnownLayoutStaleness::NoLayoutNodeArena
+            || staleness == KnownLayoutStaleness::FrameInFlight
+            || !m_elements_with_pending_top_layer_membership_change.is_empty()
+            || has_pending_scroll_container_resnap()
+            || m_scroll_state_query_containers.has_containers()
+            || has_size_containers_needing_evaluation_after_layout(read);
+    };
+    // NB: Up-to-date layout answers the read at once on the usual path.
+    if (layout_waits_for_more_than_style() || !embedding_document_chain_is_clean_for_layout_geometry_read())
+        return nullptr;
+    if (known_layout_staleness() == KnownLayoutStaleness::NoneKnown && layout_is_up_to_date())
+        return nullptr;
+
+    flush_throttled_animation_style_update_for_node(element);
+    update_style();
+    if (layout_waits_for_more_than_style() || style_computer().style_engine().has_pending_transaction(read))
+        return nullptr;
+
+    // The chain holds the elements the element inherits its style through, from the element itself up. Those that
+    // generate boxes are the ones its box is laid out in.
+    Vector<u32, 32> inherited_from;
+    Vector<u32, 32> laid_out_in;
+    for (Node const* chain_node = &element; chain_node; chain_node = chain_node->flat_tree_parent()) {
+        auto const* chain_element = as_if<Element>(*chain_node);
+        if (!chain_element)
+            continue;
+        auto style_node = chain_element->style_node_id();
+        auto const& installed = chain_element->installed_style();
+        if (style_node == 0 || !installed || !installed.groups())
+            return nullptr;
+        inherited_from.append(style_node.value());
+        auto display = CSS::display_from_ffi_display(CSS::style_record_group<CSS::ComputedValues::BoxValues>(installed.groups()).display);
+        if (display.is_none())
+            return nullptr;
+        if (!display.is_contents())
+            laid_out_in.append(style_node.value());
+    }
+
+    // NB: The layout is not up to date, so the box is taken as the committed layout left it, which the check below
+    //     holds to the box the element generates now.
+    auto const* layout_node = element.unsafe_layout_node(read);
+    if (!layout_node || !Painting::has_committed_box(*layout_node))
+        return nullptr;
+    auto viewport = viewport_rect();
+    if (!Layout::RustFFI::render_state_committed_box_size_is_independent_of_content(m_layout_node_arena->host(), &read, Layout::Node::slot_id(layout_node),
+            laid_out_in.data(), laid_out_in.size(), inherited_from.data(), inherited_from.size(), viewport.width().raw_value(), viewport.height().raw_value(),
+            reads_block_size, in_quirks_mode()))
+        return nullptr;
+    return layout_node;
+}
+
 void Document::update_layout_if_needed_for_node(Node const& node, UpdateLayoutReason reason)
 {
     if (!node.is_connected())
@@ -2493,27 +2577,13 @@ void Document::update_layout_if_needed_for_node(Node const& node, UpdateLayoutRe
         flush_throttled_animation_style_update_for_node(node);
 
     auto const reads_layout_geometry = reason_reads_layout_geometry(reason);
-    auto embedding_document_chain_is_clean = [&] {
-        auto const* embedded_document = this;
-        while (auto navigable = embedded_document->navigable()) {
-            auto embedding_document = navigable->container_document();
-            if (!embedding_document || embedding_document.ptr() == embedded_document)
-                return true;
-            // The embedding document's state is that document's own read.
-            Layout::ForcedReadScope embedding_read { *embedding_document };
-            if (!embedding_document->is_clean_for_layout_geometry_read(embedding_read))
-                return false;
-            embedded_document = embedding_document.ptr();
-        }
-        return true;
-    };
 
     // Nothing is waiting anywhere, so committed layout already answers the read and the pipeline
     // would find no work to do. A geometry read also seals the before-change style that a later CSS
     // transition starts from, but with no style input pending there is nothing left to seal, so a
     // document that declares transitions does not have to give up its clean reads over it either.
     // A re-snap only scrolls the document it is pending in, so it does not stop the reads of embedded documents.
-    if (reads_layout_geometry && is_clean_for_layout_geometry_read(read) && !has_pending_scroll_container_resnap() && embedding_document_chain_is_clean())
+    if (reads_layout_geometry && is_clean_for_layout_geometry_read(read) && !has_pending_scroll_container_resnap() && embedding_document_chain_is_clean_for_layout_geometry_read())
         return;
 
     auto* document_element = this->document_element();
@@ -2528,7 +2598,7 @@ void Document::update_layout_if_needed_for_node(Node const& node, UpdateLayoutRe
         && !has_pending_scroll_container_resnap()
         && !style_computer().style_engine().css_transitions_may_observe_style_changes()
         && !may_have_style_query_dependencies) {
-        if (embedding_document_chain_is_clean()) {
+        if (embedding_document_chain_is_clean_for_layout_geometry_read()) {
             synchronize_dirty_style_attributes();
             auto& style_engine = style_computer().style_engine();
             // NB: Asking gives the nodes waiting to arrive their identities, whose layout tree update marks can make the

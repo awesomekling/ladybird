@@ -658,6 +658,9 @@ public:
     void update_layout(UpdateLayoutReason, ThrottledAnimationSamplingScope);
     void update_style_and_layout_once(Layout::BegunRead const&, UpdateLayoutReason, ThrottledAnimationSamplingScope);
     void update_layout_if_needed_for_node(Node const&, UpdateLayoutReason);
+    // The box of the element, where the committed layout answers a read of its size for the reason, which brings the
+    // style up to date; otherwise null.
+    Layout::NodeWithStyle const* box_whose_committed_size_answers_read(Element const&, UpdateLayoutReason, Layout::BegunRead const&);
     [[nodiscard]] bool layout_is_up_to_date() const;
     // Whether anything the document's style depends on may have moved since its last style update.
     [[nodiscard]] bool has_style_work(Layout::BegunRead const&) const;
@@ -1883,6 +1886,7 @@ private:
     // Whether nothing this document has pending could change layout geometry: style, layout and every input
     // that feeds them are settled.
     [[nodiscard]] bool is_clean_for_layout_geometry_read(Layout::BegunRead const& read) const;
+    [[nodiscard]] bool embedding_document_chain_is_clean_for_layout_geometry_read() const;
 
     void did_add_supported_property_name();
     friend struct AdoptedStyleSheetsAccess;
