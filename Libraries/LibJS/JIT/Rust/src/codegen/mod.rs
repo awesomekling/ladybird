@@ -1825,11 +1825,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             // `cage_base + (offset & mask)`
             Op::TypedArrayDataAddress => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
-                let layout = self.runtime.layout;
-                self.masm
-                    .and64_imm(output, input, layout.primitive_storage_cage_offset_mask);
-                self.masm
-                    .add64_imm(output, output, self.runtime.primitive_storage_cage_base as i64);
+                let mask = self.runtime.layout.primitive_storage_cage_offset_mask;
+                self.masm.and64_imm(output, input, mask);
+                self.add_base(output, self.runtime.primitive_storage_cage_base, mask);
             }
             Op::CheckBounds => self.emit_check_bounds(node_id),
             Op::LoadElementAt { kind } => self.emit_load_element_at(node_id, *kind),
@@ -2504,8 +2502,22 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// `dst = heap_region_base + (value & offset_mask)`, the cell pointer of
     /// a cell value, which is in the heap region whatever the value is.
     fn emit_unbox_cell(&mut self, dst: Gpr, value: Gpr) {
-        self.masm.and64_imm(dst, value, self.runtime.heap_region_offset_mask);
-        self.masm.add64_imm(dst, dst, self.runtime.heap_region_base as i64);
+        let mask = self.runtime.heap_region_offset_mask;
+        self.masm.and64_imm(dst, value, mask);
+        self.add_base(dst, self.runtime.heap_region_base, mask);
+    }
+
+    /// `dst += base`, where `dst` has no bits outside `mask`.
+    ///
+    /// OPTIMIZATION: Bases of regions aligned to their size share no bit with the offsets in them, so the addition is
+    ///               an or, which takes such a base as an immediate where the addition would first move it into a
+    ///               register.
+    fn add_base(&mut self, dst: Gpr, base: u64, mask: u64) {
+        if base & mask == 0 {
+            self.masm.or64_imm(dst, dst, base);
+        } else {
+            self.masm.add64_imm(dst, dst, base as i64);
+        }
     }
 
     /// `dst = the class of the cell at cell`, which the cell's block holds,
@@ -2531,7 +2543,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// which is in the heap region whatever its 32 bits are.
     fn emit_decompress_cell(&mut self, dst: Gpr) {
         self.masm.shl64_imm(dst, dst, COMPRESSED_POINTER_SHIFT);
-        self.masm.add64_imm(dst, dst, self.runtime.heap_region_base as i64);
+        self.add_base(
+            dst,
+            self.runtime.heap_region_base,
+            u64::from(u32::MAX) << COMPRESSED_POINTER_SHIFT,
+        );
     }
 
     /// Loads the compressed cell pointer field at `address`, which is not
