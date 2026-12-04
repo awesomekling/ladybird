@@ -30,6 +30,21 @@
         println(`${name}: offset=${read} client=${clientRead} fresh=${fresh} ${read === fresh ? "PASS" : "FAIL"}`);
     }
 
+    // Reads the target after the change, and tells whether the read laid the document out.
+    function runTracedCase(name, build, mutate) {
+        const area = document.getElementById("area");
+        area.innerHTML = "";
+        const target = build(area);
+        document.body.offsetWidth;
+        target.getBoundingClientRect();
+        mutate(target, area);
+        internals.beginLayoutTrace();
+        const read = `${target.offsetWidth}x${target.offsetHeight}`;
+        const laidOut = internals.takeLayoutTrace() !== "";
+        const fresh = freshSizes(target);
+        println(`${name}: offset=${read} fresh=${fresh} laid out=${laidOut} ${read === fresh ? "PASS" : "FAIL"}`);
+    }
+
     function block(parent, style = "") {
         const element = document.createElement("div");
         element.style.cssText = style;
@@ -373,5 +388,39 @@
             added.style.cssText = "width: 210px; height: 5px";
             target.parentNode.shadowRoot.getElementById("container").appendChild(added);
         });
+
+        runTracedCase("pending inline style of a sibling", area => {
+            const wrapper = block(area, "width: 400px");
+            block(wrapper, "height: 10px");
+            return block(wrapper, "width: 200px; height: 30px");
+        }, (target) => {
+            target.previousSibling.style.width = "50px";
+        });
+
+        runTracedCase("pending inline style of the parent", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 50%; height: 30px");
+        }, (target) => {
+            target.parentNode.style.width = "123px";
+        });
+
+        runTracedCase("pending color change", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 50%; height: 30px");
+        }, (target) => {
+            target.style.color = "red";
+        });
+
+        let transitioning;
+        runTracedCase("pending color change with a transition declared", area => {
+            const wrapper = block(area, "width: 400px");
+            transitioning = block(area, "width: 100px; height: 10px; transition: width 10s");
+            return block(wrapper, "width: 50%; height: 30px");
+        }, (target) => {
+            target.style.color = "red";
+        });
+        transitioning.style.width = "200px";
+        getComputedStyle(transitioning).width;
+        println(`transition after the read: ${transitioning.getAnimations().length} running`);
     });
 </script>
