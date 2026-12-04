@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 struct Chunk<T, const CHUNK: usize>([T; CHUNK]);
 
 /// How many chunks a group holds: a write after a publication copies this many chunk pointers.
-const GROUP: usize = 64;
+const GROUP: usize = 16;
 
 /// The chunks of a group, the column's last group holding fewer than it has room for.
 struct Group<T, const CHUNK: usize> {

@@ -870,7 +870,7 @@ impl FreedSubtree {
 const MAXIMUM_PRE_ORDER_LABEL_STRIDE: u64 = 1 << 32;
 
 /// How many bound rows a chunk of a published bound row column holds.
-const BOUND_ROWS_PER_CHUNK: usize = 64;
+const BOUND_ROWS_PER_CHUNK: usize = 16;
 
 /// The row each node is bound to, kept so that the host reads it from published rows: by the dense
 /// index of an element or text identity, by generator and kind for a pseudo-element, and the
