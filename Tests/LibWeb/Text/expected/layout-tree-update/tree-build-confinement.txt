@@ -47,8 +47,7 @@ close dialog:
   build ESCAPED
 attach shadow root with content:
   build
-    BlockContainer<BODY> REBUILD
-    BlockContainer<DIV>#shadow-host CREATE
+    BlockContainer<DIV>#shadow-host REBUILD
     InlineNode<SPAN> CREATE
     TextNode<#text> CREATE
 append abspos child:

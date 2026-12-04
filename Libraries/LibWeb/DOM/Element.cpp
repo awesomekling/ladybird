@@ -2045,7 +2045,12 @@ void Element::set_shadow_root(GC::Ptr<ShadowRoot> shadow_root)
     // first needs it, so that a root that stays empty is named too.
     if (shadow_root)
         CSS::record_shadow_root_connected(*shadow_root);
-    set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::ElementSetShadowRoot);
+    // OPTIMIZATION: An author shadow root without children, attached to an element without children or a shadow root,
+    //               leaves the flat tree below the element as it was, with nothing in it. The element keeps its box,
+    //               and only its child list is planned again, as for an insertion.
+    auto const leaves_flat_tree_as_it_was = !old_shadow_root && shadow_root && !shadow_root->is_user_agent_internal()
+        && !has_children() && !shadow_root->has_children();
+    set_needs_layout_tree_update(true, leaves_flat_tree_as_it_was ? SetNeedsLayoutTreeUpdateReason::NodeInsertBefore : SetNeedsLayoutTreeUpdateReason::ElementSetShadowRoot);
 }
 
 GC::Ptr<CSS::CSSStyleProperties> Element::inline_style()
