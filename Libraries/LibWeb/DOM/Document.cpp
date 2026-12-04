@@ -2496,6 +2496,81 @@ bool Document::embedding_document_chain_is_clean_for_layout_geometry_read() cons
     return true;
 }
 
+// Whether layout waits for more than a style update to be up to date, such as a frame in flight or a layout-dependent
+// style input, so that a read cannot take the committed layout for an answer.
+bool Document::layout_waits_for_more_than_style(Layout::BegunRead const& read) const
+{
+    auto staleness = known_layout_staleness();
+    return !m_has_completed_style_update
+        || m_reads_layout_as_it_flew
+        || staleness == KnownLayoutStaleness::FlownStyleUpdate
+        || staleness == KnownLayoutStaleness::NoLayoutNodeArena
+        || staleness == KnownLayoutStaleness::FrameInFlight
+        || !m_elements_with_pending_top_layer_membership_change.is_empty()
+        || has_pending_scroll_container_resnap()
+        || m_scroll_state_query_containers.has_containers()
+        || has_size_containers_needing_evaluation_after_layout(read);
+}
+
+// Answers whether a geometry read finds layout up to date with style input pending that cannot move layout, which it
+// then leaves to the next style update rather than running one.
+bool Document::settle_geometry_read_by_deferring_pending_style(Layout::BegunRead const& read)
+{
+    auto* document_element = this->document_element();
+    auto const may_have_style_query_dependencies = document_element && document_element->is_style_query_container();
+    if (!m_has_completed_style_update
+        || !layout_is_up_to_date()
+        || m_needs_media_rule_evaluation
+        || m_needs_animated_style_update
+        || has_size_containers_needing_evaluation_after_layout(read)
+        || !m_elements_with_pending_top_layer_membership_change.is_empty()
+        || has_pending_scroll_container_resnap()
+        || style_computer().style_engine().css_transitions_may_observe_style_changes()
+        || may_have_style_query_dependencies
+        || !embedding_document_chain_is_clean_for_layout_geometry_read())
+        return false;
+    synchronize_dirty_style_attributes();
+    auto& style_engine = style_computer().style_engine();
+    // NB: Asking gives the nodes waiting to arrive their identities, whose layout tree update marks can make the layout
+    //     stale that was up to date above. An element that holds a mark no build answers, as a child of a shadow host
+    //     outside the flat tree does, did not pass the mark of a new child on when the child connected.
+    auto transaction_may_affect_layout_geometry = style_engine.pending_transaction_may_affect_layout_geometry(read);
+    if (transaction_may_affect_layout_geometry || !layout_is_up_to_date())
+        return false;
+    // A later inline transition declaration still needs the pending style as its before-change style, even though this
+    // geometry read can reuse the current layout.
+    if (style_engine.has_pending_transaction(read))
+        style_engine.defer_pending_transaction_for_geometry_read(read);
+    return true;
+}
+
+// Brings the style up to date for a read of the element's geometry that the committed layout may answer, where the
+// usual path would, and answers how the layout stands then.
+Document::CommittedLayoutRead Document::prepare_read_of_committed_layout(Element const& element, Layout::BegunRead const& read)
+{
+    if (!element.is_connected())
+        return CommittedLayoutRead::LayOut;
+    if (layout_waits_for_more_than_style(read) || !embedding_document_chain_is_clean_for_layout_geometry_read())
+        return CommittedLayoutRead::LayOut;
+    if (known_layout_staleness() == KnownLayoutStaleness::NoneKnown && layout_is_up_to_date()) {
+        // NB: Up-to-date layout with nothing pending answers the read at once on the usual path.
+        if (is_clean_for_layout_geometry_read(read))
+            return CommittedLayoutRead::LayOut;
+        if (settle_geometry_read_by_deferring_pending_style(read))
+            return CommittedLayoutRead::LayoutIsUpToDate;
+    }
+
+    // NB: Where layout is up to date, the pending style may move it, and the usual path would update style and layout
+    //     both. The style update tells whether it does.
+    flush_throttled_animation_style_update_for_node(element);
+    update_style();
+    if (layout_waits_for_more_than_style(read) || style_computer().style_engine().has_pending_transaction(read))
+        return CommittedLayoutRead::LayOut;
+    if (known_layout_staleness() == KnownLayoutStaleness::NoneKnown && layout_is_up_to_date())
+        return CommittedLayoutRead::LayoutIsUpToDate;
+    return CommittedLayoutRead::Stale;
+}
+
 // OPTIMIZATION: The size of an element whose box and the boxes it is laid out in take their sizes from their own styles
 //               and the viewport alone moves only with the style of one of those boxes. Once the style is up to date,
 //               where no style change has asked one of them to be laid out or built again, the committed layout answers
@@ -2504,30 +2579,7 @@ Layout::NodeWithStyle const* Document::box_whose_committed_size_answers_read(Ele
 {
     auto const reads_block_size = reason == UpdateLayoutReason::ElementClientHeight || reason == UpdateLayoutReason::HTMLElementOffsetHeight;
     VERIFY(reads_block_size || reason == UpdateLayoutReason::ElementClientWidth || reason == UpdateLayoutReason::HTMLElementOffsetWidth);
-    if (!element.is_connected())
-        return nullptr;
-
-    auto layout_waits_for_more_than_style = [&] {
-        auto staleness = known_layout_staleness();
-        return !m_has_completed_style_update
-            || m_reads_layout_as_it_flew
-            || staleness == KnownLayoutStaleness::FlownStyleUpdate
-            || staleness == KnownLayoutStaleness::NoLayoutNodeArena
-            || staleness == KnownLayoutStaleness::FrameInFlight
-            || !m_elements_with_pending_top_layer_membership_change.is_empty()
-            || has_pending_scroll_container_resnap()
-            || m_scroll_state_query_containers.has_containers()
-            || has_size_containers_needing_evaluation_after_layout(read);
-    };
-    // NB: Up-to-date layout answers the read at once on the usual path.
-    if (layout_waits_for_more_than_style() || !embedding_document_chain_is_clean_for_layout_geometry_read())
-        return nullptr;
-    if (known_layout_staleness() == KnownLayoutStaleness::NoneKnown && layout_is_up_to_date())
-        return nullptr;
-
-    flush_throttled_animation_style_update_for_node(element);
-    update_style();
-    if (layout_waits_for_more_than_style() || style_computer().style_engine().has_pending_transaction(read))
+    if (prepare_read_of_committed_layout(element, read) != CommittedLayoutRead::Stale)
         return nullptr;
 
     // The chain holds the elements the element inherits its style through, from the element itself up. Those that
@@ -2586,34 +2638,8 @@ void Document::update_layout_if_needed_for_node(Node const& node, UpdateLayoutRe
     if (reads_layout_geometry && is_clean_for_layout_geometry_read(read) && !has_pending_scroll_container_resnap() && embedding_document_chain_is_clean_for_layout_geometry_read())
         return;
 
-    auto* document_element = this->document_element();
-    auto const may_have_style_query_dependencies = document_element && document_element->is_style_query_container();
-    if (reads_layout_geometry
-        && m_has_completed_style_update
-        && layout_is_up_to_date()
-        && !m_needs_media_rule_evaluation
-        && !m_needs_animated_style_update
-        && !has_size_containers_needing_evaluation_after_layout(read)
-        && m_elements_with_pending_top_layer_membership_change.is_empty()
-        && !has_pending_scroll_container_resnap()
-        && !style_computer().style_engine().css_transitions_may_observe_style_changes()
-        && !may_have_style_query_dependencies) {
-        if (embedding_document_chain_is_clean_for_layout_geometry_read()) {
-            synchronize_dirty_style_attributes();
-            auto& style_engine = style_computer().style_engine();
-            // NB: Asking gives the nodes waiting to arrive their identities, whose layout tree update marks can make the
-            //     layout stale that was up to date above. An element that holds a mark no build answers, as a child of a
-            //     shadow host outside the flat tree does, did not pass the mark of a new child on when the child connected.
-            auto transaction_may_affect_layout_geometry = style_engine.pending_transaction_may_affect_layout_geometry(read);
-            if (!transaction_may_affect_layout_geometry && layout_is_up_to_date()) {
-                // A later inline transition declaration still needs the pending style as its
-                // before-change style, even though this geometry read can reuse the current layout.
-                if (style_engine.has_pending_transaction(read))
-                    style_engine.defer_pending_transaction_for_geometry_read(read);
-                return;
-            }
-        }
-    }
+    if (reads_layout_geometry && settle_geometry_read_by_deferring_pending_style(read))
+        return;
 
     update_layout(reason, ThrottledAnimationSamplingScope::Element);
 }

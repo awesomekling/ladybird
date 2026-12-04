@@ -1887,6 +1887,19 @@ private:
     // that feeds them are settled.
     [[nodiscard]] bool is_clean_for_layout_geometry_read(Layout::BegunRead const& read) const;
     [[nodiscard]] bool embedding_document_chain_is_clean_for_layout_geometry_read() const;
+    [[nodiscard]] bool layout_waits_for_more_than_style(Layout::BegunRead const&) const;
+    [[nodiscard]] bool settle_geometry_read_by_deferring_pending_style(Layout::BegunRead const&);
+    // How the layout stands for a read that the committed layout may answer, once the read brought the style up to date
+    // where it had to.
+    enum class CommittedLayoutRead : u8 {
+        // The read lays out as usual, or finds layout up to date on the usual path at once.
+        LayOut,
+        // The style update left the layout as it was, so the committed layout answers the read as it stands.
+        LayoutIsUpToDate,
+        // Layout work is pending, which the read may leave to the next rendering update.
+        Stale,
+    };
+    [[nodiscard]] CommittedLayoutRead prepare_read_of_committed_layout(Element const&, Layout::BegunRead const&);
 
     void did_add_supported_property_name();
     friend struct AdoptedStyleSheetsAccess;
