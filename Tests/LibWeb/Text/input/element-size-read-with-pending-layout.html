@@ -7,6 +7,7 @@
     .flex { display: flex; width: 300px; }
     .grid { display: grid; grid-template-columns: auto auto; width: 300px; }
     .narrow-class .target { width: 50%; }
+    .relative { position: relative; }
 </style>
 <div id="area"></div>
 <script src="include.js"></script>
@@ -42,7 +43,8 @@
         const read = `${target.offsetWidth}x${target.offsetHeight}`;
         const laidOut = internals.takeLayoutTrace() !== "";
         const fresh = freshSizes(target);
-        println(`${name}: offset=${read} fresh=${fresh} laid out=${laidOut} ${read === fresh ? "PASS" : "FAIL"}`);
+        const treeMatches = internals.compareLayoutTreeWithFullRebuild().matches;
+        println(`${name}: offset=${read} fresh=${fresh} laid out=${laidOut} tree matches a full rebuild=${treeMatches} ${read === fresh ? "PASS" : "FAIL"}`);
     }
 
     function block(parent, style = "") {
@@ -422,5 +424,67 @@
         transitioning.style.width = "200px";
         getComputedStyle(transitioning).width;
         println(`transition after the read: ${transitioning.getAnimations().length} running`);
+
+        runTracedCase("shadow root attached to an empty host", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 50%; height: 40px");
+        }, (target) => {
+            target.attachShadow({ mode: "open" }).innerHTML = `<div style="height: 100px">Shadow</div>`;
+        });
+
+        runTracedCase("shadow root attached to an empty inline host, :host makes it a block", area => {
+            const wrapper = block(area, "width: 400px");
+            const host = document.createElement("span");
+            wrapper.appendChild(host);
+            return host;
+        }, (target) => {
+            target.attachShadow({ mode: "open" }).innerHTML = `<style>:host { display: block }</style><div style="height: 20px"></div>`;
+        });
+
+        runTracedCase("shadow root attached to an empty host, :host makes it relative", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 300px; height: 20px");
+        }, (target) => {
+            target.attachShadow({ mode: "open" }).innerHTML = `<style>:host { position: relative }</style><div style="position: absolute; width: 500px; height: 5px"></div>`;
+        });
+
+        runTracedCase("shadow root attached to a host with light children", area => {
+            const wrapper = block(area, "width: 400px");
+            const host = block(wrapper, "width: 300px");
+            host.innerHTML = "<span>Light text</span>";
+            return host;
+        }, (target) => {
+            target.attachShadow({ mode: "open" });
+        });
+
+        runTracedCase("shadow root attached to an empty replaced host", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 50px; height: 50px; content: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=)");
+        }, (target) => {
+            target.attachShadow({ mode: "open" }).innerHTML = `<div style="height: 10px">Shadow</div>`;
+        });
+
+        runTracedCase("class makes the target relative", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "width: 50%; height: 30px");
+        }, (target) => {
+            target.className = "relative";
+        });
+
+        runTracedCase("class makes the target wider", area => {
+            const wrapper = block(area, "width: 400px");
+            return block(wrapper, "height: 30px");
+        }, (target) => {
+            target.className = "w300";
+        });
+
+        runTracedCase("display: contents ancestor becomes a sized block", area => {
+            const wrapper = block(area, "width: 400px");
+            const contents = block(wrapper, "display: contents");
+            return block(contents, "width: 50%; height: 10px");
+        }, (target) => {
+            target.parentNode.style.display = "block";
+            target.parentNode.style.width = "100px";
+        });
     });
 </script>
