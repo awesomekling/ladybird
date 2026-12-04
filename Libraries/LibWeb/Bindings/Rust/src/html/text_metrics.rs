@@ -6,6 +6,8 @@
 
 //! https://html.spec.whatwg.org/multipage/canvas.html#textmetrics
 
+use core::cell::RefCell;
+
 use libjs_rust::api::{Trace, Vm};
 
 use crate::bindings::interface::{Ref, Wrappable, allocate};
@@ -16,14 +18,10 @@ use crate::bindings::{CallContext, WebIdlResult};
 pub(crate) struct TextMeasurements {
     // x-direction
     pub(crate) width: f64,
-    pub(crate) actual_bounding_box_left: f64,
-    pub(crate) actual_bounding_box_right: f64,
 
     // y-direction
     pub(crate) font_bounding_box_ascent: f64,
     pub(crate) font_bounding_box_descent: f64,
-    pub(crate) actual_bounding_box_ascent: f64,
-    pub(crate) actual_bounding_box_descent: f64,
     pub(crate) em_height_ascent: f64,
     pub(crate) em_height_descent: f64,
     pub(crate) hanging_baseline: f64,
@@ -31,17 +29,54 @@ pub(crate) struct TextMeasurements {
     pub(crate) ideographic_baseline: f64,
 }
 
+/// The measurements of the bounding rectangle of the ink of a text, in CSS pixels, as the actualBoundingBox members of
+/// TextMetrics describe them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct InkMeasurements {
+    pub(crate) actual_bounding_box_left: f64,
+    pub(crate) actual_bounding_box_right: f64,
+    pub(crate) actual_bounding_box_ascent: f64,
+    pub(crate) actual_bounding_box_descent: f64,
+}
+
+// OPTIMIZATION: The ink of a text takes the extents of each of its glyphs to measure, and most pages read only the
+//               width of a text, so the ink is measured the first time one of its members is read.
+enum Ink {
+    Measured(InkMeasurements),
+    Unmeasured(Box<dyn FnOnce() -> InkMeasurements>),
+}
+
 #[derive(Trace)]
 pub(crate) struct TextMetrics {
     #[gc(untraced)]
     measurements: TextMeasurements,
+    #[gc(untraced = "the ink and what measures it hold no cells")]
+    ink: RefCell<Ink>,
 }
 
 impl Wrappable for TextMetrics {}
 
 impl TextMetrics {
-    pub(crate) fn create(vm: &Vm, measurements: TextMeasurements) -> Ref<Self> {
-        allocate(vm, |_| Self { measurements })
+    /// `measure_ink` measures the ink of the text, as it was when the other measurements were taken.
+    pub(crate) fn create(
+        vm: &Vm,
+        measurements: TextMeasurements,
+        measure_ink: impl FnOnce() -> InkMeasurements + 'static,
+    ) -> Ref<Self> {
+        allocate(vm, |_| Self {
+            measurements,
+            ink: RefCell::new(Ink::Unmeasured(Box::new(measure_ink))),
+        })
+    }
+
+    fn ink(&self) -> InkMeasurements {
+        let mut ink = self.ink.borrow_mut();
+        let measured = match std::mem::replace(&mut *ink, Ink::Measured(InkMeasurements::default())) {
+            Ink::Measured(measured) => measured,
+            Ink::Unmeasured(measure_ink) => measure_ink(),
+        };
+        *ink = Ink::Measured(measured);
+        measured
     }
 
     pub(crate) fn width(&self, _: &mut CallContext) -> WebIdlResult<f64> {
@@ -49,11 +84,11 @@ impl TextMetrics {
     }
 
     pub(crate) fn actual_bounding_box_left(&self, _: &mut CallContext) -> WebIdlResult<f64> {
-        Ok(self.measurements.actual_bounding_box_left)
+        Ok(self.ink().actual_bounding_box_left)
     }
 
     pub(crate) fn actual_bounding_box_right(&self, _: &mut CallContext) -> WebIdlResult<f64> {
-        Ok(self.measurements.actual_bounding_box_right)
+        Ok(self.ink().actual_bounding_box_right)
     }
 
     pub(crate) fn font_bounding_box_ascent(&self, _: &mut CallContext) -> WebIdlResult<f64> {
@@ -65,11 +100,11 @@ impl TextMetrics {
     }
 
     pub(crate) fn actual_bounding_box_ascent(&self, _: &mut CallContext) -> WebIdlResult<f64> {
-        Ok(self.measurements.actual_bounding_box_ascent)
+        Ok(self.ink().actual_bounding_box_ascent)
     }
 
     pub(crate) fn actual_bounding_box_descent(&self, _: &mut CallContext) -> WebIdlResult<f64> {
-        Ok(self.measurements.actual_bounding_box_descent)
+        Ok(self.ink().actual_bounding_box_descent)
     }
 
     pub(crate) fn em_height_ascent(&self, _: &mut CallContext) -> WebIdlResult<f64> {
