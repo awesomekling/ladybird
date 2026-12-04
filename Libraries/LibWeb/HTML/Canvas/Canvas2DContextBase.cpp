@@ -101,6 +101,7 @@ struct ResolvedFont {
     double font_size { 0 };
     // An AK::Utf16String that Rust takes over.
     FlatPtr serialized { 0 };
+    bool is_independent_of_canvas { false };
 };
 
 // `FontSelection` of Bindings/Rust/src/canvas_2d/canvas.rs: the text drawing styles of a context that select the fonts
@@ -389,6 +390,30 @@ bool web_canvas_2d_canvas_directionality_is_rtl(void* canvas, bool canvas_is_off
     return canvas_element.directionality() == DOM::Element::Directionality::Rtl;
 }
 
+// Whether the font resolves to the same font for every canvas in the same font environment: its size is an absolute
+// length, and its weight, style and width neither depend on an inherited value nor hold a calculation, which could
+// count siblings.
+static bool font_is_independent_of_canvas(CSS::ShorthandStyleValue const& font)
+{
+    auto font_size = font.longhand(CSS::PropertyID::FontSize);
+    if (!font_size || !font_size->is_length() || !font_size->as_length().length().is_absolute())
+        return false;
+    auto font_weight = font.longhand(CSS::PropertyID::FontWeight);
+    if (!font_weight)
+        return false;
+    if (!font_weight->is_number() && font_weight->to_keyword() != CSS::Keyword::Normal && font_weight->to_keyword() != CSS::Keyword::Bold)
+        return false;
+    auto font_style = font.longhand(CSS::PropertyID::FontStyle);
+    if (!font_style || !font_style->is_font_style())
+        return false;
+    if (auto angle = font_style->as_font_style().angle(); angle && angle->is_calculated())
+        return false;
+    auto font_width = font.longhand(CSS::PropertyID::FontWidth);
+    if (!font_width || !(font_width->is_keyword() || font_width->is_percentage()))
+        return false;
+    return true;
+}
+
 // https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-font
 template<typename CanvasType>
 static bool resolve_font(CanvasType& canvas_element, Utf16View font, CanvasFontSelection font_selection, ResolvedFont& out_font)
@@ -534,6 +559,7 @@ static bool resolve_font(CanvasType& canvas_element, Utf16View font, CanvasFontS
         .font_size = computed_font_size->as_length().length().absolute_length_to_px_without_rounding(),
         // On getting, the font attribute must return the serialized form of the current font of the context (with no 'line-height' component).
         .serialized = resolved_font_style_value->to_utf16_string(CSS::SerializationMode::ResolvedValue).into_raw(),
+        .is_independent_of_canvas = font_is_independent_of_canvas(font_style_value),
     };
     return true;
 }

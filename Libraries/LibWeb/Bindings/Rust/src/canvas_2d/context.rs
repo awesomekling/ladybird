@@ -633,8 +633,21 @@ impl ContextState {
     /// Sets the font of the current drawing state, unless the value is not a CSS font.
     pub(crate) fn assign_font(&self, vm: &Vm, font: &Utf16String) {
         let font_selection = FontSelection::of(&self.drawing_state());
-        if let Some(font) = self.canvas.resolve_font(font, font_selection) {
-            self.drawing_state_mut(vm).font = Some(font);
+        // OPTIMIZATION: Pages assign the same font again and again, as before each text they draw. A font that does
+        //               not depend on the canvas resolves to the same font again, unless the text drawing styles that
+        //               select its fonts or the font environment changed, so the context keeps it.
+        if let Some(current) = self.drawing_state().font.as_ref()
+            && current.is_independent_of_canvas
+            && current.font_selection == font_selection
+            && self.drawing_state().font_assigned_value.as_ref() == Some(font)
+            && current.environment_generation == self.canvas.font_environment_generation()
+        {
+            return;
+        }
+        if let Some(resolved) = self.canvas.resolve_font(font, font_selection) {
+            let mut state = self.drawing_state_mut(vm);
+            state.font_assigned_value = resolved.is_independent_of_canvas.then(|| font.clone());
+            state.font = Some(resolved);
         }
     }
 

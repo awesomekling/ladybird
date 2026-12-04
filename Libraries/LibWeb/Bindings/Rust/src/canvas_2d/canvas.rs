@@ -151,12 +151,13 @@ struct ResolvedFontAbi {
     font_size: f64,
     /// An AK::Utf16String that the caller takes over.
     serialized: usize,
+    is_independent_of_canvas: bool,
 }
 
 /// `CanvasFontSelection` of Canvas2DContextBase.cpp: the text drawing styles of a context that select the fonts of
 /// its text beside its font, by the values of their enumerations.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FontSelection {
     font_kerning: CanvasFontKerning,
     font_stretch: CanvasFontStretch,
@@ -184,6 +185,11 @@ pub(crate) struct ResolvedFont {
     /// The computed size of the font in pixels, unrounded, which lengths relative to it scale.
     pub(crate) font_size: f64,
     pub(crate) serialized: Utf16String,
+    /// The text drawing styles that selected the fonts beside the font.
+    pub(crate) font_selection: FontSelection,
+    /// Whether the value that the font was resolved from resolves to the same font for every canvas, with the same
+    /// font selection, as long as the font environment generation stays the same.
+    pub(crate) is_independent_of_canvas: bool,
 }
 
 /// A filter-list entry, with CSS function lengths resolved at assignment time.
@@ -324,6 +330,7 @@ impl Canvas {
             environment_generation: 0,
             font_size: 0.0,
             serialized: 0,
+            is_independent_of_canvas: false,
         };
         let is_font = unsafe {
             web_canvas_2d_canvas_resolve_font(
@@ -344,6 +351,8 @@ impl Canvas {
             font_size: resolved.font_size,
             // SAFETY: LibWeb hands over the string.
             serialized: unsafe { Utf16String::from_raw_owned(resolved.serialized) },
+            font_selection,
+            is_independent_of_canvas: resolved.is_independent_of_canvas,
         })
     }
 

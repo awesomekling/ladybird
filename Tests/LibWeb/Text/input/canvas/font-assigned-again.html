@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<div id="container" style="font-size: 10px"><canvas id="canvas"></canvas></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const ctx = canvas.getContext("2d");
+
+        ctx.font = "12px serif";
+        ctx.font = "12px serif";
+        println(ctx.font);
+
+        ctx.font = "2em serif";
+        println(ctx.font);
+        container.style.fontSize = "20px";
+        ctx.font = "2em serif";
+        println(ctx.font);
+
+        ctx.font = "12px serif";
+        ctx.save();
+        ctx.font = "14px serif";
+        ctx.restore();
+        ctx.font = "12px serif";
+        println(ctx.font);
+
+        canvas.width = canvas.width;
+        println(ctx.font);
+        ctx.font = "12px serif";
+        println(ctx.font);
+    });
+</script>

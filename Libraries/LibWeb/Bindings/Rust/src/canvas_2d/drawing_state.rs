@@ -115,6 +115,9 @@ pub(crate) struct DrawingState {
     pub(crate) current_compositing_and_blending_operator: CompositingAndBlendingOperator,
     /// The font, which is resolved the first time the context needs one.
     pub(crate) font: Option<ResolvedFont>,
+    /// The value that the font was assigned, when the font does not depend on the canvas, so that assigning the same
+    /// value again can keep it.
+    pub(crate) font_assigned_value: Option<Utf16String>,
     pub(crate) text_align: CanvasTextAlign,
     pub(crate) text_baseline: CanvasTextBaseline,
     pub(crate) direction: CanvasDirection,
@@ -154,6 +157,7 @@ impl Default for DrawingState {
             global_alpha: 1.0,
             current_compositing_and_blending_operator: CompositingAndBlendingOperator::SourceOver,
             font: None,
+            font_assigned_value: None,
             text_align: CanvasTextAlign::Start,
             text_baseline: CanvasTextBaseline::Alphabetic,
             direction: CanvasDirection::Inherit,

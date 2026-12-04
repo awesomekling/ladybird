@@ -9,6 +9,7 @@
  */
 
 #include "FontComputer.h"
+#include <AK/Atomic.h>
 #include <AK/Platform.h>
 #include <AK/ScopeGuard.h>
 #include <LibGC/RootHashTable.h>
@@ -54,16 +55,27 @@ struct Traits<Web::CSS::FontFeatureValuesCacheKey> : public DefaultTraits<Web::C
 
 namespace Web::CSS {
 
+// NB: The environment generations of all font computers of the process come from one counter, so that a generation
+//     names one font computer as well as the state of its fonts. A canvas that moves to another document then sees
+//     another generation, even when both documents loaded as many fonts.
+static u64 next_environment_generation()
+{
+    static Atomic<u64> s_last_environment_generation { 0 };
+    return s_last_environment_generation.fetch_add(1) + 1;
+}
+
 FontComputer::FontComputer(HTML::EnvironmentSettingsObject& environment_settings_object)
     : m_environment_settings_object(environment_settings_object)
     , m_font_cascade_memo(FontCascadeMemo::create())
 {
+    m_environment_generation = next_environment_generation();
 }
 
 FontComputer::FontComputer(DOM::Document& document)
     : m_document(document)
     , m_font_cascade_memo(FontCascadeMemo::create())
 {
+    m_environment_generation = next_environment_generation();
 }
 
 FontComputer::~FontComputer() = default;
@@ -540,7 +552,7 @@ void FontComputer::did_end_flown_style_drain()
 // m_environment_generation.
 void FontComputer::bump_environment_generation()
 {
-    ++m_environment_generation;
+    m_environment_generation = next_environment_generation();
     m_font_face_snapshot = nullptr;
 }
 

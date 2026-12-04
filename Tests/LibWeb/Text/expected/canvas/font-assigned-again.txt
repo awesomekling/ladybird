@@ -1,0 +1,6 @@
+12px serif
+20px serif
+40px serif
+12px serif
+10px sans-serif
+12px serif
