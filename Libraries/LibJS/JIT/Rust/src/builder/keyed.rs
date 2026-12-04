@@ -239,6 +239,22 @@ impl<'a> GraphBuilder<'a, '_> {
             self.embed(self.runtime.object_prototype);
         }
         let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
+        // OPTIMIZATION: Where the feedback saw nothing but int32 keys into packed, holey or typed array elements, the
+        //               slow path only reads keys, elements and prototype chains that never came, which is rare.
+        //               Exiting there instead keeps loops that read elements free of code that may change what they
+        //               read, so what the code knew before the read still holds after it, and checks and loads can
+        //               leave the loop. Typed arrays that were read out of bounds read undefined through the slow
+        //               path, which they keep. The exits are out of bounds ones, like those of `PutByValue`, so that
+        //               the code compiled after one was taken runs the slow path there.
+        let out_of_bounds_typed_arrays =
+            self.typed_array_elements_seen(bits).next().is_some() && bits & OUT_OF_BOUNDS != 0;
+        if bits & KEY_KINDS_MASK == INT32_INDEX
+            && bits & OTHER_ELEMENTS == 0
+            && !kinds.is_empty()
+            && !out_of_bounds_typed_arrays
+        {
+            self.exit_with_instead_of_slow_path(&mut slow_paths, ExitKind::OutOfBounds);
+        }
         let object = self.read(base)?;
         let key = self.read(property)?;
         let Some(paths) = self.split_key(&mut slow_paths, key, indexed, named) else {

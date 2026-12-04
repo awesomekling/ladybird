@@ -1431,15 +1431,20 @@ pub(crate) mod property_access {
         assert!(text.contains("LoadElementAt Holey"), "{text}");
         assert!(text.contains("CheckNotHole"), "{text}");
         // Out of bounds accesses, other keys, several kinds and failed
-        // speculations branch on the elements kinds the feedback saw, and
-        // take the slow path for anything else.
-        for (bits, exit_sites) in [
-            (1 | (1 << 5) | (1 << 8), Vec::new()),
-            (1 | 2 | (1 << 5), Vec::new()),
-            (1 | (1 << 5) | (1 << 9), Vec::new()),
+        // speculations branch on the elements kinds the feedback saw. Int32
+        // keys exit for anything else, unless such an exit was taken there
+        // before, and other keys take the slow path.
+        let out_of_bounds_exits = vec![(0, ExitKind::OutOfBounds), (8, ExitKind::OutOfBounds)];
+        for (bits, exit_sites, exits, slow_paths) in [
+            (1 | (1 << 5) | (1 << 8), Vec::new(), true, false),
+            (1 | (1 << 5) | (1 << 8), out_of_bounds_exits, false, true),
+            (1 | 2 | (1 << 5), Vec::new(), false, true),
+            (1 | (1 << 5) | (1 << 9), Vec::new(), true, false),
             (
                 1 | (1 << 5),
                 vec![(0, ExitKind::BadElements), (8, ExitKind::OutOfBounds)],
+                true,
+                true,
             ),
         ] {
             let text = dump_element_loads(bits, exit_sites);
@@ -1447,10 +1452,11 @@ pub(crate) mod property_access {
                 !text.contains("CheckBounds")
                     && text.contains("BranchElementsKind Packed")
                     && text.contains("BranchIndexInBounds")
-                    && text.contains("= LoadElementAt Packed")
-                    && text.contains("CallSlowPath GetByValue"),
+                    && text.contains("= LoadElementAt Packed"),
                 "{text}"
             );
+            assert_eq!(text.contains("CallSlowPath GetByValue"), slow_paths, "{text}");
+            assert_eq!(text.contains("Exit OutOfBounds"), exits, "{text}");
         }
         // Other keys also try the property lookup cache.
         let text = dump_element_loads(1 | 2 | (1 << 5), Vec::new());
