@@ -25,7 +25,8 @@ impl Locations {
     /// The shapes of objects, and with them their prototypes and which named
     /// properties they have.
     pub const SHAPES: Self = Self(1 << 2);
-    /// The values of indexed elements of objects.
+    /// The values of indexed elements of objects, but for those of typed
+    /// arrays (see `TYPED_ARRAY_ELEMENTS`).
     pub const ELEMENTS: Self = Self(1 << 3);
     /// How objects store their elements: the kind of storage, how many
     /// elements there are and how many there is room for.
@@ -50,6 +51,15 @@ impl Locations {
     /// gives its own number where the code has it. Like `INTERRUPT`, it is
     /// part of `ALL`.
     pub const RANDOM_GENERATOR: Self = Self(1 << 10);
+    /// The values of the elements of typed arrays, in the buffers they view.
+    /// Other objects keep their elements elsewhere, so stores of the ones
+    /// change nothing the loads of the others read.
+    pub const TYPED_ARRAY_ELEMENTS: Self = Self(1 << 11);
+    /// Where typed arrays find their elements and how many they have: their
+    /// cached data offsets and lengths. Only detaching or resizing a buffer
+    /// changes them, which runs code, so no node writes them but those that
+    /// may write anything.
+    pub const TYPED_ARRAY_STORAGE: Self = Self(1 << 12);
     /// Every location.
     pub const ALL: Self = Self(u16::MAX);
 
@@ -94,6 +104,10 @@ mod tests {
         assert!(Locations::NAMED.intersects(Locations::SHAPES));
         assert!(!Locations::NAMED.intersects(Locations::ELEMENTS_AND_COUNTS));
         assert!(!Locations::ELEMENTS.intersects(Locations::ELEMENT_COUNTS));
+        assert!(!Locations::ELEMENTS_AND_COUNTS.intersects(Locations::TYPED_ARRAY_ELEMENTS));
+        assert!(!Locations::ELEMENTS_AND_COUNTS.intersects(Locations::TYPED_ARRAY_STORAGE));
+        assert!(Locations::ALL.intersects(Locations::TYPED_ARRAY_ELEMENTS));
+        assert!(Locations::ALL.intersects(Locations::TYPED_ARRAY_STORAGE));
         assert!(Locations::ALL.intersects(Locations::GLOBAL_BINDINGS));
         assert!(Locations::NONE.is_empty() && !Locations::NONE.intersects(Locations::ALL));
         let mut locations = Locations::FRAME;

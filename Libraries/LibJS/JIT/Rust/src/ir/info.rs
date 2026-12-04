@@ -242,6 +242,14 @@ impl OpInfo {
     }
 }
 
+/// The locations of the values of elements of `kind`.
+fn element_locations(kind: ElementsKind) -> Locations {
+    match kind {
+        ElementsKind::Packed | ElementsKind::Holey => Locations::ELEMENTS,
+        ElementsKind::TypedArray(_) => Locations::TYPED_ARRAY_ELEMENTS,
+    }
+}
+
 impl Op<'_> {
     /// What the compiler knows about the op.
     ///
@@ -360,12 +368,14 @@ impl Op<'_> {
             Op::CheckNonNegativeInt32 => OpInfo::check(ExitKind::Overflow, I::INT32),
             Op::CheckUint32IsInt32 => OpInfo::check(ExitKind::NotInt32, I::INT32),
             Op::LoadTypedArrayLength | Op::LoadTypedArrayDataOffset => {
-                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::ELEMENT_COUNTS))
+                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::TYPED_ARRAY_STORAGE))
             }
             Op::TypedArrayDataAddress => OpInfo::pure(I::POINTER),
             Op::CheckTypedArrayStorage => OpInfo::check(ExitKind::OutOfBounds, I::POINTER),
             Op::CheckBounds => OpInfo::check(ExitKind::OutOfBounds, I::INT32_2),
-            Op::LoadElementAt { .. } => OpInfo::pure(I::POINTER_INT32).with_properties(P::reading(Locations::ELEMENTS)),
+            Op::LoadElementAt { kind } => {
+                OpInfo::pure(I::POINTER_INT32).with_properties(P::reading(element_locations(*kind)))
+            }
             // NB: Stores within the bounds change no element count.
             Op::StoreElementAt { kind } => {
                 let inputs = match kind.stored_repr() {
@@ -373,7 +383,7 @@ impl Op<'_> {
                     Repr::Int32 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32]),
                     _ => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged]),
                 };
-                OpInfo::pure(inputs).with_properties(P::writing(Locations::ELEMENTS))
+                OpInfo::pure(inputs).with_properties(P::writing(element_locations(*kind)))
             }
             Op::CheckNotHole => OpInfo::check(ExitKind::OutOfBounds, I::TAGGED),
             Op::CheckInitialized => OpInfo::check(ExitKind::Uninitialized, I::TAGGED),
