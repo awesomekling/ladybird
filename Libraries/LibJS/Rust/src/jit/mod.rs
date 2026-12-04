@@ -34,10 +34,13 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 use libgc_api::Trace;
+use libjs_jit::code::ExitKind;
 
 use crate::bytecode::executable::Executable;
+use crate::bytecode::executable_data::ExecutableData;
 use crate::gc::defer_gc::{DeferGc, Deferred};
 use crate::gc::gc_ref_cell::ref_cell_for_trace;
 use crate::gc::visitor::Visitor;
@@ -215,7 +218,31 @@ pub struct JitState {
     next_code_id: Cell<u64>,
     /// Whether an object with the `[[IsHTMLDDA]]` internal slot was ever made.
     pub(crate) htmldda_objects_exist: Cell<bool>,
+    /// The sites where JIT code of executables of each code exited, by the address of the code, for the executables
+    /// that link the same code later (see `share_exit_site()`).
+    shared_exit_sites: RefCell<HashMap<usize, SharedExitSites>>,
+    /// How many codes `shared_exit_sites` holds before the next code it takes makes it forget the codes that died.
+    shared_exit_sites_limit: Cell<usize>,
 }
+
+/// The sites where JIT code of executables of one code exited (see `JitState::share_exit_site()`).
+struct SharedExitSites {
+    /// The code. It keeps the memory of the code's `Arc` while it holds it, so no other code gets its address.
+    code: Weak<ExecutableData>,
+    exits: ExitSites,
+}
+
+/// Sites where JIT code exited, which code compiled later does not speculate at again.
+#[derive(Clone, Default)]
+pub(crate) struct ExitSites {
+    pub sites: Vec<(u32, ExitKind)>,
+    /// For the pcs of `sites` with bad shapes: the largest size of the property lookup cache there that code which
+    /// exited there was compiled with (see `Executable::note_jit_shape_exit()`).
+    pub shape_cache_sizes: Vec<(u32, u8)>,
+}
+
+/// How many codes `JitState::shared_exit_sites` holds at least before it forgets the codes that died.
+const SHARED_EXIT_SITES_MINIMUM_LIMIT: usize = 256;
 
 impl JitState {
     #[cfg_attr(
@@ -265,7 +292,66 @@ impl JitState {
             dependents: dependencies::Dependents::default(),
             next_code_id: Cell::new(1),
             htmldda_objects_exist: Cell::new(false),
+            shared_exit_sites: RefCell::default(),
+            shared_exit_sites_limit: Cell::new(SHARED_EXIT_SITES_MINIMUM_LIMIT),
         }
+    }
+
+    /// Remembers that JIT code of an executable of `code` exited at `site`, so that the executables of later links of
+    /// `code` start out knowing it (see `exit_sites_shared_by()`), and do not speculate there: a document that reloads
+    /// links its cached scripts into a new realm, whose code would otherwise take the same exits again.
+    pub(crate) fn share_exit_site(&self, code: &Arc<ExecutableData>, site: (u32, ExitKind)) {
+        self.with_shared_exit_sites(code, |exits| {
+            if !exits.sites.contains(&site) {
+                exits.sites.push(site);
+            }
+        });
+    }
+
+    /// Remembers the size of the property lookup cache at `pc` that code of an executable of `code` which exited
+    /// there with a bad shape was compiled with. Each realm has shapes of its own, so later links of `code` speculate
+    /// on the shapes there once their cache grew larger, like recompiles do (see
+    /// `Executable::jit_exit_sites_for_recompile()`).
+    pub(crate) fn share_shape_exit(&self, code: &Arc<ExecutableData>, pc: u32, size: u8) {
+        self.with_shared_exit_sites(code, |exits| {
+            match exits.shape_cache_sizes.iter_mut().find(|(site, _)| *site == pc) {
+                Some((_, recorded)) => *recorded = (*recorded).max(size),
+                None => exits.shape_cache_sizes.push((pc, size)),
+            }
+        });
+    }
+
+    fn with_shared_exit_sites(&self, code: &Arc<ExecutableData>, update: impl FnOnce(&mut ExitSites)) {
+        let mut shared = self.shared_exit_sites.borrow_mut();
+        let key = Arc::as_ptr(code) as usize;
+        if let Some(entry) = shared.get_mut(&key) {
+            update(&mut entry.exits);
+            return;
+        }
+        if shared.len() >= self.shared_exit_sites_limit.get() {
+            shared.retain(|_, entry| entry.code.strong_count() > 0);
+            self.shared_exit_sites_limit
+                .set((shared.len() * 2).max(SHARED_EXIT_SITES_MINIMUM_LIMIT));
+        }
+        let mut exits = ExitSites::default();
+        update(&mut exits);
+        shared.insert(
+            key,
+            SharedExitSites {
+                code: Arc::downgrade(code),
+                exits,
+            },
+        );
+    }
+
+    /// The sites where JIT code of earlier executables of `code` exited, and the cache sizes of those with bad shapes
+    /// (see `share_exit_site()` and `share_shape_exit()`).
+    pub(crate) fn exit_sites_shared_by(&self, code: &Arc<ExecutableData>) -> ExitSites {
+        self.shared_exit_sites
+            .borrow()
+            .get(&(Arc::as_ptr(code) as usize))
+            .map(|entry| entry.exits.clone())
+            .unwrap_or_default()
     }
 
     /// Whether the interpreter collects feedback and counts down tier-up budgets.

@@ -962,7 +962,7 @@ impl Executable {
             return false;
         };
         let mut sizes = self.jit_state().shape_exit_cache_sizes.borrow_mut();
-        match sizes.iter_mut().find(|(site, _)| *site == pc) {
+        let learned = match sizes.iter_mut().find(|(site, _)| *site == pc) {
             Some((_, recorded)) if *recorded >= size => false,
             Some((_, recorded)) => {
                 *recorded = size;
@@ -972,7 +972,11 @@ impl Executable {
                 sizes.push((pc, size));
                 true
             }
+        };
+        if learned {
+            Vm::of_cell(self).jit.share_shape_exit(self.code(), pc, size);
         }
+        learned
     }
 
     pub fn jit_exit_site_count(&self) -> usize {
@@ -981,12 +985,34 @@ impl Executable {
 
     /// Records a site where JIT code exited, and returns its index among the sites.
     pub fn add_jit_exit_site(&self, site: (u32, ExitKind)) -> usize {
-        let mut sites = self.jit_state().exit_sites.borrow_mut();
-        if let Some(index) = sites.iter().position(|recorded| *recorded == site) {
-            return index;
+        let index = {
+            let mut sites = self.jit_state().exit_sites.borrow_mut();
+            if let Some(index) = sites.iter().position(|recorded| *recorded == site) {
+                return index;
+            }
+            sites.push(site);
+            sites.len() - 1
+        };
+        Vm::of_cell(self).jit.share_exit_site(self.code(), site);
+        index
+    }
+
+    /// Starts the executable out knowing `sites`, where JIT code of executables of the same code exited before (see
+    /// `JitState::share_exit_site()`).
+    pub(crate) fn seed_jit_exit_sites(&self, exits: super::ExitSites) {
+        let mut exit_sites = self.jit_state().exit_sites.borrow_mut();
+        for site in exits.sites {
+            if !exit_sites.contains(&site) {
+                exit_sites.push(site);
+            }
         }
-        sites.push(site);
-        sites.len() - 1
+        let mut sizes = self.jit_state().shape_exit_cache_sizes.borrow_mut();
+        for (pc, size) in exits.shape_cache_sizes {
+            match sizes.iter_mut().find(|(site, _)| *site == pc) {
+                Some((_, recorded)) => *recorded = (*recorded).max(size),
+                None => sizes.push((pc, size)),
+            }
+        }
     }
 
     /// The sites where JIT code exited in inlined builtins (see `add_jit_builtin_exit_site()`), each mapped by `map`,

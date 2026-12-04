@@ -60,7 +60,9 @@ pub fn initial_tier(jit: &JitState, executable: &Executable) -> (InterpreterTier
     if jit.options.collects_feedback() && executable.code().was_compiled_by_jit() {
         // OPTIMIZATION: Code that got hot in one realm tends to get hot again in the next realm that links it, like
         //               the scripts of a document that reloads, so it collects feedback from the start and compiles
-        //               after a quarter of the threshold.
+        //               after a quarter of the threshold. Its first compile already knows where the code of earlier
+        //               links exited, so it does not take those exits and compile again.
+        executable.seed_jit_exit_sites(jit.exit_sites_shared_by(executable.code()));
         (InterpreterTier::Profiling, compiled_before_budget(jit))
     } else if jit.options.collects_feedback() && jit.options.warmup == 0 {
         (InterpreterTier::Profiling, initial_tier_up_budget(jit))
