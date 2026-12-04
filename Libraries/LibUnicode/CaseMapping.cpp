@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Array.h>
 #include <AK/ByteString.h>
 #include <AK/Diagnostics.h>
 #include <AK/HashMap.h>
@@ -71,16 +72,23 @@ static void apply_case_mapping_to(Utf16View const& string, CaseMapping mapping, 
         VERIFY_NOT_REACHED();
     };
 
-    UErrorCode status = U_ZERO_ERROR;
-    auto const destination_length = map(nullptr, 0, nullptr, status);
-    if (status != U_BUFFER_OVERFLOW_ERROR)
-        verify_icu_success(status);
-
-    status = U_ZERO_ERROR;
-    auto* destination = reinterpret_cast<char16_t*>(output.allocate_text(output.context, destination_length));
+    // OPTIMIZATION: A short text is mapped once, into a buffer on the stack. Only a text whose mapping does not fit there
+    //               is mapped twice: once to learn the length of the mapping, and once to fill it.
+    Array<char16_t, 256> inline_destination;
     icu::Edits icu_edits;
-    VERIFY(map(destination, destination_length, &icu_edits, status) == destination_length);
-    verify_icu_success(status);
+    UErrorCode status = U_ZERO_ERROR;
+    auto const destination_length = map(inline_destination.data(), static_cast<i32>(inline_destination.size()), &icu_edits, status);
+    if (status == U_BUFFER_OVERFLOW_ERROR) {
+        status = U_ZERO_ERROR;
+        icu_edits.reset();
+        auto* destination = reinterpret_cast<char16_t*>(output.allocate_text(output.context, destination_length));
+        VERIFY(map(destination, destination_length, &icu_edits, status) == destination_length);
+        verify_icu_success(status);
+    } else {
+        verify_icu_success(status);
+        auto* destination = reinterpret_cast<char16_t*>(output.allocate_text(output.context, destination_length));
+        __builtin_memcpy(destination, inline_destination.data(), static_cast<size_t>(destination_length) * sizeof(char16_t));
+    }
 
     auto iterator = icu_edits.getFineChangesIterator();
     while (iterator.next(status)) {
