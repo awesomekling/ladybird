@@ -36,7 +36,8 @@ use crate::runtime::temporal::iso8601::{SubMinutePrecision, TimeZoneOffset, pars
 use crate::runtime::temporal::time_zone::parse_time_zone_identifier;
 use crate::runtime::value_conversions::to_integer_or_infinity;
 use crate::unicode::time_zone::{
-    self as unicode_time_zone, TimeZoneOffset as UnicodeTimeZoneOffset, TimeZoneTime, UnixDateTime,
+    self as unicode_time_zone, IncludeGivenTime, TimeZoneOffset as UnicodeTimeZoneOffset, TimeZoneTime,
+    TimeZoneTransitionOptions, TransitionDirection, TransitionRule, UnixDateTime,
 };
 use crate::utf16::Utf16View;
 
@@ -586,6 +587,75 @@ struct SystemTimeZone {
     offset_minutes: Option<i64>,
     /// The epoch seconds and offset in nanoseconds of the most recent named time zone offset lookup.
     last_offset: Option<(i64, i64)>,
+    /// The local times around the most recent offset lookup of UTC(t) that have its offset.
+    local_time_offset_span: Option<LocalTimeOffsetSpan>,
+}
+
+/// Local times, in milliseconds since the epoch, that all have the same offset from UTC in the system time zone.
+#[derive(Clone, Copy)]
+struct LocalTimeOffsetSpan {
+    first: i64,
+    last: i64,
+    offset_nanoseconds: i64,
+}
+
+/// More than the largest difference between two offsets from UTC that one time zone has had, which is under 26 hours. A
+/// local time that is this far from the transitions around the time it maps to has only that one offset: it is neither
+/// skipped nor repeated.
+const LOCAL_TIME_OFFSET_SPAN_MARGIN_MILLISECONDS: i64 = 27 * 3_600_000;
+
+impl SystemTimeZone {
+    /// The offset of the named system time zone at the local time `local_milliseconds`, as steps 5.a-f of UTC(t) need
+    /// it: the offset before the transition for both skipped and repeated local times.
+    fn offset_nanoseconds_at_local_time(&mut self, local_milliseconds: i64) -> Option<i64> {
+        // OPTIMIZATION: Code tends to convert many local times close to each other, like the dates of a data set, so
+        //               we remember the local times between the transitions around the last one that have its offset
+        //               instead of asking the time zone database for each of them.
+        if let Some(span) = self.local_time_offset_span
+            && span.first <= local_milliseconds
+            && local_milliseconds <= span.last
+        {
+            return Some(span.offset_nanoseconds);
+        }
+
+        let identifier = Utf16View::of_string(&self.identifier);
+        let local_time = UnixDateTime::from_milliseconds_since_epoch(local_milliseconds);
+        let offset_nanoseconds =
+            unicode_time_zone::time_zone_offset(identifier, local_time, TimeZoneTime::Local)?.offset_nanoseconds;
+
+        // NB: Between the transitions around the time that the local time maps to, the time zone has this offset. The
+        //     local times of those times, but for the ones within the margin of a transition, have no other offset.
+        let offset_milliseconds = offset_nanoseconds / 1_000_000;
+        let time = UnixDateTime::from_milliseconds_since_epoch(local_milliseconds.saturating_sub(offset_milliseconds));
+        let transition = |direction, include_given_time| {
+            unicode_time_zone::get_time_zone_transition(
+                identifier,
+                time,
+                TimeZoneTransitionOptions {
+                    direction,
+                    include_given_time,
+                    transition_rule: TransitionRule::TransitionWhereUTCOffsetChanges,
+                },
+            )
+        };
+        let first = transition(TransitionDirection::Previous, IncludeGivenTime::Yes).map_or(i64::MIN, |previous| {
+            previous
+                .saturating_add(offset_milliseconds)
+                .saturating_add(LOCAL_TIME_OFFSET_SPAN_MARGIN_MILLISECONDS)
+        });
+        let last = transition(TransitionDirection::Next, IncludeGivenTime::No).map_or(i64::MAX, |next| {
+            next.saturating_add(offset_milliseconds)
+                .saturating_sub(LOCAL_TIME_OFFSET_SPAN_MARGIN_MILLISECONDS)
+        });
+        if first <= local_milliseconds && local_milliseconds <= last {
+            self.local_time_offset_span = Some(LocalTimeOffsetSpan {
+                first,
+                last,
+                offset_nanoseconds,
+            });
+        }
+        Some(offset_nanoseconds)
+    }
 }
 
 /// Bumped whenever the system time zone cache is cleared, which makes every thread's SystemTimeZone stale.
@@ -609,6 +679,7 @@ fn with_system_time_zone<R>(callback: impl FnOnce(&mut SystemTimeZone) -> R) -> 
                 identifier,
                 offset_minutes,
                 last_offset: None,
+                local_time_offset_span: None,
             });
         }
         callback(system_time_zone.as_mut().expect("the system time zone was just cached"))
@@ -663,29 +734,25 @@ pub fn utc_time(time: f64) -> f64 {
         return f64::NAN;
     }
 
-    // 2. Let systemTimeZoneIdentifier be SystemTimeZoneIdentifier().
-    // 3. Let parseResult be ! ParseTimeZoneIdentifier(systemTimeZoneIdentifier).
-    // NB: Both come from the per-thread system time zone cache.
-    let (system_time_zone_identifier, offset_minutes) = with_system_time_zone(|system_time_zone| {
-        (system_time_zone.identifier.clone(), system_time_zone.offset_minutes)
-    });
-    let system_time_zone_identifier = Utf16View::of_string(&system_time_zone_identifier);
+    let offset_nanoseconds = with_system_time_zone(|system_time_zone| {
+        // 2. Let systemTimeZoneIdentifier be SystemTimeZoneIdentifier().
+        // 3. Let parseResult be ! ParseTimeZoneIdentifier(systemTimeZoneIdentifier).
+        // NB: Both come from the per-thread system time zone cache.
 
-    // 4. If parseResult.[[OffsetMinutes]] is not EMPTY, then
-    let offset_nanoseconds = if let Some(offset_minutes) = offset_minutes {
-        // a. Let offsetNs be parseResult.[[OffsetMinutes]] × (60 × 10**9).
-        offset_minutes as f64 * 60_000_000_000.0
-    }
-    // 5. Else,
-    else {
+        // 4. If parseResult.[[OffsetMinutes]] is not EMPTY, then
+        if let Some(offset_minutes) = system_time_zone.offset_minutes {
+            // a. Let offsetNs be parseResult.[[OffsetMinutes]] × (60 × 10**9).
+            return Some(offset_minutes as f64 * 60_000_000_000.0);
+        }
+
+        // 5. Else,
         // Steps 5.a-f use the offset before the transition for both skipped and repeated local times.
-        let local_time = UnixDateTime::from_milliseconds_since_epoch(time as i64);
-        let Some(offset) =
-            unicode_time_zone::time_zone_offset(system_time_zone_identifier, local_time, TimeZoneTime::Local)
-        else {
-            return f64::NAN;
-        };
-        offset.offset_nanoseconds as f64
+        system_time_zone
+            .offset_nanoseconds_at_local_time(time as i64)
+            .map(|offset_nanoseconds| offset_nanoseconds as f64)
+    });
+    let Some(offset_nanoseconds) = offset_nanoseconds else {
+        return f64::NAN;
     };
 
     // 6. Let offsetMs be truncate(offsetNs / 10^6).
