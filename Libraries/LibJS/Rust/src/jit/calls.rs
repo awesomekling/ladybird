@@ -1390,8 +1390,14 @@ pub extern "C" fn libjs_jit_store_holey_element(object: &Object, index: u32, val
         object.indexed_storage_kind(),
         IndexedStorageKind::Holey | IndexedStorageKind::Packed
     ));
-    assert!(index < object.indexed_array_like_size());
+    let length = object.indexed_array_like_size();
+    assert!(index < length);
+    let was_packed = object.indexed_storage_kind() == IndexedStorageKind::Packed;
     object.indexed_put(index, Value::from_bits(value), DEFAULT_ATTRIBUTES);
+    // NB: JIT code assumes that this changes no length, and that packed elements stay packed with the capacity they
+    //     had or more (see `Locations::HOLEY_ELEMENT_STORAGE`).
+    assert_eq!(object.indexed_array_like_size(), length);
+    assert!(!was_packed || object.indexed_storage_kind() == IndexedStorageKind::Packed);
 }
 
 /// `u64 libjs_jit_primitive_to_string(VM*, u64 primitive)`: `String(primitive)`, which is ToString of the primitive,

@@ -60,13 +60,20 @@ impl Locations {
     /// changes them, which runs code, so no node writes them but those that
     /// may write anything.
     pub const TYPED_ARRAY_STORAGE: Self = Self(1 << 12);
+    /// How holey elements are stored: their kind, where they are and how many there is room for. Filling a hole of
+    /// holey elements changes them (see `Op::CallStoreHoleyElement`): it may grow the storage, or make the elements
+    /// packed or a dictionary. It changes nothing of the sort for packed elements, nor any length, so it writes this
+    /// and the elements, but no `ELEMENT_COUNTS`. Every node that writes `ELEMENT_COUNTS` writes this too.
+    pub const HOLEY_ELEMENT_STORAGE: Self = Self(1 << 13);
     /// Every location.
     pub const ALL: Self = Self(u16::MAX);
 
     /// Named properties: their values and which objects have them.
     pub const NAMED: Self = Self::NAMED_SLOTS.union(Self::SHAPES);
     /// Indexed elements: their values and how they are stored.
-    pub const ELEMENTS_AND_COUNTS: Self = Self::ELEMENTS.union(Self::ELEMENT_COUNTS);
+    pub const ELEMENTS_AND_COUNTS: Self = Self::ELEMENTS
+        .union(Self::ELEMENT_COUNTS)
+        .union(Self::HOLEY_ELEMENT_STORAGE);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -108,6 +115,8 @@ mod tests {
         assert!(!Locations::ELEMENTS_AND_COUNTS.intersects(Locations::TYPED_ARRAY_STORAGE));
         assert!(Locations::ALL.intersects(Locations::TYPED_ARRAY_ELEMENTS));
         assert!(Locations::ALL.intersects(Locations::TYPED_ARRAY_STORAGE));
+        assert!(Locations::ELEMENTS_AND_COUNTS.intersects(Locations::HOLEY_ELEMENT_STORAGE));
+        assert!(!Locations::ELEMENT_COUNTS.intersects(Locations::HOLEY_ELEMENT_STORAGE));
         assert!(Locations::ALL.intersects(Locations::GLOBAL_BINDINGS));
         assert!(Locations::NONE.is_empty() && !Locations::NONE.intersects(Locations::ALL));
         let mut locations = Locations::FRAME;

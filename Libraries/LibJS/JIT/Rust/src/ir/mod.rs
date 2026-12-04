@@ -1198,8 +1198,12 @@ define_ops! {
         /// How many elements the packed or holey indexed storage of the object
         /// at the `Repr::Pointer` input 0, which has such storage or none, has
         /// room for, as a `Repr::Int32`: 0 without storage, and at most
-        /// `i32::MAX`.
-        LoadElementsCapacity,
+        /// `i32::MAX`. Unless `holey`, the object is known to have packed
+        /// elements or none, whose capacity filling holes leaves as it is (see
+        /// `Locations::HOLEY_ELEMENT_STORAGE`).
+        LoadElementsCapacity {
+            holey: bool,
+        },
         /// Stores the tagged input 2 as the element of the object at the
         /// `Repr::Pointer` input 0 at the `Repr::Int32` index input 1, which is
         /// its number of elements and below their capacity, and counts the
@@ -1217,7 +1221,9 @@ define_ops! {
         /// 0, through `RuntimeInfo::store_holey_element`, which grows the elements
         /// where they have no room for it (or makes them a dictionary, where the
         /// store is sparse), and makes them packed if it filled their last hole. A branch on `BranchCondition::HoleFillableArray`
-        /// established that this runs no code. It saves the registers the call
+        /// established that this runs no code. It changes neither the length
+        /// nor the kind of packed elements (see
+        /// `Locations::HOLEY_ELEMENT_STORAGE`). It saves the registers the call
         /// clobbers, like `CallArrayPush`.
         CallStoreHoleyElement,
 

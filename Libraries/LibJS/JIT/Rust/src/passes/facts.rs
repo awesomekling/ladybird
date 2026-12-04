@@ -494,7 +494,7 @@ impl ElementCount {
     pub fn loaded_by(op: &Op) -> Option<Self> {
         match op {
             Op::LoadElementsLength => Some(Self::Length),
-            Op::LoadElementsCapacity => Some(Self::Capacity),
+            Op::LoadElementsCapacity { .. } => Some(Self::Capacity),
             Op::LoadTypedArrayLength => Some(Self::TypedArrayLength),
             _ => None,
         }
@@ -513,6 +513,11 @@ impl Location {
                 ..
             }
             | Location::TypedArrayDataOffset { .. } => Locations::TYPED_ARRAY_STORAGE,
+            // NB: The facts do not tell capacities of packed elements from those of holey ones.
+            Location::ElementCount {
+                count: ElementCount::Capacity,
+                ..
+            } => Locations::ELEMENT_COUNTS.union(Locations::HOLEY_ELEMENT_STORAGE),
             Location::ElementCount { .. } => Locations::ELEMENT_COUNTS,
             Location::Element {
                 kind: ElementsKind::TypedArray(_),
@@ -1004,6 +1009,10 @@ impl<'w> Facts<'w> {
         if writes.intersects(Locations::ELEMENT_COUNTS) && !self.elements.is_empty() {
             self.elements
                 .retain(zone, |_, kind| matches!(kind, ElementsKind::TypedArray(_)));
+        } else if writes.intersects(Locations::HOLEY_ELEMENT_STORAGE) && !self.elements.is_empty() {
+            // NB: Values known to have holey elements may have packed ones, which stay packed.
+            self.elements
+                .retain(zone, |_, kind| !matches!(kind, ElementsKind::Holey));
         }
         if writes.intersects(Locations::SHAPES) && !self.shapes.is_empty() {
             let is_stable = |shapes: &[ShapeCheck]| {

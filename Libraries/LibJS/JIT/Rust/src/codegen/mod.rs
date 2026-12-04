@@ -2176,7 +2176,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let size = self.runtime.layout.object_indexed_array_like_size as i32;
                 self.masm.load32(output, &Address::new(object, size));
             }
-            Op::LoadElementsCapacity => self.emit_load_elements_capacity(node_id),
+            Op::LoadElementsCapacity { .. } => self.emit_load_elements_capacity(node_id),
             Op::AppendElement => self.emit_append_element_node(node_id),
             Op::CallArrayPush => self.emit_call_array_push(node_id),
             Op::CallArraySplice => self.emit_call_array_splice(node_id),

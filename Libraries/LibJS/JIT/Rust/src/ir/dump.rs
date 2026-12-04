@@ -250,6 +250,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         Op::Int32WrappingBinary { op } => inputs.after(f, format_args!("Int32Wrapping{op:?}")),
         Op::Int32Compare { comparison } => inputs.after(f, format_args!("Int32{comparison:?}")),
         Op::CheckElements { kind } => inputs.after(f, format_args!("CheckElements {kind:?}")),
+        Op::LoadElementsCapacity { holey: false } => inputs.after(f, format_args!("LoadElementsCapacity Packed")),
         Op::LoadElementAt { kind } | Op::StoreElementAt { kind } => inputs.after(f, format_args!("{name} {kind:?}")),
         Op::TaggedEquals { equal: true } => inputs.after(f, format_args!("TaggedEquals")),
         Op::TaggedEquals { equal: false } => inputs.after(f, format_args!("TaggedNotEquals")),
@@ -444,7 +445,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         | Op::IntegerToString
         | Op::CheckAppendableArray
         | Op::LoadElementsLength
-        | Op::LoadElementsCapacity
+        | Op::LoadElementsCapacity { holey: true }
         | Op::AppendElement
         | Op::CallArrayPush
         | Op::CallArraySplice

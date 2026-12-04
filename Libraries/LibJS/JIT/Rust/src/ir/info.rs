@@ -359,9 +359,15 @@ impl Op<'_> {
             Op::CheckElements {
                 kind: ElementsKind::TypedArray(_),
             } => OpInfo::check(ExitKind::BadElements, I::TAGGED),
-            Op::CheckElements { .. } => {
-                OpInfo::check(ExitKind::BadElements, I::TAGGED).with_properties(P::reading(Locations::ELEMENT_COUNTS))
-            }
+            // NB: Packed elements stay packed when holes are filled.
+            Op::CheckElements {
+                kind: ElementsKind::Packed,
+            } => OpInfo::check(ExitKind::BadElements, I::TAGGED).with_properties(P::reading(Locations::ELEMENT_COUNTS)),
+            Op::CheckElements {
+                kind: ElementsKind::Holey,
+            } => OpInfo::check(ExitKind::BadElements, I::TAGGED).with_properties(P::reading(
+                Locations::ELEMENT_COUNTS.union(Locations::HOLEY_ELEMENT_STORAGE),
+            )),
             Op::CheckTypedArray => OpInfo::check(ExitKind::BadElements, I::TAGGED),
             Op::CheckArray => OpInfo::check(ExitKind::BadType, I::TAGGED),
             Op::CheckPropertyAbsenceCacheable => OpInfo::check(ExitKind::BadShape, I::TAGGED),
@@ -570,9 +576,13 @@ impl Op<'_> {
             Op::CheckAppendableArray => {
                 OpInfo::check(ExitKind::SlowPath, I::TAGGED).with_properties(P::reading(Locations::ALL))
             }
-            Op::LoadElementsLength | Op::LoadElementsCapacity => {
+            // NB: Filling holes changes no length.
+            Op::LoadElementsLength | Op::LoadElementsCapacity { holey: false } => {
                 OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::ELEMENT_COUNTS))
             }
+            Op::LoadElementsCapacity { holey: true } => OpInfo::pure(I::POINTER).with_properties(P::reading(
+                Locations::ELEMENT_COUNTS.union(Locations::HOLEY_ELEMENT_STORAGE),
+            )),
             Op::AppendElement => {
                 OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged])).with_properties(P {
                     reads: Locations::ELEMENTS_AND_COUNTS,
@@ -589,7 +599,7 @@ impl Op<'_> {
             Op::CallStoreHoleyElement => OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged]))
                 .with_properties(P {
                     reads: Locations::ELEMENTS_AND_COUNTS,
-                    writes: Locations::ELEMENTS_AND_COUNTS,
+                    writes: Locations::ELEMENTS.union(Locations::HOLEY_ELEMENT_STORAGE),
                     allocates: true,
                     ..P::PURE
                 }),

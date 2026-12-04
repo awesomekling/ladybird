@@ -211,7 +211,7 @@ impl Ranges<'_> {
             }
             // NB: Storage capacities are int32 values (see
             //     `Op::LoadElementsCapacity`), which are never negative.
-            Op::LoadElementsCapacity => Range::new(0, Range::INT32.max),
+            Op::LoadElementsCapacity { .. } => Range::new(0, Range::INT32.max),
             // NB: The smaller of two values as unsigned numbers is at most
             //     the one that is not negative.
             Op::Uint32Min => {
@@ -570,7 +570,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 Op::Phi
                 | Op::Int32Binary { .. }
                 | Op::Int32WrappingBinary { .. }
-                | Op::LoadElementsCapacity
+                | Op::LoadElementsCapacity { .. }
                 | Op::Uint32Min => true,
                 // NB: The counters that on-stack replacement entries check.
                 Op::CheckInt32 => !graph.osr_entries.is_empty(),

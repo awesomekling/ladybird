@@ -102,7 +102,8 @@ impl GraphBuilder<'_, '_> {
         match kind {
             ElementsKind::Packed | ElementsKind::Holey => {
                 let length = count(self, Op::LoadElementsLength);
-                let capacity = count(self, Op::LoadElementsCapacity);
+                let holey = kind == ElementsKind::Holey;
+                let capacity = count(self, Op::LoadElementsCapacity { holey });
                 let bound = self.emit(Op::Uint32Min, &[length, capacity], Some(Repr::Int32));
                 (address, bound)
             }

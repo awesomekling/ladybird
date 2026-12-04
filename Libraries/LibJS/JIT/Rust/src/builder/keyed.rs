@@ -168,7 +168,11 @@ impl<'a> GraphBuilder<'a, '_> {
         let next_index = self.branch_to_slow_path(slow_paths, next, &[index, length], true);
         let array = self.emit_checked(Op::CheckAppendableArray, &[object], None);
         let array_address = self.cell_address(array);
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array_address], Some(Repr::Int32));
+        let capacity = self.emit(
+            Op::LoadElementsCapacity { holey: false },
+            &[array_address],
+            Some(Repr::Int32),
+        );
         // NB: Lengths above i32::MAX are negative as int32 values, which an
         //     unsigned comparison keeps from passing as room for an element.
         //     Appends without room grow the elements through the runtime,
@@ -194,7 +198,7 @@ impl<'a> GraphBuilder<'a, '_> {
 
         self.block = inside;
         let index = self.refine(BranchCondition::IndexInBounds, true, &[index, length]);
-        let capacity = self.emit(Op::LoadElementsCapacity, &[address], Some(Repr::Int32));
+        let capacity = self.emit(Op::LoadElementsCapacity { holey: false }, &[address], Some(Repr::Int32));
         self.branch_to_slow_path(slow_paths, BranchCondition::IndexInBounds, &[index, capacity], true)
     }
 
@@ -442,7 +446,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let length = self.emit(Op::LoadElementsLength, &[address], Some(Repr::Int32));
         let index = self.branch_to_slow_path(slow_paths, in_bounds, &[index, length], true);
         // NB: Elements made with a length, like `new Array(length)`, have no room yet, and grow as they get filled.
-        let capacity = self.emit(Op::LoadElementsCapacity, &[address], Some(Repr::Int32));
+        let capacity = self.emit(Op::LoadElementsCapacity { holey: true }, &[address], Some(Repr::Int32));
         let (room, no_room) = self.branch_with_cold_side(in_bounds, &[index, capacity], true);
         self.block = no_room;
         // NB: Lengths above i32::MAX let negative int32 keys, which are no indices, pass as below the length.

@@ -193,7 +193,7 @@ jit.compile(pairs);
 // CHECK: [[OBJECT:v[0-9]+]] = CheckElements Packed
 // CHECK-NEXT: [[ADDRESS:v[0-9]+]]:pointer = CellAddress ([[OBJECT]])
 // CHECK-NEXT: [[LENGTH:v[0-9]+]]:int32 = LoadElementsLength ([[ADDRESS]])
-// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[ADDRESS]])
+// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity Packed ([[ADDRESS]])
 // CHECK-NEXT: [[BOUND:v[0-9]+]]:int32 = Uint32Min ([[LENGTH]], [[CAPACITY]])
 // CHECK: loop:
 // CHECK: [[INDEX:v[0-9]+]]:int32 = CheckBounds ({{v[0-9]+}}, [[BOUND]])

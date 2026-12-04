@@ -666,7 +666,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let receiver = self.emit_checked(Op::CheckAppendableArray, &[receiver], Some(Repr::Tagged));
         let array = self.cell_address(receiver);
         let length = self.emit(Op::LoadElementsLength, &[array], Some(Repr::Int32));
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array], Some(Repr::Int32));
+        let capacity = self.emit(Op::LoadElementsCapacity { holey: false }, &[array], Some(Repr::Int32));
         // NB: One value fits where the length is below the capacity, compared
         //     unsigned so that lengths above i32::MAX (negative as int32
         //     values) never fit. More values need that much room between

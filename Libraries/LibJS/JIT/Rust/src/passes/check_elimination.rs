@@ -789,7 +789,7 @@ fn visit_node_with_inputs(
         | Op::LoadGlobalBinding { .. }
         | Op::LoadEnvironmentBinding { .. }
         | Op::LoadElementsLength
-        | Op::LoadElementsCapacity
+        | Op::LoadElementsCapacity { .. }
         | Op::LoadTypedArrayLength
         | Op::LoadTypedArrayDataOffset
         | Op::LoadElementAt { .. } => {

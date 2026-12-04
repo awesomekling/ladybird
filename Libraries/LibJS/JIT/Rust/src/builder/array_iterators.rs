@@ -232,7 +232,8 @@ impl<'a> GraphBuilder<'a, '_> {
         // NB: Holey elements below the length may be past the capacity.
         //     Elements are accessed through the array (see
         //     `element_storage_and_bound()`).
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array], Some(Repr::Int32));
+        let holey = kind == ElementsKind::Holey;
+        let capacity = self.emit(Op::LoadElementsCapacity { holey }, &[array], Some(Repr::Int32));
         let index = self.branch_to_slow_path(slow_paths, BranchCondition::IndexInBounds, &[index, capacity], true);
         let element = self.load_element(kind, array, index);
         self.branch_if_empty(slow_paths, element)
