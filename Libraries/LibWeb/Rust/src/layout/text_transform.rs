@@ -318,6 +318,28 @@ pub(super) fn render_text(
                     edits: Vec::new(),
                 }
             }
+            // OPTIMIZATION: In a text of ASCII letters, ASCII digits and spaces, a word is a run of letters and digits,
+            //               and the title case of its first character is its upper case. The rest of the word stays
+            //               as it is.
+            text_transform::CAPITALIZE
+                if locale.is_none()
+                    && source
+                        .iter()
+                        .all(|&unit| unit == 0x20 || (unit <= 0x7f && (unit as u8).is_ascii_alphanumeric())) =>
+            {
+                let mut starts_word = true;
+                for unit in &mut source {
+                    let byte = *unit as u8;
+                    if starts_word {
+                        *unit = u16::from(byte.to_ascii_uppercase());
+                    }
+                    starts_word = byte == b' ';
+                }
+                TransformedText {
+                    text: source,
+                    edits: Vec::new(),
+                }
+            }
             text_transform::LOWERCASE
             | text_transform::UPPERCASE
             | text_transform::CAPITALIZE

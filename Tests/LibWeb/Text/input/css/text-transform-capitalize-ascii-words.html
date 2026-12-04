@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<style>
+    div {
+        text-transform: capitalize;
+        white-space: pre;
+    }
+</style>
+<script src="../include.js"></script>
+<div id="plain"></div>
+<div id="general"></div>
+<script>
+    test(() => {
+        const plain = document.getElementById("plain");
+        const general = document.getElementById("general");
+        const samples = [
+            "item 3 5",
+            "hello world",
+            "HELLO wORLD",
+            "a1b 1a 3d d3",
+            "  two  spaces  ",
+            "x",
+            "9",
+            " ",
+            "mixedCase alreadyUpper Z z",
+        ];
+        for (const sample of samples) {
+            // A text with a character outside ASCII takes the general case mapping, which the plain one has to agree with.
+            plain.textContent = sample;
+            general.textContent = sample + " é";
+            const expected = general.innerText.slice(0, sample.length);
+            println(`"${plain.innerText}" ${plain.innerText === expected ? "agrees" : `differs from "${expected}"`}`);
+        }
+    });
+</script>

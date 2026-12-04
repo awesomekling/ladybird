@@ -1,0 +1,9 @@
+"Item 3 5" agrees
+"Hello World" agrees
+"HELLO WORLD" agrees
+"A1b 1a 3d D3" agrees
+"  Two  Spaces  " agrees
+"X" agrees
+"9" agrees
+" " agrees
+"MixedCase AlreadyUpper Z Z" agrees
