@@ -581,14 +581,17 @@ pub extern "C" fn render_state_style_node_changed(
     new: u32,
     generated_for: ak::Span<'_, u8>,
 ) {
-    let generated_for = SmallVec::from_slice(generated_for.as_slice());
     let new = StyleNodeID::from_raw(new);
-    let change = LayoutChange::StyleNodeChanged {
-        old: StyleNodeID::from_raw(old),
-        new,
-        generated_for,
-    };
-    queue(host, change);
+    // OPTIMIZATION: Nothing is bound to a node that had no identity, so only a node that held one has rows to move or
+    //               to forget.
+    if let Some(old) = StyleNodeID::from_raw(old) {
+        let change = LayoutChange::StyleNodeChanged {
+            old: Some(old),
+            new,
+            generated_for: SmallVec::from_slice(generated_for.as_slice()),
+        };
+        queue(host, change);
+    }
     if let Some(new) = new {
         host.write_marks(super::tree_update_marks::LayoutTreeUpdateMarkWrite::Clear(new));
     }
