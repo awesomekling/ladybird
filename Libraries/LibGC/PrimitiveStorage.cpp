@@ -431,24 +431,24 @@ u8* PrimitiveStorage::Allocator::data(Allocation const& allocation, size_t byte_
     return m_cage_base + PrimitiveStorage::mask_offset(allocation.offset + byte_offset);
 }
 
-ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_allocate(size_t size, ZeroFillNewBytes zero_fill_new_bytes)
+ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_allocate(size_t size, ZeroFillNewBytes zero_fill_new_bytes, Layout* out_layout)
 {
     MutexLocker locker { m_mutex };
     auto allocation = TRY(m_allocator.allocate(size, size, zero_fill_new_bytes, 0, false));
-    return install_allocation(move(allocation), size);
+    return install_allocation(move(allocation), size, out_layout);
 }
 
-ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_reserve(size_t size, size_t capacity, ZeroFillNewBytes zero_fill_new_bytes, size_t guard_size)
+ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_reserve(size_t size, size_t capacity, ZeroFillNewBytes zero_fill_new_bytes, size_t guard_size, Layout* out_layout)
 {
     MutexLocker locker { m_mutex };
     if (size > capacity)
         return Error::from_errno(ENOMEM);
 
     auto allocation = TRY(m_allocator.allocate(size, capacity, zero_fill_new_bytes, guard_size, true));
-    return install_allocation(move(allocation), size);
+    return install_allocation(move(allocation), size, out_layout);
 }
 
-PrimitiveStorageHandle PrimitiveStorage::install_allocation(Allocator::Allocation allocation, size_t size)
+PrimitiveStorageHandle PrimitiveStorage::install_allocation(Allocator::Allocation allocation, size_t size, Layout* out_layout)
 {
     auto handle = allocate_entry(primitive_storage_tag);
     if (handle.index == m_entries.size())
@@ -457,6 +457,8 @@ PrimitiveStorageHandle PrimitiveStorage::install_allocation(Allocator::Allocatio
     auto& entry = m_entries[handle.index];
     entry.size = size;
     entry.allocation = move(allocation);
+    if (out_layout)
+        *out_layout = { .offset = entry.allocation.offset, .size = entry.size, .capacity = entry.allocation.capacity };
 
     return handle;
 }

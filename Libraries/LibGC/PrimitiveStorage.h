@@ -44,8 +44,16 @@ public:
     static PrimitiveStorage& the();
     static constexpr size_t mask_offset(size_t offset) { return offset & cage_offset_mask; }
 
-    ErrorOr<PrimitiveStorageHandle> try_allocate(size_t size, ZeroFillNewBytes = ZeroFillNewBytes::Yes);
-    ErrorOr<PrimitiveStorageHandle> try_reserve(size_t size, size_t capacity, ZeroFillNewBytes = ZeroFillNewBytes::Yes, size_t guard_size = 0);
+    struct Layout {
+        size_t offset { invalid_offset };
+        size_t size { 0 };
+        size_t capacity { 0 };
+    };
+
+    // NB: These store the layout of the new storage in out_layout, if given, which saves taking the lock again for
+    //     layout().
+    ErrorOr<PrimitiveStorageHandle> try_allocate(size_t size, ZeroFillNewBytes = ZeroFillNewBytes::Yes, Layout* out_layout = nullptr);
+    ErrorOr<PrimitiveStorageHandle> try_reserve(size_t size, size_t capacity, ZeroFillNewBytes = ZeroFillNewBytes::Yes, size_t guard_size = 0, Layout* out_layout = nullptr);
 
     ErrorOr<void> ensure_cage();
 
@@ -58,11 +66,6 @@ public:
     size_t capacity(PrimitiveStorageHandle) const;
     size_t committed_size(PrimitiveStorageHandle) const;
 
-    struct Layout {
-        size_t offset { invalid_offset };
-        size_t size { 0 };
-        size_t capacity { 0 };
-    };
     Layout layout(PrimitiveStorageHandle) const;
 
     u8* data(PrimitiveStorageHandle);
@@ -154,7 +157,7 @@ private:
         Allocator::Allocation allocation;
     };
 
-    PrimitiveStorageHandle install_allocation(Allocator::Allocation, size_t size);
+    PrimitiveStorageHandle install_allocation(Allocator::Allocation, size_t size, Layout* out_layout);
     Entry* entry_for(PrimitiveStorageHandle);
     Entry const* entry_for(PrimitiveStorageHandle) const;
     u8* data_unchecked(Entry const&) const;

@@ -194,14 +194,15 @@ static void store_primitive_storage_layout(PrimitiveStorage const& storage, Prim
     *out_layout = { .offset = layout.offset, .size = layout.size, .capacity = layout.capacity };
 }
 
-static bool store_created_primitive_storage(PrimitiveStorage const& storage, ErrorOr<PrimitiveStorageHandle> handle_or_error, GCPrimitiveStorageHandle* out_handle, GCPrimitiveStorageLayout* out_layout)
+static bool store_created_primitive_storage(ErrorOr<PrimitiveStorageHandle> handle_or_error, PrimitiveStorage::Layout const& layout, GCPrimitiveStorageHandle* out_handle, GCPrimitiveStorageLayout* out_layout)
 {
     if (handle_or_error.is_error()) {
         *out_handle = GC_PRIMITIVE_STORAGE_NULL_HANDLE;
         return false;
     }
     *out_handle = encode_primitive_storage_handle(handle_or_error.value());
-    store_primitive_storage_layout(storage, handle_or_error.value(), out_layout);
+    if (out_layout)
+        *out_layout = { .offset = layout.offset, .size = layout.size, .capacity = layout.capacity };
     return true;
 }
 
@@ -591,14 +592,16 @@ void gc_marker_pin_cell(GCMarker* marker, GCCell const* cell)
 
 bool gc_primitive_storage_allocate(size_t size, bool zero_fill, GCPrimitiveStorageHandle* out_handle, GCPrimitiveStorageLayout* out_layout)
 {
-    auto& storage = PrimitiveStorage::the();
-    return store_created_primitive_storage(storage, storage.try_allocate(size, as_zero_fill_new_bytes(zero_fill)), out_handle, out_layout);
+    PrimitiveStorage::Layout layout;
+    auto handle_or_error = PrimitiveStorage::the().try_allocate(size, as_zero_fill_new_bytes(zero_fill), &layout);
+    return store_created_primitive_storage(move(handle_or_error), layout, out_handle, out_layout);
 }
 
 bool gc_primitive_storage_reserve(size_t size, size_t capacity, bool zero_fill, size_t guard_size, GCPrimitiveStorageHandle* out_handle, GCPrimitiveStorageLayout* out_layout)
 {
-    auto& storage = PrimitiveStorage::the();
-    return store_created_primitive_storage(storage, storage.try_reserve(size, capacity, as_zero_fill_new_bytes(zero_fill), guard_size), out_handle, out_layout);
+    PrimitiveStorage::Layout layout;
+    auto handle_or_error = PrimitiveStorage::the().try_reserve(size, capacity, as_zero_fill_new_bytes(zero_fill), guard_size, &layout);
+    return store_created_primitive_storage(move(handle_or_error), layout, out_handle, out_layout);
 }
 
 bool gc_primitive_storage_resize(GCPrimitiveStorageHandle handle, size_t new_size, bool zero_fill, GCPrimitiveStorageLayout* out_layout)
