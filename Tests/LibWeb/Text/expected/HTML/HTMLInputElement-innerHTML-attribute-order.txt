@@ -94,3 +94,11 @@
   checked=false defaultChecked=false :checked=false
   valid=true :invalid=false :required=false
   :read-write=true :default=false
+"<input placeholder=p>"
+  value="" :placeholder-shown=true files=null
+"<input value=x placeholder=p>"
+  value="x" :placeholder-shown=false files=null
+"<input placeholder=p value=\"\">"
+  value="" :placeholder-shown=true files=null
+"<input type=checkbox placeholder=p>"
+  value="on" :placeholder-shown=false files=null
