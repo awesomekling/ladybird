@@ -690,7 +690,9 @@ fn find_backward(
 #[inline(always)]
 pub(crate) fn length(main_thread: &mut MainThread<'_>, collection: &CollectionCell) -> u32 {
     let core = collection.core();
-    if core.versions_are_current(main_thread) && core.length.get() != COLLECTION_LENGTH_UNKNOWN {
+    // OPTIMIZATION: Where a version has taken a stamp since the versions were last found current, count() finds whether
+    //               they still are, so that they are compared once rather than here and there again.
+    if core.stamp.get() == last_stamp(main_thread) && core.length.get() != COLLECTION_LENGTH_UNKNOWN {
         return core.length.get();
     }
     count(main_thread, collection)
