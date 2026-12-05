@@ -722,12 +722,43 @@ fn count(main_thread: &mut MainThread<'_>, collection: &CollectionCell) -> u32 {
             (0, first)
         }
     };
-    while let Some(current) = node {
-        length += 1;
-        node = find_forward(main_thread, collection, next_in_scope(core, current));
+    if core.filter == CollectionFilter::All {
+        if let Some(current) = node {
+            length += 1 + count_of_type_after(core, current);
+        }
+    } else {
+        while let Some(current) = node {
+            length += 1;
+            node = find_forward(main_thread, collection, next_in_scope(core, current));
+        }
     }
     core.length.set(length);
     length
+}
+
+/// The number of nodes after `node` in the scope of `core` of the type of node the collection represents, which are the
+/// nodes after it that its All filter matches.
+// OPTIMIZATION: Counting the nodes of an All filter, which getElementsByTagName("*") has, asks no filter about each
+//               node, and finds the root once rather than at each step up the tree.
+#[inline(always)]
+fn count_of_type_after(core: &CollectionCore, node: NodeRef) -> u32 {
+    let root = core.root();
+    let of_nodes = core.flags & COLLECTION_OF_NODES != 0;
+    let mut count = 0;
+    let mut current = node;
+    loop {
+        let next = match core.scope {
+            CollectionScope::Children => current.next_sibling(),
+            CollectionScope::Descendants => current.next_in_subtree(root),
+        };
+        let Some(next) = next else {
+            return count;
+        };
+        if of_nodes || next.is_element() {
+            count += 1;
+        }
+        current = next;
+    }
 }
 
 /// The node at `index` among the nodes `collection` represents, or none if there are no more nodes than that.
