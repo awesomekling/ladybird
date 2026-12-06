@@ -34,7 +34,7 @@ use crate::layout::environment::{DeclarativeEnvironment, Environment, PrivateEnv
 use crate::layout::function_object::{CallEnvironmentTemplate, EcmascriptFunctionObject, FUNCTION_ENVIRONMENT_WORDS};
 use crate::layout::member::NullableMember;
 use crate::layout::object::Object;
-use crate::layout::primitive_string::PrimitiveString;
+use crate::layout::primitive_string::{PrimitiveString, ROPE_HAS_NON_ASCII_PIECE_FLAG};
 use crate::layout::realm::Realm;
 use crate::layout::shape::Shape;
 use crate::layout::value::Value;
@@ -253,6 +253,8 @@ fn rope_image(vm: &Vm, snapshot: &mut SnapshotWriter) -> Option<CellImage> {
     let half = PrimitiveString::create_from_utf8(vm, "ropes are made of two halves");
     let rope = PrimitiveString::create_from_concatenation(vm, half, half).must();
     assert!(class_of(rope).is_subclass_of(RopeString::CLASS));
+    // NB: The halves are ASCII, so the ropes JIT code makes from the image do not claim to have a piece that is not.
+    assert!(rope.deferred_kind_and_flags.get() & ROPE_HAS_NON_ASCII_PIECE_FLAG == 0);
     let image = cell_image(snapshot, rope, size_of::<RopeString>())?;
     // NB: A snapshot that had no room for the words does not have all of them (see `Snapshot::is_complete()`).
     if snapshot.is_complete() {

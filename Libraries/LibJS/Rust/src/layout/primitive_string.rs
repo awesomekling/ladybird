@@ -27,13 +27,18 @@ pub const DEFERRED_KIND_MASK: u8 = 0b11;
 /// string with its contents, so two interned strings are equal if and only if they are the same string.
 pub const INTERNED_FLAG: u8 = 1 << 7;
 
+/// The flag of PrimitiveString::deferred_kind_and_flags that says a rope has a piece that is not kept as ASCII. The
+/// runtime sets it when it creates a rope of such a half. Ropes that JIT code creates do not have it even if one of
+/// their pieces is not ASCII, so a rope without it is only likely to be ASCII.
+pub const ROPE_HAS_NON_ASCII_PIECE_FLAG: u8 = 1 << 6;
+
 /// A string value. Ropes, substrings and inline strings resolve into `utf16_string` on first use; the interpreter only
 /// reads strings that are not deferred.
 #[repr(C)]
 pub struct PrimitiveString {
     pub header: CellHeader,
-    /// The DeferredKind in the bits of DEFERRED_KIND_MASK, and INTERNED_FLAG. They share a byte since the cell has
-    /// no other room for the flag.
+    /// The DeferredKind in the bits of DEFERRED_KIND_MASK, INTERNED_FLAG and ROPE_HAS_NON_ASCII_PIECE_FLAG. They share
+    /// a byte since the cell has no other room for the flags.
     pub deferred_kind_and_flags: Cell<u8>,
     pub length_in_utf16_code_units: Cell<u32>,
     pub utf16_string: Utf16StringSlot,

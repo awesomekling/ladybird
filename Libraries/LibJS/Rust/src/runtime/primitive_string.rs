@@ -15,7 +15,7 @@ use crate::gc::visitor::Visitor;
 use crate::interpreter::vm::{CHARACTERS_TO_ATOM_CACHE_SIZE, StringToAtomCacheEntry, Vm};
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::member::NullableMember;
-use crate::layout::primitive_string::{DEFERRED_KIND_MASK, INTERNED_FLAG};
+use crate::layout::primitive_string::{DEFERRED_KIND_MASK, INTERNED_FLAG, ROPE_HAS_NON_ASCII_PIECE_FLAG};
 pub use crate::layout::primitive_string::{DeferredKind, INLINE_STRING_CAPACITY, InlineString, PrimitiveString};
 use crate::layout::value::Value;
 use crate::layout_forward::Utf16StringSlot;
@@ -704,6 +704,20 @@ impl PrimitiveString {
         }
     }
 
+    /// Whether a rope of this string may have a piece that is not kept as ASCII, see ROPE_HAS_NON_ASCII_PIECE_FLAG.
+    /// Looks at no other string, so a substring counts as ASCII until its characters are viewed.
+    #[inline(always)]
+    fn may_have_non_ascii_piece(&self) -> bool {
+        match self.deferred_kind() {
+            DeferredKind::Inline | DeferredKind::Substring => false,
+            DeferredKind::Rope => self.deferred_kind_and_flags.get() & ROPE_HAS_NON_ASCII_PIECE_FLAG != 0,
+            DeferredKind::None => !matches!(
+                self.resolved_utf16_string().map(Utf16View::of_string),
+                Some(Utf16View::Ascii(_))
+            ),
+        }
+    }
+
     fn as_inline_string(&self) -> &InlineString {
         debug_assert!(self.header_class().is_subclass_of(InlineString::CLASS));
         // SAFETY: Only InlineString creates strings that are deferred as inline strings, and it starts with its
@@ -785,12 +799,17 @@ impl Utf16Display for Gc<PrimitiveString> {
 
 impl RopeString {
     fn new(lhs: Gc<PrimitiveString>, rhs: Gc<PrimitiveString>) -> Self {
+        let base = PrimitiveString::new_deferred(
+            Self::CLASS,
+            DeferredKind::Rope,
+            lhs.length_in_utf16_code_units() + rhs.length_in_utf16_code_units(),
+        );
+        if lhs.may_have_non_ascii_piece() || rhs.may_have_non_ascii_piece() {
+            base.deferred_kind_and_flags
+                .set(base.deferred_kind_and_flags.get() | ROPE_HAS_NON_ASCII_PIECE_FLAG);
+        }
         Self {
-            base: PrimitiveString::new_deferred(
-                Self::CLASS,
-                DeferredKind::Rope,
-                lhs.length_in_utf16_code_units() + rhs.length_in_utf16_code_units(),
-            ),
+            base,
             lhs: NullableMember::new(Some(lhs)),
             rhs: NullableMember::new(Some(rhs)),
         }
@@ -850,6 +869,12 @@ impl RopeString {
     }
 
     fn concatenate_pieces(&self) -> Utf16String {
+        if self.base.deferred_kind_and_flags.get() & ROPE_HAS_NON_ASCII_PIECE_FLAG == 0
+            && let Some(string) = self.concatenate_ascii_pieces()
+        {
+            return string;
+        }
+
         // OPTIMIZATION: Most ropes have a few pieces, which are gathered without allocating.
         // OPTIMIZATION: The pieces are gathered from the last one to the first. Programs build strings like a + b + c,
         //               whose ropes have ropes as their left halves, and these are then taken apart one at a time
@@ -917,6 +942,92 @@ impl RopeString {
         let views: Vec<Utf16View<'_>> = pieces.iter().rev().map(|piece| piece.utf16_string_view()).collect();
         concatenate(&views)
     }
+
+    /// The concatenation of this rope's pieces if every one of them is kept as ASCII, which is then ASCII as well, as
+    /// concatenate() would make it. None as soon as a piece is not.
+    ///
+    /// OPTIMIZATION: The length of the result is known, so its storage is allocated first, and the pieces are copied
+    ///               into it from the last one to the first in one walk over the rope. A rope like the one that
+    ///               `s += piece` makes, whose left halves are ropes, is taken apart without remembering anything:
+    ///               only the left halves of ropes whose right halves are ropes too wait for their turn.
+    #[cfg_attr(
+        ladybird_gc_lints,
+        expect(
+            gc_container_on_stack,
+            reason = "nothing here allocates a cell, and this rope keeps its pieces alive"
+        )
+    )]
+    fn concatenate_ascii_pieces(&self) -> Option<Utf16String> {
+        const INLINE_WAITING_HALVES: usize = 16;
+        let mut inline_waiting_halves = [self.lhs(); INLINE_WAITING_HALVES];
+        let mut inline_waiting_half_count = 0;
+        let mut more_waiting_halves: Vec<Gc<PrimitiveString>> = Vec::new();
+
+        let length = self.base.length_in_utf16_code_units();
+        let mut is_complete = false;
+        let string = Utf16String::from_ascii_with(length, |characters| {
+            let mut end = characters.len();
+            let mut current = Gc::from_ref(&self.base);
+            loop {
+                // NB: The characters of `current` end at `end`.
+                if current.deferred_kind() == DeferredKind::Rope {
+                    if current.deferred_kind_and_flags.get() & ROPE_HAS_NON_ASCII_PIECE_FLAG != 0 {
+                        return;
+                    }
+                    let current_rope_string = current.as_rope_string();
+                    let (lhs, rhs) = (current_rope_string.lhs(), current_rope_string.rhs());
+                    if rhs.deferred_kind() == DeferredKind::Rope {
+                        if inline_waiting_half_count < INLINE_WAITING_HALVES {
+                            inline_waiting_halves[inline_waiting_half_count] = lhs;
+                            inline_waiting_half_count += 1;
+                        } else {
+                            more_waiting_halves.push(lhs);
+                        }
+                        current = rhs;
+                        continue;
+                    }
+                    let Utf16View::Ascii(rhs_characters) = rhs.utf16_string_view() else {
+                        return;
+                    };
+                    end = copy_piece_before(characters, end, rhs_characters);
+                    current = lhs;
+                    continue;
+                }
+
+                let Utf16View::Ascii(current_characters) = current.utf16_string_view() else {
+                    return;
+                };
+                end = copy_piece_before(characters, end, current_characters);
+
+                current = if let Some(half) = more_waiting_halves.pop() {
+                    half
+                } else if inline_waiting_half_count > 0 {
+                    inline_waiting_half_count -= 1;
+                    inline_waiting_halves[inline_waiting_half_count]
+                } else {
+                    break;
+                };
+            }
+            assert_eq!(end, 0, "the pieces add up to the length of the rope");
+            is_complete = true;
+        });
+        is_complete.then_some(string)
+    }
+}
+
+/// Copies the ASCII `piece` into `characters` so that it ends at `end`, and returns where it starts.
+#[inline(always)]
+fn copy_piece_before(characters: &mut [u8], end: usize, piece: &[u8]) -> usize {
+    let start = end
+        .checked_sub(piece.len())
+        .expect("the pieces add up to the length of the rope");
+    // OPTIMIZATION: Most pieces are short, and copying a few bytes inline is cheaper than calling memcpy.
+    if piece.len() <= INLINE_STRING_CAPACITY {
+        copy_few_bytes(&mut characters[start..end], piece);
+    } else {
+        characters[start..end].copy_from_slice(piece);
+    }
+    start
 }
 
 impl Substring {
