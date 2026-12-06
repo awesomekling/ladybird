@@ -27,6 +27,7 @@ use super::element_core::ELEMENT_EXTRA_HAS_CLASS_LIST;
 use super::element_core::ELEMENT_EXTRA_HAS_REFLECTED_TOKEN_LISTS;
 use super::element_core::ELEMENT_IS_CUSTOM;
 use super::element_core::ELEMENT_IS_FORM_ASSOCIATED_CUSTOM;
+use super::element_core::SharedElementData;
 use super::element_steps;
 use super::hooks;
 use super::hooks::ATTRIBUTE_CHANGE_ENQUEUE_CUSTOM_ELEMENT_REACTION;
@@ -250,7 +251,7 @@ pub(super) fn change_an_attribute(
     // 1. Let oldValue be attribute's value.
     // 2. Set attribute's value to value.
     // SAFETY: Nothing borrows the attribute's value.
-    let old_value = unsafe { core.attribute_list().replace_value(index, value) };
+    let old_value = unsafe { core.data().replace_value(index, value) };
 
     // 3. Handle attribute changes for attribute with attribute's element, oldValue, and value.
     // NB: The name is held for the steps, which can take the attribute out of the list.
@@ -305,7 +306,7 @@ pub(super) fn copy_attributes(main_thread: &mut MainThread<'_>, node: NodeRef, c
     // NB: The copy takes all of the attributes, so its list is made with room for them at once.
     copy.element_core()
         .expect("only an element has attributes")
-        .attribute_list()
+        .data()
         .reserve(count);
 
     // 5. For each attribute of node's attribute list:
@@ -413,7 +414,7 @@ pub(super) fn append_to_attribute_list(element: NodeRef, name: NonNull<Qualified
     add_to_subtree_name_filter(element, unsafe { name.as_ref() }.local_name_filter_bit());
     let core = element.element_core().expect("only an element has attributes");
     // SAFETY: Nothing borrows an attribute of the list.
-    unsafe { core.attribute_list().append(name, value) };
+    unsafe { core.data().append(name, value) };
 }
 
 /// https://dom.spec.whatwg.org/#concept-element-attributes-remove
@@ -423,7 +424,7 @@ pub(super) fn remove_an_attribute(main_thread: &mut MainThread<'_>, element: Nod
 
     // 2. Remove attribute from element's attribute list.
     // SAFETY: Nothing borrows an attribute of the list.
-    let (name, old_value) = unsafe { core.attribute_list().take(index) };
+    let (name, old_value) = unsafe { core.data().take(index) };
 
     // 3. Set attribute's element to null.
     // NB: Only an attribute that has an Attr node keeps its element, in the node.
@@ -470,6 +471,9 @@ enum ChangedElement {
     /// An element that the fragment parser just made and appends an attribute to, see
     /// append_an_attribute_to_new_element().
     NewFromParser,
+    /// An element that the fragment parser just made, which adopted a list that holds all of its attributes, and the ID
+    /// and the classes that their values give it, see rust_dom_append_attributes_to_new_element().
+    NewFromParserWithSharedList,
 }
 
 /// https://dom.spec.whatwg.org/#handle-attribute-changes
@@ -541,7 +545,8 @@ fn handle_attribute_changes_of(
     //     connected element whose ID changes also moves between the entries of its tree's map of elements by ID, see
     //     id_map.rs, and the style engine hears of its new ID. All of these happen before C++ hears of the change,
     //     whose steps for the id only tell the other systems keyed by the ID.
-    if value_changed && matches!(ascii_local_name_without_namespace, Some(b"id")) {
+    let keeps_id_and_classes = changed_element != ChangedElement::NewFromParserWithSharedList;
+    if keeps_id_and_classes && value_changed && matches!(ascii_local_name_without_namespace, Some(b"id")) {
         let old_id = set_id(element, new_value);
         if changed_element == ChangedElement::Any && element.is_connected() {
             id_map::element_id_changing(main_thread, element, old_value, new_value);
@@ -562,7 +567,7 @@ fn handle_attribute_changes_of(
     }
     // NB: So do those that keep the element's classes, see set_classes(), after which the style engine hears of each
     //     class that joined or left them.
-    if value_changed && matches!(ascii_local_name_without_namespace, Some(b"class")) {
+    if keeps_id_and_classes && value_changed && matches!(ascii_local_name_without_namespace, Some(b"class")) {
         if style_engine_hears {
             let core = element.element_core().expect("only an element has classes");
             // SAFETY: Nothing borrows the element's classes across the change.
@@ -584,7 +589,7 @@ fn handle_attribute_changes_of(
     let class_has_steps = element.class_id().steps() & NODE_CLASS_HAS_ATTRIBUTE_CHANGE_STEPS != 0;
     let has_own_steps = class_has_steps
         && has_own_cxx_attribute_change_steps(element, parts, ascii_local_name_without_namespace)
-        && !(changed_element == ChangedElement::NewFromParser
+        && !(changed_element != ChangedElement::Any
             && ascii_local_name_without_namespace.is_some_and(|ascii| input_steps_are_left_to_reset(element, ascii)));
     if !style_engine_hears
         && !has_own_steps
@@ -1391,13 +1396,16 @@ pub unsafe extern "C" fn rust_dom_append_an_attribute(
 /// The element must be live, new, without a parent, not connected, without a style node, without attributes and not
 /// custom, `names` and `values` must each point to `count` entries, each name the parts of a live qualified name, which
 /// the caller holds a reference to for the call, and each value a reference to a string, and the call must be made on
-/// the main thread, where no script can run until the parser inserts the element.
+/// the main thread, where no script can run until the parser inserts the element. `shared_lists` must be null, or
+/// the lists that rust_dom_shared_element_data_cache_create() made for the element's node document, which no one else
+/// borrows.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_dom_append_attributes_to_new_element(
     element: &NodeCell,
     names: *const *mut QualifiedNameImpl,
     values: *const usize,
     count: usize,
+    shared_lists: *mut core::ffi::c_void,
 ) {
     // SAFETY: Guaranteed by the caller.
     let mut main_thread = unsafe { main_thread() };
@@ -1410,13 +1418,50 @@ pub unsafe extern "C" fn rust_dom_append_attributes_to_new_element(
             ak::slice_from_raw_parts(values, count),
         )
     };
+    let core = element.element_core().expect("only an element has attributes");
+    // OPTIMIZATION: Markup gives many elements the same attributes, such as the elements at the same place in each
+    //               item of a list. Those elements hold one attribute list between them, which also holds the ID and
+    //               the classes that the values give them, so only the first of them makes a list, interns an ID and
+    //               splits a class value.
+    // NB: The lists are borrowed for each look at them alone, and never across the attribute change steps.
+    let shared_lists = shared_lists.cast::<SharedElementDataCache>();
+    let key = match shared_lists.is_null() {
+        true => 0,
+        // SAFETY: The caller passes references to the values.
+        false => unsafe { shared_element_data_key(names, values) },
+    };
+    let adopted = (key != 0)
+        .then(|| {
+            // SAFETY: Guaranteed by the caller.
+            let (shared, filter_bits) = unsafe { (*shared_lists).find(key, names, values) }?;
+            core.data().adopt(shared);
+            Some(filter_bits)
+        })
+        .flatten();
+    if let Some(filter_bits) = adopted {
+        add_to_subtree_name_filter(element, filter_bits);
+        for (&name, &value) in names.iter().zip(values) {
+            let name = NonNull::new(name).expect("a qualified name is never null");
+            // SAFETY: The caller passes its reference to the value, which the list holds one of its own to.
+            let value = unsafe { ak::Utf16String::from_raw_owned(value) };
+            // 2. Set attribute's element to element.
+            // 3. Set attribute's node document to element's node document.
+            // 4. Handle attribute changes for attribute with element, null, and attribute's value.
+            handle_attribute_changes_of(
+                &mut main_thread,
+                element,
+                name,
+                None,
+                Some(value.raw_identity()),
+                ChangedElement::NewFromParserWithSharedList,
+            );
+        }
+        return;
+    }
+
     // OPTIMIZATION: The parser hands over all of the attributes of the element in one call, so its list is made with
     //               room for them at once.
-    element
-        .element_core()
-        .expect("only an element has attributes")
-        .attribute_list()
-        .reserve(count);
+    core.data().reserve(count);
     for (&name, &value) in names.iter().zip(values) {
         let name = NonNull::new(name).expect("a qualified name is never null");
         // SAFETY: The caller passes its reference to the value.
@@ -1425,6 +1470,162 @@ pub unsafe extern "C" fn rust_dom_append_attributes_to_new_element(
         //     runs that could drop the caller's.
         append_an_attribute_to_new_element(&mut main_thread, element, name, value);
     }
+
+    // NB: The element has no children yet, so its subtree name filter holds the bits of its attributes and classes
+    //     alone. The steps above can have changed its attributes, in which case its list is not the one to share.
+    let filter_bits = core.subtree_name_filter();
+    // SAFETY: Guaranteed by the caller.
+    if key == 0 || !unsafe { &mut *shared_lists }.saw(key) {
+        return;
+    }
+    let Some(shared) = core.data().share() else {
+        return;
+    };
+    // SAFETY: The list holds the values that the caller passed, where it still has them.
+    if !unsafe { shared.holds(names, values) } {
+        shared.release(&mut main_thread);
+        return;
+    }
+    // SAFETY: Guaranteed by the caller.
+    if let Some(replaced) = unsafe { &mut *shared_lists }.keep(key, shared, filter_bits) {
+        replaced.release(&mut main_thread);
+    }
+}
+
+/// Makes the lists that the elements the fragment parser makes for a document share, for the document to keep while
+/// its parser is in use.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_dom_shared_element_data_cache_create() -> *mut core::ffi::c_void {
+    Box::into_raw(Box::new(SharedElementDataCache::new())).cast()
+}
+
+/// Drops the lists that rust_dom_shared_element_data_cache_create() made. The elements that share one of them keep it.
+///
+/// # Safety
+///
+/// `shared_lists` must be lists that rust_dom_shared_element_data_cache_create() made, which are not used again, and the
+/// call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_dom_shared_element_data_cache_destroy(shared_lists: *mut core::ffi::c_void) {
+    // SAFETY: Guaranteed by the caller.
+    let mut main_thread = unsafe { main_thread() };
+    // SAFETY: Guaranteed by the caller.
+    let SharedElementDataCache { entries } = *unsafe { Box::from_raw(shared_lists.cast::<SharedElementDataCache>()) };
+    for entry in entries {
+        if let Some(list) = entry.list {
+            list.release(&mut main_thread);
+        }
+    }
+}
+
+/// The attribute lists that the elements the fragment parser makes for a document share, see SharedElementData, by
+/// a hash of the names and values of their attributes. The document keeps them while its parser is in use.
+struct SharedElementDataCache {
+    entries: [SharedElementDataEntry; SHARED_ELEMENT_DATA_COUNT],
+}
+
+/// The number of attribute lists that are kept for new elements to share.
+const SHARED_ELEMENT_DATA_COUNT: usize = 64;
+
+/// The number of attributes of the longest list that is kept, so that the kept lists hold on to little.
+const MAX_SHARED_ATTRIBUTE_COUNT: usize = 8;
+
+struct SharedElementDataEntry {
+    /// The key of the attributes that an element last had here, or 0 for none.
+    key: u64,
+    /// The list of an element with those attributes, once a second element came with them: the attributes of most
+    /// elements are theirs alone, and a list that an element shares is copied as the element changes its attributes.
+    list: Option<SharedElementData>,
+    /// The subtree name filter bits of the list's attribute names and classes.
+    filter_bits: u64,
+}
+
+impl SharedElementDataCache {
+    const fn new() -> Self {
+        Self {
+            entries: [const {
+                SharedElementDataEntry {
+                    key: 0,
+                    list: None,
+                    filter_bits: 0,
+                }
+            }; SHARED_ELEMENT_DATA_COUNT],
+        }
+    }
+
+    /// The kept list with exactly the attributes whose names are `names` and whose values are `values`, and its filter
+    /// bits.
+    ///
+    /// # Safety
+    ///
+    /// `values` must be the raw words of live strings, which live for the call.
+    #[inline(always)]
+    unsafe fn find(
+        &self,
+        key: u64,
+        names: &[*mut QualifiedNameImpl],
+        values: &[usize],
+    ) -> Option<(&SharedElementData, u64)> {
+        let entry = &self.entries[key as usize % SHARED_ELEMENT_DATA_COUNT];
+        if entry.key != key {
+            return None;
+        }
+        let list = entry.list.as_ref()?;
+        // SAFETY: Guaranteed by the caller.
+        unsafe { list.holds(names, values) }.then_some((list, entry.filter_bits))
+    }
+
+    /// Notes that an element came with the attributes whose key is `key`, and answers whether one came with them just
+    /// before, so that its list is worth keeping.
+    #[inline(always)]
+    fn saw(&mut self, key: u64) -> bool {
+        if key == 0 {
+            return false;
+        }
+        let entry = &mut self.entries[key as usize % SHARED_ELEMENT_DATA_COUNT];
+        if entry.key == key {
+            return true;
+        }
+        // NB: The list that was kept here stays until another takes its place, see keep(): an entry without a list is
+        //     one whose key was seen once.
+        if entry.list.is_none() {
+            entry.key = key;
+        }
+        false
+    }
+
+    /// Keeps `list` for the attributes whose key is `key`, and gives back the list it takes the place of.
+    fn keep(&mut self, key: u64, list: SharedElementData, filter_bits: u64) -> Option<SharedElementData> {
+        let entry = &mut self.entries[key as usize % SHARED_ELEMENT_DATA_COUNT];
+        entry.key = key;
+        entry.filter_bits = filter_bits;
+        entry.list.replace(list)
+    }
+}
+
+/// A hash of the names, the parts at `names`, and the values, the strings whose raw words are `values`, of the
+/// attributes of an element, or 0 for attributes whose list is not kept. A value hashes by its code units, as each
+/// parse makes a string of its own for a value that is not kept in place.
+///
+/// # Safety
+///
+/// `values` must be the raw words of live strings, which live for the call.
+#[inline(always)]
+unsafe fn shared_element_data_key(names: &[*mut QualifiedNameImpl], values: &[usize]) -> u64 {
+    if names.is_empty() || names.len() > MAX_SHARED_ATTRIBUTE_COUNT {
+        return 0;
+    }
+    let mut hash = names.len() as u64;
+    for (&name, &value) in names.iter().zip(values) {
+        hash = (hash.rotate_left(5) ^ name as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        let value_hash = match is_short_raw(value) {
+            true => value as u64,
+            // SAFETY: Guaranteed by the caller.
+            false => u64::from(unsafe { string_hash(value) }),
+        };
+        hash = (hash.rotate_left(5) ^ value_hash).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    hash | 1
 }
 
 /// Makes room in `element`'s attribute list for `capacity` attributes, for the C++ that creates elements with as many.
@@ -1438,10 +1639,7 @@ pub unsafe extern "C" fn rust_dom_reserve_attributes(element: &NodeCell, capacit
     let main_thread = unsafe { main_thread() };
     // SAFETY: The element is live.
     let element = unsafe { NodeRef::from_cell(element, &main_thread) };
-    let list = element
-        .element_core()
-        .expect("only an element has attributes")
-        .attribute_list();
+    let list = element.element_core().expect("only an element has attributes").data();
     list.reserve(capacity.saturating_sub(list.as_slice().len()));
 }
 
@@ -1473,7 +1671,7 @@ pub unsafe extern "C" fn rust_dom_write_attribute_value_without_change_steps(
     });
     match index {
         // SAFETY: Nothing borrows the attribute's value.
-        Some(index) => drop(unsafe { core.attribute_list().replace_value(index, value) }),
+        Some(index) => drop(unsafe { core.data().replace_value(index, value) }),
         None => {
             // SAFETY: The caller lends the local name for the call.
             let name = unsafe { qualified_name::ensure(&mut main_thread, local_name, 0, 0) };
