@@ -14,6 +14,7 @@ use super::id_map;
 use super::links;
 use super::links::SubtreeRoots;
 use super::mutation_observers::add_transient_registered_observers;
+use super::mutation_observers::may_add_transient_registered_observers;
 use super::mutation_observers::queue_a_tree_mutation_record;
 use super::node::NodeCell;
 use super::node_ref::NodeRef;
@@ -128,6 +129,12 @@ pub(crate) fn remove_all_children(main_thread: &mut MainThread<'_>, parent: Node
     //     (parent, 0).
     live_range_pre_remove_steps_for_all_children(main_thread, parent);
 
+    // OPTIMIZATION: Whether step 15 may add a transient registered observer depends on the registered observers of
+    //               parent's inclusive ancestors alone, the same for every child. Only script registers an observer,
+    //               which nothing that runs between two removals can run, and step 15 adds observers only to the
+    //               removed child, which is no inclusive ancestor of parent. So it is worked out once for all of them.
+    let step_15_may_add_observers = may_add_transient_registered_observers(parent);
+
     while let Some(node) = parent.first_child() {
         // 1. Let parent be node’s parent.
         // 2. Assert: parent is non-null.
@@ -173,7 +180,9 @@ pub(crate) fn remove_all_children(main_thread: &mut MainThread<'_>, parent: Node
         );
 
         // 15. Add transient registered observers given node and parent.
-        add_transient_registered_observers(main_thread, node, parent);
+        if step_15_may_add_observers {
+            add_transient_registered_observers(main_thread, node, parent);
+        }
 
         // 16. If suppressObservers is false, then queue a tree mutation record for parent with « », « node »,
         //     oldPreviousSibling, and oldNextSibling.
