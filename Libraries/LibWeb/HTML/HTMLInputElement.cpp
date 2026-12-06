@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/CharacterTypes.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibCore/MimeData.h>
@@ -2279,10 +2280,14 @@ WebIDL::ExceptionOr<void> HTMLInputElement::handle_src_attribute(Utf16View value
 
 HTMLInputElement::TypeAttributeState HTMLInputElement::parse_type_attribute(Utf16View type)
 {
-    // OPTIMIZATION: Only a keyword of the same length can match, which rules out most keywords without a comparison.
+    // OPTIMIZATION: Only a keyword of the same length and the same first letter, ignoring ASCII case, can match, which
+    //               rules out all keywords but at most three without comparing the strings. Every keyword is lowercase.
     auto length = type.length_in_code_units();
-#define __ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTE(keyword, state)                           \
-    if (length == keyword##sv.length() && type.equals_ignoring_ascii_case(keyword##sv)) \
+    if (length == 0)
+        return HTMLInputElement::TypeAttributeState::Text;
+    auto first_code_unit = to_ascii_lowercase(type.code_unit_at(0));
+#define __ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTE(keyword, state)                                                                             \
+    if (length == keyword##sv.length() && first_code_unit == static_cast<u8>(keyword[0]) && type.equals_ignoring_ascii_case(keyword##sv)) \
         return HTMLInputElement::TypeAttributeState::state;
     ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTES
 #undef __ENUMERATE_HTML_INPUT_TYPE_ATTRIBUTE
