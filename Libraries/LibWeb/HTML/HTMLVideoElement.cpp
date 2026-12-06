@@ -47,7 +47,7 @@ namespace Web::HTML {
 
 // NB: The video element is not to grow.
 #if defined(AK_OS_LINUX)
-static_assert(sizeof(HTMLVideoElement) == 1056);
+static_assert(sizeof(HTMLVideoElement) == 1048);
 #endif
 
 HTMLVideoElement::HTMLVideoElement(DOM::RustMadePrefix prefix)
