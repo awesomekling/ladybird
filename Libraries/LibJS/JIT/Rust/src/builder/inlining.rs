@@ -2139,7 +2139,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             InlineValue::Constant(bits) => Ok(self.constant(bits)),
             InlineValue::Node(node) => Ok(node),
             InlineValue::FrameArgument(index) => {
-                let index = self.constant(value::int32(index.cast_signed()));
+                let index = self.int32_constant(index.cast_signed());
                 let arguments_base = self.function.layout.arguments_base();
                 Ok(self.emit_checked(Op::LoadArgument { arguments_base }, &[index], Some(Repr::Tagged)))
             }
@@ -2429,7 +2429,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             .iter()
             .any(|argument| matches!(argument, InlineValue::FrameArgument(_)))
         {
-            let count = self.emit(Op::ArgumentCount, &[], Some(Repr::Tagged));
+            let count = self.emit(Op::ArgumentCount, &[], Some(Repr::Int32));
+            let count = self.tagged(count);
             self.emit_checked(
                 Op::CheckValue {
                     expected: value::int32(passed_argument_count.cast_signed()),
