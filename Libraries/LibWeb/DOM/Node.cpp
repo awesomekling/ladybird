@@ -781,6 +781,51 @@ void Node::update_layout_tree_for_removal(Node& parent)
     parent.set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::NodeRemove);
 }
 
+// Whether the removal of all children of `parent` can be reported to layout and the style engine at once, before the
+// first child leaves. A child stands where it did until its own turn as long as no child is assigned to a slot, and no
+// slots are assigned again as one child leaves in a way that moves where another stands: so for a parent outside any
+// shadow tree that is no shadow host.
+static bool removal_of_all_children_can_be_reported_at_once(Node& parent)
+{
+    if (is<ShadowRoot>(parent.root()))
+        return false;
+    auto const* parent_element = as_if<Element>(parent);
+    return !parent_element || !parent_element->is_shadow_host();
+}
+
+// OPTIMIZATION: The removal of all children of `parent` reports what each child's removal reports, see
+//               Node::update_layout_tree_for_removal() and Node::report_removal_to_style_engine(), for all of them at
+//               once: the parent is marked for a layout tree update once, one walk gathers the nodes of every child's
+//               subtree, layout detaches them in one go, and the style engine hears of the children leaving one after
+//               another in tree order, while each is still linked to the parent and to its siblings. Nothing that runs
+//               between the removals of two children reads what is reported here, see
+//               removal_of_all_children_can_be_reported_at_once().
+static void report_removal_of_all_children(Node& parent)
+{
+    GC::RootVector<GC::Ref<Node>, 64> nodes;
+    bool a_child_contributes_to_layout_tree = false;
+    for (auto* child = parent.first_child(); child; child = child->next_sibling()) {
+        if (!a_child_contributes_to_layout_tree)
+            a_child_contributes_to_layout_tree = node_contributes_to_layout_tree(*child);
+        child->for_each_shadow_including_inclusive_descendant([&](Node& node) {
+            nodes.append(node);
+            return TraversalDecision::Continue;
+        });
+    }
+
+    // NB: No child is assigned to a slot, so each child's box leaves the child list of the parent's.
+    if (a_child_contributes_to_layout_tree)
+        parent.set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::NodeRemove);
+
+    // Layout goes first, while the removed nodes still have the StyleNodeIDs the style engine retires.
+    detach_remaining_layout_nodes(parent.document(), [&](auto const& visit) {
+        for (auto node : nodes)
+            visit(*node);
+    });
+
+    CSS::record_all_children_disconnecting(parent, nodes.span());
+}
+
 void Node::detach_remaining_layout_nodes_for_removal()
 {
     detach_remaining_layout_nodes(document(), [&](auto const& visit) {
@@ -2768,9 +2813,16 @@ public:
         }
 
         if (facts.was_tracked_by_style_engine) {
-            // Layout goes first, while the removed nodes still have the StyleNodeIDs the style engine retires.
-            node->update_layout_tree_for_removal(*parent);
-            node->report_removal_to_style_engine(*parent);
+            // NB: Where all children are removed, the first child's turn can report the removal of every child, see
+            //     report_removal_of_all_children().
+            if (children_removal && !children_removal->children_reported && removal_of_all_children_can_be_reported_at_once(*parent)) {
+                report_removal_of_all_children(*parent);
+                children_removal->children_reported = true;
+            } else if (!children_removal || !children_removal->children_reported) {
+                // Layout goes first, while the removed nodes still have the StyleNodeIDs the style engine retires.
+                node->update_layout_tree_for_removal(*parent);
+                node->report_removal_to_style_engine(*parent);
+            }
         }
 
         return facts;
