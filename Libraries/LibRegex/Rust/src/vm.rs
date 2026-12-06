@@ -54,6 +54,19 @@ pub trait Input: Copy {
     fn len(self) -> usize;
     fn code_unit(self, pos: usize) -> u16;
 
+    /// The first position from `start` on whose code unit is a member of the class that `members_by_low_half`
+    /// describes, see CharRanges::byte_members_by_low_half(), or is none where `negated` says so, for an input that
+    /// finds it faster than by a look at each code unit, and nothing for any other input.
+    #[inline(always)]
+    fn find_byte_class_member(
+        self,
+        _start: usize,
+        _members_by_low_half: &[u8; 16],
+        _negated: bool,
+    ) -> Option<Option<usize>> {
+        None
+    }
+
     #[inline(always)]
     fn is_empty(self) -> bool {
         self.len() == 0
@@ -144,10 +157,67 @@ impl Input for &[u16] {
     }
 }
 
+/// The bit of each high half of an ASCII byte in the tables of CharRanges::byte_members_by_low_half(), and no bit for
+/// the high half of any other byte.
+const HIGH_HALF_BITS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0];
+
+/// The first position in `bytes` whose byte is a member of the class that `members_by_low_half` describes, or is none
+/// where `negated` says so.
+#[inline]
+fn find_byte_class_member_in(bytes: &[u8], members_by_low_half: &[u8; 16], negated: bool) -> Option<usize> {
+    let mut position = 0;
+    // OPTIMIZATION: Sixteen bytes are looked up at once: each half of a byte picks a byte of a table, and the byte is
+    //               a member where the two have a bit in common.
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::*;
+        // SAFETY: NEON is part of the baseline of every aarch64 target. Each load reads sixteen bytes that are inside
+        //         a table of sixteen bytes, or inside `bytes`, which the loop condition checks.
+        unsafe {
+            let low_table = vld1q_u8(members_by_low_half.as_ptr());
+            let high_table = vld1q_u8(HIGH_HALF_BITS.as_ptr());
+            let low_half_mask = vdupq_n_u8(0x0F);
+            while position + 16 <= bytes.len() {
+                let chunk = vld1q_u8(bytes.as_ptr().add(position));
+                let low = vqtbl1q_u8(low_table, vandq_u8(chunk, low_half_mask));
+                let high = vqtbl1q_u8(high_table, vshrq_n_u8::<4>(chunk));
+                let mut found = vtstq_u8(low, high);
+                if negated {
+                    found = vmvnq_u8(found);
+                }
+                // NB: This narrows each byte of the result to four bits of one word.
+                let bits = vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(found))));
+                if bits != 0 {
+                    return Some(position + (bits.trailing_zeros() / 4) as usize);
+                }
+                position += 16;
+            }
+        }
+    }
+    bytes[position..]
+        .iter()
+        .position(|&byte| {
+            let is_member = members_by_low_half[usize::from(byte & 0x0F)] & HIGH_HALF_BITS[usize::from(byte >> 4)] != 0;
+            is_member != negated
+        })
+        .map(|offset| position + offset)
+}
+
 impl Input for &[u8] {
     #[inline(always)]
     fn len(self) -> usize {
         <[u8]>::len(self)
+    }
+
+    #[inline(always)]
+    fn find_byte_class_member(
+        self,
+        start: usize,
+        members_by_low_half: &[u8; 16],
+        negated: bool,
+    ) -> Option<Option<usize>> {
+        let bytes = self.get(start..)?;
+        Some(find_byte_class_member_in(bytes, members_by_low_half, negated).map(|offset| start + offset))
     }
 
     #[inline(always)]
@@ -1039,6 +1109,18 @@ fn execute_simple_scan_into<I: Input>(
         }
         SimpleScan::CharClass { ranges, negated } if !program.unicode => {
             // Without the u and v flags, every code unit is a character of its own.
+            // OPTIMIZATION: An input of bytes finds a member of a class whose only members among bytes are ASCII
+            //               without a look at each byte.
+            if let Some(members_by_low_half) = ranges.byte_members_by_low_half()
+                && let Some(found) = input.find_byte_class_member(start_pos, members_by_low_half, *negated)
+            {
+                let Some(pos) = found else {
+                    return false;
+                };
+                out[0] = pos as i32;
+                out[1] = pos as i32 + 1;
+                return true;
+            }
             for pos in start_pos..input.len() {
                 let code_unit = u32::from(input.code_unit(pos));
                 if ranges.contains(code_unit) != *negated {

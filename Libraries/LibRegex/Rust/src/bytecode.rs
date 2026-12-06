@@ -270,6 +270,12 @@ pub enum SimpleMatch {
 pub struct CharRanges {
     ranges: Vec<CharRange>,
     ascii: [u64; 2],
+    /// For each low half of a byte, the high halves, as bits, of the ASCII members of the class that end in it. A
+    /// search through bytes looks up both halves of many bytes at once with it.
+    ascii_by_low_half: [u8; 16],
+    /// Whether the class has a member from U+0080 to U+00FF, which a search through bytes cannot find with the ASCII
+    /// members alone.
+    has_latin1_supplement_member: bool,
 }
 
 impl CharRanges {
@@ -280,7 +286,26 @@ impl CharRanges {
                 ascii[(code_point / 64) as usize] |= 1 << (code_point % 64);
             }
         }
-        Self { ranges, ascii }
+        let mut ascii_by_low_half = [0u8; 16];
+        for code_point in 0..0x80u32 {
+            if ascii[(code_point / 64) as usize] & (1 << (code_point % 64)) != 0 {
+                ascii_by_low_half[(code_point & 0xF) as usize] |= 1 << (code_point >> 4);
+            }
+        }
+        let has_latin1_supplement_member = ranges.iter().any(|range| range.start <= 0xFF && range.end >= 0x80);
+        Self {
+            ranges,
+            ascii,
+            ascii_by_low_half,
+            has_latin1_supplement_member,
+        }
+    }
+
+    /// The table that finds the ASCII members of the class among bytes, where the class has no other member that is a
+    /// byte, so that a byte is a member of the class exactly when the table says so.
+    #[inline(always)]
+    pub fn byte_members_by_low_half(&self) -> Option<&[u8; 16]> {
+        (!self.has_latin1_supplement_member).then_some(&self.ascii_by_low_half)
     }
 
     /// Whether `code_point` is in one of the ranges.
