@@ -425,15 +425,22 @@ impl Regex {
             .then_some(alts[0][0])
             .filter(|&first| first <= 0x7F && !is_ascii_alpha(first));
 
-        // OPTIMIZATION: Most candidates differ from every alternative at the code unit after the first, as the < of
-        //               most tags does from /<script|<style|<link/i, so the second code units of the alternatives are
-        //               kept as a set too, and a candidate whose second code unit is not in it is passed over without a
-        //               look at each alternative.
-        let mut second_code_units = [false; 128];
-        let has_second_code_units = min_alt_len >= 2 && alts.iter().all(|alt| alt[1] <= 0x7F);
-        if has_second_code_units {
+        // OPTIMIZATION: Most candidates differ from every alternative within a few code units, as the < of most tags
+        //               does from /<script|<style|<link/i, so the code units of the alternatives at each of the first
+        //               few places after the first are kept as sets too, and a candidate with a code unit that is in
+        //               none of them at its place is passed over without a look at each alternative.
+        const CHECKED_PLACES: usize = 3;
+        let checked_places = (min_alt_len - 1).min(CHECKED_PLACES);
+        let mut code_units_at_places = [[false; 128]; CHECKED_PLACES];
+        let has_code_units_at_places = checked_places > 0
+            && alts
+                .iter()
+                .all(|alt| alt[1..=checked_places].iter().all(|&unit| unit <= 0x7F));
+        if has_code_units_at_places {
             for alt in alts {
-                second_code_units[fold_ascii_for_compare(alt[1]) as usize] = true;
+                for (place, code_units) in code_units_at_places.iter_mut().enumerate().take(checked_places) {
+                    code_units[fold_ascii_for_compare(alt[place + 1]) as usize] = true;
+                }
             }
         }
 
@@ -449,10 +456,13 @@ impl Regex {
                 None => return false,
             }
 
-            if has_second_code_units {
-                // NB: Every alternative has two code units or more, so the candidate has one after it.
-                let second = input.code_unit(pos + 1);
-                if second > 0x7F || !second_code_units[fold_ascii_for_compare(second) as usize] {
+            if has_code_units_at_places {
+                // NB: The shortest alternative fits at the candidate, so the candidate has these code units after it.
+                let differs = (0..checked_places).any(|place| {
+                    let code_unit = input.code_unit(pos + 1 + place);
+                    code_unit > 0x7F || !code_units_at_places[place][fold_ascii_for_compare(code_unit) as usize]
+                });
+                if differs {
                     pos += 1;
                     continue;
                 }
