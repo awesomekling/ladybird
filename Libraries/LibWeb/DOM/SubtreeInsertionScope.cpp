@@ -12,18 +12,24 @@
 
 namespace Web::DOM {
 
-SubtreeInsertionScope::SubtreeInsertionScope(Node& parent, Node& node)
+SubtreeInsertionScope::SubtreeInsertionScope(Node& parent)
     : m_parent(parent)
-    , m_node(node)
     , m_document(parent.document())
-    , m_enclosing_scope(m_document->subtree_insertion_scope())
 {
+}
+
+void SubtreeInsertionScope::enter(Node& node)
+{
+    m_node = node;
+    m_enclosing_scope = m_document->subtree_insertion_scope();
     m_document->set_subtree_insertion_scope({}, this);
 }
 
-SubtreeInsertionScope::~SubtreeInsertionScope()
+void SubtreeInsertionScope::leave()
 {
+    VERIFY(m_document->subtree_insertion_scope() == this);
     m_document->set_subtree_insertion_scope({}, m_enclosing_scope);
+    m_enclosing_scope = nullptr;
 }
 
 ReadonlySpan<GC::Ref<Element>> SubtreeInsertionScope::inclusive_fieldset_ancestors_of_parent()
