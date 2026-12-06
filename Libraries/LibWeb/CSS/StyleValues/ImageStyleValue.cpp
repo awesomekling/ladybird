@@ -275,7 +275,7 @@ void ImageStyleValue::unregister_client(Client& client) const
 
     resource->unregister_image_style_value(*this);
     if (resource->can_be_removed())
-        document->remove_css_image_resource_if_unused(resource->key());
+        document->note_css_image_resource_unused(resource->key());
 }
 
 void ImageStyleValue::notify_clients_did_update() const

@@ -8048,15 +8048,35 @@ CSS::ImageStyleValueResource& Document::create_css_image_resource(CSS::ImageStyl
     return resource_ref;
 }
 
-void Document::remove_css_image_resource_if_unused(CSS::ImageStyleValueResourceKey const& key)
+void Document::note_css_image_resource_unused(CSS::ImageStyleValueResourceKey const& key)
 {
+    // OPTIMIZATION: A resource whose last user leaves stays until the rendering is next updated, see
+    //               remove_unused_css_image_resources(). Elements replaced by others that take the same image, as a
+    //               subtree rebuilt from markup is, let the new users take the resource the old ones left rather than
+    //               fetch the image anew. The resource stops animating its image as its last user leaves, and the
+    //               resources left unused are bounded, so one left behind holds only memory, and not for long.
+    static constexpr size_t unused_css_image_resource_limit = 32;
+
     auto* resource = css_image_resource(key);
     if (!resource || !resource->can_be_removed())
         return;
-    if (key.has_request_url_modifiers())
-        m_css_image_resources_with_request_url_modifiers.remove(key);
-    else
-        m_css_image_resources.remove(key.url);
+    m_unused_css_image_resource_keys.append(key);
+    if (m_unused_css_image_resource_keys.size() > unused_css_image_resource_limit)
+        remove_unused_css_image_resources();
+}
+
+void Document::remove_unused_css_image_resources()
+{
+    // NB: A key can be noted more than once, and a resource noted can have taken a new user since.
+    for (auto const& key : exchange(m_unused_css_image_resource_keys, {})) {
+        auto* resource = css_image_resource(key);
+        if (!resource || !resource->can_be_removed())
+            continue;
+        if (key.has_request_url_modifiers())
+            m_css_image_resources_with_request_url_modifiers.remove(key);
+        else
+            m_css_image_resources.remove(key.url);
+    }
 }
 
 void Document::prune_image_resource_caches()
