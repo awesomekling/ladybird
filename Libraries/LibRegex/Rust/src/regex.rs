@@ -425,6 +425,18 @@ impl Regex {
             .then_some(alts[0][0])
             .filter(|&first| first <= 0x7F && !is_ascii_alpha(first));
 
+        // OPTIMIZATION: Most candidates differ from every alternative at the code unit after the first, as the < of
+        //               most tags does from /<script|<style|<link/i, so the second code units of the alternatives are
+        //               kept as a set too, and a candidate whose second code unit is not in it is passed over without a
+        //               look at each alternative.
+        let mut second_code_units = [false; 128];
+        let has_second_code_units = min_alt_len >= 2 && alts.iter().all(|alt| alt[1] <= 0x7F);
+        if has_second_code_units {
+            for alt in alts {
+                second_code_units[fold_ascii_for_compare(alt[1]) as usize] = true;
+            }
+        }
+
         let mut pos = start;
         let end = input.len() - min_alt_len + 1;
         while pos < end {
@@ -435,6 +447,15 @@ impl Regex {
             match candidate {
                 Some(candidate_pos) => pos = candidate_pos,
                 None => return false,
+            }
+
+            if has_second_code_units {
+                // NB: Every alternative has two code units or more, so the candidate has one after it.
+                let second = input.code_unit(pos + 1);
+                if second > 0x7F || !second_code_units[fold_ascii_for_compare(second) as usize] {
+                    pos += 1;
+                    continue;
+                }
             }
 
             let folded_first_code_unit = fold_ascii_for_compare(input.code_unit(pos));
