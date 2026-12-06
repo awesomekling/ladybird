@@ -1591,14 +1591,21 @@ public:
                 // OPTIMIZATION: The code units of each string are kept beside it, so that a string of another length
                 //               is passed over with one compare, and one of the same length is compared without
                 //               looking at how the string is stored.
+                // OPTIMIZATION: Strings that differ often have the same length and the same start, as the titles and
+                //               the identifiers of the items of a list do, so the last code units of each string are
+                //               kept beside it as one word, and a string that differs there is passed over without a
+                //               look at the rest.
+                auto last_code_units = last_code_units_of(code_units);
                 for (size_t index = 0; index < m_strings.size(); ++index) {
-                    if (m_code_units[index] == code_units)
+                    if (m_last_code_units[index] == last_code_units && m_code_units[index] == code_units)
                         return m_strings[index];
                 }
                 auto string = make_string();
                 m_strings[m_next_index] = string;
                 auto view = m_strings[m_next_index].utf16_view();
                 m_code_units[m_next_index] = view.has_latin1_storage() ? view.latin1_span() : ReadonlyBytes {};
+                // NB: A string that is not stored at one byte per code unit has no code units here, and is never found.
+                m_last_code_units[m_next_index] = last_code_units;
                 m_next_index = (m_next_index + 1) % m_strings.size();
                 return string;
             }
@@ -1607,7 +1614,17 @@ public:
     }
 
 private:
+    // NB: The strings looked up here are longer than a short string, which is at least a word.
+    static u64 last_code_units_of(ReadonlyBytes code_units)
+    {
+        static_assert(AK::Detail::MAX_SHORT_STRING_BYTE_COUNT + 1 >= sizeof(u64));
+        u64 last_code_units;
+        __builtin_memcpy(&last_code_units, code_units.data() + code_units.size() - sizeof(u64), sizeof(u64));
+        return last_code_units;
+    }
+
     Array<Utf16String, 8> m_strings;
+    Array<u64, 8> m_last_code_units {};
     // NB: These point into the strings, which keep them alive. A slot that holds no string yet, or one that is not
     //     stored at one byte per code unit, has no code units, which no string looked up here has.
     Array<ReadonlyBytes, 8> m_code_units {};
