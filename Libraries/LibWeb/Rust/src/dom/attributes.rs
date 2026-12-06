@@ -1429,8 +1429,10 @@ pub unsafe extern "C" fn rust_dom_append_attributes_to_new_element(
     let Some(shared) = core.data().share() else {
         return;
     };
+    // NB: An element that adopts the list takes its declarations too, which only declarations that every element with
+    //     the same style attribute gets allow, see DOM::Element::attribute_changed().
     // SAFETY: The list holds the values that the caller passed, where it still has them.
-    if !unsafe { shared.holds(names, values) } {
+    if !unsafe { shared.holds(names, values) } || !shared.inline_declarations_can_be_adopted() {
         shared.release(&mut main_thread);
         return;
     }
@@ -1592,7 +1594,8 @@ pub unsafe extern "C" fn rust_dom_reserve_attributes(element: &NodeCell, capacit
 }
 
 /// Makes `declarations`, a block whose ownership passes to the call, or null, the declarations of `element`'s style
-/// attribute, which its data keeps, and drops those it had.
+/// attribute, which its data keeps, and drops those it had. `are_shareable` says whether every element of the
+/// element's node document whose style attribute has the value the element's has gets the same block from it.
 ///
 /// # Safety
 ///
@@ -1602,6 +1605,7 @@ pub unsafe extern "C" fn rust_dom_reserve_attributes(element: &NodeCell, capacit
 pub unsafe extern "C" fn rust_dom_element_set_inline_declarations(
     element: &NodeCell,
     declarations: *mut DeclarationBlock,
+    are_shareable: bool,
 ) {
     // SAFETY: Guaranteed by the caller.
     let main_thread = unsafe { main_thread() };
@@ -1612,7 +1616,7 @@ pub unsafe extern "C" fn rust_dom_element_set_inline_declarations(
         .expect("only an element has a style attribute")
         .data();
     // SAFETY: Guaranteed by the caller.
-    unsafe { data.set_inline_declarations(declarations) };
+    unsafe { data.set_inline_declarations(declarations, are_shareable) };
 }
 
 /// Takes the declarations of `element`'s style attribute out of its data, and gives them back, whose ownership passes
