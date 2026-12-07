@@ -198,15 +198,16 @@ fn committed_layout_answers_read(
     })
 }
 
-/// Whether `style_node` (a live SVG box, a text node inside one, or a newly inserted node not yet built) lies inside a
-/// live SVG box in the committed layout tree.
+/// Whether `style_node` (a live SVG box, a text node inside one, a newly inserted node not yet built, or an already
+/// disconnected node that never had a box) cannot affect boxes outside SVG during a layout tree build.
 fn pending_build_node_is_inside_svg_box(arena: &LayoutNodeArena, mut style_node: StyleNodeID) -> bool {
+    let mut visited_any_parent = false;
     loop {
         let slot = arena.bound_row(style_node);
         if !slot.is_invalid()
             && let Some(kind) = crate::painting::paint_read::GeometryRead::node_kind_if_live(arena, slot)
         {
-            if super::node_facts::kind_is_svg_box(kind) {
+            if super::node_facts::kind_is_svg_box(kind) || kind == super::node_data::NodeKind::SVGSVGBox {
                 return true;
             }
             if !super::node_facts::kind_is_text(kind) {
@@ -214,8 +215,9 @@ fn pending_build_node_is_inside_svg_box(arena: &LayoutNodeArena, mut style_node:
             }
         }
         let Some(parent) = arena.flat_tree_parent(style_node) else {
-            return false;
+            return !visited_any_parent && slot.is_invalid() && arena.document_style_node() != Some(style_node);
         };
+        visited_any_parent = true;
         style_node = parent;
     }
 }
