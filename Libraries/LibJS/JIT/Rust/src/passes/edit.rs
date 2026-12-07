@@ -217,8 +217,46 @@ pub fn clean_up_control_flow(graph: &mut Graph, work: &Zone) {
 
     // Keep the predecessor entries (and their phi inputs) of reachable
     // blocks that still branch here, as many times as they do.
+    enum RemainingEdges<'w> {
+        Inline { blocks: [BlockId; 3], len: u8 },
+        Many(ZoneVec<'w, BlockId>),
+    }
+    impl<'w> RemainingEdges<'w> {
+        fn remove_one(&mut self, target_index: usize) -> bool {
+            match self {
+                Self::Inline { blocks, len } => {
+                    let slice = &mut blocks[..usize::from(*len)];
+                    let Some(pos) = slice.iter().position(|successor| successor.index() == target_index) else {
+                        return false;
+                    };
+                    *len -= 1;
+                    slice[pos] = slice[usize::from(*len)];
+                    true
+                }
+                Self::Many(vec) => {
+                    let Some(pos) = vec.iter().position(|successor| successor.index() == target_index) else {
+                        return false;
+                    };
+                    vec.swap_remove(pos);
+                    true
+                }
+            }
+        }
+    }
     let mut remaining_edges = ZoneVec::from_iter_in(
-        (0..block_count).map(|block| ZoneVec::from_slice_in(&graph.successors(BlockId::from_index(block)), work)),
+        (0..block_count).map(|block| {
+            let successors = graph.successors(BlockId::from_index(block));
+            if successors.len() <= 3 {
+                let mut blocks = [BlockId(0); 3];
+                blocks[..successors.len()].copy_from_slice(&successors);
+                RemainingEdges::Inline {
+                    blocks,
+                    len: successors.len() as u8,
+                }
+            } else {
+                RemainingEdges::Many(ZoneVec::from_slice_in(&successors, work))
+            }
+        }),
         work,
     );
     let mut keep = ZoneVec::new_in(work);
@@ -232,12 +270,7 @@ pub fn clean_up_control_flow(graph: &mut Graph, work: &Zone) {
             if !reachable[predecessor.index()] {
                 return false;
             }
-            let successors = &mut remaining_edges[predecessor.index()];
-            let Some(index) = successors.iter().position(|successor| successor.index() == block) else {
-                return false;
-            };
-            successors.swap_remove(index);
-            true
+            remaining_edges[predecessor.index()].remove_one(block)
         }));
         if keep.iter().all(|keep| *keep) {
             continue;
