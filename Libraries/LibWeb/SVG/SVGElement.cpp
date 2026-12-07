@@ -587,7 +587,7 @@ void SVGElement::update_use_elements_that_reference_this()
 void SVGElement::invalidate_element_instances(ElementInstancesToInvalidate element_instances_to_invalidate)
 {
     auto* data = static_cast<RareData*>(rare_data());
-    if (!data)
+    if (!data || data->element_instances.is_empty())
         return;
 
     GC::RootVector<GC::Ref<SVGElement>> invalidated_element_instances;
