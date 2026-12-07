@@ -2387,6 +2387,102 @@ impl Object {
     ) -> ThrowCompletionOr<Value> {
         assert!(!receiver.is_empty());
 
+        // OPTIMIZATION: Walk ordinary objects in the prototype chain iteratively without constructing
+        //               PropertyDescriptors or recursing through virtual [[Get]] / [[GetOwnProperty]] / [[GetPrototypeOf]].
+        if !property_key.is_number() {
+            let is_fast_ordinary = |object: &Object| {
+                let methods = object.methods();
+                !object.has_unimplemented_properties()
+                    && !object.has_intrinsic_accessors()
+                    && core::ptr::fn_addr_eq(
+                        methods.internal_get_own_property,
+                        ORDINARY_OBJECT_METHODS.internal_get_own_property,
+                    )
+                    && is_ordinary_method!(methods, internal_get)
+                    && methods.internal_get_prototype_of.is_none()
+            };
+            if is_fast_ordinary(self) {
+                let mut current = self.as_gc();
+                let mut current_phase = phase;
+                loop {
+                    if let Some(metadata) = current.shape().lookup(property_key) {
+                        let value = current.get_direct(metadata.offset);
+                        if !value.is_accessor() {
+                            if let Some(cacheable_metadata) = cacheable_metadata {
+                                match current_phase {
+                                    PropertyLookupPhase::OwnProperty => {
+                                        *cacheable_metadata = CacheableGetPropertyMetadata {
+                                            r#type: CacheableGetPropertyMetadataType::GetOwnProperty,
+                                            property_offset: Some(metadata.offset),
+                                            prototype: None,
+                                            ..Default::default()
+                                        };
+                                    }
+                                    PropertyLookupPhase::PrototypeChain => {
+                                        assert!(current.shape().is_prototype_shape());
+                                        assert!(
+                                            current
+                                                .shape()
+                                                .prototype_chain_validity()
+                                                .expect("a prototype shape has a validity")
+                                                .is_valid()
+                                        );
+                                        *cacheable_metadata = CacheableGetPropertyMetadata {
+                                            r#type: CacheableGetPropertyMetadataType::GetPropertyInPrototypeChain,
+                                            property_offset: Some(metadata.offset),
+                                            prototype: Some(current),
+                                            ..Default::default()
+                                        };
+                                    }
+                                }
+                            }
+                            return Ok(value);
+                        }
+                        if current == self.as_gc() {
+                            break;
+                        }
+                        return current.ordinary_get(
+                            vm,
+                            property_key,
+                            receiver,
+                            cacheable_metadata,
+                            current_phase,
+                        );
+                    }
+
+                    let Some(parent) = current.shape().prototype() else {
+                        if let Some(cacheable_metadata) = cacheable_metadata
+                            && cacheable_metadata.property_absence_is_cacheable
+                        {
+                            cacheable_metadata.r#type = CacheableGetPropertyMetadataType::GetMissingProperty;
+                        }
+                        return Ok(Value::UNDEFINED);
+                    };
+
+                    if let Some(cacheable_metadata) = cacheable_metadata.as_deref_mut()
+                        && !parent.is_cacheable_for_absence_of(vm, property_key)
+                    {
+                        cacheable_metadata.property_absence_is_cacheable = false;
+                    }
+                    if cacheable_metadata.is_some() && !current.is_cacheable_for_inherited_property() {
+                        cacheable_metadata = None;
+                    }
+
+                    if !is_fast_ordinary(&parent) {
+                        return parent.internal_get(
+                            vm,
+                            property_key,
+                            receiver,
+                            cacheable_metadata,
+                            PropertyLookupPhase::PrototypeChain,
+                        );
+                    }
+                    current = parent;
+                    current_phase = PropertyLookupPhase::PrototypeChain;
+                }
+            }
+        }
+
         // 1. Let desc be ? O.[[GetOwnProperty]](P).
         let descriptor = self.internal_get_own_property(vm, property_key)?;
 
@@ -3880,7 +3976,7 @@ impl Object {
     }
 
     #[inline(always)]
-    fn ensure_named_storage_capacity(&self, needed: u32) {
+    pub(crate) fn ensure_named_storage_capacity(&self, needed: u32) {
         let old_capacity = self.named_storage_capacity();
         if needed <= old_capacity {
             return;
