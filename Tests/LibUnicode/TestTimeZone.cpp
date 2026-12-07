@@ -162,3 +162,39 @@ TEST_CASE(time_zone_offset_with_dst)
     test_offset("America/Asuncion"sv, 1663568128, offset(-1, 4, 00, 00), No);  // September 19, 2022 2:15:28 AM Asuncion (September 19, 2022 6:15:28 AM UTC)
     test_offset("America/Asuncion"sv, 1671464038, offset(-1, 3, 00, 00), Yes); // December 19, 2022 12:33:58 PM Asuncion (December 19, 2022 3:33:58 PM UTC)
 }
+
+TEST_CASE(time_zone_offset_dst_transitions)
+{
+    auto const new_york = "America/New_York"_utf16;
+    auto const est = offset(-1, 5, 00, 00);
+    auto const edt = offset(-1, 4, 00, 00);
+
+    // 2022-03-13T07:00:00Z: America/New_York springs forward from EST (-5h) to EDT (-4h).
+    constexpr i64 spring_forward_ms = 1647154800000LL;
+    auto check = [&](i64 ms, Unicode::TimeZoneTime time_type, AK::Duration expected_offset, Unicode::TimeZoneOffset::InDST expected_dst) {
+        auto result = Unicode::time_zone_offset(new_york, AK::UnixDateTime::from_milliseconds_since_epoch(ms), time_type);
+        VERIFY(result.has_value());
+        EXPECT_EQ(result->offset, expected_offset);
+        EXPECT_EQ(result->in_dst, expected_dst);
+    };
+
+    // Prime the cache in EST, then query right up to and across the spring-forward boundary.
+    check(spring_forward_ms - 86400000LL, Unicode::TimeZoneTime::UTC, est, No);
+    check(spring_forward_ms - 1, Unicode::TimeZoneTime::UTC, est, No);
+    check(spring_forward_ms, Unicode::TimeZoneTime::UTC, edt, Yes);
+    check(spring_forward_ms + 1, Unicode::TimeZoneTime::UTC, edt, Yes);
+
+    // 2022-11-06T06:00:00Z: America/New_York falls back from EDT (-4h) to EST (-5h).
+    constexpr i64 fall_back_ms = 1667714400000LL;
+    check(fall_back_ms - 1, Unicode::TimeZoneTime::UTC, edt, Yes);
+    check(fall_back_ms, Unicode::TimeZoneTime::UTC, est, No);
+    check(fall_back_ms + 1, Unicode::TimeZoneTime::UTC, est, No);
+
+    // Local time around fall-back: 01:30 local is ambiguous (FORMER -> EDT), 02:00 local is unambiguous EST.
+    constexpr i64 local_0130_ms = fall_back_ms - 4 * 3600000LL - 30 * 60000LL;
+    constexpr i64 local_0200_ms = fall_back_ms - 4 * 3600000LL;
+    check(local_0130_ms - 86400000LL, Unicode::TimeZoneTime::Local, edt, Yes);
+    check(local_0130_ms, Unicode::TimeZoneTime::Local, edt, Yes);
+    check(local_0200_ms, Unicode::TimeZoneTime::Local, est, No);
+    check(local_0200_ms + 86400000LL, Unicode::TimeZoneTime::Local, est, No);
+}

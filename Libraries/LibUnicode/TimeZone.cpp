@@ -12,6 +12,7 @@
 #include <LibUnicode/ICU.h>
 #include <LibUnicode/TextMapping.h>
 #include <LibUnicode/TimeZone.h>
+#include <math.h>
 
 #include <unicode/basictz.h>
 #include <unicode/timezone.h>
@@ -201,6 +202,29 @@ static UDate to_icu_time(UnixDateTime time)
 
 Optional<TimeZoneOffset> time_zone_offset(Utf16View time_zone, UnixDateTime time, TimeZoneTime time_type)
 {
+    struct OffsetIntervalCacheEntry {
+        Utf16String time_zone;
+        TimeZoneTime time_type { TimeZoneTime::UTC };
+        UDate interval_start { 0 };
+        UDate interval_end { 0 };
+        TimeZoneOffset offset {};
+        bool valid { false };
+    };
+    static constexpr size_t CACHE_SIZE = 4;
+    static thread_local Array<OffsetIntervalCacheEntry, CACHE_SIZE> s_cache {};
+    static thread_local size_t s_next_evict { 0 };
+
+    auto icu_time = to_icu_time(time);
+    for (auto const& entry : s_cache) {
+        if (entry.valid
+            && entry.time_type == time_type
+            && icu_time >= entry.interval_start
+            && icu_time < entry.interval_end
+            && entry.time_zone == time_zone) {
+            return entry.offset;
+        }
+    }
+
     UErrorCode status = U_ZERO_ERROR;
 
     auto time_zone_data = TimeZoneData::for_time_zone(time_zone);
@@ -210,19 +234,68 @@ Optional<TimeZoneOffset> time_zone_offset(Utf16View time_zone, UnixDateTime time
     i32 raw_offset = 0;
     i32 dst_offset = 0;
 
-    auto icu_time = to_icu_time(time);
-
+    auto& basic_time_zone = as<icu::BasicTimeZone>(time_zone_data->time_zone());
     if (time_type == TimeZoneTime::Local)
-        as<icu::BasicTimeZone>(time_zone_data->time_zone()).getOffsetFromLocal(icu_time, UCAL_TZ_LOCAL_FORMER, UCAL_TZ_LOCAL_FORMER, raw_offset, dst_offset, status);
+        basic_time_zone.getOffsetFromLocal(icu_time, UCAL_TZ_LOCAL_FORMER, UCAL_TZ_LOCAL_FORMER, raw_offset, dst_offset, status);
     else
-        time_zone_data->time_zone().getOffset(icu_time, false, raw_offset, dst_offset, status);
+        basic_time_zone.getOffset(icu_time, false, raw_offset, dst_offset, status);
     if (icu_failure(status))
         return {};
 
-    return TimeZoneOffset {
+    TimeZoneOffset result {
         .offset = AK::Duration::from_milliseconds(raw_offset + dst_offset),
         .in_dst = dst_offset == 0 ? TimeZoneOffset::InDST::No : TimeZoneOffset::InDST::Yes,
     };
+
+    // Cache the surrounding constant-offset interval bounded by adjacent DST/offset transitions.
+    // For local queries, exclude the ambiguous or skipped window around each transition.
+    auto utc_query_time = time_type == TimeZoneTime::Local ? icu_time - static_cast<UDate>(raw_offset + dst_offset) : icu_time;
+    UDate interval_start = -static_cast<UDate>(INFINITY);
+    UDate interval_end = static_cast<UDate>(INFINITY);
+
+    struct TransitionOffsets {
+        UDate from;
+        UDate to;
+    };
+    auto transition_offsets = [](icu::TimeZoneTransition const& transition) {
+        return TransitionOffsets {
+            .from = static_cast<UDate>(transition.getFrom()->getRawOffset() + transition.getFrom()->getDSTSavings()),
+            .to = static_cast<UDate>(transition.getTo()->getRawOffset() + transition.getTo()->getDSTSavings()),
+        };
+    };
+
+    icu::TimeZoneTransition prev_transition;
+    if (basic_time_zone.getPreviousTransition(utc_query_time, true, prev_transition)) {
+        if (time_type == TimeZoneTime::Local) {
+            auto [from, to] = transition_offsets(prev_transition);
+            interval_start = prev_transition.getTime() + max(from, to) + 1.0;
+        } else {
+            interval_start = prev_transition.getTime();
+        }
+    }
+
+    icu::TimeZoneTransition next_transition;
+    if (basic_time_zone.getNextTransition(utc_query_time, false, next_transition)) {
+        if (time_type == TimeZoneTime::Local) {
+            auto [from, to] = transition_offsets(next_transition);
+            interval_end = next_transition.getTime() + min(from, to);
+        } else {
+            interval_end = next_transition.getTime();
+        }
+    }
+
+    if (icu_time >= interval_start && icu_time < interval_end) {
+        auto& slot = s_cache[s_next_evict];
+        s_next_evict = (s_next_evict + 1) % CACHE_SIZE;
+        slot.time_zone = Utf16String::from_utf16(time_zone);
+        slot.time_type = time_type;
+        slot.interval_start = interval_start;
+        slot.interval_end = interval_end;
+        slot.offset = result;
+        slot.valid = true;
+    }
+
+    return result;
 }
 
 Vector<TimeZoneOffset> disambiguated_time_zone_offsets(Utf16View time_zone, UnixDateTime time)
