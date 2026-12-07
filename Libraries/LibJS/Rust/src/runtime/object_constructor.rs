@@ -748,6 +748,7 @@ fn try_assign_directly_from_shape(vm: &Vm, target: &Object, source: &Object) -> 
         )
     )]
     let mut properties: Vec<(PropertyKey, u32, Option<u32>)> = Vec::with_capacity(source_shape.property_count() as usize);
+    let mut new_property_count: u32 = 0;
     let mut can_fast_copy = true;
     source_shape.for_each_property_in_insertion_order(|property_key, metadata| {
         if !property_key.is_string() {
@@ -768,6 +769,7 @@ fn try_assign_directly_from_shape(vm: &Vm, target: &Object, source: &Object) -> 
             }
             Some(target_meta.offset)
         } else {
+            new_property_count += 1;
             None
         };
         properties.push((property_key.clone(), metadata.offset, target_offset));
@@ -776,6 +778,10 @@ fn try_assign_directly_from_shape(vm: &Vm, target: &Object, source: &Object) -> 
 
     if !can_fast_copy || !target.set_of_properties_of_creates_them(vm, source) {
         return Ok(false);
+    }
+
+    if new_property_count > 0 {
+        target.ensure_named_storage_capacity(target_shape.property_count().saturating_add(new_property_count));
     }
 
     for (property_key, source_offset, target_offset) in &properties {
