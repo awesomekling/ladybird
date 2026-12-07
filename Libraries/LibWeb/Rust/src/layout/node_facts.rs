@@ -903,6 +903,15 @@ pub(crate) fn kind_is_svg_box(kind: NodeKind) -> bool {
     )
 }
 
+/// Whether `kind` is a replaced box whose natural dimensions come solely from its own attributes or media resource and
+/// never from laying out its DOM children.
+pub(crate) fn is_self_sized_replaced_box(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::SVGSVGBox | NodeKind::ImageBox | NodeKind::CanvasBox | NodeKind::VideoBox
+    )
+}
+
 /// A pass-scoped lens over one node's facts. Pure classification reads the
 /// arena NodeData directly; style-derived answers read the per-slot style
 /// snapshot; content-derived answers read the kind-gated lazy fact stores.

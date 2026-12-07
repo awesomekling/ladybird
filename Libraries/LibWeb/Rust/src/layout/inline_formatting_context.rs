@@ -2462,7 +2462,21 @@ impl<'context> InlineFormattingContext<'context> {
         laid_out.report_percentage_block_size_dependency_of(self.run, node);
         let baselines = laid_out.baselines();
         let cells = laid_out.cells();
-        self.keep_placed_atomic_inline(node, laid_out.placed_child());
+        let mut placed_child = laid_out.placed_child();
+        if node_facts::is_self_sized_replaced_box(self.pass.node_data(node).kind.get()) {
+            let style = self.style(node);
+            let mut held = fragment_tree::SizeHeld::INLINE
+                .with(fragment_tree::SizeHeld::BLOCK)
+                .with(fragment_tree::SizeHeld::SEALED);
+            if [style.height(), style.min_height(), style.max_height()]
+                .iter()
+                .any(|size| size.contains_percentage() || size.calc_size().is_some() || size.is_stretch())
+            {
+                held = held.with(fragment_tree::SizeHeld::TAKES_IN_BLOCK_SIZE_OF_CONTAINING_BLOCK);
+            }
+            placed_child = placed_child.with_size_held(held);
+        }
+        self.keep_placed_atomic_inline(node, placed_child);
         self.keep_atomic_inline_fragment_arrival(node, laid_out.into_fragment_arrival(self.run));
         (baselines, cells)
     }

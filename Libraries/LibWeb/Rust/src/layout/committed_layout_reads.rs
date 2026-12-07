@@ -20,15 +20,16 @@
 //!
 //! This file knows no rule of CSS. The code that sizes a box decides what it holds.
 
-use crate::css::css_enums::{content_visibility, overflow};
+use crate::css::css_enums::{content_visibility, overflow, transform_box};
 use crate::css::css_pixels::{CssPixels, FIXED_POINT_DENOMINATOR};
 use crate::layout::LayoutNodeArena;
 use crate::layout::fragment_tree::SizeHeld;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
+use crate::layout::node_facts;
 use crate::painting::client_rects::can_compute_client_rects_without_visual_context_update;
 use crate::painting::paint_read::{GeometryRead, PaintRead};
 use crate::painting::paintable_geometry::{absolute_rect_or_default, fragment_count};
-use crate::painting::style_queries::is_fixed_position;
+use crate::painting::style_queries::{has_css_transform, is_fixed_position};
 
 /// How the committed border box of a box holds for a read of its place in the viewport.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,6 +129,7 @@ impl LayoutNodeArena {
         //     fragment has a place for each.
         let holds_in_document = self.committed_boxes_are_those_of(node, chain, viewport_size)
             && can_compute_client_rects_without_visual_context_update(self, node, true)
+            && self.svg_ancestor_transforms_hold(node)
             && fragment_count(self, node) == 1
             && self.box_keeps_place_and_sizes(node);
         // NB: Script can see a scroll offset that a layout update changed, whatever it reads.
@@ -153,6 +155,30 @@ impl LayoutNodeArena {
         } else {
             CommittedRect::DoesNotHold
         }
+    }
+
+    /// Whether the transforms of any SVG ancestors of `node` still hold while layout is pending. An unchanged SVG
+    /// container whose transform uses `view-box` (the default) and has no `offset-path` resolves against the `<svg>`
+    /// viewport rather than its children's bounding boxes, so pending changes to sibling descendants cannot alter it.
+    fn svg_ancestor_transforms_hold(&self, node: NodeSlotId) -> bool {
+        if !node_facts::kind_is_svg_box(self.data(node).kind.get()) {
+            return true;
+        }
+        let mut current = self.data(node).parent.get();
+        while !current.is_invalid() && node_facts::kind_is_svg_box(self.data(current).kind.get()) {
+            if self.row_has_row_marked_for_layout_inside(current)
+                && let Some(style) = PaintRead::node_style_if_live(self, current)
+            {
+                let transform = style.transform();
+                if transform.has_offset_path
+                    || (has_css_transform(self, current, style) && transform.transform_box != transform_box::VIEW_BOX)
+                {
+                    return false;
+                }
+            }
+            current = self.data(current).parent.get();
+        }
+        true
     }
 
     /// Whether the pending layout leaves the viewport scrolled to `viewport_scroll_offset`. A layout update clamps the
@@ -255,8 +281,10 @@ impl LayoutNodeArena {
         // NB: The sizes hold now, for the box and for each box above it. What is left is that each box keeps its place
         //     in the box that lays it out.
         let mut current = node;
-        // Whether `current` was reached from a box that it lays out in its flow and whose place that flow keeps.
-        let mut reached_from_box_in_its_flow = false;
+        // Whether `current` was reached from a box that it lays out in its flow and whose place that flow keeps, or
+        // from a sealed box that holds both sizes and contains every pending layout change inside `current`. In either
+        // case no pending change inside `current` can alter how margins collapse at its block start.
+        let mut block_start_cannot_change = false;
         loop {
             let data = self.data(current);
             if data.kind.get() == NodeKind::Viewport {
@@ -267,16 +295,20 @@ impl LayoutNodeArena {
             };
             // NB: A change inside a box can move the box itself: a margin of its contents may collapse with its own
             //     block-start margin, or margins may collapse through it once its contents are gone. This does not
-            //     happen to a sealed box, and not where a box in its flow keeps its place.
+            //     happen to a sealed box, and not where a box in its flow keeps its place or all pending changes lie
+            //     strictly inside a sealed box that holds its sizes.
             if self.row_has_row_marked_for_layout_inside(current)
-                && !reached_from_box_in_its_flow
+                && !block_start_cannot_change
                 && !held.holds(SizeHeld::SEALED)
                 && !self.unchanged_box_keeps_block_start_of(current)
             {
                 return false;
             }
+            let current_is_size_sealed =
+                held.holds(SizeHeld::SEALED) && held.holds(SizeHeld::INLINE) && held.holds(SizeHeld::BLOCK);
             if held.holds(SizeHeld::PLACE_IN_CONTAINING_BLOCK) {
-                reached_from_box_in_its_flow = false;
+                block_start_cannot_change =
+                    current_is_size_sealed && self.only_pending_change_inside_is(laid_out_in, current);
             } else if self.flow_of_parent_keeps_place_of(current).is_some() {
                 // NB: A flow places a box after the boxes before it, so only a change in one of those moves it. A
                 //     change of the child list of the parent may put a new box before it.
@@ -293,16 +325,50 @@ impl LayoutNodeArena {
                 {
                     return false;
                 }
-                reached_from_box_in_its_flow = true;
+                block_start_cannot_change = true;
             } else {
                 // NB: No formatting context holds the place of the box, so the box that lays it out has to keep its
-                //     whole layout.
-                if !self.box_holds(laid_out_in, Needed::WholeLayout) {
+                //     whole layout. If `current` is sealed and holds both sizes, pending changes strictly inside
+                //     `current` cannot affect `laid_out_in`'s layout of `current`, so `laid_out_in` only needs no
+                //     pending changes outside `current` and the same layout input.
+                let isolated_inside_current =
+                    current_is_size_sealed && self.only_pending_change_inside_is(laid_out_in, current);
+                let laid_out_in_holds = self.box_holds(laid_out_in, Needed::WholeLayout)
+                    || (isolated_inside_current
+                        && self.box_holds(laid_out_in, Needed::Sizes(Self::sizes_needed_of_box_that_lays_out(held))));
+                if !laid_out_in_holds {
                     return false;
                 }
-                reached_from_box_in_its_flow = false;
+                block_start_cannot_change = isolated_inside_current;
             }
             current = laid_out_in;
+        }
+    }
+
+    /// Whether every pending layout change inside `ancestor` lies strictly inside its descendant `isolated_child`.
+    fn only_pending_change_inside_is(&self, ancestor: NodeSlotId, isolated_child: NodeSlotId) -> bool {
+        let mut child = isolated_child;
+        loop {
+            let parent = self.data(child).parent.get();
+            if parent.is_invalid() || self.row_has_change_of_its_own(parent) {
+                return false;
+            }
+            let mut sibling = self.data(parent).first_child.get();
+            let mut siblings_left = MOST_SIBLINGS_A_PROOF_WALKS;
+            while !sibling.is_invalid() {
+                if siblings_left == 0 {
+                    return false;
+                }
+                siblings_left -= 1;
+                if sibling != child && self.row_has_row_marked_for_layout_inside(sibling) {
+                    return false;
+                }
+                sibling = self.data(sibling).next_sibling.get();
+            }
+            if parent == ancestor {
+                return true;
+            }
+            child = parent;
         }
     }
 

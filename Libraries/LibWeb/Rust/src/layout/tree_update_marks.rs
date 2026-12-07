@@ -135,6 +135,22 @@ impl LayoutTreeUpdateMarks {
         !self.dirty.is_empty()
     }
 
+    /// The nodes that currently need a layout tree build, or None if any of them changed generated content (counters,
+    /// quotes, or list-item membership).
+    pub(crate) fn pending_build_nodes_without_generated_content_changes(&self) -> Option<Vec<StyleNodeID>> {
+        let mut nodes = Vec::new();
+        for &node in &self.dirty {
+            if !self.needs(node) {
+                continue;
+            }
+            if self.generated_content_changed(node) || self.list_item_changed(node) {
+                return None;
+            }
+            nodes.push(node);
+        }
+        Some(nodes)
+    }
+
     /// Fold one mark into the node's, answering whether its own bit changed, the reasons it holds changed, as where a
     /// reason it did not hold arrived or the box it marked for a narrower rebuild no longer stays, or the mark is for a
     /// restyle, whose change of the style the box still has is read again. That answer is what tells the mark site it

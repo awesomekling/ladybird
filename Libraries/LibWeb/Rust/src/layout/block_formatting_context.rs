@@ -2420,13 +2420,14 @@ impl<'pass> BlockFormattingContext<'pass> {
             ) || style.width().is_stretch()
                 || style.min_width().is_stretch()
                 || style.max_width().is_stretch());
+        let self_sized_replaced = node_facts::is_self_sized_replaced_box(self.run.pass.node_data(node).kind.get());
         floats_have_no_say
             && matches!(available_space.inline_size, AvailableSize::Definite(_))
             && self.run.state.content_sizes_asked_for() == content_sizes_asked_for_before
             && !facts.is_table_wrapper()
             && !facts.is_table_box()
-            && !facts.is_replaced_box()
-            && !facts.has_preferred_aspect_ratio()
+            && (!facts.is_replaced_box() || self_sized_replaced)
+            && (!facts.has_preferred_aspect_ratio() || self_sized_replaced)
             && !sizing.establishes_orthogonal_flow(node)
     }
 

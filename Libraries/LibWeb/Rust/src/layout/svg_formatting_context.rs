@@ -3532,6 +3532,24 @@ impl<'pass> SvgFormattingContext<'pass> {
 
     /// Places `node`, a box this context lays out in `cells`, whose metrics are final once the box is placed, and
     /// whose fill covers `object_bounding_box`, and returns its geometry.
+    /// What of `node` follows from its own style, attributes, and the `<svg>` viewport's size alone. A leaf geometry
+    /// box inside an outer `<svg>` viewport depends on no sibling or descendant, so a pending layout of other shapes
+    /// cannot move or resize it.
+    fn size_held_of(&self, node: Node) -> fragment_tree::SizeHeld {
+        use fragment_tree::SizeHeld;
+        if self.node_kind(self.run.box_) != NodeKind::SVGSVGBox
+            || self.node_kind(node) != NodeKind::SVGGeometryBox
+            || !self.first_child(node).is_invalid()
+        {
+            return SizeHeld::NONE;
+        }
+        SizeHeld::INLINE
+            .with(SizeHeld::BLOCK)
+            .with(SizeHeld::SEALED)
+            .with(SizeHeld::PLACE_IN_CONTAINING_BLOCK)
+            .with(SizeHeld::TAKES_IN_BLOCK_SIZE_OF_CONTAINING_BLOCK)
+    }
+
     fn place_child(
         &self,
         node: Node,
@@ -3548,7 +3566,8 @@ impl<'pass> SvgFormattingContext<'pass> {
         };
         let geometry = self.geometry_of(node, object_bounding_box, stroke_bounding_box.to_float_rect());
         self.commit_svg_geometry(node, geometry);
-        let placed_child = formatting_context::PlacedChild::laid_out_here(cells.get(), None, &self.run);
+        let placed_child = formatting_context::PlacedChild::laid_out_here(cells.get(), None, &self.run)
+            .with_size_held(self.size_held_of(node));
         self.place_laid_out_child(node, placed_child, x, y, None);
         geometry
     }
@@ -3977,7 +3996,8 @@ impl<'pass> SvgFormattingContext<'pass> {
         });
         self.place_laid_out_child(
             shape,
-            formatting_context::PlacedChild::laid_out_here(cells.get(), None, &self.run),
+            formatting_context::PlacedChild::laid_out_here(cells.get(), None, &self.run)
+                .with_size_held(self.size_held_of(shape)),
             committed_offset.x,
             committed_offset.y,
             Some(fragment_tree::RunRootFragment::propagating_nothing(fragment)),

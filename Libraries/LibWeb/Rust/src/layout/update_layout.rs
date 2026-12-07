@@ -92,7 +92,7 @@ pub unsafe extern "C" fn render_state_committed_box_size_holds(
             crate::css::style::bridge::borrow(inherited_from, inherited_from_length),
         )
     };
-    committed_layout_answers_read(host, read, inherited_from, |arena| {
+    committed_layout_answers_read(host, read, node, inherited_from, |arena| {
         arena.committed_box_size_holds(
             node,
             chain,
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn render_state_committed_box_rect_holds(
         )
     };
     let mut committed_rect = CommittedRect::DoesNotHold;
-    committed_layout_answers_read(host, read, inherited_from, |arena| {
+    committed_layout_answers_read(host, read, node, inherited_from, |arena| {
         committed_rect = arena.committed_box_rect_holds(
             node,
             chain,
@@ -156,6 +156,7 @@ pub unsafe extern "C" fn render_state_committed_box_rect_holds(
 fn committed_layout_answers_read(
     host: &DocumentHost,
     read: &BegunRead,
+    queried_node: NodeSlotId,
     inherited_from: &[u32],
     holds: impl FnOnce(&LayoutNodeArena) -> bool,
 ) -> bool {
@@ -167,14 +168,56 @@ fn committed_layout_answers_read(
     if any_marked_to_build_box_again {
         return false;
     }
-    // NB: A layout tree build may make the box of an element again without a mark on the element before the build: a
-    //     box that leaves or joins a list has the build make the list items after it again, and so does one that moves
-    //     a counter or the quote depth for the boxes that show them. So no read goes by the committed boxes while a
-    //     build is pending.
-    if host.read_marks(super::tree_update_marks::LayoutTreeUpdateMarks::need_build) {
+    let pending_build_nodes = host.read_marks(|marks| {
+        if !marks.need_build() {
+            return Some(Vec::new());
+        }
+        marks.pending_build_nodes_without_generated_content_changes()
+    });
+    let Some(pending_build_nodes) = pending_build_nodes else {
         return false;
+    };
+    host.ask(read, |state| {
+        let arena = state.arena_mut();
+        // NB: A layout tree build may make the box of an element again without a mark on the element before the build:
+        //     a box that leaves or joins a list has the build make the list items after it again, and so does one that
+        //     moves a counter or the quote depth for the boxes that show them. SVG boxes have no list items, counters,
+        //     or quotes, so pending builds confined to live SVG boxes cannot rebuild a queried SVG box.
+        if !pending_build_nodes.is_empty() {
+            let queried_is_svg = crate::painting::paint_read::GeometryRead::node_kind_if_live(&*arena, queried_node)
+                .is_some_and(super::node_facts::kind_is_svg_box);
+            let all_pending_are_svg = queried_is_svg
+                && pending_build_nodes
+                    .iter()
+                    .all(|&node| pending_build_node_is_inside_svg_box(arena, node));
+            if !all_pending_are_svg {
+                return false;
+            }
+        }
+        holds(arena)
+    })
+}
+
+/// Whether `style_node` (a live SVG box, a text node inside one, or a newly inserted node not yet built) lies inside a
+/// live SVG box in the committed layout tree.
+fn pending_build_node_is_inside_svg_box(arena: &LayoutNodeArena, mut style_node: StyleNodeID) -> bool {
+    loop {
+        let slot = arena.bound_row(style_node);
+        if !slot.is_invalid()
+            && let Some(kind) = crate::painting::paint_read::GeometryRead::node_kind_if_live(arena, slot)
+        {
+            if super::node_facts::kind_is_svg_box(kind) {
+                return true;
+            }
+            if !super::node_facts::kind_is_text(kind) {
+                return false;
+            }
+        }
+        let Some(parent) = arena.flat_tree_parent(style_node) else {
+            return false;
+        };
+        style_node = parent;
     }
-    host.ask(read, |state| holds(state.arena_mut()))
 }
 
 /// The document-side steps of a layout update. Each callback receives the registered

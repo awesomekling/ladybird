@@ -2427,7 +2427,7 @@ impl<'pass, 'container> SizingContext<'pass, 'container> {
         Some(ResolvedBlockSize {
             content_block_size: block_size,
             makes_block_size_definite,
-            follows_layout_input: false,
+            follows_layout_input: node_facts::is_self_sized_replaced_box(self.pass.node_data(node).kind.get()),
         })
     }
 

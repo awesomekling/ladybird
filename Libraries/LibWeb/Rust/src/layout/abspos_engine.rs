@@ -2262,7 +2262,8 @@ impl AbsposEngine<'_> {
                 .inline_offset
         });
         Self::set_used_inline_insets(sized, solution.start, solution.end);
-        let follows_layout_input = !uses_replaced_size
+        let self_sized_replaced = node_facts::is_self_sized_replaced_box(self.pass.node_data(sized.node).kind.get());
+        let follows_layout_input = (!uses_replaced_size || self_sized_replaced)
             && self.state.content_sizes_asked_for() == content_sizes_asked_for_before
             && self.containing_block_alone_lays_out(sized.node, inputs);
         used.update_cells(|cells| {
@@ -2376,7 +2377,8 @@ impl AbsposEngine<'_> {
             && style.align_self() != align_self::ANCHOR_CENTER
             && !facts.is_table_wrapper()
             && !facts.is_table_box()
-            && !facts.has_preferred_aspect_ratio()
+            && (!facts.has_preferred_aspect_ratio()
+                || node_facts::is_self_sized_replaced_box(self.pass.node_data(node).kind.get()))
             && !self.sizing().establishes_orthogonal_flow(node)
     }
 }
@@ -2642,8 +2644,9 @@ impl AbsposEngine<'_> {
         let style = *self.style_of(sized);
         let (min_height, max_height) = (style.min_height(), style.max_height());
         let fits_content = height.is_auto() && self.sizes_to_fit_content(sized, equation, false);
+        let self_sized_replaced = node_facts::is_self_sized_replaced_box(self.pass.node_data(sized.node).kind.get());
         // NB: The run of the box gives it a block size that fits its contents without a size being asked for here.
-        let follows_layout_input = !is_replaced
+        let follows_layout_input = (!is_replaced || self_sized_replaced)
             && resolved_block_size.is_ok()
             && !fits_content
             && [height, min_height, max_height]
@@ -2654,10 +2657,11 @@ impl AbsposEngine<'_> {
         // NB: Only a length resolves without the block size of the containing block. A percentage needs it, and so
         //     does an automatic block size that fills the space between two insets. A calc-size() may hold a
         //     percentage whatever its basis is.
+        let height_is_independent_of_cb = height.is_length() || (is_replaced && height.is_auto());
         let took_in_block_size_of_containing_block = [height, min_height, max_height]
             .iter()
             .any(|size| size.calc_size().is_some())
-            || !(fits_content || height.is_length())
+            || !(fits_content || height_is_independent_of_cb)
             || !(min_height.is_auto() || min_height.is_length())
             || !(max_height.is_none() || max_height.is_length());
         used.update_cells(|cells| {
