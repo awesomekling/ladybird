@@ -26,13 +26,14 @@ pub(crate) fn can_compute_client_rects_without_visual_context_update(
 ) -> bool {
     let mut node = layout_node;
     let mut in_svg = false;
+    let mut exited_svg = false;
     while let Some(row) = arena.node(node) {
         let (kind, flags, parent) = (row.kind(), row.flags(), row.parent());
         if kind == NodeKind::SVGForeignObjectBox {
             return false;
         }
         if node_facts::kind_is_svg_box(kind) {
-            if !arena.paintable_row_is_populated(node) {
+            if exited_svg || !arena.paintable_row_is_populated(node) {
                 return false;
             }
             if flags & NodeFlag::HasStyle as u32 != 0
@@ -52,6 +53,9 @@ pub(crate) fn can_compute_client_rects_without_visual_context_update(
                 return false;
             }
             in_svg = false;
+            exited_svg = true;
+        } else if exited_svg && kind == NodeKind::SVGSVGBox {
+            return false;
         }
 
         if flags & NodeFlag::HasStyle as u32 == 0 {
