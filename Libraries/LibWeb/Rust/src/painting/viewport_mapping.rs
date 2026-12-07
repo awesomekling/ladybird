@@ -56,6 +56,10 @@ pub(crate) struct ViewportMapping<'a> {
 }
 
 impl<'a> ViewportMapping<'a> {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.transforms.is_none()
+    }
+
     pub(crate) fn new(
         tree: &'a VisualContextTree,
         world_transforms: &'a WorldTransforms,

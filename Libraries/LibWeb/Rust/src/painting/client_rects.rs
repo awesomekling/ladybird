@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::css::css_enums::transform_style;
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::layout::inline_content::InlineBoxPieceRecord;
 use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId};
@@ -14,6 +15,9 @@ use crate::painting::paintable_geometry;
 use crate::painting::paintable_rows::with_inline_pieces;
 use crate::painting::style_queries;
 use crate::painting::viewport_mapping::{ViewportMapping, ViewportSpace};
+use crate::painting::visual_context;
+use libcompositing_rust::visual_context::RectMapping;
+use libgfx_rust::{FloatMatrix4x4, FloatRect};
 
 pub(crate) fn can_compute_client_rects_without_visual_context_update(
     arena: &impl PaintRead,
@@ -21,10 +25,33 @@ pub(crate) fn can_compute_client_rects_without_visual_context_update(
     viewport_scroll_offset_is_zero: bool,
 ) -> bool {
     let mut node = layout_node;
+    let mut in_svg = false;
     while let Some(row) = arena.node(node) {
         let (kind, flags, parent) = (row.kind(), row.flags(), row.parent());
-        if node_facts::kind_is_svg_box(kind) || kind == NodeKind::SVGSVGBox || kind == NodeKind::SVGForeignObjectBox {
+        if kind == NodeKind::SVGForeignObjectBox {
             return false;
+        }
+        if node_facts::kind_is_svg_box(kind) {
+            if !arena.paintable_row_is_populated(node) {
+                return false;
+            }
+            if flags & NodeFlag::HasStyle as u32 != 0
+                && let Some(style) = row.style()
+            {
+                let transform = style.transform();
+                if transform.has_perspective || transform.transform_style == transform_style::PRESERVE_3D {
+                    return false;
+                }
+            }
+            in_svg = true;
+            node = parent;
+            continue;
+        }
+        if in_svg {
+            if kind != NodeKind::SVGSVGBox || !arena.paintable_row_is_populated(node) {
+                return false;
+            }
+            in_svg = false;
         }
 
         if flags & NodeFlag::HasStyle as u32 == 0 {
@@ -56,7 +83,43 @@ pub(crate) fn can_compute_client_rects_without_visual_context_update(
         }
         node = parent;
     }
-    true
+    !in_svg
+}
+
+/// Maps `rect`, in the user space of an SVG box `layout_node`, into document CSS pixels by composing the transforms of
+/// `layout_node` and its SVG ancestors up to its enclosing `<svg>` viewport.
+fn map_svg_rect_to_document(arena: &impl PaintRead, layout_node: NodeSlotId, rect: CssPixelRect) -> CssPixelRect {
+    let mut matrix = FloatMatrix4x4::identity();
+    let mut current = layout_node;
+    while let Some(row) = arena.node(current) {
+        let kind = row.kind();
+        if current != layout_node
+            && let Some(viewbox_transform) = visual_context::build::svg_viewport_transform_of(arena, current)
+        {
+            let data = visual_context::build::compute_svg_viewport_transform_data(arena, current, viewbox_transform, 1.0);
+            matrix = data.matrix_including_origin().multiplied(matrix);
+        }
+        if let Some((transform_data, _)) = visual_context::node_values::compute_transform(arena, current, 1.0) {
+            matrix = transform_data.matrix_including_origin().multiplied(matrix);
+        }
+        if kind == NodeKind::SVGSVGBox {
+            break;
+        }
+        current = row.parent();
+    }
+    let float_rect = FloatRect::new(
+        rect.x.to_float(),
+        rect.y.to_float(),
+        rect.width.to_float(),
+        rect.height.to_float(),
+    );
+    let mapped = RectMapping::new(matrix).map_rect(float_rect);
+    CssPixelRect {
+        x: CssPixels::nearest_value_for_f32(mapped.x),
+        y: CssPixels::nearest_value_for_f32(mapped.y),
+        width: CssPixels::nearest_value_for_f32(mapped.width),
+        height: CssPixels::nearest_value_for_f32(mapped.height),
+    }
 }
 
 /// The border boxes of the fragments of an inline box, in content order: its pieces on the lines, and the in-flow
@@ -273,8 +336,16 @@ pub(crate) fn for_each_client_rect(
     viewport_mapping: &ViewportMapping<'_>,
     mut push_rect: impl FnMut(CssPixelRect),
 ) {
+    let is_direct_svg = viewport_mapping.is_empty()
+        && arena
+            .node_kind_if_live(layout_node)
+            .is_some_and(node_facts::kind_is_svg_box);
     let mut push_rect_in_viewport_space = |rect: CssPixelRect| {
-        push_rect(viewport_mapping.rect_to_viewport(arena, layout_node, rect, ViewportSpace::LayoutViewport));
+        if is_direct_svg {
+            push_rect(map_svg_rect_to_document(arena, layout_node, rect));
+        } else {
+            push_rect(viewport_mapping.rect_to_viewport(arena, layout_node, rect, ViewportSpace::LayoutViewport));
+        }
     };
     // INTEROP: A line break has no box fragments of its own, but browsers report a zero-width rect where it ends its
     //          line.
