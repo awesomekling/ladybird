@@ -42,6 +42,10 @@ fn is_numbered(op: &Op) -> bool {
 }
 
 pub fn run(graph: &mut Graph, work: &Zone) {
+    run_reporting_changes(graph, work);
+}
+
+pub fn run_reporting_changes(graph: &mut Graph, work: &Zone) -> bool {
     run_with_hash(graph, work, |node, replacements| {
         let mut hash = FastHasher::default();
         discriminant(&node.op).hash(&mut hash);
@@ -50,10 +54,10 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             replacements.resolve(*input).hash(&mut hash);
         }
         hash.finish()
-    });
+    })
 }
 
-fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replacements) -> u64) {
+fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replacements) -> u64) -> bool {
     if graph
         .blocks
         .iter()
@@ -63,11 +67,12 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
         .count()
         < 2
     {
-        return;
+        return false;
     }
     let dominators = Dominators::of(graph, work);
     let mut replacements = Replacements::new(graph, work);
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
+    let mut changed = false;
     // NB: Hash borrowed inputs instead of allocating keys. Candidates with
     //     the same hash form a chain through `previous`; equality is checked
     //     before reusing one, including when hashes collide.
@@ -133,6 +138,7 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
                     replacements.replace(node_id, existing);
                 }
                 removed.insert(node_id.index());
+                changed = true;
                 continue;
             }
             let old = available.insert(key, node_id);
@@ -144,8 +150,12 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
             steps.push(Step::Enter(*child));
         }
     }
+    if !changed {
+        return false;
+    }
     replacements.apply(graph);
     edit::remove_nodes(graph, &removed);
+    true
 }
 
 #[cfg(test)]

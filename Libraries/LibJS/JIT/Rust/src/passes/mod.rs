@@ -238,10 +238,15 @@ fn run_passes(
     }
     // NB: Nodes that took different refinements of one value compute the
     //     same once the refinements are gone, and nothing moves anymore.
-    work.scope(|work| edit::remove_refinements(graph, work));
-    run_pass(Run::Once(gvn::run), graph, work, steps)?;
-    // NB: Checks that merged took their frame states along, which may have been the last uses of what those refer to.
-    run_pass(Run::Once(dce::run), graph, work, steps)?;
+    let removed_refinements = work.scope(|work| edit::remove_refinements(graph, work));
+    if removed_refinements {
+        fits(graph)?;
+        let gvn_changed = work.scope(|work| gvn::run_reporting_changes(graph, work));
+        // NB: Checks that merged took their frame states along, which may have been the last uses of what those refer to.
+        if gvn_changed {
+            run_pass(Run::Once(dce::run), graph, work, steps)?;
+        }
+    }
     check(graph, layout, verify, work, "refinement removal");
     observe(graph, "refinement removal");
     work.scope(|work| frame_initialization::run(graph, layout, work));

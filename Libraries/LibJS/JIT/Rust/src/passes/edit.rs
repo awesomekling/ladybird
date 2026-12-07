@@ -82,10 +82,11 @@ impl<'w> Replacements<'w> {
 /// the value it refines, once the passes no longer move or share nodes:
 /// `Refine` nodes go away, and checks no longer have a value, so that
 /// refining costs no register.
-pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
+pub fn remove_refinements(graph: &mut Graph, work: &Zone) -> bool {
     let mut replacements = Replacements::new(graph, work);
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
     let mut checks = ZoneVec::new_in(work);
+    let mut changed = false;
     for block in &graph.blocks {
         for node in &block.body {
             let data = graph.node(*node);
@@ -94,23 +95,34 @@ pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
             };
             if data.repr.is_some() {
                 replacements.replace(*node, data.inputs[index]);
+                changed = true;
             }
             match data.op {
-                Op::Refine { .. } => removed.insert(node.index()),
+                Op::Refine { .. } => {
+                    removed.insert(node.index());
+                    changed = true;
+                }
                 _ => checks.push(*node),
             }
         }
+    }
+    if !changed {
+        return false;
     }
     replacements.apply(graph);
     remove_nodes(graph, &removed);
     for check in checks {
         graph.nodes[check.index()].repr = None;
     }
+    true
 }
 
 /// Removes the nodes in `removed` from the blocks they are in. Nodes added
 /// after `removed` was made are kept.
 pub fn remove_nodes(graph: &mut Graph, removed: &ZoneBitSet) {
+    if removed.is_empty() {
+        return;
+    }
     let is_removed = |node: &NodeId| node.index() < removed.capacity() && removed.contains(node.index());
     for block in &mut graph.blocks {
         block.body.retain(|node| !is_removed(node));
