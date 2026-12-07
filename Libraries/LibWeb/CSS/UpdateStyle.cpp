@@ -290,13 +290,14 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
     ReadonlySpan<StyleSwap> all_swaps { swaps, swap_count };
     ReadonlySpan<u32> all_cleared_descendants { cleared_descendants, cleared_descendant_count };
     size_t next_swap = 0;
+    bool const needs_later_pass_transition_baselines = document.is_in_style_stabilization_epoch() || document.is_in_style_stabilization_feedback_epoch();
     // Swaps in the styles up to the swap `end`, each element's at once.
     auto swap_in_styles_until = [&](size_t end) {
         VERIFY(end <= all_swaps.size());
         while (next_swap < end) {
             auto const style_node = all_swaps[next_swap].style_node;
             auto* element = element_for(style_node);
-            auto const held_before = element && element->has_style() ? element->installed_style() : InstalledStyle {};
+            auto const held_before = needs_later_pass_transition_baselines && element && element->has_style() ? element->installed_style() : InstalledStyle {};
             for (; next_swap < end && all_swaps[next_swap].style_node == style_node; ++next_swap) {
                 if (!element)
                     continue;
@@ -309,7 +310,7 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
                     continue;
                 }
                 // A pseudo-element's transitions may start in a later pass too.
-                if (pseudo_element.has_value()) {
+                if (needs_later_pass_transition_baselines && pseudo_element.has_value()) {
                     DOM::AbstractElement abstract_element { *element, pseudo_element };
                     if (auto const held = abstract_element.installed_style())
                         style_computer.record_transition_baseline_for_later_passes(abstract_element, held);
@@ -318,7 +319,7 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
             }
             // A later pass of this style update may start the element's transitions, against the style the element held
             // before the update rather than this record, or from its starting style where it held none.
-            if (element && held_before != element->installed_style())
+            if (needs_later_pass_transition_baselines && element && held_before != element->installed_style())
                 style_computer.record_transition_baseline_for_later_passes({ *element }, held_before);
         }
     };
@@ -341,11 +342,13 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
         // An element without a style to start transitions from starts them from its starting style.
         bool const owes_a_transition_step = element && has_flag(main_effects, CSS::MainEffects::Animated)
             && (has_flag(main_effects, CSS::MainEffects::TransitionStep) || element->has_existing_transitions({}));
-        InstalledStyle const held_before_swaps = element && element->has_style() ? element->installed_style() : InstalledStyle {};
-        InstalledStyle const before_change = owes_a_transition_step ? held_before_swaps : InstalledStyle {};
+        bool const needs_held_before_swaps = owes_a_transition_step
+            || (element && has_flag(main_effects, CSS::MainEffects::Animated) && document.is_in_style_stabilization_epoch());
+        InstalledStyle const held_before_swaps = needs_held_before_swaps && element->has_style() ? element->installed_style() : InstalledStyle {};
+        InstalledStyle const& before_change = owes_a_transition_step ? held_before_swaps : InstalledStyle {};
         // So does that of a pseudo-element.
         Array<InstalledStyle, DOM::Element::computed_pseudo_elements.size()> pseudo_element_before_change {};
-        if (element) {
+        if (element && element_effects.pseudo_element_transition_steps != 0) {
             for (size_t i = 0; i < pseudo_element_before_change.size(); ++i) {
                 auto pseudo_element = DOM::Element::computed_pseudo_elements[i];
                 if ((element_effects.pseudo_element_transition_steps >> to_underlying(pseudo_element)) & 1)
