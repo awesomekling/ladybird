@@ -328,7 +328,7 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
     //     grammar and re-express the resulting matrix as a single-function transform
     //     list, the shape the CSS parser produces for the transform property.
     if (property_id == CSS::PropertyID::Transform) {
-        auto transform_list = parse_transform(Utf16String::from_utf16(value));
+        auto transform_list = parse_transform(value);
         if (!transform_list.has_value())
             return {};
         auto matrix = transform_from_transform_list(*transform_list);
