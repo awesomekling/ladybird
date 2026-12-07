@@ -49,6 +49,8 @@ public:
 
     bool is_empty() const
     {
+        if (m_table.is_empty())
+            return true;
         for (auto const& entry : m_table) {
             if (entry.ptr())
                 return false;
