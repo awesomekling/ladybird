@@ -740,6 +740,48 @@ fn try_assign_directly_from_shape(vm: &Vm, target: &Object, source: &Object) -> 
     }
 
     let target_shape = target.shape();
+    if target.as_gc() != source.as_gc()
+        && let Some(current_realm) = vm.current_realm()
+        && target_shape == current_realm.new_object_shape()
+        && target.indexed_storage_kind() == IndexedStorageKind::None
+        && target.eligible_for_own_property_enumeration_fast_path()
+        && !target.may_interfere_with_indexed_property_access()
+        && !source_shape.is_prototype_shape()
+        && !source_shape.is_non_extensible()
+        // NB: No other object may share the shape of a global object (see `Dependency::GlobalPropertyUnassigned`).
+        && !source.has_global_object_flag()
+        && source_shape.realm() == current_realm
+        && source_shape.prototype() == target_shape.prototype()
+    {
+        let mut expected_offset = 0u32;
+        let mut can_clone_shape = true;
+        source_shape.for_each_property_in_insertion_order(|property_key, metadata| {
+            if !property_key.is_string()
+                || metadata.attributes != DEFAULT_ATTRIBUTES
+                || metadata.offset != expected_offset
+                || source.get_direct(metadata.offset).is_accessor()
+            {
+                can_clone_shape = false;
+                return ControlFlow::Break(());
+            }
+            expected_offset += 1;
+            ControlFlow::Continue(())
+        });
+
+        if can_clone_shape
+            && expected_offset == source_shape.property_count()
+            && target.set_of_properties_of_creates_them(vm, source)
+        {
+            // NB: The object leaves its shape without a transition away from it.
+            target_shape.mark_unstable(vm);
+            target.unsafe_set_shape(source_shape);
+            for offset in 0..expected_offset {
+                target.initialize_direct(offset, source.get_direct(offset));
+            }
+            return Ok(true);
+        }
+    }
+
     #[cfg_attr(
         ladybird_gc_lints,
         expect(
