@@ -776,14 +776,30 @@ pub(super) fn exit(vm: &Vm, root: NonNull<ExecutionContext>, code: &JitCode, ind
     //     own code may continue them after their callees return.
     let mut frame = innermost;
     loop {
-        if let Some(frame_code) = executable_of(frame_of(frame)).jit_code(vm) {
+        let frame_ref = frame_of(frame);
+        let frame_executable = executable_of(frame_ref);
+        if frame_executable.interpreter_tier() == super::InterpreterTier::WarmingUp {
+            frame_executable.set_interpreter_tier(super::InterpreterTier::Profiling);
+            frame_executable
+                .head
+                .tier_up_budget
+                .set(super::tier_up::initial_tier_up_budget(&vm.jit));
+            if let Some(function) = frame_ref
+                .function
+                .get()
+                .and_then(crate::runtime::ecmascript_function_object::as_ecmascript_function_object)
+            {
+                super::hints::attach(vm, &frame_executable, &function.shared_data());
+            }
+        }
+        if let Some(frame_code) = frame_executable.jit_code(vm) {
             frame_code.forget_inactive_interpreted_frames(vm);
-            frame_code.note_interpreted_frame(vm, frame_of(frame), FRUITLESS_LOOP_CHECKS_AFTER_EXIT);
+            frame_code.note_interpreted_frame(vm, frame_ref, FRUITLESS_LOOP_CHECKS_AFTER_EXIT);
         }
         if frame == root {
             break;
         }
-        frame = NonNull::new(frame_of(frame).caller_frame.get()).expect("materialized frames are linked to the root");
+        frame = NonNull::new(frame_ref.caller_frame.get()).expect("materialized frames are linked to the root");
     }
     vm.jit.count_coverage(format_args!("exit.{kind:?}"));
     if site.frame_count() > 1 {

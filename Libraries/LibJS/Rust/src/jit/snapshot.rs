@@ -874,6 +874,14 @@ impl SnapshotBuilder<'_> {
             return None;
         }
         let executable = builtin.shared_data().executable()?;
+        // NB: A builtin still in WarmingUp has collected no feedback yet, so inlining it would fill the
+        //     caller with NoFeedback exits. Start profiling it now and call it normally instead.
+        if executable.interpreter_tier() == super::InterpreterTier::WarmingUp {
+            executable.set_jit_compile_state(super::code::CompileState::Refused);
+            executable.head.tier_up_budget.set(i32::MAX);
+            executable.set_interpreter_tier(super::InterpreterTier::Profiling);
+            return None;
+        }
         let index = u32::try_from(self.entries.len()).expect("the executable count fits in u32");
         self.entries.push(Entry {
             executable,
@@ -893,6 +901,17 @@ impl SnapshotBuilder<'_> {
             return Some(*index);
         }
         let executable = function.bytecode_executable()?;
+        // NB: A callee still in WarmingUp has collected no feedback yet, so inlining it would fill the
+        //     caller with NoFeedback exits. Start profiling it now and call it normally instead.
+        if executable.interpreter_tier() == super::InterpreterTier::WarmingUp {
+            executable.set_interpreter_tier(super::InterpreterTier::Profiling);
+            executable
+                .head
+                .tier_up_budget
+                .set(super::tier_up::initial_tier_up_budget(&self.vm.jit));
+            super::hints::attach(self.vm, &executable, &function.shared_data());
+            return None;
+        }
         if caller.depth + 1 > self.vm.jit.options.inline_depth {
             return None;
         }
