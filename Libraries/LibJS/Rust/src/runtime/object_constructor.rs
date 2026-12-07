@@ -26,7 +26,8 @@ use crate::runtime::intrinsics::Intrinsics;
 use crate::runtime::iterator::get_iterator_values;
 use crate::runtime::native_function::{NativeFunction, define_native_function_class, raw_native};
 use crate::runtime::object::{IndexedStorageKind, IntegrityLevel, PropertyKind, ShouldThrowExceptions};
-use crate::runtime::property_attributes::{Attribute, PropertyAttributes};
+use crate::runtime::indexed_properties::ValueAndAttributes;
+use crate::runtime::property_attributes::{Attribute, DEFAULT_ATTRIBUTES, PropertyAttributes};
 use crate::runtime::property_descriptor::{from_property_descriptor, to_property_descriptor};
 use crate::runtime::property_key::PropertyKey;
 use crate::runtime::realm::Realm;
@@ -720,6 +721,82 @@ fn get_own_property_keys(
     Ok(name_list)
 }
 
+/// Fast path for assigning own enumerable string-keyed data properties from `source` onto a plain ordinary extensible
+/// non-prototype `target` whose prototype chain has no blocking setters or non-writable properties. Because no JS code
+/// can run during the copy, we skip `MarkedVec` root registration and write directly into `target`'s storage.
+fn try_assign_directly_from_shape(vm: &Vm, target: &Object, source: &Object) -> ThrowCompletionOr<bool> {
+    if !target.has_ordinary_named_property_lookup_and_set()
+        || target.has_intrinsic_accessors()
+        || target.requires_slow_add_own_property()
+        || !target.is_extensible(vm)?
+        || target.shape().is_prototype_shape()
+    {
+        return Ok(false);
+    }
+
+    let source_shape = source.shape();
+    if source_shape.property_count() == 0 {
+        return Ok(true);
+    }
+
+    let target_shape = target.shape();
+    #[cfg_attr(
+        ladybird_gc_lints,
+        expect(
+            gc_container_on_stack,
+            reason = "the keys are those of `source_shape`, which keeps their symbols alive"
+        )
+    )]
+    let mut properties: Vec<(PropertyKey, u32, Option<u32>)> = Vec::with_capacity(source_shape.property_count() as usize);
+    let mut can_fast_copy = true;
+    source_shape.for_each_property_in_insertion_order(|property_key, metadata| {
+        if !property_key.is_string() {
+            can_fast_copy = false;
+            return ControlFlow::Break(());
+        }
+        if !metadata.attributes.is_enumerable() {
+            return ControlFlow::Continue(());
+        }
+        if source.get_direct(metadata.offset).is_accessor() {
+            can_fast_copy = false;
+            return ControlFlow::Break(());
+        }
+        let target_offset = if let Some(target_meta) = target_shape.lookup(property_key) {
+            if !target_meta.attributes.is_writable() || target.get_direct(target_meta.offset).is_accessor() {
+                can_fast_copy = false;
+                return ControlFlow::Break(());
+            }
+            Some(target_meta.offset)
+        } else {
+            None
+        };
+        properties.push((property_key.clone(), metadata.offset, target_offset));
+        ControlFlow::Continue(())
+    });
+
+    if !can_fast_copy || !target.set_of_properties_of_creates_them(vm, source) {
+        return Ok(false);
+    }
+
+    for (property_key, source_offset, target_offset) in &properties {
+        let value = source.get_direct(*source_offset);
+        if let Some(offset) = *target_offset {
+            target.replace_direct(vm, offset, value);
+        } else {
+            target.storage_add(
+                vm,
+                property_key,
+                ValueAndAttributes {
+                    value,
+                    attributes: DEFAULT_ATTRIBUTES,
+                    property_offset: None,
+                },
+            );
+        }
+    }
+    Ok(true)
+}
+
 fn try_assign_from_shape(vm: &Vm, target: &Object, source: &Object) -> ThrowCompletionOr<bool> {
     if !source.eligible_for_own_property_enumeration_fast_path()
         || source.has_intrinsic_accessors()
@@ -730,6 +807,10 @@ fn try_assign_from_shape(vm: &Vm, target: &Object, source: &Object) -> ThrowComp
         || source.shape().is_dictionary()
     {
         return Ok(false);
+    }
+
+    if try_assign_directly_from_shape(vm, target, source)? {
+        return Ok(true);
     }
 
     // The key, storage offset and enumerability of each property, read out first since nothing may allocate while
