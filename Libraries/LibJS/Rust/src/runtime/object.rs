@@ -2648,6 +2648,116 @@ impl Object {
         assert!(!value.is_empty());
         assert!(!receiver.is_empty());
 
+        // OPTIMIZATION: For non-numeric keys on ordinary objects without intrinsic accessors or unimplemented
+        //               properties, handle own writable data property updates and ordinary prototype chain walks
+        //               directly without constructing PropertyDescriptors or dispatching virtual internal methods.
+        if !property_key.is_number() && receiver.is_object() && receiver.as_object() == self.as_gc() {
+            let is_fast_ordinary_own = |object: &Object| {
+                let methods = object.methods();
+                !object.has_unimplemented_properties()
+                    && !object.has_intrinsic_accessors()
+                    && core::ptr::fn_addr_eq(
+                        methods.internal_get_own_property,
+                        ORDINARY_OBJECT_METHODS.internal_get_own_property,
+                    )
+                    && is_ordinary_method!(methods, internal_set)
+                    && is_ordinary_method!(methods, internal_define_own_property)
+                    && methods.internal_get_prototype_of.is_none()
+            };
+            if is_fast_ordinary_own(self) {
+                if let Some(metadata) = self.shape().lookup(property_key) {
+                    if !metadata.attributes.is_writable() {
+                        if !self.get_direct(metadata.offset).is_accessor() {
+                            return Ok(false);
+                        }
+                    } else if !self.get_direct(metadata.offset).is_accessor() {
+                        self.replace_direct(vm, metadata.offset, value);
+                        if let Some(cacheable_metadata) = cacheable_metadata {
+                            match phase {
+                                PropertyLookupPhase::OwnProperty => {
+                                    let can_cache = !self.has_global_object_flag()
+                                        || crate::jit::dependencies::global_object_slot_may_have_been_assigned(
+                                            vm,
+                                            self,
+                                            metadata.offset,
+                                        );
+                                    if can_cache {
+                                        self.shape().note_slot_written_by_caches(vm, metadata.offset);
+                                        *cacheable_metadata = CacheableSetPropertyMetadata {
+                                            r#type: CacheableSetPropertyMetadataType::ChangeOwnProperty,
+                                            property_offset: Some(metadata.offset),
+                                            prototype: None,
+                                            writes_data_property: true,
+                                        };
+                                    }
+                                }
+                                PropertyLookupPhase::PrototypeChain => {
+                                    assert!(self.shape().is_prototype_shape());
+                                    assert!(
+                                        self.shape()
+                                            .prototype_chain_validity()
+                                            .expect("a prototype shape has a validity")
+                                            .is_valid()
+                                    );
+                                    *cacheable_metadata = CacheableSetPropertyMetadata {
+                                        r#type: CacheableSetPropertyMetadataType::ChangePropertyInPrototypeChain,
+                                        property_offset: Some(metadata.offset),
+                                        prototype: Some(self.as_gc()),
+                                        writes_data_property: true,
+                                    };
+                                }
+                            }
+                        }
+                        return Ok(true);
+                    }
+                } else {
+                    let mut prototype = self.shape().prototype();
+                    while let Some(current) = prototype {
+                        if !current.is_cacheable_for_absence_of(vm, property_key) {
+                            return current.internal_set(
+                                vm,
+                                property_key,
+                                value,
+                                receiver,
+                                cacheable_metadata,
+                                PropertyLookupPhase::PrototypeChain,
+                            );
+                        }
+                        if !is_fast_ordinary_own(&current) {
+                            let prototype_descriptor = current.internal_get_own_property(vm, property_key)?;
+                            if prototype_descriptor.is_some() {
+                                return current.ordinary_set_with_own_descriptor(
+                                    vm,
+                                    property_key,
+                                    value,
+                                    receiver,
+                                    prototype_descriptor,
+                                    cacheable_metadata,
+                                    PropertyLookupPhase::PrototypeChain,
+                                );
+                            }
+                            prototype = current.internal_get_prototype_of(vm)?;
+                            continue;
+                        }
+                        if current.shape().lookup(property_key).is_some() {
+                            let prototype_descriptor = current.internal_get_own_property(vm, property_key)?;
+                            return current.ordinary_set_with_own_descriptor(
+                                vm,
+                                property_key,
+                                value,
+                                receiver,
+                                prototype_descriptor,
+                                cacheable_metadata,
+                                PropertyLookupPhase::PrototypeChain,
+                            );
+                        }
+                        prototype = current.shape().prototype();
+                    }
+                    return create_data_property_for_set(vm, self, property_key, value, cacheable_metadata);
+                }
+            }
+        }
+
         // 2. Let ownDesc be ? O.[[GetOwnProperty]](P).
         let own_descriptor = self.internal_get_own_property(vm, property_key)?;
 
