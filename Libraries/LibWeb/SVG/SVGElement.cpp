@@ -35,6 +35,7 @@
 #include <LibWeb/SVG/SVGSymbolElement.h>
 #include <LibWeb/SVG/SVGTitleElement.h>
 #include <LibWeb/SVG/SVGUseElement.h>
+#include <LibWeb/ValueParserRustFFI.h>
 #include <LibWeb/SVG/TagNames.h>
 
 namespace Web::SVG {
@@ -305,11 +306,20 @@ struct PresentationAttributeValueKeyTraits : DefaultTraits<PresentationAttribute
 static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::Document const& document, CSS::PropertyID property_id, Utf16View value)
 {
     CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
-    // NB: <path>'s `d` presentational attribute is a special case - the attribute and the CSS properties
-    //     syntaxes differ with the attribute being a raw path string but the CSS property only accepting a
-    //     path() function. To account for this we wrap the attribute value in a path function before parsing.
+    // NB: <path>'s `d` presentational attribute is a special case - the attribute and the CSS property
+    //     syntaxes differ with the attribute being a raw path string and the CSS property accepting a
+    //     path() function. Parse the SVG path directly into a CSS path() StyleValue without wrapping
+    //     or CSS tokenization.
     if (property_id == CSS::PropertyID::D) {
-        return parse_css_value(parsing_context, Utf16String::formatted("path({})", CSS::serialize_a_string(value)), property_id);
+        CSS::Parser::ValueParserFFI::FfiUtf16View ffi_value {};
+        if (value.has_latin1_storage())
+            ffi_value = { .latin1 = reinterpret_cast<u8 const*>(value.latin1_span().data()), .utf16 = nullptr, .length = value.length_in_code_units() };
+        else
+            ffi_value = { .latin1 = nullptr, .utf16 = reinterpret_cast<u16 const*>(value.utf16_span().data()), .length = value.length_in_code_units() };
+        auto const* parsed = CSS::Parser::ValueParserFFI::rust_parse_svg_d_presentation_attribute(ffi_value);
+        if (!parsed)
+            return {};
+        return CSS::StyleValue::adopt_rust_style_value_data(static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed));
     }
 
     // NB: The transform, gradientTransform, and patternTransform attributes use the SVG

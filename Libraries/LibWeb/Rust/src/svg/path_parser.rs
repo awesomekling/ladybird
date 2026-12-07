@@ -1040,6 +1040,12 @@ fn parse_ascii_path(input: &[u8], allow_error_recovery: bool) -> Option<ParsedPa
         .map(|instructions| ParsedPath { instructions })
 }
 
+pub(crate) fn parse_latin1_path(input: &[u8], allow_error_recovery: bool) -> Option<ParsedPath> {
+    Parser::new(Input::Latin1(input))
+        .parse(allow_error_recovery)
+        .map(|instructions| ParsedPath { instructions })
+}
+
 pub(crate) fn parse_utf16_path(input: &[u16], allow_error_recovery: bool) -> Option<ParsedPath> {
     Parser::new(Input::Utf16(input))
         .parse(allow_error_recovery)

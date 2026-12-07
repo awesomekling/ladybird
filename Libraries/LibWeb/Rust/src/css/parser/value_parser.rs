@@ -6843,6 +6843,22 @@ pub unsafe extern "C" fn rust_parse_css_value(
     value
 }
 
+/// Parses an SVG `d` presentation attribute directly into a `path(...)` CSS `StyleValue`,
+/// bypassing CSS string escaping, `path(...)` wrapper formatting, and CSS tokenization.
+///
+/// # Safety
+/// The pointer in `source` must remain readable for `source.length` elements during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_parse_svg_d_presentation_attribute(source: FfiUtf16View) -> *const c_void {
+    let Some(source) = source.units() else {
+        return std::ptr::null();
+    };
+    let Some(data) = super::positions_shapes_parser::parse_svg_d_presentation_attribute(source) else {
+        return std::ptr::null();
+    };
+    StyleValueArc::into_raw(StyleValueArc::new(data)).cast()
+}
+
 type VisitMarginComponent = unsafe extern "C" fn(*mut c_void, u8, f64, *const u16, usize);
 
 /// Visits the dimension and percentage components accepted by intersection margins.

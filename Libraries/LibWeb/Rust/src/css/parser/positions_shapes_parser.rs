@@ -1014,6 +1014,19 @@ fn parse_path(context: &ParseContext, property: u16, arguments: &[ComponentValue
     Some(basic_shape(6, vec![], fill_rule, vec![], CssPath::new(path)))
 }
 
+pub(super) fn parse_svg_d_presentation_attribute(
+    input: crate::css::css_tokenizer::TokenizerInput<'_>,
+) -> Option<StyleValueData> {
+    let path = match input {
+        crate::css::css_tokenizer::TokenizerInput::Latin1(bytes) => crate::svg::parse_latin1_path(bytes, true)?,
+        crate::css::css_tokenizer::TokenizerInput::Utf16(units) => crate::svg::parse_utf16_path(units, true)?,
+    };
+    if path.is_empty() {
+        return None;
+    }
+    Some(basic_shape(6, vec![], 0, vec![], CssPath::new(path)))
+}
+
 fn parse_basic_shape(context: &ParseContext, property: u16, values: &[ComponentValue]) -> Option<StyleValueData> {
     let mut significant = values.iter().filter(|value| !value.is_whitespace());
     let (name, arguments) = significant.next()?.function()?;
