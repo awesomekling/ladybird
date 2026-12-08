@@ -38,8 +38,7 @@ use smallvec::SmallVec;
 
 use super::css_tokenizer::TokenizerInput;
 use super::ffi_support::FfiUtf16View;
-use super::selector::RustSelector;
-use super::selector::SimpleSelector;
+use super::selector::{AttributeCaseType, AttributeMatchType, NamespaceType, RustSelector, SimpleSelector};
 use super::style::fast_hash::FastMap as HashMap;
 use super::style::index::StyleAtomID;
 use super::style::input_types::StateFact;
@@ -203,6 +202,109 @@ type DescendantList = (
     Option<Box<[SubjectNames]>>,
 );
 
+/// Fast evaluation plan for a single-compound selector query without combinators or pseudo-classes, allowing
+/// `query_subtree` to skip constructing and running `SelectorEvaluator`.
+enum FastSingleCompoundMatch {
+    /// Every simple selector in the single compound is already verified by `next_element_in_subtree`
+    /// (at most one lowercase tag name and at most one class name when `!ids_and_classes_ignore_case`).
+    BySubtreeWalk { has_class: bool },
+    /// As `BySubtreeWalk`, plus one lowercase no-namespace attribute selector (`[attr]` or case-sensitive
+    /// `[attr="value"]`).
+    Attribute {
+        has_class: bool,
+        attr_local_name: usize,
+        is_style_attribute: bool,
+        exact_value: Option<ak::Utf16String>,
+    },
+}
+
+impl FastSingleCompoundMatch {
+    fn of(selectors: &[crate::css::selector::SelectorRef]) -> Option<Self> {
+        let [selector] = selectors else {
+            return None;
+        };
+        let selector = selector.view();
+        if selector.left().is_some() {
+            return None;
+        }
+        let mut tag_count = 0usize;
+        let mut class_count = 0usize;
+        let mut attribute_plan: Option<(usize, bool, Option<ak::Utf16String>)> = None;
+
+        for simple in selector.first_compound().simple_selectors.iter() {
+            match simple {
+                SimpleSelector::Universal(qualified_name)
+                    if matches!(
+                        qualified_name.namespace_type,
+                        NamespaceType::Default | NamespaceType::Any
+                    ) => {}
+                SimpleSelector::TagName(qualified_name)
+                    if tag_count == 0
+                        && qualified_name.name_is_ascii_lowercase
+                        && matches!(
+                            qualified_name.namespace_type,
+                            NamespaceType::Default | NamespaceType::Any
+                        )
+                        && raw_of(qualified_name.name) != 0 =>
+                {
+                    tag_count += 1;
+                }
+                SimpleSelector::Class(name) if class_count == 0 && raw_of(name.name) != 0 => {
+                    class_count += 1;
+                }
+                SimpleSelector::Attribute(attribute)
+                    if attribute_plan.is_none() && names_a_filtered_attribute(&attribute) =>
+                {
+                    let attr_local_name = raw_of(attribute.qualified_name.name);
+                    if attr_local_name == 0 {
+                        return None;
+                    }
+                    let exact_value = match attribute.match_type {
+                        AttributeMatchType::HasAttribute => None,
+                        AttributeMatchType::ExactValue => {
+                            let case_sensitive = match attribute.case_type {
+                                AttributeCaseType::Sensitive => true,
+                                AttributeCaseType::Default => !attribute.names_a_legacy_case_insensitive_attribute,
+                                AttributeCaseType::Insensitive => false,
+                            };
+                            if !case_sensitive {
+                                return None;
+                            }
+                            Some(ak::Utf16String::from_utf16(attribute.value))
+                        }
+                        _ => return None,
+                    };
+                    // SAFETY: `attr_local_name` is the raw identity of a live process atom.
+                    let is_style_attribute = matches!(
+                        unsafe { ak::utf16_string_units(&attr_local_name) },
+                        ak::Utf16StringUnits::Ascii(b"style")
+                    );
+                    attribute_plan = Some((attr_local_name, is_style_attribute, exact_value));
+                }
+                _ => return None,
+            }
+        }
+
+        let has_class = class_count > 0;
+        Some(match attribute_plan {
+            None => Self::BySubtreeWalk { has_class },
+            Some((attr_local_name, is_style_attribute, exact_value)) => Self::Attribute {
+                has_class,
+                attr_local_name,
+                is_style_attribute,
+                exact_value,
+            },
+        })
+    }
+
+    #[inline]
+    fn has_class(&self) -> bool {
+        match self {
+            Self::BySubtreeWalk { has_class } | Self::Attribute { has_class, .. } => *has_class,
+        }
+    }
+}
+
 /// A selector query compiled for one kind of document, as the host caches it with the query.
 pub struct DomSelectorProgram {
     /// The raw identity of each name the selectors compare, by its atom, in an open-addressed table at most half full,
@@ -229,6 +331,8 @@ pub struct DomSelectorProgram {
     descendant_lists: Box<[DescendantList]>,
     /// The id a query of one selector finds its matches by.
     id_lookup: FfiDomIdLookup,
+    /// Direct evaluation plan for simple single-compound queries.
+    fast_single_compound: Option<FastSingleCompoundMatch>,
     /// The selectors the query matches by, and the HTML namespace's atom.
     sources: Box<[crate::css::selector::SelectorRef]>,
     html_namespace: Option<crate::css::style::AtomLease>,
@@ -487,6 +591,7 @@ pub unsafe extern "C" fn rust_dom_selector_program_create(
             raws.push((atom, raw_of(atom)));
         }
     }
+    let fast_single_compound = FastSingleCompoundMatch::of(&selectors);
     Box::into_raw(Box::new(DomSelectorProgram {
         raws: raw_table(raws),
         subject_local_name: subject.local_name,
@@ -497,6 +602,7 @@ pub unsafe extern "C" fn rust_dom_selector_program_create(
         lone_match_repeats_questions,
         descendant_lists: descendant_lists.into_boxed_slice(),
         id_lookup,
+        fast_single_compound,
         sources: selectors.into_boxed_slice(),
         html_namespace,
     }))
@@ -1365,11 +1471,67 @@ unsafe fn query_subtree(
     main_thread: &MainThread<'static>,
 ) -> Result<(), (StyleAttributeIsDirty, NonNull<NodeCell>)> {
     // SAFETY: Guaranteed by the caller.
-    let mut query_run = unsafe { DomQuery::new(query, main_thread, false) };
+    let program = unsafe { &*query.program };
     // A query whose every selector matches nothing needs no walk.
-    if query_run.query.sources.is_empty() {
+    if program.sources.is_empty() {
         return Ok(());
     }
+    if let Some(fast) = &program.fast_single_compound
+        && !(fast.has_class() && query.ids_and_classes_ignore_case)
+    {
+        let dom = unsafe { &*query.callbacks };
+        let root = unsafe { Node::from_cell(root, main_thread) };
+        let names = program.required_name_bits(dom, false);
+        if tree_name_filter(root) & names != names {
+            return Ok(());
+        }
+        let local_name = program.subject_local_name;
+        let class_name = program.subject_classes.first().copied().unwrap_or(0);
+        let next = |node| next_element_in_subtree(node, root, local_name, class_name, names);
+        let mut candidate = match from {
+            Some(from) => unsafe { Node::from_cell(from.as_ref(), main_thread) }.as_element(),
+            None => next(root),
+        };
+        match fast {
+            FastSingleCompoundMatch::BySubtreeWalk { .. } => {
+                while let Some(element) = candidate {
+                    if unsafe { found(context, element.node().cell()) } {
+                        return Ok(());
+                    }
+                    candidate = next(element.node());
+                }
+            }
+            FastSingleCompoundMatch::Attribute {
+                attr_local_name,
+                is_style_attribute,
+                exact_value,
+                ..
+            } => {
+                let expected_units = exact_value.as_ref().map(ak::Utf16String::as_units);
+                while let Some(element) = candidate {
+                    if *is_style_attribute && element.core().style_attribute_is_dirty() {
+                        let cell = NonNull::from(element.node().cell());
+                        return Err((StyleAttributeIsDirty { element: cell }, cell));
+                    }
+                    let matched = element.attributes().iter().any(|attribute| {
+                        attribute.name().local_name().raw_identity() == *attr_local_name
+                            && attribute.name().namespace().is_none_or(FlyStringField::is_empty)
+                            && expected_units.is_none_or(|expected| {
+                                crate::dom::strings::units_equal(attribute.value().units(), expected)
+                            })
+                    });
+                    if matched && unsafe { found(context, element.node().cell()) } {
+                        return Ok(());
+                    }
+                    candidate = next(element.node());
+                }
+            }
+        }
+        return Ok(());
+    }
+
+    // SAFETY: Guaranteed by the caller.
+    let mut query_run = unsafe { DomQuery::new(query, main_thread, false) };
     let dom = query_run.evaluator.subject.dom;
     // SAFETY: Guaranteed by the caller.
     let root = unsafe { Node::from_cell(root, main_thread) };
