@@ -351,6 +351,7 @@ Element::Element(RustMadePrefix prefix)
 
 Element::~Element()
 {
+    finalize_animations();
     m_element_core.~ElementCore();
 }
 

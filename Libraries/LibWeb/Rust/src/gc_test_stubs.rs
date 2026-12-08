@@ -128,3 +128,8 @@ extern "C" fn gc_weak_impl_unref(weak_impl: *mut GCWeakImpl) {
     // SAFETY: The stand-ins only see the impls they made.
     unsafe { (*weak_impl.cast::<WeakImplForTest>()).reference_count -= 1 };
 }
+
+#[unsafe(no_mangle)]
+extern "C" fn gc_cell_is_alive(_cell: *const c_void) -> bool {
+    true
+}

@@ -106,14 +106,18 @@ fn unique_id(main_thread: &mut MainThread<'_>, node: NodeRef) -> i64 {
 /// Frees the slot of `node`, if it has one.
 ///
 /// NB: The node keeps the index of the slot, so that the finalizer of a subclass that runs after DOM::Node's still reads
-///     the unique ID the node had.
-fn free_slot(main_thread: &mut MainThread<'_>, node: NodeRef) {
+///     the unique ID the node had. Checking `slot.node` makes freeing idempotent when both a subclass finalizer and
+///     destruction reach here.
+pub(super) fn free_slot(main_thread: &mut MainThread<'_>, node: NodeRef) {
     let index = node.node_directory_slot().get();
     if index == 0 {
         return;
     }
     let directory = directory(main_thread);
     let slot = &mut directory.slots[index as usize];
+    if slot.node != Some(NonNull::from(node.cell())) {
+        return;
+    }
     slot.node = None;
     slot.next_free = 0;
     if directory.newest_free != 0 {
@@ -154,7 +158,11 @@ pub unsafe extern "C" fn rust_dom_node_from_unique_id(unique_id: i64) -> Option<
     if slot.generation != generation {
         return None;
     }
-    slot.node
+    let node = slot.node?;
+    // NB: Nodes without a STW finalizer free their directory slot when incremental sweep destroys them; until then, an
+    //     unmarked cell in an unswept block is already dead.
+    // SAFETY: `node` stays allocated at this address until its Drop runs and clears `slot.node`.
+    unsafe { libgc_api::capi::gc_cell_is_alive(node.as_ptr().cast()) }.then_some(node)
 }
 
 /// Frees the slot of `node` in the directory, if it has one, as LibGC finalizes the node, for DOM::Node.

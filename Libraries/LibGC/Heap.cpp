@@ -1182,7 +1182,6 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
         }
         clear_weak_pointers_to_dead_cells(report);
         run_post_mark_phases(report);
-        m_weak_pointers_to_dead_cells_are_cleared = false;
         m_mark_duration_ns = MonotonicTime::now().nanoseconds() - mark_start_ns;
 
         // NB: A collection that moves cells moves them before it sweeps, into slots that are free already. The sweep
@@ -1223,6 +1222,7 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
         start_incremental_sweep();
     else
         g_next_incremental_sweep_should_report = false;
+    m_weak_pointers_to_dead_cells_are_cleared = false;
 
     m_last_collection_end_ns = MonotonicTime::now().nanoseconds();
     m_total_allocated_bytes_at_last_collection = m_total_allocated_bytes;
@@ -2253,10 +2253,12 @@ void Heap::sweep_dead_cells(bool print_report, Core::ElapsedTimer const& measure
 
     {
         ScopedPhaseTimer timer { g_recording_phase_timings, g_phase_timings.sweep_block_iteration_us };
+        for (auto& allocator : m_all_cell_allocators)
+            FFI::rust_gc_allocator_start_sweep(allocator.rust_allocator({}));
+        m_weak_pointers_to_dead_cells_are_cleared = false;
         for (auto& allocator : m_all_cell_allocators) {
             auto* rust_allocator = allocator.rust_allocator({});
             FFI::SweepStats stats {};
-            FFI::rust_gc_allocator_start_sweep(rust_allocator);
             while (FFI::rust_gc_allocator_sweep_next_block(rust_allocator, false, &stats)) { }
             collected_cells += stats.collected_cells;
             live_cells += stats.live_cells;

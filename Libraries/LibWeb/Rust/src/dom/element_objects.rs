@@ -370,6 +370,10 @@ unsafe fn destroy<T: ElementLayoutObject>(object: &T) {
     // SAFETY: Guaranteed by the caller. The destructor of DOM::Element takes the core as release() leaves it.
     unsafe {
         let has_payload = class_flags(core::ptr::from_ref(object).cast()) & NODE_OBJECT_HAS_PAYLOAD != 0;
+        if element.parent_node.node.node_directory_slot.get() != 0 {
+            let node_ref = NodeRef::from_cell(object.node(), &main_thread);
+            super::node_directory::free_slot(&mut main_thread, node_ref);
+        }
         element.core.release(&mut main_thread);
         let objects = element_objects();
         // OPTIMIZATION: The collector clears the weak reference to a dead wrapper, but the element still holds a
@@ -419,14 +423,11 @@ unsafe extern "C" fn traced_on_owner_thread(cell: *const c_void) -> bool {
 
 /// # Safety
 ///
-/// Only LibGC calls it, with a dead element of a class whose objects Rust defines, on the main thread.
+/// Only LibGC calls it, with a dead element of a class whose payload sets `NODE_OBJECT_PAYLOAD_NEEDS_FINALIZE`, on the
+/// main thread.
 unsafe extern "C" fn finalize(cell: *mut c_void) {
     // SAFETY: Guaranteed by the caller.
-    unsafe {
-        if class_flags(cell) & NODE_OBJECT_PAYLOAD_NEEDS_FINALIZE != 0 || element_at(cell).needs_cxx_finalize() {
-            (element_objects().hooks.finalize)(&*cell.cast::<NodeCell>());
-        }
-    }
+    unsafe { (element_objects().hooks.finalize)(&*cell.cast::<NodeCell>()) }
 }
 
 /// The size of the memory outside the heap that the element at `cell` holds: that of its attributes, which Rust
@@ -463,10 +464,13 @@ unsafe extern "C" fn class_name(cell: *const c_void, length: *mut usize) -> *con
 }
 
 /// The type info of the objects of `T`: LibGC traces them with T's Trace, which has C++ visit the opaque slots and the
-/// payload where they hold cells, finalizes and measures them, and destroys them by dropping them in place.
+/// payload where they hold cells, measures them, and destroys them by dropping them in place. Classes without
+/// `NODE_OBJECT_PAYLOAD_NEEDS_FINALIZE` need no STW finalizer: `destroy()` frees any node directory slot and
+/// `Element::~Element()` finalizes animations during sweeping, while `rust_dom_node_from_unique_id()` and
+/// `AnimationEffectRecord::target_element()` check `gc_cell_is_alive()` until then.
 const fn type_info_of<T: ElementLayoutObject>() -> CellTypeInfo {
     CellTypeInfo {
-        finalize: Some(finalize),
+        finalize: None,
         external_memory_size: Some(external_memory_size),
         class_name: Some(class_name),
         traced_on_owner_thread: Some(traced_on_owner_thread),
@@ -496,12 +500,22 @@ fn type_info_of_class(class_id: NodeClassId, layout: NodeClassId) -> CellTypeInf
             type_info_of::<ElementObject>()
         }
     };
-    let cell_size = class_id.facts().cell_size;
+    let facts = class_id.facts();
+    let cell_size = facts.cell_size;
     assert!(
         cell_size >= type_info.cell_size && cell_size.is_multiple_of(type_info.alignment),
         "an element of a class is at least an object of its layout class"
     );
-    CellTypeInfo { cell_size, ..type_info }
+    let finalize: Option<unsafe extern "C" fn(*mut c_void)> = if facts.flags & NODE_OBJECT_PAYLOAD_NEEDS_FINALIZE != 0 {
+        Some(finalize)
+    } else {
+        None
+    };
+    CellTypeInfo {
+        cell_size,
+        finalize,
+        ..type_info
+    }
 }
 
 /// The type info of each class, by its index in RUST_OWNED_ELEMENT_CLASSES, which rust_dom_register_element_objects()

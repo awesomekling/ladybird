@@ -590,21 +590,6 @@ impl ElementPrefix {
         has_event_target_data || !node.rare_data.is_null() || self.core.data().inline_declarations().is_some()
     }
 
-    /// Whether DOM::Element::finalize() has anything to do for the dead element: a node directory slot to free, or its
-    /// animations to destroy. NB: Those are all it does. DOM::Node::finalize() frees the slot, and the classes it
-    ///     derives from, DOM::EventTarget, Bindings::GCAllocatedWrappable, Bindings::Wrappable and JS::Cell, keep the
-    ///     empty GC::Cell::finalize(). A preserved wrapper is only visited, so it needs no finalize, and a class whose
-    ///     payload overrides finalize() says so with NODE_OBJECT_PAYLOAD_NEEDS_FINALIZE, which the caller tests.
-    ///
-    /// # Safety
-    ///
-    /// As for has_cxx_edges().
-    #[inline(always)]
-    pub(super) unsafe fn needs_cxx_finalize(&self) -> bool {
-        // SAFETY: Guaranteed by the caller.
-        self.parent_node.node.node_directory_slot.get() != 0 || unsafe { !self.animations.holds([0]) }
-    }
-
     /// Whether a C++ member in the slots of the finalized element holds anything its destructor has to release: its
     /// event target data, its rare data, its animations, its installed style or its lang value. The caller releases the
     /// weak reference to its wrapper first, see WrappablePrefix::release_main_world_wrapper(), after which that member

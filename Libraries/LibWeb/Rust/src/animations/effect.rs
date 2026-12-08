@@ -364,7 +364,11 @@ impl AnimationEffectRecord {
 
     #[must_use]
     pub(crate) fn target_element(&self) -> Option<NonNull<c_void>> {
-        self.target_element
+        let element = self.target_element?;
+        // NB: Elements without a STW finalizer clear disassociated animation targets when incremental sweep destroys
+        //     them; until then, an unmarked element cell in an unswept block is already dead.
+        // SAFETY: `element` stays allocated at this address until its destructor runs and forgets it as target.
+        unsafe { libgc_api::capi::gc_cell_is_alive(element.as_ptr().cast()) }.then_some(element)
     }
 
     pub(crate) fn set_target_element(&mut self, element: Option<NonNull<c_void>>) {

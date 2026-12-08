@@ -226,6 +226,9 @@ GC_API GCCellTypeInfo const* gc_cell_type_info(GCCell const*);
 // Whether the last collection marked the cell. Only meaningful from the end of marking until the cell is swept, as in a
 // sweep callback.
 GC_API bool gc_cell_is_marked(GCCell const*);
+// Whether an allocated cell survived the last collection: true once its block has been swept (or if it was allocated
+// since), and whether the collection marked it while its block still awaits or is undergoing sweeping.
+GC_API bool gc_cell_is_alive(GCCell const*);
 // Whether the collection in progress moves the cell once marking is done, as a sweep callback may ask. A cache that keeps
 // cells by address without visiting them drops such a cell, as if it died.
 GC_API bool gc_cell_will_move(GCCell const*);

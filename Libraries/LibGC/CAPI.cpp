@@ -166,6 +166,14 @@ struct CAPI {
         auto* evacuation = cell.heap().m_evacuation;
         return evacuation && FFI::rust_gc_evacuation_will_move(evacuation, &cell);
     }
+    static bool is_alive(GCCell const* cell)
+    {
+        auto const& descriptor = block_descriptor_for(cell);
+        auto const* heap = static_cast<Heap const*>(descriptor.heap);
+        if (descriptor.pending_sweep || descriptor.being_swept || (heap && heap->m_weak_pointers_to_dead_cells_are_cleared))
+            return is_marked(descriptor, cell);
+        return true;
+    }
     static void record_slot(Heap& heap, void const* slot, FFI::RecordedSlotKind kind)
     {
         if (heap.m_evacuation)
@@ -445,6 +453,11 @@ GCCellTypeInfo const* gc_cell_type_info(GCCell const* cell)
 bool gc_cell_is_marked(GCCell const* cell)
 {
     return GC::is_marked(cell);
+}
+
+bool gc_cell_is_alive(GCCell const* cell)
+{
+    return CAPI::is_alive(cell);
 }
 
 bool gc_cell_will_move(GCCell const* cell)

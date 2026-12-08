@@ -379,29 +379,13 @@ unsafe trait NodeObject: RustCell {
 }
 
 /// The type info of the objects of `T`: LibGC traces them with T's Trace, which includes the members in the opaque
-/// slots, has C++ finalize and measure them, and destroys them by dropping them in place.
+/// slots, has C++ measure them, and destroys them by dropping them in place. None of these classes needs a STW
+/// finalizer: `destroy_slots()` frees any node directory slot during sweeping, and `rust_dom_node_from_unique_id()`
+/// checks `gc_cell_is_alive()` until then.
 const fn type_info_of<T: NodeObject>() -> CellTypeInfo {
     CellTypeInfo {
         external_memory_size: Some(external_memory_size),
-        ..cell::type_info_of::<T>(Some(finalize_node_object))
-    }
-}
-
-/// Finalizes a node of a class whose objects Rust defines whole, which runs DOM::Node::finalize() where it has anything
-/// to do.
-///
-/// # Safety
-///
-/// Only LibGC calls it, with a dead node of a class whose objects Rust defines whole.
-unsafe extern "C" fn finalize_node_object(cell: *mut c_void) {
-    // OPTIMIZATION: DOM::Node::finalize() only frees the node's node directory slot, and none of these classes, nor
-    //               the classes DOM::Node derives from, override finalize() with anything else, which NodeObjects.cpp
-    //               asserts. A node without a slot needs no call.
-    // SAFETY: Guaranteed by the caller. Every such node starts with a NodePrefix.
-    unsafe {
-        if prefix_of::<NodePrefix, _>(cell.cast_const()).node_directory_slot.get() != 0 {
-            (node_objects().hooks.finalize)(&*cell.cast::<NodeCell>());
-        }
+        ..cell::type_info_of::<T>(None)
     }
 }
 
@@ -442,6 +426,11 @@ unsafe fn destroy_slots<T: NodeObject>(object: &T) {
     // SAFETY: Guaranteed by the caller. The object starts with its NodePrefix.
     unsafe {
         let node = prefix_of::<NodePrefix, _>(core::ptr::from_ref(object));
+        if node.node_directory_slot.get() != 0 {
+            let mut main_thread = main_thread();
+            let node_ref = NodeRef::from_cell(object.node(), &main_thread);
+            super::node_directory::free_slot(&mut main_thread, node_ref);
+        }
         // OPTIMIZATION: Releasing the reference to the GC::WeakImpl of the node's wrapper here, as the destructor of
         //               the GC::Weak would, leaves the member holding the null impl, whose destructor does nothing. The
         //               C++ destructor runs only where another member in the slots holds something to release, see

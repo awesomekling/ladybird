@@ -169,6 +169,7 @@ unsafe extern "C" {
     pub fn gc_cell_heap_context(cell: *const c_void) -> *mut c_void;
     pub fn gc_cell_type_info(cell: *const c_void) -> *const CellTypeInfo;
     pub fn gc_cell_is_marked(cell: *const c_void) -> bool;
+    pub fn gc_cell_is_alive(cell: *const c_void) -> bool;
     pub fn gc_cell_will_move(cell: *const c_void) -> bool;
     pub safe fn gc_heap_is_moving_cells(heap: &GCHeap) -> bool;
     pub fn gc_heap_record_slot(heap: *mut GCHeap, slot: *const c_void, kind: c_int);
