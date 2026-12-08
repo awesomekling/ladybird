@@ -11663,7 +11663,9 @@ WebIDL::ExceptionOr<GC::Root<DOM::Document>> parse_html_unsafe(HTML::Environment
     auto sanitizer_config = TRY(HTML::get_a_sanitizer_config_from_options(HTML::to_sanitizer_options(compliant_options), HTML::SanitizerSafety::Unsafe));
 
     // 5. Parse HTML from a string given document, compliantHTML, and sanitizerConfig.
-    document->parse_html_from_a_string(compliant_html.utf16_view(), sanitizer_config.has_value() ? &*sanitizer_config : nullptr);
+    document->set_document_type(DOM::Document::Type::HTML);
+    if (sanitizer_config.has_value() || !HTML::HTMLParser::try_parse_document_fast(*document, compliant_html))
+        document->parse_html_from_a_string(compliant_html.utf16_view(), sanitizer_config.has_value() ? &*sanitizer_config : nullptr);
 
     auto& associated_document = window->associated_document();
     document->set_origin(associated_document.origin());

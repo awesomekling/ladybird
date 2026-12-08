@@ -73,6 +73,7 @@ public:
     // Parses a document from markup whose content is in the same subset of in-body markup without a parser, then runs
     // "the end". Returns false without changing anything when the markup is not in that subset.
     static bool try_parse_document_fast(DOM::Document&, Utf16View);
+    static bool try_parse_document_fast(DOM::Document&, Utf16String const&);
 
     enum class SerializableShadowRoots {
         No,

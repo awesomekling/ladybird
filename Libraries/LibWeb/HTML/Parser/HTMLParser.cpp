@@ -1903,7 +1903,7 @@ bool HTMLParser::try_parse_html_fragment_fast_into_detached_nodes(DOM::Element& 
     return true;
 }
 
-bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16View input)
+static bool try_parse_document_fast_impl(DOM::Document& document, Utf16View input, Utf16String const* source_string)
 {
     // OPTIMIZATION: Markup without a doctype whose content is in the fragment fast path's subset of in-body markup,
     //               such as a template given to DOMParser, gets the same document as from the tree builder: the
@@ -1929,7 +1929,7 @@ bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16View inpu
 
     // NB: These are what creating the parser for a decoded string and running it would have set.
     document.set_encoding("UTF-8"_utf16);
-    document.set_source(Utf16String::from_utf16(input));
+    document.set_source(source_string ? *source_string : Utf16String::from_utf16(input));
     document.set_quirks_mode(DOM::QuirksMode::Yes);
 
     auto registry = look_up_a_custom_element_registry(document);
@@ -1948,6 +1948,21 @@ bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16View inpu
     for (auto child : body_children)
         insert_node_for_parser(body, child, nullptr);
 
+    return true;
+}
+
+bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16View input)
+{
+    if (!try_parse_document_fast_impl(document, input, nullptr))
+        return false;
+    the_end(document, parserless_completion_token(document));
+    return true;
+}
+
+bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16String const& input)
+{
+    if (!try_parse_document_fast_impl(document, input.utf16_view(), &input))
+        return false;
     the_end(document, parserless_completion_token(document));
     return true;
 }
