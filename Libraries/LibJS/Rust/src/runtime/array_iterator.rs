@@ -8,6 +8,7 @@ use core::cell::Cell;
 
 use libgc_api::Trace;
 
+use crate::embedding::host::host_object::try_get_host_indexed_value;
 use crate::gc::class::{GcCell, define_cell};
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
@@ -232,6 +233,12 @@ pub fn iterated_array_like_element(vm: &Vm, array: &Object, index: u64) -> Throw
         {
             return Ok(Value::UNDEFINED);
         }
+    }
+
+    if index < u64::from(u32::MAX)
+        && let Some(result) = try_get_host_indexed_value(array, storage_index)
+    {
+        return result;
     }
 
     array.get(vm, &PropertyKey::from_number(index))

@@ -812,17 +812,38 @@ pub fn get_iterator_values(
 ) -> Completion {
     // OPTIMIZATION: Nothing can observe the iterator of an array that is iterated with the array iterators of the
     //               realm, so its elements are read like the iterator would read them, without making it.
-    if iterable.is_object()
-        && iterable.as_object().downcast::<Array>().is_some()
-        && let Some(realm) = vm.current_realm()
-        && realm_watchpoints::array_is_iterated_unobservably(vm, realm, &iterable.as_object())
-    {
-        return get_array_values(vm, realm, iterable.as_object(), callback);
-    }
+    let iterator_record = if iterable.is_object() {
+        if iterable.as_object().downcast::<Array>().is_some()
+            && let Some(realm) = vm.current_realm()
+            && realm_watchpoints::array_is_iterated_unobservably(vm, realm, &iterable.as_object())
+        {
+            return get_array_values(vm, realm, iterable.as_object(), callback);
+        }
 
-    let iterator_record = match get_iterator_impl(vm, iterable, IteratorHint::Sync) {
-        Ok(iterator_record) => iterator_record,
-        Err(throw) => return throw.into(),
+        let method = match get_sync_iterator_method(
+            vm,
+            iterable,
+            vm.static_property_lookup_cache(StaticPropertyLookupCacheSite::GetIteratorMethod),
+        ) {
+            Ok(method) => method,
+            Err(throw) => return throw.into(),
+        };
+        if let Some(realm) = method.realm()
+            && method == realm.array_prototype_values_function()
+            && realm_watchpoints::array_iterators_have_builtin_next(vm, realm)
+        {
+            return get_array_values(vm, realm, iterable.as_object(), callback);
+        }
+
+        match get_iterator_from_method_impl(vm, iterable, method) {
+            Ok(iterator_record) => iterator_record,
+            Err(throw) => return throw.into(),
+        }
+    } else {
+        match get_iterator_impl(vm, iterable, IteratorHint::Sync) {
+            Ok(iterator_record) => iterator_record,
+            Err(throw) => return throw.into(),
+        }
     };
 
     loop {
