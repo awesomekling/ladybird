@@ -2672,13 +2672,6 @@ private:
 
     CSS::StyleScope m_style_scope;
 
-    // Cache of parsed selector queries for querySelectorAll/querySelector/matches/closest.
-    // A null value means the selector string failed to parse.
-    mutable OrderedHashMap<Utf16String, RefPtr<SelectorQuery const>> m_selector_query_cache;
-    // The text and the query of the cache entry that the last lookup found, until the cache next changes.
-    mutable Utf16String const* m_last_selector_query_text { nullptr };
-    mutable SelectorQuery const* m_last_selector_query { nullptr };
-
     // Cache of querySelectorAll results, validated lazily against the query root's dom_tree_version/character_data_version.
     GC::Ptr<QuerySelectorResultCache> m_query_selector_result_cache;
 

@@ -11482,7 +11482,14 @@ static bool contains_named_namespace(CSS::SelectorList const& selectors)
 
 RefPtr<SelectorQuery const> Document::selector_query_for(Utf16String const& selector_text) const
 {
-    static constexpr size_t MAX_SELECTOR_QUERY_CACHE_SIZE = 512;
+    static constexpr size_t MAX_SELECTOR_QUERY_CACHE_SIZE = 1024;
+
+    struct SharedSelectorQueryCache {
+        OrderedHashMap<Utf16String, RefPtr<SelectorQuery const>> entries;
+        Utf16String const* last_text { nullptr };
+        SelectorQuery const* last_query { nullptr };
+    };
+    static thread_local SharedSelectorQueryCache s_cache;
 
     auto mark_used = [](SelectorQuery const* query) {
         if (query)
@@ -11491,22 +11498,22 @@ RefPtr<SelectorQuery const> Document::selector_query_for(Utf16String const& sele
 
     // NB: A script that builds the same selector text again for each call asks with a string that has no hash yet,
     //     which this answers without hashing it.
-    if (m_last_selector_query_text && selector_text == *m_last_selector_query_text) {
-        mark_used(m_last_selector_query);
-        return m_last_selector_query;
+    if (s_cache.last_text && selector_text == *s_cache.last_text) {
+        mark_used(s_cache.last_query);
+        return s_cache.last_query;
     }
 
     // NB: A string remembers its hash, so a script asking with the same string again does not hash its text again.
-    if (auto it = m_selector_query_cache.find(selector_text); it != m_selector_query_cache.end()) {
-        m_last_selector_query_text = &it->key;
-        m_last_selector_query = it->value;
+    if (auto it = s_cache.entries.find(selector_text); it != s_cache.entries.end()) {
+        s_cache.last_text = &it->key;
+        s_cache.last_query = it->value;
         mark_used(it->value);
         return it->value;
     }
 
     // NB: The cache changes below, which moves its entries.
-    m_last_selector_query_text = nullptr;
-    m_last_selector_query = nullptr;
+    s_cache.last_text = nullptr;
+    s_cache.last_query = nullptr;
 
     auto maybe_selectors = parse_selector(CSS::Parser::ParsingParams { *this }, selector_text);
 
@@ -11522,21 +11529,21 @@ RefPtr<SelectorQuery const> Document::selector_query_for(Utf16String const& sele
     // page cycling through a working set of selectors that fits the cache then stops missing, instead of evicting
     // members of that set over and over. A selector that did not parse has no query to recompile and gets no second
     // turn. A query goes around once per use at most, so a miss costs a constant amount of work on average.
-    if (m_selector_query_cache.size() >= MAX_SELECTOR_QUERY_CACHE_SIZE) {
+    if (s_cache.entries.size() >= MAX_SELECTOR_QUERY_CACHE_SIZE) {
         while (true) {
-            auto oldest = m_selector_query_cache.begin();
+            auto oldest = s_cache.entries.begin();
             if (!oldest->value || !oldest->value->take_used_mark()) {
-                m_selector_query_cache.remove(oldest);
+                s_cache.entries.remove(oldest);
                 break;
             }
             auto text = oldest->key;
             auto used_query = oldest->value;
-            m_selector_query_cache.remove(oldest);
-            m_selector_query_cache.set(move(text), move(used_query));
+            s_cache.entries.remove(oldest);
+            s_cache.entries.set(move(text), move(used_query));
         }
     }
 
-    m_selector_query_cache.set(selector_text, query);
+    s_cache.entries.set(selector_text, query);
     return query;
 }
 
