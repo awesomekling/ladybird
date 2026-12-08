@@ -55,6 +55,9 @@ fn find_subslice<T: Copy + PartialEq>(
     find_first: impl Fn(&[T], T) -> Option<usize>,
 ) -> Option<usize> {
     let (&first, rest) = needle.split_first().expect("the needle is not empty");
+    if rest.is_empty() {
+        return find_first(&haystack[start_offset..], first).map(|pos| start_offset + pos);
+    }
     let last_possible_offset = haystack.len() - needle.len();
     let mut offset = start_offset;
     while offset <= last_possible_offset {
@@ -65,6 +68,14 @@ fn find_subslice<T: Copy + PartialEq>(
         offset += 1;
     }
     None
+}
+
+#[inline]
+fn find_byte_subslice(haystack: &[u8], needle: &[u8], start_offset: usize) -> Option<usize> {
+    if let [byte] = *needle {
+        return memchr::memchr(byte, &haystack[start_offset..]).map(|pos| start_offset + pos);
+    }
+    memchr::memmem::find(&haystack[start_offset..], needle).map(|pos| start_offset + pos)
 }
 
 /// Mirrors AK::Utf16View: a borrowed run of UTF-16 code units, stored either as Latin-1 bytes or as UTF-16.
@@ -319,20 +330,46 @@ impl<'a> Utf16View<'a> {
             return Some(start_offset);
         }
 
-        let last_possible_offset = self.length_in_code_units() - needle_length;
         match (self, needle) {
             (Self::Ascii(haystack) | Self::Latin1(haystack), Utf16View::Ascii(needle) | Utf16View::Latin1(needle)) => {
-                find_subslice(haystack, needle, start_offset, |candidates, first_byte| {
-                    memchr::memchr(first_byte, candidates)
-                })
+                find_byte_subslice(haystack, needle, start_offset)
             }
-            (Self::Utf16(haystack), Utf16View::Utf16(needle)) => {
-                find_subslice(haystack, needle, start_offset, |candidates, first_code_unit| {
-                    candidates.iter().position(|&code_unit| code_unit == first_code_unit)
-                })
+            (Self::Utf16(haystack), Utf16View::Utf16(needle)) => find_subslice(haystack, needle, start_offset, find_u16),
+            (Self::Utf16(haystack), Utf16View::Ascii(_) | Utf16View::Latin1(_)) => {
+                needle.with_utf16_code_units(|wide_needle| find_subslice(haystack, wide_needle, start_offset, find_u16))
             }
-            _ => (start_offset..=last_possible_offset)
-                .find(|&offset| self.substring_view(offset, needle_length) == needle),
+            (Self::Ascii(haystack), Utf16View::Utf16(needle)) => {
+                if needle.iter().any(|&unit| unit >= 0x80) {
+                    return None;
+                }
+                const STACK_CAPACITY: usize = 64;
+                if needle.len() <= STACK_CAPACITY {
+                    let mut narrowed = [0u8; STACK_CAPACITY];
+                    for (dst, &unit) in narrowed.iter_mut().zip(needle) {
+                        *dst = unit as u8;
+                    }
+                    find_byte_subslice(haystack, &narrowed[..needle.len()], start_offset)
+                } else {
+                    let narrowed: Vec<u8> = needle.iter().map(|&unit| unit as u8).collect();
+                    find_byte_subslice(haystack, &narrowed, start_offset)
+                }
+            }
+            (Self::Latin1(haystack), Utf16View::Utf16(needle)) => {
+                if needle.iter().any(|&unit| unit > 0xff) {
+                    return None;
+                }
+                const STACK_CAPACITY: usize = 64;
+                if needle.len() <= STACK_CAPACITY {
+                    let mut narrowed = [0u8; STACK_CAPACITY];
+                    for (dst, &unit) in narrowed.iter_mut().zip(needle) {
+                        *dst = unit as u8;
+                    }
+                    find_byte_subslice(haystack, &narrowed[..needle.len()], start_offset)
+                } else {
+                    let narrowed: Vec<u8> = needle.iter().map(|&unit| unit as u8).collect();
+                    find_byte_subslice(haystack, &narrowed, start_offset)
+                }
+            }
         }
     }
 
