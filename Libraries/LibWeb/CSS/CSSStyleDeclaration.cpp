@@ -8,6 +8,8 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibWeb/CSS/CSSStyleDeclaration.h>
+#include <LibWeb/CSS/CSSStyleProperties.h>
+#include <LibWeb/CSS/PropertyNameAndID.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/DOM/Document.h>
@@ -148,9 +150,23 @@ static CSSStyleDeclaration& declaration_from_cell(void* cell)
 // NB: The bindings only pass static names, so each one is interned once.
 static Utf16FlyString property_name_from_static_utf8(u8 const* name, size_t name_length)
 {
-    static NeverDestroyed<HashMap<StringView, Utf16FlyString>> names;
-    StringView key { name, name_length };
-    return names->ensure(key, [&] { return Utf16FlyString::from_utf8_without_validation(key); });
+    static NeverDestroyed<HashMap<u8 const*, Utf16FlyString>> names_by_ptr;
+    return names_by_ptr->ensure(name, [&] {
+        static NeverDestroyed<HashMap<StringView, Utf16FlyString>> names;
+        StringView key { name, name_length };
+        return names->ensure(key, [&] { return Utf16FlyString::from_utf8_without_validation(key); });
+    });
+}
+
+static Optional<PropertyID> non_custom_property_id_from_static_utf8(u8 const* name, size_t name_length)
+{
+    static NeverDestroyed<HashMap<u8 const*, Optional<PropertyID>>> ids_by_ptr;
+    return ids_by_ptr->ensure(name, [&]() -> Optional<PropertyID> {
+        auto property = PropertyNameAndID::from_name(property_name_from_static_utf8(name, name_length));
+        if (!property.has_value() || property->is_custom_property())
+            return {};
+        return property->id();
+    });
 }
 
 static Utf16FlyString property_name_from_raw(FlatPtr property)
@@ -186,7 +202,16 @@ FlatPtr web_css_declaration_get_by_name(void* declaration, u8 const* name, size_
 bool web_css_declaration_set_by_name(void* declaration, u8 const* name, size_t name_length, FlatPtr value, FlatPtr* error_message)
 {
     auto text = Utf16String::adopt_raw(value);
-    return succeeded_or_store_message(declaration_from_cell(declaration).set_property(property_name_from_static_utf8(name, name_length), text.utf16_view(), u""sv), error_message);
+    auto& decl = declaration_from_cell(declaration);
+    if (auto* style_properties = as_if<CSSStyleProperties>(decl); style_properties && !style_properties->is_computed()) {
+        auto property_id = non_custom_property_id_from_static_utf8(name, name_length);
+        if (!property_id.has_value())
+            return true;
+        if (text.is_empty() && style_properties->is_readonly())
+            return succeeded_or_store_message(WebIDL::ExceptionOr<void> { WebIDL::NoModificationAllowedError::create("Cannot remove property: CSSStyleProperties is read-only."_utf16) }, error_message);
+        return succeeded_or_store_message(style_properties->set_property(*property_id, text.utf16_view(), u""sv), error_message);
+    }
+    return succeeded_or_store_message(decl.set_property(property_name_from_static_utf8(name, name_length), text.utf16_view(), u""sv), error_message);
 }
 
 FlatPtr web_css_declaration_css_text(void* declaration)

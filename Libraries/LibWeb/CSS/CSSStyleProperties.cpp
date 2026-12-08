@@ -286,6 +286,63 @@ WebIDL::ExceptionOr<void> CSSStyleProperties::set_property(Utf16FlyString const&
     return set_property_internal(property.release_value(), value, priority);
 }
 
+static constexpr size_t MAX_CACHED_KEYWORD_VALUE_LENGTH = 24;
+static constexpr size_t KEYWORD_STYLE_VALUE_CACHE_SIZE = 64;
+
+struct CachedKeywordStyleValueEntry {
+    PropertyID property_id { PropertyID::Custom };
+    u8 length { 0 };
+    bool in_quirks_mode { false };
+    bool populated { false };
+    Array<u8, MAX_CACHED_KEYWORD_VALUE_LENGTH> ascii_bytes {};
+    RefPtr<StyleValue const> parsed_value;
+};
+
+static bool is_pure_lowercase_ascii_keyword(Utf16View const& value, ReadonlyBytes& out_bytes)
+{
+    if (!value.has_ascii_storage())
+        return false;
+    auto length = value.length_in_code_units();
+    if (length == 0 || length > MAX_CACHED_KEYWORD_VALUE_LENGTH)
+        return false;
+    auto bytes = value.ascii_bytes();
+    for (u8 byte : bytes) {
+        if (!((byte >= 'a' && byte <= 'z') || byte == '-'))
+            return false;
+    }
+    out_bytes = bytes;
+    return true;
+}
+
+static RefPtr<StyleValue const> parse_or_get_cached_keyword_css_value(PropertyID property_id, Utf16View const& value, ReadonlyBytes ascii_bytes, DOM::Document const* document)
+{
+    bool const in_quirks_mode = document && document->in_quirks_mode();
+    static thread_local Array<CachedKeywordStyleValueEntry, KEYWORD_STYLE_VALUE_CACHE_SIZE> s_cache {};
+    u32 hash = static_cast<u32>(to_underlying(property_id)) * 0x9E3779B9u
+        ^ (static_cast<u32>(ascii_bytes.size()) << 16)
+        ^ (static_cast<u32>(ascii_bytes[0]) << 8)
+        ^ static_cast<u32>(ascii_bytes[ascii_bytes.size() - 1])
+        ^ (in_quirks_mode ? 0x85EBCA6Bu : 0u);
+    auto& entry = s_cache[(hash ^ (hash >> 11)) & (KEYWORD_STYLE_VALUE_CACHE_SIZE - 1)];
+    if (entry.populated
+        && entry.property_id == property_id
+        && entry.in_quirks_mode == in_quirks_mode
+        && entry.length == ascii_bytes.size()
+        && ReadonlyBytes { entry.ascii_bytes.data(), entry.length } == ascii_bytes) {
+        return entry.parsed_value;
+    }
+    auto parsed = document
+        ? parse_css_value(Parser::ParsingParams { *document }, value, property_id)
+        : parse_css_value(Parser::ParsingParams {}, value, property_id);
+    entry.property_id = property_id;
+    entry.length = static_cast<u8>(ascii_bytes.size());
+    entry.in_quirks_mode = in_quirks_mode;
+    __builtin_memcpy(entry.ascii_bytes.data(), ascii_bytes.data(), ascii_bytes.size());
+    entry.parsed_value = parsed;
+    entry.populated = true;
+    return parsed;
+}
+
 // https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-setproperty
 WebIDL::ExceptionOr<void> CSSStyleProperties::set_property_internal(PropertyNameAndID const& property, Utf16View value, Utf16View priority)
 {
@@ -303,18 +360,35 @@ WebIDL::ExceptionOr<void> CSSStyleProperties::set_property_internal(PropertyName
         return {};
 
     // 5. Let component value list be the result of parsing value for property property.
-    auto component_value_list = owner_node().has_value()
-        ? parse_css_value(Parser::ParsingParams { owner_node()->element().document() }, value, property.id())
-        : parse_css_value(Parser::ParsingParams {}, value, property.id());
+    DOM::Document const* document = owner_node().has_value() ? &owner_node()->element().document() : nullptr;
+    ReadonlyBytes keyword_bytes {};
+    RefPtr<StyleValue const> component_value_list;
+    if (!property.is_custom_property() && is_pure_lowercase_ascii_keyword(value, keyword_bytes)) {
+        component_value_list = parse_or_get_cached_keyword_css_value(property.id(), value, keyword_bytes, document);
+    } else {
+        component_value_list = document
+            ? parse_css_value(Parser::ParsingParams { *document }, value, property.id())
+            : parse_css_value(Parser::ParsingParams {}, value, property.id());
+    }
 
     // 6. If component value list is null, then return.
     if (!component_value_list)
         return {};
 
-    prepare_to_update_style_attribute();
-
-    // NB: Steps 7 to 9 are implemented in RustDeclarationBlock::set_expanding_shorthands().
     auto important = !priority.is_empty() ? Important::Yes : Important::No;
+    if (!property.is_custom_property()
+        && property.id() >= first_longhand_property_id
+        && property.id() <= last_longhand_property_id) {
+        for (auto const& existing : properties()) {
+            if (existing.property_id == property.id()) {
+                if (existing.important == important && *existing.value == *component_value_list)
+                    return {};
+                break;
+            }
+        }
+    }
+
+    prepare_to_update_style_attribute();
     bool updated = false;
     if (property.is_custom_property()) {
         StyleProperty style_property {
