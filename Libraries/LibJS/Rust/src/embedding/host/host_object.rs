@@ -17,6 +17,7 @@
 use core::ffi::c_void;
 use core::ops::Deref;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::embedding::abi_types::{
     JSRealm, cell_from_abi, completion_from_abi, object_into_abi, optional_cell_from_abi, optional_object_into_abi,
@@ -678,6 +679,49 @@ pub fn wrappable_of(object: &Object) -> Option<NonNull<c_void>> {
         return None;
     }
     downcast_ref::<Object, HostObject>(object).and_then(|host_object| host_object.wrappable.get())
+}
+
+/// Result of comparing a host object's indexed property against a target value without materializing a wrapper for
+/// non-matching underlying objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostIndexedValueMatch {
+    Matched,
+    NotEqual,
+    Unhandled,
+}
+
+pub type HostIndexedValueMatcher = fn(Gc<Object>, u32, Value) -> HostIndexedValueMatch;
+
+static HOST_INDEXED_VALUE_MATCHER: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+
+pub fn register_host_indexed_value_matcher(matcher: HostIndexedValueMatcher) {
+    HOST_INDEXED_VALUE_MATCHER.store(matcher as *mut (), Ordering::Relaxed);
+}
+
+#[inline]
+pub fn host_indexed_value_matcher_for(object: &Object) -> Option<HostIndexedValueMatcher> {
+    let host_object = downcast_ref::<Object, HostObject>(object)?;
+    host_object.host_class.host_object_hooks().get_indexed_value?;
+    let pointer = HOST_INDEXED_VALUE_MATCHER.load(Ordering::Relaxed);
+    if pointer.is_null() {
+        return None;
+    }
+    // SAFETY: `pointer` was stored by `register_host_indexed_value_matcher` from a `HostIndexedValueMatcher`.
+    Some(unsafe { core::mem::transmute::<*mut (), HostIndexedValueMatcher>(pointer) })
+}
+
+/// Reads an array index `< u32::MAX` directly through `object`'s `get_indexed_value` hook if it is a `HostObject`
+/// with that hook and the index is present.
+#[inline]
+pub fn try_get_host_indexed_value(object: &Object, index: u32) -> Option<ThrowCompletionOr<Value>> {
+    debug_assert!(index < u32::MAX);
+    let host_object = downcast_ref::<Object, HostObject>(object)?;
+    let hook = host_object.host_class.host_object_hooks().get_indexed_value?;
+    // SAFETY: The hook takes an object of its class and an index.
+    match completion_from_abi(unsafe { hook(lend_object_to_hook(object), index) }) {
+        Ok(value) if value.is_empty() => None,
+        other => Some(other),
+    }
 }
 
 /// Replaces the companion cell of a host object of any kind.

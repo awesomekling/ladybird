@@ -21,11 +21,11 @@ use std::borrow::Cow;
 
 use ak::Utf16FlyString;
 use libjs_rust::api::{
-    ErrorKind, ErrorType, Gc, JSCompletion, JSHostClass, JSHostObjectHooks, JSObject, JSPropertyDescriptor,
-    JSPropertyKey, JSSetCacheMetadata, JSValue, JSValueSink, Must, Object, PrimitiveString, PropertyDescriptor,
-    PropertyKey, PropertyLookupPhase, ThrowCompletionOr, Value, Vm, append_to_sink_of_hook, completion_from_abi,
-    completion_into_abi, host_class_of, object_from_abi, property_descriptor_for_hook,
-    property_descriptor_lent_to_hook, property_key_lent_to_hook, wrappable_of,
+    ErrorKind, ErrorType, Gc, HostIndexedValueMatch, JSCompletion, JSHostClass, JSHostObjectHooks, JSObject,
+    JSPropertyDescriptor, JSPropertyKey, JSSetCacheMetadata, JSValue, JSValueSink, Must, Object, PrimitiveString,
+    PropertyDescriptor, PropertyKey, PropertyLookupPhase, ThrowCompletionOr, Value, Vm, append_to_sink_of_hook,
+    completion_from_abi, completion_into_abi, host_class_of, object_from_abi, property_descriptor_for_hook,
+    property_descriptor_lent_to_hook, property_key_lent_to_hook, register_host_indexed_value_matcher, wrappable_of,
 };
 use libweb_rust::dom::bindings::{self as dom_bindings, HookException};
 use libweb_rust::dom::node_class::NodeClassId;
@@ -181,7 +181,7 @@ pub static web_bindings_legacy_platform_object_hooks: JSHostObjectHooks = JSHost
     prevent_extensions: Some(legacy_platform_object_prevent_extensions),
     get_own_property: Some(legacy_platform_object_get_own_property),
     define_own_property: Some(legacy_platform_object_define_own_property),
-    has_property: None,
+    has_property: Some(legacy_platform_object_has_property),
     get: None,
     set: Some(legacy_platform_object_set),
     delete_property: Some(legacy_platform_object_delete),
@@ -1245,4 +1245,92 @@ unsafe extern "C" fn indexed_legacy_platform_object_get_indexed_value(
     let (wrapper, _) = unsafe { wrapper_and_vm(wrapper) };
     let info = legacy_platform_object_info_of(wrapper);
     completion_into_abi(Ok(item_value(info, wrapper, index).unwrap_or(Value::EMPTY)))
+}
+
+// OPTIMIZATION: [[HasProperty]] on a legacy platform object only tests whether LegacyPlatformObjectGetOwnProperty or
+//               the prototype chain exposes the property, without creating a JS wrapper for the indexed/named value.
+unsafe extern "C" fn legacy_platform_object_has_property(
+    wrapper: *mut JSObject,
+    property_key: JSPropertyKey,
+) -> JSCompletion {
+    // SAFETY: The runtime lends the hook a live wrapper of its class and a key.
+    let ((wrapper, vm), property_key) = unsafe { (wrapper_and_vm(wrapper), property_key_lent_to_hook(&property_key)) };
+    completion_into_abi(legacy_platform_object_has_property_steps(vm, wrapper, property_key))
+}
+
+fn legacy_platform_object_has_property_steps(
+    vm: &Vm,
+    wrapper: Gc<Object>,
+    property_key: &PropertyKey,
+) -> ThrowCompletionOr<bool> {
+    let info = legacy_platform_object_info_of(wrapper);
+    let mut ignore_named_props = IgnoreNamedProps::No;
+
+    if info.supports_indexed_properties && property_key.is_number() {
+        if is_supported_property_index(info, wrapper, property_key.as_number()) {
+            return Ok(true);
+        }
+        ignore_named_props = IgnoreNamedProps::Yes;
+    }
+
+    if info.supports_named_properties
+        && ignore_named_props == IgnoreNamedProps::No
+        && is_named_property_exposed_on_object(vm, info, wrapper, property_key, NameIsSupported::No)?
+    {
+        return Ok(true);
+    }
+
+    if wrapper.ordinary_get_own_property(vm, property_key)?.is_some() {
+        return Ok(true);
+    }
+
+    let Some(parent) = wrapper.internal_get_prototype_of(vm)? else {
+        return Ok(false);
+    };
+    parent.has_property(vm, property_key)
+}
+
+/// Compares a supported indexed property of an indexed legacy platform object against `search_element` by underlying
+/// `Wrappable` pointer identity before falling back to wrapper creation.
+fn match_indexed_legacy_platform_object_value(
+    wrapper: Gc<Object>,
+    index: u32,
+    search_element: Value,
+) -> HostIndexedValueMatch {
+    let Some(host_class) = host_class_of(&wrapper) else {
+        return HostIndexedValueMatch::Unhandled;
+    };
+    if !core::ptr::eq(
+        host_class.hooks,
+        core::ptr::from_ref(&web_bindings_indexed_legacy_platform_object_hooks).cast::<c_void>(),
+    ) {
+        return HostIndexedValueMatch::Unhandled;
+    }
+    let info = legacy_platform_object_info_of(wrapper);
+    let Some(getter) = info.wrappable_item else {
+        return HostIndexedValueMatch::Unhandled;
+    };
+    let Some(item_wrappable) = wrappable_item(getter, wrapper, index) else {
+        return HostIndexedValueMatch::Unhandled;
+    };
+    let Some(search_wrappable) = search_element
+        .is_object()
+        .then(|| wrappable_of(&search_element.as_object()))
+        .flatten()
+    else {
+        return HostIndexedValueMatch::NotEqual;
+    };
+    if item_wrappable != search_wrappable {
+        return HostIndexedValueMatch::NotEqual;
+    }
+    if wrap_property_value(wrapper, item_wrappable) == search_element {
+        HostIndexedValueMatch::Matched
+    } else {
+        HostIndexedValueMatch::NotEqual
+    }
+}
+
+#[inline]
+pub(crate) fn install_indexed_platform_object_matcher() {
+    register_host_indexed_value_matcher(match_indexed_legacy_platform_object_value);
 }

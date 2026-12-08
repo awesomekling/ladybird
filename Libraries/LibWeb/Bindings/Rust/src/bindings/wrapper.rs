@@ -404,6 +404,7 @@ pub unsafe extern "C" fn web_bindings_initialize_web_interfaces(
     wrappable: NonNull<c_void>,
     initialize_global_object: unsafe extern "C" fn(realm: *mut c_void),
 ) {
+    crate::bindings::platform_object::install_indexed_platform_object_matcher();
     // SAFETY: Guaranteed by the caller.
     let wrapper = unsafe { main_world_wrapper(wrappable) }.expect("the global has a wrapper in the main world");
     // NB: Only the realm of the main world sets the web interfaces of a global up this way.

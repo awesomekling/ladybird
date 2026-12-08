@@ -12,6 +12,7 @@ use libgc_api::Trace;
 
 use crate::bytecode::executable::StaticPropertyLookupCacheSite;
 use crate::gc::class::{GcCell, define_cell};
+use crate::embedding::host::host_object::{HostIndexedValueMatch, host_indexed_value_matcher_for};
 use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
@@ -582,7 +583,17 @@ impl ArrayPrototype {
             };
         }
         let value_to_find = vm.argument(0);
+        let host_matcher = host_indexed_value_matcher_for(&this_object);
         for i in from_index..length {
+            if let Some(matcher) = host_matcher
+                && i < u64::from(u32::MAX)
+            {
+                match matcher(this_object, i as u32, value_to_find) {
+                    HostIndexedValueMatch::Matched => return Ok(Value::TRUE),
+                    HostIndexedValueMatch::NotEqual => continue,
+                    HostIndexedValueMatch::Unhandled => {}
+                }
+            }
             let element = this_object.get(vm, &property_key(i))?;
             if same_value_zero(element, value_to_find) {
                 return Ok(Value::TRUE);
@@ -656,8 +667,23 @@ impl ArrayPrototype {
             });
         }
 
+        let host_matcher = host_indexed_value_matcher_for(&object);
+
         // 10. Repeat, while k < len,
         while k < length {
+            if let Some(matcher) = host_matcher
+                && k < u64::from(u32::MAX)
+            {
+                match matcher(object, k as u32, search_element) {
+                    HostIndexedValueMatch::Matched => return Ok(number(k)),
+                    HostIndexedValueMatch::NotEqual => {
+                        k += 1;
+                        continue;
+                    }
+                    HostIndexedValueMatch::Unhandled => {}
+                }
+            }
+
             let property_key = property_key(k);
 
             // a. Let kPresent be ? HasProperty(O, ! ToString(𝔽(k))).
@@ -821,8 +847,23 @@ impl ArrayPrototype {
             k = if relative_k < 0.0 { -1 } else { relative_k as i64 };
         }
 
+        let host_matcher = host_indexed_value_matcher_for(&object);
+
         // 8. Repeat, while k ≥ 0,
         while k >= 0 {
+            if let Some(matcher) = host_matcher
+                && (k as u64) < u64::from(u32::MAX)
+            {
+                match matcher(object, k as u32, search_element) {
+                    HostIndexedValueMatch::Matched => return Ok(number(k as u64)),
+                    HostIndexedValueMatch::NotEqual => {
+                        k -= 1;
+                        continue;
+                    }
+                    HostIndexedValueMatch::Unhandled => {}
+                }
+            }
+
             let property_key = property_key(k as u64);
 
             // a. Let kPresent be ? HasProperty(O, ! ToString(𝔽(k))).
