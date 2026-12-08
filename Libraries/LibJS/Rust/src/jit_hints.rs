@@ -51,7 +51,7 @@ const AGE_SHIFT: u32 = STABLE_COUNT_BITS + 3;
 const MAX_AGE: u16 = u16::MAX >> AGE_SHIFT;
 
 /// How many invocations after its feedback last changed in the last run a function with a hint gets compiled at.
-const STABLE_COUNT_MARGIN: u16 = 10;
+pub const STABLE_COUNT_MARGIN: u16 = 10;
 
 /// How many invocations after code compiled early from its hint was compiled, if that code was discarded for a
 /// speculation that failed, the next run compiles the function at the earliest.
@@ -116,8 +116,29 @@ impl JitHint {
     /// How many invocations, counted like the tier-up budget from when the interpreter started collecting feedback for
     /// the function, it took until its feedback last changed in a way the JIT reads before its first compile.
     /// `MAX_STABLE_COUNT` stands for that many or more.
+    ///
+    /// Before the function gets code or is refused (`!compiled() && !refused()`), these bits hold `warm_invocations()`
+    /// instead.
     pub fn stable_count(&self) -> u16 {
         self.state & MAX_STABLE_COUNT
+    }
+
+    /// How many profiling invocations earlier runs of an uncompiled function have accumulated towards the tier-up
+    /// threshold, so functions that run dozens or hundreds of times per page load still reach compilation across
+    /// navigations and reloads.
+    pub fn warm_invocations(&self) -> u16 {
+        if self.compiled() || self.refused() {
+            0
+        } else {
+            self.state & MAX_STABLE_COUNT
+        }
+    }
+
+    pub fn add_warm_invocations(&mut self, invocations: u16) {
+        if !self.compiled() && !self.refused() {
+            let total = self.warm_invocations().saturating_add(invocations);
+            self.set_stable_count(total);
+        }
     }
 
     fn set_stable_count(&mut self, count: u16) {
@@ -135,6 +156,7 @@ impl JitHint {
     }
 
     pub fn set_refused(&mut self) {
+        self.set_stable_count(0);
         self.state |= REFUSED_FLAG;
     }
 
@@ -286,6 +308,7 @@ impl JitHint {
         self.refused()
             || self.exit_sites().next().is_some()
             || self.compile_floor() != 0
+            || (!self.compiled() && self.warm_invocations() != 0)
             || (self.compiled() && (self.compile_after() < threshold || self.megamorphic_caches != 0))
     }
 

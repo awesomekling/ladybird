@@ -258,6 +258,12 @@ pub fn on_budget_exhausted(vm: &Vm, pc: u32, is_loop: bool) {
         return;
     }
 
+    if executable.jit_compile_state() == CompileState::None
+        && super::hints::keep_collecting_feedback_before_compile(vm, &executable)
+    {
+        return;
+    }
+
     if let Some(feedback) = executable.feedback() {
         feedback.update_value_feedback();
     }

@@ -44,7 +44,14 @@ use crate::bytecode::executable::{Executable, PropertyLookupCache, PropertyLooku
 use crate::bytecode::feedback::{ExecutableFeedback, call_feedback_flags, keyed_feedback_bits, tier_up_costs};
 use crate::interpreter::vm::Vm;
 use crate::jit::InterpreterTier;
-use crate::jit_hints::{self, JitHint, MAX_MEGAMORPHIC_CACHES, RefusalReason, function_key, is_instruction_start};
+use crate::jit_hints::{
+    self, JitHint, MAX_MEGAMORPHIC_CACHES, RefusalReason, STABLE_COUNT_MARGIN, function_key, is_instruction_start,
+};
+
+/// How many profiling invocations an uncompiled function runs between checkpoints that record its cumulative heat in
+/// `JitHint::warm_invocations()`. Functions that run fewer than `warmup + WARM_INVOCATIONS_SLICE` times per page load
+/// never write to the hint table.
+const WARM_INVOCATIONS_SLICE: i32 = 32;
 use crate::runtime::ecmascript_function_object::as_ecmascript_function_object;
 use crate::runtime::shared_function_instance_data::SharedFunctionInstanceData;
 
@@ -127,6 +134,11 @@ pub struct ExecutableHint {
     code_early_at: Cell<Option<u32>>,
     /// One bit for each property lookup cache that the hint moved to the megamorphic tier.
     started_megamorphic_caches: Cell<u16>,
+    /// The total profiling budget this executable needs to spend before its first compile when slicing towards it, so
+    /// checkpoints along the way can record cumulative warm invocations across runs.
+    target_profiling_budget: Cell<Option<i32>>,
+    /// How many profiling invocations of this executable have already been recorded in `JitHint::warm_invocations()`.
+    reported_warm_invocations: Cell<u16>,
 }
 
 fn hint_of(executable: &Executable) -> Option<&ExecutableHint> {
@@ -217,6 +229,8 @@ fn start(vm: &Vm, executable: &Executable, shared_data: &SharedFunctionInstanceD
         unhinted_budget: Cell::new(None),
         code_early_at: Cell::new(None),
         started_megamorphic_caches: Cell::new(0),
+        target_profiling_budget: Cell::new(None),
+        reported_warm_invocations: Cell::new(0),
     });
     // NB: The executable gets its hint only after reading it, so what it takes from the hint is not written back.
     let stored = jit_hints::table().find(hint.key);
@@ -232,7 +246,15 @@ fn start(vm: &Vm, executable: &Executable, shared_data: &SharedFunctionInstanceD
         && executable.interpreter_tier() == InterpreterTier::Profiling
         && executable.jit_compile_state() == CompileState::None
     {
-        hint.profiling_budget.set(Some(executable.head.tier_up_budget.get()));
+        let regular_budget = executable.head.tier_up_budget.get();
+        let slice_budget = WARM_INVOCATIONS_SLICE.saturating_mul(tier_up_costs::FUNCTION_ENTRY);
+        if vm.jit.options.enabled && vm.jit.options.hints_may_change_tier_up() && regular_budget > slice_budget {
+            hint.target_profiling_budget.set(Some(regular_budget));
+            executable.head.tier_up_budget.set(slice_budget);
+            hint.profiling_budget.set(Some(slice_budget));
+        } else {
+            hint.profiling_budget.set(Some(regular_budget));
+        }
         hint.stamping.set(true);
     }
     let attached = executable.jit_state().hint.set(hint).is_ok();
@@ -287,7 +309,33 @@ fn read(vm: &Vm, executable: &Executable, hint: &ExecutableHint, stored: &JitHin
     }
     // NB: Executables find their hint once the interpreter collects feedback for them, with the budget they have for
     //     that, which the "random-thresholds" option may have made a random part of the threshold.
-    if !stored.compiled() || executable.interpreter_tier() != InterpreterTier::Profiling {
+    if executable.interpreter_tier() != InterpreterTier::Profiling {
+        return;
+    }
+    if !stored.compiled() {
+        let prior_warm = stored.warm_invocations();
+        if prior_warm == 0 || !may_change_tier_up || !vm.jit.options.enabled {
+            return;
+        }
+        let options = &vm.jit.options;
+        let unhinted_budget = executable.head.tier_up_budget.get();
+        let remaining_invocations = options.threshold.saturating_sub(u32::from(prior_warm));
+        let min_local_invocations = u32::from(STABLE_COUNT_MARGIN).max(options.warmup).max(1);
+        let needed_invocations = remaining_invocations.max(min_local_invocations);
+        let target_budget = i32::try_from(needed_invocations)
+            .unwrap_or(i32::MAX)
+            .saturating_mul(tier_up_costs::FUNCTION_ENTRY)
+            .min(unhinted_budget);
+        let slice_budget = WARM_INVOCATIONS_SLICE
+            .saturating_mul(tier_up_costs::FUNCTION_ENTRY)
+            .min(target_budget);
+        executable.head.tier_up_budget.set(slice_budget);
+        hint.target_profiling_budget.set(Some(target_budget));
+        hint.profiling_budget.set(Some(slice_budget));
+        hint.stamping.set(true);
+        if target_budget < unhinted_budget {
+            hint.unhinted_budget.set(Some(unhinted_budget));
+        }
         return;
     }
     start_megamorphic_caches(executable, hint, stored);
@@ -397,6 +445,65 @@ pub(crate) fn note_not_installed(executable: &Executable) {
     if hint.stamping.get() && hint.changed_while_queued.replace(false) {
         hint.stamp.set(invocations_of(i64::from(hint.spent_before.get())));
     }
+}
+
+/// Checks whether `executable`, whose profiling slice budget just ran out, still has more profiling budget to spend
+/// before its first compile. Records completed slices in `JitHint::warm_invocations()` so heat carries across page
+/// loads, and arms the next slice when more profiling is needed.
+pub(crate) fn keep_collecting_feedback_before_compile(vm: &Vm, executable: &Executable) -> bool {
+    let Some(hint) = hint_of(executable) else {
+        return false;
+    };
+    let Some(target_budget) = hint.target_profiling_budget.get() else {
+        return false;
+    };
+    if !vm.jit.options.enabled
+        || !vm.jit.options.uses_hints()
+        || !vm.jit.options.hints_may_change_tier_up()
+        || executable.jit_compile_state() != CompileState::None
+    {
+        hint.target_profiling_budget.set(None);
+        return false;
+    }
+
+    let spent_now = jit_hints::spent_of_budgets(
+        hint.spent_before.get(),
+        hint.profiling_budget.get(),
+        executable.head.tier_up_budget.get(),
+    );
+    let invocations_now = invocations_of(i64::from(spent_now));
+    let delta = invocations_now.saturating_sub(hint.reported_warm_invocations.get());
+
+    // NB: If prior runs shortened `target_budget` below `unhinted_budget`, wait until this executable's own feedback
+    //     has also been stable for `STABLE_COUNT_MARGIN` invocations before taking its first snapshot.
+    let effective_target = if let Some(unhinted) = hint.unhinted_budget.get() {
+        let stable_invocations = u32::from(hint.stamp.get()).saturating_add(u32::from(STABLE_COUNT_MARGIN));
+        let stable_budget = i32::try_from(stable_invocations)
+            .unwrap_or(i32::MAX)
+            .saturating_mul(tier_up_costs::FUNCTION_ENTRY);
+        target_budget.max(stable_budget).min(unhinted)
+    } else {
+        target_budget
+    };
+
+    if delta > 0 {
+        hint.reported_warm_invocations.set(invocations_now);
+        write(vm, executable, hint, |stored| {
+            stored.add_warm_invocations(delta);
+        });
+    }
+
+    if spent_now < effective_target {
+        let remaining = effective_target - spent_now;
+        let slice_budget = WARM_INVOCATIONS_SLICE
+            .saturating_mul(tier_up_costs::FUNCTION_ENTRY)
+            .min(remaining);
+        replace_profiling_budget(executable, slice_budget);
+        return true;
+    }
+
+    hint.target_profiling_budget.set(None);
+    false
 }
 
 /// Gives `executable`, which collects feedback in the interpreter for a compile, the tier-up budget `budget` in place
