@@ -127,6 +127,12 @@ fn registered_scope(input: NodeRef) -> Option<NodeRef> {
     unsafe { NodeRef::from_member(&membership(input).scope) }
 }
 
+/// Whether `input`, an `HTMLInputElement`, has any radio button group registration work to do on insertion or removal.
+#[inline]
+pub(crate) fn needs_registration_update(input: NodeRef) -> bool {
+    type_state(input) == INPUT_TYPE_STATE_RADIO_BUTTON || registered_scope(input).is_some()
+}
+
 fn groups_of<'a>(scope: NodeRef) -> &'a RadioButtonGroups {
     rare_extras(scope)
         .and_then(|extras| extras.rarer())

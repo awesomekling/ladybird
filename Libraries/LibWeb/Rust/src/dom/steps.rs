@@ -104,6 +104,45 @@ fn nearest_html_element_is_inert(node: NodeRef) -> bool {
     false
 }
 
+/// Whether a form-associated element's `class_steps` (which `add_cxx_class_steps()` sets on every form-associated
+/// class, and which `HTMLInputElement` also sets for radio button groups and style invalidation) have nothing to do
+/// when the element has no identity in the style engine.
+#[cfg(not(test))]
+#[inline]
+fn form_control_steps_do_nothing(element: NodeRef, class_steps: u16, is_connecting: bool) -> bool {
+    const SUPPORTED_STEPS: u16 =
+        NODE_CLASS_HAS_INSERTION_STEPS | NODE_CLASS_HAS_POST_CONNECTION_STEPS | NODE_CLASS_HAS_REMOVING_STEPS;
+    if class_steps & !SUPPORTED_STEPS != 0 {
+        return false;
+    }
+    let class_id = element.class_id();
+    let own_steps = (super::element_steps::RUST_CLASS_STEPS[class_id.index()] | class_id.cxx_steps()) & class_steps;
+    if own_steps != 0 {
+        if class_id != NodeClassId::HTMLInputElement
+            || crate::html::radio_button_group::needs_registration_update(element)
+        {
+            return false;
+        }
+    }
+    if class_steps & NODE_CLASS_HAS_INSERTION_STEPS != 0
+        && !crate::html::form_owner::insertion_without_form_owner_does_nothing(element, is_connecting)
+    {
+        return false;
+    }
+    if class_steps & NODE_CLASS_HAS_REMOVING_STEPS != 0
+        && !crate::html::form_owner::removal_without_form_owner_does_nothing(element)
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+#[inline]
+fn form_control_steps_do_nothing(_element: NodeRef, _class_steps: u16, _is_connecting: bool) -> bool {
+    false
+}
+
 /// Whether `element`, which is not connected, has none of the steps `class_steps` beyond those of every element and
 /// every HTML element, and those have nothing to do for it, with the nearest HTML element of the old or new parent
 /// deciding its inertness, which `parent_is_inert` answers, besides what the steps would do to the editable flag.
@@ -117,7 +156,9 @@ fn element_steps_do_nothing(
     let Some(core) = element.element_core() else {
         return false;
     };
-    if element.class_id().steps() & class_steps != 0 {
+    if element.class_id().steps() & class_steps != 0
+        && !form_control_steps_do_nothing(element, class_steps, false)
+    {
         return false;
     }
     let flags = core.flags();
@@ -202,6 +243,21 @@ impl ConnectingSubtreeFacts {
                 && document.arrivals_wait_with_parent_elements(),
             document_has_element_with_auto_directionality: document.has_element_with_auto_directionality(),
             subtree_root_waits_to_arrive,
+        }
+    }
+
+    /// The facts for a subtree connecting inside a data document with no browsing context and no style engine (such as
+    /// a `DOMParser` document).
+    pub(super) fn for_browsing_contextless_document(node: NodeRef) -> Self {
+        let root = node.root();
+        let document = node.document_core();
+        debug_assert!(!document.has_browsing_context() && document.style_engine_host().is_none());
+        Self {
+            tree_root: (!root.is_shadow_root()).then_some(root.pointer()),
+            content_blocker_has_cosmetic_rules: false,
+            document_lets_nodes_arrive_with_parent_elements: !document.may_have_blocking_wheel_event_listener(),
+            document_has_element_with_auto_directionality: document.has_element_with_auto_directionality(),
+            subtree_root_waits_to_arrive: true,
         }
     }
 
@@ -307,7 +363,12 @@ pub(super) fn connecting_element_insertion_steps_do_nothing(
         return false;
     };
     let class_id = node.class_id();
-    if class_id.steps() & (NODE_CLASS_HAS_INSERTION_STEPS | NODE_CLASS_HAS_POST_CONNECTION_STEPS) != 0
+    if (class_id.steps() & (NODE_CLASS_HAS_INSERTION_STEPS | NODE_CLASS_HAS_POST_CONNECTION_STEPS) != 0
+        && !form_control_steps_do_nothing(
+            node,
+            NODE_CLASS_HAS_INSERTION_STEPS | NODE_CLASS_HAS_POST_CONNECTION_STEPS,
+            true,
+        ))
         || class_id.is_a(NodeClassId::HTMLSlotElement)
     {
         return false;
@@ -316,7 +377,10 @@ pub(super) fn connecting_element_insertion_steps_do_nothing(
         return false;
     };
     let element_flags = core.flags();
-    if element_flags & ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY == 0
+    // NB: An element without ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY and without rare data has a null
+    //     custom element registry (as elements created in a browsing-context-less DOMParser document do).
+    if (element_flags & ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY == 0
+        && unsafe { prefix.element.has_rare_data() })
         || element_flags & ELEMENT_IS_FORM_ASSOCIATED_CUSTOM != 0
         || prefix.element.custom_element_state.get() != CUSTOM_ELEMENT_STATE_UNCUSTOMIZED
         || prefix.content_editable_state() != CONTENT_EDITABLE_STATE_INHERIT
@@ -344,9 +408,12 @@ pub(super) fn connecting_element_insertion_steps_do_nothing(
     let Some(parent) = node.parent() else {
         return false;
     };
-    let arrival_is_recorded = match is_subtree_root {
-        true => facts.subtree_root_waits_to_arrive,
-        false => parent.element_core().is_some() && parent.core().style_node_id().is_none(),
+    let arrival_is_recorded = if node.document_core().style_engine_host().is_none() {
+        true
+    } else if is_subtree_root {
+        facts.subtree_root_waits_to_arrive
+    } else {
+        parent.element_core().is_some() && parent.core().style_node_id().is_none()
     };
     if !arrival_is_recorded || parent.core().is_in_editable_subtree() {
         return false;
@@ -398,13 +465,53 @@ impl RemovalSubtreeFacts {
 /// subtree `facts`, have nothing to do, and the steps of removing a node that come with them, for a subtree the style
 /// engine did not track. If so, does what they would do to the editable flag, which is to clear it. See the module
 /// documentation.
-/// https://dom.spec.whatwg.org/#concept-node-remove-ext
-pub(super) fn removing_steps_do_nothing(node: NodeRef, facts: &RemovalSubtreeFacts) -> bool {
-    if node.is_connected() || facts.parent_or_parent_root_is_connected {
+/// Whether an HTML element leaving a connected tree in a browsing-context-less, style-engine-less data document (such
+/// as a `DOMParser` document) has nothing to do in `Node::removed_from`, `Element::removed_from`,
+/// `HTMLElement::removed_from`, or custom element `disconnectedCallback`.
+fn browsing_contextless_element_removing_steps_do_nothing(node: NodeRef, facts: &RemovalSubtreeFacts) -> bool {
+    let document = node.document_core();
+    if document.has_browsing_context()
+        || document.style_engine_host().is_some()
+        || document.has_top_layer_elements()
+        || facts.parent.root().is_shadow_root()
+    {
         return false;
     }
-    if node.core().style_node_id().is_some() {
+    let Some(prefix) = node.html_element_prefix() else {
         return false;
+    };
+    if node.class_id().is_a(NodeClassId::HTMLSlotElement) {
+        return false;
+    }
+    let Some(core) = node.element_core() else {
+        return false;
+    };
+    if prefix.element.custom_element_state.get() != CUSTOM_ELEMENT_STATE_UNCUSTOMIZED
+        || unsafe { prefix.element.has_animations() }
+        || core.id().is_some()
+        || core.attributes().iter().any(is_attribute_read_by_connecting_element)
+    {
+        return false;
+    }
+    if !element_steps_do_nothing(
+        node,
+        || facts.nearest_html_element_of_parent_is_inert(),
+        NODE_CLASS_HAS_REMOVING_STEPS,
+        ELEMENT_MAY_HAVE_SYNTHETIC_PSEUDO_ELEMENTS | ELEMENT_IS_INERT,
+    ) {
+        return false;
+    }
+    node.core().set_in_editable_subtree(false);
+    true
+}
+
+/// https://dom.spec.whatwg.org/#concept-node-remove-ext
+pub(super) fn removing_steps_do_nothing(node: NodeRef, facts: &RemovalSubtreeFacts) -> bool {
+    if node.is_connected() || node.core().style_node_id().is_some() {
+        return false;
+    }
+    if facts.parent_or_parent_root_is_connected {
+        return browsing_contextless_element_removing_steps_do_nothing(node, facts);
     }
     if !is_character_data_or_doctype(node)
         && !element_steps_do_nothing(

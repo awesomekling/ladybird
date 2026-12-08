@@ -560,6 +560,38 @@ fn form_owner_is_in_another_tree(element: NodeRef) -> bool {
     form_owner(element).is_some_and(|form| form.root() != element.root())
 }
 
+/// Whether the insertion steps for a form-associated element `element` without a style node id have nothing to do:
+/// it has no existing form association or parser-inserted flag, no ancestor `<form>` element, and (when `is_connecting`
+/// is true and the element is listed) no `form` content attribute.
+#[inline]
+pub(crate) fn insertion_without_form_owner_does_nothing(element: NodeRef, is_connecting: bool) -> bool {
+    if association(element).is_some() || nearest_form_ancestor(element, None).is_some() {
+        return false;
+    }
+    if is_connecting
+        && is_listed(element)
+        && let Some(core) = element.element_core()
+    {
+        let form_name_filter_bit = 1u64 << (units_hash(&Utf16StringUnits::Ascii(b"form")) % 64);
+        if core.subtree_name_filter() & form_name_filter_bit != 0
+            && core.attributes().iter().any(|attribute| {
+                attribute.name().namespace().is_none_or(|ns| ns.is_empty())
+                    && matches!(attribute.name().local_name().units(), Utf16StringUnits::Ascii(b"form"))
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the removing steps for an untracked form-associated element `element` have nothing to do: it has no form
+/// owner.
+#[inline]
+pub(crate) fn removal_without_form_owner_does_nothing(element: NodeRef) -> bool {
+    form_owner(element).is_none()
+}
+
 /// The insertion steps for form-associated elements.
 /// https://html.spec.whatwg.org/multipage/infrastructure.html#html-insertion-steps
 fn insertion_steps(main_thread: &mut MainThread<'_>, element: NodeRef, subtree_insertion: Option<SubtreeInsertion>) {

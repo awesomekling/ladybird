@@ -444,10 +444,25 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
         });
     }
     // OPTIMIZATION: What the tests for a subtree that connects inside the scope read that is the same for every node of
-    //               the subtree is read once, and again after each call into C++, which can change it.
+    //               the subtree is read once, and again after each call into C++, which can change it. Browsing-context-
+    //               less data documents with no style engine (such as DOMParser documents) also need no C++ arrival
+    //               tracking on parser or DOM insertions.
     let in_scope = connects && in_subtree_insertion_scope;
-    let mut facts = in_scope
-        .then(|| ConnectingSubtreeFacts::of(node, content_blocker_has_cosmetic_rules, subtree_root_waits_to_arrive));
+    let is_untracked_data_document = !in_scope
+        && connects
+        && !node.document_core().has_browsing_context()
+        && node.document_core().style_engine_host().is_none();
+    let mut facts = if in_scope {
+        Some(ConnectingSubtreeFacts::of(
+            node,
+            content_blocker_has_cosmetic_rules,
+            subtree_root_waits_to_arrive,
+        ))
+    } else if is_untracked_data_document {
+        Some(ConnectingSubtreeFacts::for_browsing_contextless_document(node))
+    } else {
+        None
+    };
     for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
         let has_post_connection_steps =
             inclusive_descendant.class_id().steps() & NODE_CLASS_HAS_POST_CONNECTION_STEPS != 0;
@@ -478,7 +493,8 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
         //               node of the walk, so the facts say whether it waits to arrive before anything calls into C++.
         let is_subtree_root = inclusive_descendant == node;
         if let Some(facts) = &facts
-            && ((!is_subtree_root && connecting_text_insertion_steps_do_nothing(inclusive_descendant, facts))
+            && (((!is_subtree_root || is_untracked_data_document)
+                && connecting_text_insertion_steps_do_nothing(inclusive_descendant, facts))
                 || connecting_element_insertion_steps_do_nothing(inclusive_descendant, facts, is_subtree_root))
         {
             return;
@@ -490,6 +506,13 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
                 content_blocker_has_cosmetic_rules,
                 subtree_root_waits_to_arrive,
             ));
+        } else if is_untracked_data_document
+            && !node.document_core().has_browsing_context()
+            && node.document_core().style_engine_host().is_none()
+        {
+            facts = Some(ConnectingSubtreeFacts::for_browsing_contextless_document(node));
+        } else {
+            facts = None;
         }
         // NB: A node that is not connected has no post-connection steps to run.
         if connects && has_post_connection_steps {

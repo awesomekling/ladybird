@@ -641,6 +641,18 @@ impl DocumentCore {
         &self.window
     }
 
+    /// Whether the document has a browsing context (its Window is non-null).
+    #[inline(always)]
+    pub(super) fn has_browsing_context(&self) -> bool {
+        self.window.0.is_some()
+    }
+
+    /// Whether the document's top layer contains any elements.
+    #[inline(always)]
+    pub(super) fn has_top_layer_elements(&self) -> bool {
+        self.style_flags.get() & DOCUMENT_STYLE_HAS_TOP_LAYER_ELEMENTS != 0
+    }
+
     /// The script element that the document's currentScript returns.
     #[inline(always)]
     pub(super) fn current_script(&self) -> Option<NodeRef> {
