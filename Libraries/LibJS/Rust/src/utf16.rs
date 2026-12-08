@@ -483,6 +483,30 @@ fn ascii_json_special_code_unit_position(bytes: &[u8]) -> Option<usize> {
         .map(|position| chunks.len() * 8 + position)
 }
 
+/// The position of the first code unit of UTF-16 text that needs escaping or surrogate-pair checking in a JSON string,
+/// if it has one.
+fn utf16_json_special_or_surrogate_position(units: &[u16]) -> Option<usize> {
+    let (chunks, remainder) = units.as_chunks::<4>();
+    for (index, chunk) in chunks.iter().enumerate() {
+        let word = u64::from(chunk[0])
+            | (u64::from(chunk[1]) << 16)
+            | (u64::from(chunk[2]) << 32)
+            | (u64::from(chunk[3]) << 48);
+        let special_lanes = json_special_code_unit_lanes(word, 0x0001_0001_0001_0001);
+        let surrogate_diff = (word & 0xF800_F800_F800_F800) ^ 0xD800_D800_D800_D800;
+        let surrogate_lanes =
+            surrogate_diff.wrapping_sub(0x0001_0001_0001_0001) & !surrogate_diff & 0x8000_8000_8000_8000;
+        let lanes = special_lanes | surrogate_lanes;
+        if lanes != 0 {
+            return Some(index * 4 + lanes.trailing_zeros() as usize / 16);
+        }
+    }
+    remainder
+        .iter()
+        .position(|&unit| is_json_special_code_unit(u32::from(unit)) || is_unicode_surrogate(u32::from(unit)))
+        .map(|position| chunks.len() * 4 + position)
+}
+
 /// Mirrors AK::Utf16StringBuilder: collects code units as Latin-1 bytes until one of them is above U+00FF, and builds a
 /// string with one byte per code unit when none of them is.
 pub struct Utf16StringBuilder {
@@ -509,6 +533,16 @@ impl Utf16StringBuilder {
         Self {
             storage: BuilderStorage::Latin1(Vec::with_capacity(capacity)),
         }
+    }
+
+    pub fn with_utf16_capacity(capacity: usize) -> Self {
+        Self {
+            storage: BuilderStorage::Utf16(Vec::with_capacity(capacity)),
+        }
+    }
+
+    pub fn has_utf16_storage(&self) -> bool {
+        matches!(self.storage, BuilderStorage::Utf16(_))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -584,19 +618,27 @@ impl Utf16StringBuilder {
     /// Mirrors AK::Utf16StringBuilder::append_quoted_escaped_for_json(): the string as a JSON string literal, which
     /// QuoteJSONString specifies.
     pub fn append_quoted_escaped_for_json(&mut self, string: Utf16View<'_>) {
-        if let (BuilderStorage::Latin1(bytes), Utf16View::Ascii(units)) = (&mut self.storage, string)
-            && ascii_json_special_code_unit_position(units).is_none()
-        {
-            bytes.reserve(units.len() + 2);
-            bytes.push(b'"');
-            bytes.extend_from_slice(units);
-            bytes.push(b'"');
-            return;
-        }
-
-        // OPTIMIZATION: ASCII text has no surrogates, so the runs between the code units that need escaping are
-        //               appended as they are.
         if let Utf16View::Ascii(mut units) = string {
+            if ascii_json_special_code_unit_position(units).is_none() {
+                match &mut self.storage {
+                    BuilderStorage::Latin1(bytes) => {
+                        bytes.reserve(units.len() + 2);
+                        bytes.push(b'"');
+                        bytes.extend_from_slice(units);
+                        bytes.push(b'"');
+                    }
+                    BuilderStorage::Utf16(code_units) => {
+                        code_units.reserve(units.len() + 2);
+                        code_units.push(u16::from(b'"'));
+                        code_units.extend(units.iter().map(|&byte| u16::from(byte)));
+                        code_units.push(u16::from(b'"'));
+                    }
+                }
+                return;
+            }
+
+            // OPTIMIZATION: ASCII text has no surrogates, so the runs between the code units that need escaping are
+            //               appended as they are.
             self.append_code_unit(u16::from(b'"'));
             while let Some(position) = ascii_json_special_code_unit_position(units) {
                 self.append_ascii_bytes(&units[..position]);
@@ -608,22 +650,50 @@ impl Utf16StringBuilder {
             return;
         }
 
+        if let Utf16View::Utf16(mut units) = string {
+            if let BuilderStorage::Utf16(code_units) = &mut self.storage
+                && utf16_json_special_or_surrogate_position(units).is_none()
+            {
+                code_units.reserve(units.len() + 2);
+                code_units.push(u16::from(b'"'));
+                code_units.extend_from_slice(units);
+                code_units.push(u16::from(b'"'));
+                return;
+            }
+
+            self.append_code_unit(u16::from(b'"'));
+            while !units.is_empty() {
+                let Some(position) = utf16_json_special_or_surrogate_position(units) else {
+                    self.append(Utf16View::Utf16(units));
+                    break;
+                };
+                if position > 0 {
+                    self.append(Utf16View::Utf16(&units[..position]));
+                }
+                let code_unit = units[position];
+                if is_utf16_high_surrogate(code_unit)
+                    && let Some(&low_surrogate) = units.get(position + 1)
+                    && is_utf16_low_surrogate(low_surrogate)
+                {
+                    let code_units = self.utf16_code_units(2);
+                    code_units.push(code_unit);
+                    code_units.push(low_surrogate);
+                    units = &units[position + 2..];
+                } else {
+                    self.append_json_escape(code_unit);
+                    units = &units[position + 1..];
+                }
+            }
+            self.append_code_unit(u16::from(b'"'));
+            return;
+        }
+
         self.append_code_unit(u16::from(b'"'));
         let length = string.length_in_code_units();
         let mut index = 0;
         while index < length {
             let code_unit = string.code_unit_at(index);
-            if is_utf16_high_surrogate(code_unit)
-                && index + 1 < length
-                && is_utf16_low_surrogate(string.code_unit_at(index + 1))
-            {
-                let code_units = self.utf16_code_units(2);
-                code_units.push(code_unit);
-                code_units.push(string.code_unit_at(index + 1));
-                index += 2;
-                continue;
-            }
-            if is_json_special_code_unit(u32::from(code_unit)) || is_unicode_surrogate(u32::from(code_unit)) {
+            if is_json_special_code_unit(u32::from(code_unit)) {
                 self.append_json_escape(code_unit);
             } else {
                 self.append_code_unit(code_unit);

@@ -13,7 +13,7 @@ use ak::{Utf16FlyString, Utf16String};
 use libgc_api::Trace;
 
 use crate::bytecode::executable::StaticPropertyLookupCacheSite;
-use crate::gc::class::{GcCell, define_cell};
+use crate::gc::class::{GcCell, class_of, define_cell};
 use crate::gc::gc_ref_cell::ref_cell_for_trace;
 use crate::gc::root::MarkedVec;
 use crate::gc::visitor::Visitor;
@@ -236,6 +236,8 @@ pub struct JsonStringifyCache {
     objects: RefCell<Vec<Gc<Object>>>,
     /// The length of the last JSON text, which the next one likely has too.
     last_text_length: Cell<usize>,
+    /// Whether the last JSON text needed UTF-16 storage, so the next builder starts wide instead of widening partway.
+    last_was_utf16: Cell<bool>,
 }
 
 impl JsonStringifyCache {
@@ -248,6 +250,7 @@ impl JsonStringifyCache {
             entries: RefCell::new(Box::new([const { None }; JsonStringifyCache::ENTRY_COUNT])),
             objects: RefCell::new(Vec::new()),
             last_text_length: Cell::new(0),
+            last_was_utf16: Cell::new(false),
         }
     }
 }
@@ -292,8 +295,38 @@ struct StringifyState<'vm> {
     object_stack: StringifyObjectStack<'vm>,
     indent_depth: usize,
     gap: Utf16String,
+    has_gap: bool,
     property_list: Option<Rc<Vec<Utf16String>>>,
+    last_shape: Option<Gc<Shape>>,
+    last_shape_info: Option<Rc<StringifyShapeInfo>>,
     builder: Utf16StringBuilder,
+}
+
+impl StringifyState<'_> {
+    #[inline]
+    fn shape_info(&mut self, vm: &Vm, shape: Gc<Shape>) -> Rc<StringifyShapeInfo> {
+        if self.last_shape == Some(shape)
+            && let Some(info) = &self.last_shape_info
+        {
+            return info.clone();
+        }
+        let info = vm.json_stringify_cache().info(vm, shape);
+        self.last_shape = Some(shape);
+        self.last_shape_info = Some(info.clone());
+        info
+    }
+}
+
+#[inline]
+fn is_fast_plain_json_object(object: Gc<Object>) -> bool {
+    core::ptr::eq(class_of(object), Object::CLASS)
+        && object.eligible_for_own_property_enumeration_fast_path()
+        && !object.has_intrinsic_accessors()
+        && !object.has_parameter_map()
+        && !object.shape().is_dictionary()
+        && object.indexed_real_size() == 0
+        && special_property_cache::known(&object, SpecialPropertyKey::ToJson)
+            .is_some_and(|to_json| to_json.is_undefined())
 }
 
 fn can_use_direct_property_access(object: &Object) -> bool {
@@ -1083,18 +1116,27 @@ impl JSONObject {
     ) -> ThrowCompletionOr<Option<Utf16String>> {
         let realm = vm.current_realm().expect("JSON is stringified in a realm");
 
+        let stringify_cache = vm.json_stringify_cache();
+        let initial_capacity = stringify_cache
+            .last_text_length
+            .get()
+            .min(JsonStringifyCache::MAXIMUM_INITIAL_TEXT_CAPACITY);
+        let builder = if stringify_cache.last_was_utf16.get() {
+            Utf16StringBuilder::with_utf16_capacity(initial_capacity)
+        } else {
+            Utf16StringBuilder::with_capacity(initial_capacity)
+        };
+
         let mut state = StringifyState {
             replacer_function: None,
             object_stack: StringifyObjectStack::new(vm),
             indent_depth: 0,
             gap: Utf16String::default(),
+            has_gap: false,
             property_list: None,
-            builder: Utf16StringBuilder::with_capacity(
-                vm.json_stringify_cache()
-                    .last_text_length
-                    .get()
-                    .min(JsonStringifyCache::MAXIMUM_INITIAL_TEXT_CAPACITY),
-            ),
+            last_shape: None,
+            last_shape_info: None,
+            builder,
         };
 
         if replacer.is_object() {
@@ -1161,6 +1203,7 @@ impl JSONObject {
         } else {
             state.gap = Utf16String::default();
         }
+        state.has_gap = !state.gap.is_empty();
 
         let empty_key = PropertyKey::from(Utf16FlyString::default());
         let wrote_value = if state.replacer_function.is_some() {
@@ -1176,7 +1219,8 @@ impl JSONObject {
             return Ok(None);
         }
 
-        vm.json_stringify_cache().last_text_length.set(state.builder.len());
+        stringify_cache.last_text_length.set(state.builder.len());
+        stringify_cache.last_was_utf16.set(state.builder.has_utf16_storage());
         Ok(Some(state.builder.to_utf16_string()))
     }
 
@@ -1242,6 +1286,14 @@ impl JSONObject {
                 append_json_number(&mut state.builder, value);
                 return Ok(true);
             }
+            if value.is_object()
+                && !state.has_gap
+                && state.property_list.is_none()
+                && is_fast_plain_json_object(value.as_object())
+            {
+                Self::serialize_fast_plain_object(vm, state, value.as_object())?;
+                return Ok(true);
+            }
         }
 
         // OPTIMIZATION: The special property cache of the shape of an object without other properties may know that it
@@ -1254,7 +1306,7 @@ impl JSONObject {
             && special_property_cache::known(&value.as_object(), SpecialPropertyKey::ToJson)
                 .is_some_and(|to_json| to_json.is_undefined())
         {
-            shape_info = Some(vm.json_stringify_cache().info(vm, value.as_object().shape()));
+            shape_info = Some(state.shape_info(vm, value.as_object().shape()));
         }
 
         // 2. If Type(value) is Object or BigInt, then
@@ -1404,11 +1456,11 @@ impl JSONObject {
         // Write separator (comma and possibly newline/indent)
         if !*first {
             state.builder.append_ascii(",");
-            if !Utf16View::of_string(&state.gap).is_empty() {
+            if state.has_gap {
                 state.builder.append_ascii("\n");
                 write_indent(&mut state.builder, &state.gap, state.indent_depth);
             }
-        } else if !Utf16View::of_string(&state.gap).is_empty() {
+        } else if state.has_gap {
             state.builder.append_ascii("\n");
             write_indent(&mut state.builder, &state.gap, state.indent_depth);
         }
@@ -1418,7 +1470,7 @@ impl JSONObject {
             .builder
             .append_quoted_escaped_for_json(Utf16View::of_string(&key.to_utf16_string()));
         state.builder.append_ascii(":");
-        if !Utf16View::of_string(&state.gap).is_empty() {
+        if state.has_gap {
             state.builder.append_ascii(" ");
         }
 
@@ -1454,6 +1506,99 @@ impl JSONObject {
         Ok(())
     }
 
+    fn serialize_fast_plain_object(
+        vm: &Vm,
+        state: &mut StringifyState<'_>,
+        object: Gc<Object>,
+    ) -> ThrowCompletionOr<()> {
+        if vm.did_reach_stack_space_limit() {
+            return vm.throw_completion(ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
+        }
+
+        if state.object_stack.contains(object) {
+            return vm.throw_completion(ErrorKind::TypeError, ErrorType::JsonCircular, &[]);
+        }
+
+        state.object_stack.push(object);
+        state.indent_depth += 1;
+
+        state.builder.append_ascii("{");
+        let initial_shape = object.shape();
+        let info = state.shape_info(vm, initial_shape);
+        let mut first = true;
+
+        for property in &info.properties {
+            if object.shape() == initial_shape {
+                let value = object.get_direct(property.offset);
+                if !value.is_accessor() {
+                    if value.is_undefined() {
+                        continue;
+                    }
+                    if value.is_string() {
+                        if !first {
+                            state.builder.append_ascii(",");
+                        }
+                        state.builder.append(Utf16View::of_string(&property.serialized_key));
+                        state
+                            .builder
+                            .append_quoted_escaped_for_json(value.as_string().utf16_string_view());
+                        first = false;
+                        continue;
+                    }
+                    if value.is_boolean() {
+                        if !first {
+                            state.builder.append_ascii(",");
+                        }
+                        state.builder.append(Utf16View::of_string(&property.serialized_key));
+                        state
+                            .builder
+                            .append_ascii(if value.as_bool() { "true" } else { "false" });
+                        first = false;
+                        continue;
+                    }
+                    if value.is_finite_number() {
+                        if !first {
+                            state.builder.append_ascii(",");
+                        }
+                        state.builder.append(Utf16View::of_string(&property.serialized_key));
+                        append_json_number(&mut state.builder, value);
+                        first = false;
+                        continue;
+                    }
+                    if value.is_null() {
+                        if !first {
+                            state.builder.append_ascii(",");
+                        }
+                        state.builder.append(Utf16View::of_string(&property.serialized_key));
+                        state.builder.append_ascii("null");
+                        first = false;
+                        continue;
+                    }
+
+                    let mark = state.builder.len();
+                    if !first {
+                        state.builder.append_ascii(",");
+                    }
+                    state.builder.append(Utf16View::of_string(&property.serialized_key));
+
+                    let wrote_value = Self::serialize_json_value(vm, state, &property.property, Some(object), value)?;
+                    if wrote_value {
+                        first = false;
+                    } else {
+                        state.builder.truncate(mark);
+                    }
+                    continue;
+                }
+            }
+            Self::serialize_json_object_property(vm, state, object, &property.property, &mut first)?;
+        }
+
+        state.indent_depth -= 1;
+        state.builder.append_ascii("}");
+        state.object_stack.pop();
+        Ok(())
+    }
+
     // 25.5.2.4 SerializeJSONObject ( state, value ), https://tc39.es/ecma262/#sec-serializejsonobject
     fn serialize_json_object(
         vm: &Vm,
@@ -1481,11 +1626,11 @@ impl JSONObject {
                 Self::serialize_json_object_property(vm, state, object, &PropertyKey::from(property), &mut first)?;
             }
         } else if state.replacer_function.is_none()
-            && Utf16View::of_string(&state.gap).is_empty()
+            && !state.has_gap
             && can_use_direct_property_access(&object)
         {
             let initial_shape = object.shape();
-            let info = shape_info.unwrap_or_else(|| vm.json_stringify_cache().info(vm, initial_shape));
+            let info = shape_info.unwrap_or_else(|| state.shape_info(vm, initial_shape));
             for property in &info.properties {
                 if object.shape() == initial_shape && !object.get_direct(property.offset).is_accessor() {
                     let value = object.get_direct(property.offset);
@@ -1512,7 +1657,7 @@ impl JSONObject {
 
         // Close the object
         state.indent_depth -= 1;
-        if state.builder.len() > position_after_open_brace && !Utf16View::of_string(&state.gap).is_empty() {
+        if state.builder.len() > position_after_open_brace && state.has_gap {
             state.builder.append_ascii("\n");
             write_indent(&mut state.builder, &state.gap, state.indent_depth);
         }
@@ -1550,16 +1695,54 @@ impl JSONObject {
 
         for i in 0..length {
             // Write separator
-            let has_gap = !Utf16View::of_string(&state.gap).is_empty();
             if i > 0 {
                 state.builder.append_ascii(",");
-                if has_gap {
+                if state.has_gap {
                     state.builder.append_ascii("\n");
                     write_indent(&mut state.builder, &state.gap, state.indent_depth);
                 }
-            } else if has_gap {
+            } else if state.has_gap {
                 state.builder.append_ascii("\n");
                 write_indent(&mut state.builder, &state.gap, state.indent_depth);
+            }
+
+            if state.replacer_function.is_none()
+                && let Some(array) = simple_array
+                && array.is_simple_packed_array()
+                && i < u64::from(array.indexed_array_like_size())
+            {
+                let value = array
+                    .indexed_get(i as u32)
+                    .expect("a packed array has its elements")
+                    .value;
+                if value.is_object()
+                    && !state.has_gap
+                    && state.property_list.is_none()
+                    && is_fast_plain_json_object(value.as_object())
+                {
+                    Self::serialize_fast_plain_object(vm, state, value.as_object())?;
+                    continue;
+                }
+                if value.is_string() {
+                    state
+                        .builder
+                        .append_quoted_escaped_for_json(value.as_string().utf16_string_view());
+                    continue;
+                }
+                if value.is_finite_number() {
+                    append_json_number(&mut state.builder, value);
+                    continue;
+                }
+                if value.is_boolean() {
+                    state
+                        .builder
+                        .append_ascii(if value.as_bool() { "true" } else { "false" });
+                    continue;
+                }
+                if value.is_null() || value.is_undefined() {
+                    state.builder.append_ascii("null");
+                    continue;
+                }
             }
 
             // Serialize value (undefined becomes null for arrays)
@@ -1581,7 +1764,7 @@ impl JSONObject {
 
         // Close the array
         state.indent_depth -= 1;
-        if length > 0 && !Utf16View::of_string(&state.gap).is_empty() {
+        if length > 0 && state.has_gap {
             state.builder.append_ascii("\n");
             write_indent(&mut state.builder, &state.gap, state.indent_depth);
         }
@@ -1599,14 +1782,14 @@ impl JSONObject {
         let reviver = vm.argument(1);
 
         // 1. Let jsonString be ? ToString(text).
-        let json_string = text.to_utf16_string(vm)?;
+        let json_string = text.to_primitive_string(vm)?;
 
         // 2. Let parseResult be ? ParseJSON(jsonString).
         // 3. Let unfiltered be parseResult.[[Value]].
         // NB: We build the JSON Parse Record snapshot inline during parsing, but only
         //     when a reviver is present and may observe the matched source text.
         let mut root_record = reviver.is_function().then(|| JSONParseRecords::new(vm));
-        let unfiltered = Self::parse_json(vm, Utf16View::of_string(&json_string), root_record.as_mut())?;
+        let unfiltered = Self::parse_json(vm, json_string.utf16_string_view(), root_record.as_mut())?;
 
         // 4. If IsCallable(reviver) is false, return unfiltered.
         let Some(root_record) = root_record else {
