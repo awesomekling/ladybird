@@ -840,18 +840,11 @@ GC::Ref<Document> Document::create_for_fragment_parsing(Page& page, GC::Ref<Even
 Document::Document(RustMadePrefix prefix, Page& page, GC::Ref<EventTarget> relevant_global_event_target, URL::URL const& url, TemporaryDocumentForFragmentParsing temporary_document_for_fragment_parsing)
     : ParentNode(prefix)
     , m_page(page)
-    , m_font_computer(GC::Heap::the().allocate<CSS::FontComputer>(*this))
     , m_url(url)
     , m_relevant_global_event_target(relevant_global_event_target)
-    , m_commit_messages(make<CommitMessages>(*this))
-    , m_chrome_widget_registry(make_ref_counted<Painting::ChromeWidgetRegistry>())
-    , m_fonts(CSS::FontFaceSet::create(relevant_settings_object()))
     , m_temporary_document_for_fragment_parsing(temporary_document_for_fragment_parsing == TemporaryDocumentForFragmentParsing::Yes)
-    , m_editing_host_manager(EditingHostManager::create(*this))
-    , m_dynamic_view_transition_style_sheet(parse_css_stylesheet(CSS::Parser::ParsingParams {}, ""sv, {}))
     , m_style_scope(*this)
 {
-    m_rust_custom_property_registry = CSS::ComputedValuesFFI::rust_custom_property_registry_create();
     m_animations = Animations::RustFFI::animations_document_animations_create();
 
     m_is_decoded_svg = m_page->client().is_svg_page_client();
@@ -907,6 +900,46 @@ void Document::drop_shared_element_data_cache()
         m_shared_element_data_cache_timer->stop();
     if (auto* shared_element_data_cache = exchange(m_shared_element_data_cache, nullptr))
         RustFFI::rust_dom_shared_element_data_cache_destroy(shared_element_data_cache);
+}
+
+void Document::create_font_computer()
+{
+    m_font_computer = GC::Heap::the().allocate<CSS::FontComputer>(*this);
+}
+
+CommitMessages& Document::commit_messages()
+{
+    if (!m_commit_messages)
+        m_commit_messages = make<CommitMessages>(*this);
+    return *m_commit_messages;
+}
+
+Painting::ChromeWidgetRegistry& Document::chrome_widget_registry()
+{
+    if (!m_chrome_widget_registry)
+        m_chrome_widget_registry = make_ref_counted<Painting::ChromeWidgetRegistry>();
+    return *m_chrome_widget_registry;
+}
+
+CSS::StyleSheetState* Document::dynamic_view_transition_style_sheet() const
+{
+    if (!m_dynamic_view_transition_style_sheet)
+        m_dynamic_view_transition_style_sheet = parse_css_stylesheet(CSS::Parser::ParsingParams {}, ""sv, {});
+    return m_dynamic_view_transition_style_sheet.ptr();
+}
+
+GC::Ref<EditingHostManager> Document::editing_host_manager() const
+{
+    if (!m_editing_host_manager)
+        m_editing_host_manager = EditingHostManager::create(const_cast<Document&>(*this));
+    return *m_editing_host_manager;
+}
+
+void const* Document::rust_custom_property_registry() const
+{
+    if (!m_rust_custom_property_registry)
+        m_rust_custom_property_registry = CSS::ComputedValuesFFI::rust_custom_property_registry_create();
+    return m_rust_custom_property_registry;
 }
 
 void Document::create_style_computer()
@@ -1070,16 +1103,14 @@ void Document::finalize()
         VERIFY(Layout::RustFFI::render_state_live_slot_count(m_layout_node_arena->host()) == 0);
         m_layout_node_arena->set_document({}, nullptr);
     }
-    CSS::ComputedValuesFFI::rust_custom_property_registry_destroy(m_rust_custom_property_registry);
+    if (m_rust_custom_property_registry)
+        CSS::ComputedValuesFFI::rust_custom_property_registry_destroy(m_rust_custom_property_registry);
     Base::finalize();
     HTML::main_thread_event_loop().unregister_document({}, *this);
 }
 
 void Document::initialize_document()
 {
-    m_selection = Selection::Selection::create(*this);
-
-    m_list_of_available_images = HTML::ListOfAvailableImages::create();
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#populate-with-html/head/body
@@ -1111,7 +1142,8 @@ void Document::visit_edges(Cell::Visitor& visitor)
     Base::visit_edges(visitor);
     m_style_scope.visit_edges(visitor);
     m_paint_timing_state.visit_edges(visitor);
-    m_commit_messages->visit_edges(visitor);
+    if (m_commit_messages)
+        m_commit_messages->visit_edges(visitor);
     m_live_ranges.visit_edges(visitor);
     for (auto& frame : m_pending_marquee_frames)
         visitor.visit(frame.marquee);
@@ -1323,6 +1355,8 @@ GC::Ptr<Selection::Selection> Document::get_selection() const
     // and it must return null otherwise.
     if (!browsing_context())
         return {};
+    if (!m_selection)
+        m_selection = Selection::Selection::create(const_cast<Document&>(*this));
     return m_selection;
 }
 
@@ -1979,7 +2013,8 @@ void Document::tear_down_layout_tree()
     if (layout_root)
         layout_root->prepare_subtree_for_detach_from_layout_tree();
     m_hit_test_items_on_screen = {};
-    m_chrome_widget_registry->clear();
+    if (m_chrome_widget_registry)
+        m_chrome_widget_registry->clear();
     if (layout_root)
         layout_node_arena().free_subtree(read, Layout::Node::slot_id(layout_root));
     m_paint_state = nullptr;
@@ -2461,8 +2496,10 @@ void Document::after_layout_commit(Layout::BegunRead const& read, LayoutTreeChan
     set_needs_accumulated_visual_contexts_update();
 
     // A tree update can replace layout nodes referenced by selection state.
-    if (auto range = get_selection()->range())
-        paint_state().recompute_selection_states(read, *this, *range);
+    if (m_selection) {
+        if (auto selection = get_selection(); selection && selection->range())
+            paint_state().recompute_selection_states(read, *this, *selection->range());
+    }
     collapse_find_in_page_active_match_if_its_text_changed();
     remove_find_in_page_highlighted_matches_whose_text_changed();
     recompute_search_text_paint_states(read);
@@ -3968,7 +4005,9 @@ GC::Ref<HTML::HTMLAllCollection> Document::all()
 // https://drafts.csswg.org/css-font-loading/#font-source
 GC::Ref<CSS::FontFaceSet> Document::fonts()
 {
-    return m_fonts;
+    if (!m_fonts)
+        m_fonts = CSS::FontFaceSet::create(relevant_settings_object());
+    return *m_fonts;
 }
 
 GC::Ref<CSS::HighlightRegistry> Document::highlight_registry()
@@ -7567,6 +7606,8 @@ void Document::set_initial_visibility_state(HTML::VisibilityState visibility_sta
 
 HTML::ListOfAvailableImages& Document::list_of_available_images()
 {
+    if (!m_list_of_available_images)
+        m_list_of_available_images = HTML::ListOfAvailableImages::create();
     return *m_list_of_available_images;
 }
 
@@ -8215,7 +8256,8 @@ void Document::prune_image_resource_caches()
         size = new_size;
     }
 
-    m_list_of_available_images->prune_to_limits(decoded_image_resource_cache_limit, decoded_image_resource_cache_count_limit);
+    if (m_list_of_available_images)
+        m_list_of_available_images->prune_to_limits(decoded_image_resource_cache_limit, decoded_image_resource_cache_count_limit);
 }
 
 // https://www.w3.org/TR/web-animations-1/#dom-document-timeline
@@ -10105,8 +10147,9 @@ InputEventsTarget* Document::active_input_events_target(Node const* for_node)
         return form_text_element;
 
     if (focused_area->is_editable_or_editing_host()) {
-        if (!for_node || m_editing_host_manager->is_within_active_contenteditable(*for_node))
-            return m_editing_host_manager.ptr();
+        auto editing_host = editing_host_manager();
+        if (!for_node || editing_host->is_within_active_contenteditable(*for_node))
+            return editing_host.ptr();
     }
     if (form_text_element && for_node_is_within_focused_area())
         return form_text_element;
@@ -10132,8 +10175,11 @@ GC::Ptr<DOM::Position> Document::cursor_position() const
     if (target.has_value())
         return target->cursor_position();
 
-    if (focused_area->is_editable_or_editing_host())
-        return m_selection->cursor_position();
+    if (focused_area->is_editable_or_editing_host()) {
+        if (auto selection = get_selection())
+            return selection->cursor_position();
+        return nullptr;
+    }
 
     return nullptr;
 }
@@ -11214,7 +11260,7 @@ void Document::sync_custom_property_registrations_to_rust()
     };
     // A style update may still read the registry this replaces, so the registry is made anew.
     m_rust_custom_property_registry = CSS::ComputedValuesFFI::rust_custom_property_registry_update(
-        m_rust_custom_property_registry, &context, registrations.data(), registrations.size());
+        rust_custom_property_registry(), &context, registrations.data(), registrations.size());
 }
 
 void Document::build_registered_properties_cache()

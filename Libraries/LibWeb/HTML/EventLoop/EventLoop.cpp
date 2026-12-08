@@ -1012,11 +1012,10 @@ Vector<GC::Root<DOM::Document>> EventLoop::take_clock_lanes_and_input_events_in(
     update_hovers_that_may_be_stale(HoverUpdatePoint::RenderingUpdateBegins);
     // What the lanes reported has been taken in: the style node ids that left their nodes since name nothing of theirs.
     // A document with no lanes has none that report any.
-    for (auto& document : documents_in_this_event_loop_matching([](auto const&) { return true; })) {
+    for (auto& document : documents_in_this_event_loop_matching([](auto const& document) { return document.style_computer_if_created() != nullptr; })) {
         // NB: A document that never made a style computer has retired no style nodes.
         auto* style_computer = document->style_computer_if_created();
-        if (!style_computer)
-            continue;
+        VERIFY(style_computer);
         auto* arena = document->layout_node_arena_if_created();
         // NB: Lanes that tick on beside a task may still name them, and report that later.
         bool const lanes_stopped = update_serial.has_value() && any_of(documents_with_lanes, [&](auto const& taken_in) { return taken_in.ptr() == document.ptr(); });
@@ -2001,7 +2000,10 @@ Vector<GC::Root<DOM::Document>> EventLoop::documents_in_this_event_loop_matching
 void EventLoop::register_document(Badge<DOM::Document>, DOM::Document& document)
 {
     m_documents.append(&document);
-    m_documents_sort_dirty = true;
+    // NB: A document without a navigable has no container document and cannot be anyone's container document, so
+    //     appending it preserves topological order; document_navigable_did_change() marks the sort dirty if it gains one.
+    if (document.navigable())
+        m_documents_sort_dirty = true;
 }
 
 void EventLoop::add_stats(JsonObject& values) const
@@ -2018,10 +2020,12 @@ void EventLoop::add_stats(JsonObject& values) const
         // NB: Unless script still holds its objects, a destroyed document that survives a collection is leaked.
         if (document->has_been_destroyed())
             ++destroyed_documents;
-        available_images += document->list_of_available_images().size();
+        if (auto* images = document->list_of_available_images_if_created())
+            available_images += images->size();
         shared_image_requests += document->shared_resource_requests().size();
         style_sheets += document->style_scope().style_sheets().size();
-        font_faces += document->fonts()->set_size();
+        if (auto* fonts = document->fonts_if_created())
+            font_faces += fonts->set_size();
     }
     values.set("dom.documents"sv, m_documents.size());
     values.set("dom.destroyed_documents"sv, destroyed_documents);

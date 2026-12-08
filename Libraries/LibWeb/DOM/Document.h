@@ -483,10 +483,15 @@ public:
     CSS::StyleComputer const& style_computer() const { return const_cast<Document&>(*this).style_computer(); }
     // NB: The style computer is made when something first needs it, so a document that never styles anything, such as
     //     one DOMParser creates, never makes one.
-    CSS::StyleComputer* style_computer_if_created() { return m_style_computer.ptr(); }
+    CSS::StyleComputer* style_computer_if_created() const { return m_style_computer.ptr(); }
 
-    CSS::FontComputer& font_computer() { return *m_font_computer; }
-    CSS::FontComputer const& font_computer() const { return *m_font_computer; }
+    CSS::FontComputer& font_computer()
+    {
+        if (!m_font_computer)
+            create_font_computer();
+        return *m_font_computer;
+    }
+    CSS::FontComputer const& font_computer() const { return const_cast<Document&>(*this).font_computer(); }
 
     CSS::StyleSheetList& style_sheets();
     CSS::StyleSheetList const& style_sheets() const;
@@ -692,7 +697,7 @@ public:
     // Writes the selection and find-in-page match states left stale to the paint state.
     void update_highlight_states_if_needed(Layout::BegunRead const&);
     // What layout has told this document and the document has not acted on yet.
-    [[nodiscard]] CommitMessages& commit_messages() { return *m_commit_messages; }
+    [[nodiscard]] CommitMessages& commit_messages();
 
     void invalidate_layout_tree(InvalidateLayoutTreeReason);
 
@@ -721,6 +726,7 @@ public:
 
     // https://drafts.csswg.org/css-font-loading/#font-source
     GC::Ref<CSS::FontFaceSet> fonts();
+    CSS::FontFaceSet* fonts_if_created() const { return m_fonts.ptr(); }
     GC::Ref<CSS::HighlightRegistry> highlight_registry();
     CSS::HighlightRegistry* highlight_registry_if_exists() const { return m_highlight_registry.ptr(); }
 
@@ -1162,8 +1168,8 @@ public:
     [[nodiscard]] Layout::NodeArena& layout_node_arena();
     [[nodiscard]] Layout::NodeArena* layout_node_arena_if_created() { return m_layout_node_arena; }
     [[nodiscard]] Layout::NodeArena const* layout_node_arena_if_created() const { return m_layout_node_arena; }
-    Painting::ChromeWidgetRegistry& chrome_widget_registry() { return *m_chrome_widget_registry; }
-    Painting::ChromeWidgetRegistry const& chrome_widget_registry() const { return *m_chrome_widget_registry; }
+    Painting::ChromeWidgetRegistry& chrome_widget_registry();
+    Painting::ChromeWidgetRegistry const& chrome_widget_registry() const { return const_cast<Document&>(*this).chrome_widget_registry(); }
 
     // Records that a pending update cannot be attributed to any boundary in the partial relayout
     // root set; the layout node arena keeps the escape bit next to those roots.
@@ -1380,6 +1386,7 @@ public:
     void make_unsalvageable(Utf16View reason);
 
     HTML::ListOfAvailableImages& list_of_available_images();
+    HTML::ListOfAvailableImages* list_of_available_images_if_created() const { return m_list_of_available_images.ptr(); }
 
     // https://html.spec.whatwg.org/multipage/links.html#map-of-preloaded-resources
     HashMap<HTML::PreloadKey, GC::Ref<HTML::PreloadEntry>>& map_of_preloaded_resources() { return m_map_of_preloaded_resources; }
@@ -1754,13 +1761,13 @@ public:
     static constexpr size_t active_view_transition_offset() { return offsetof(Document, m_active_view_transition); }
     bool rendering_suppression_for_view_transitions() const { return m_rendering_suppression_for_view_transitions; }
     void set_rendering_suppression_for_view_transitions(bool);
-    CSS::StyleSheetState* dynamic_view_transition_style_sheet() const { return m_dynamic_view_transition_style_sheet.ptr(); }
+    CSS::StyleSheetState* dynamic_view_transition_style_sheet() const;
     void set_show_view_transition_tree(bool value) { m_show_view_transition_tree = value; }
     Vector<GC::Ptr<ViewTransition::ViewTransition>>& update_callback_queue() { return m_update_callback_queue; }
 
     void reset_cursor_blink_cycle();
 
-    GC::Ref<EditingHostManager> editing_host_manager() const { return *m_editing_host_manager; }
+    GC::Ref<EditingHostManager> editing_host_manager() const;
 
     // AD-HOC: Whether a platform input-method composition is in progress in this document. Any input event fired for an
     //         edit made with this set has isComposing=true — whichever path fires it: editing commands for an editing
@@ -1862,7 +1869,7 @@ public:
     Optional<CSS::CustomPropertyRegistration const&> get_registered_custom_property(Utf16FlyString const& name) const;
     void for_each_registered_custom_property(Function<void(CSS::CustomPropertyRegistration const&)> const&) const;
     size_t custom_property_registration_generation() const { return m_custom_property_registration_generation; }
-    void const* rust_custom_property_registry() const { return m_rust_custom_property_registry; }
+    void const* rust_custom_property_registry() const;
     void did_change_custom_property_registrations();
 
     CSS::StyleScope const& style_scope() const { return m_style_scope; }
@@ -1912,6 +1919,7 @@ protected:
     }
 
 private:
+    void create_font_computer();
     bool script_edits_for_the_user() const;
 
     void set_the_frozen_base_url(HTML::HTMLBaseElement const&, URL::URL const& old_base_url);
@@ -2053,10 +2061,10 @@ private:
     GC::Ref<DOM::EventTarget> m_relevant_global_event_target;
 
     RefPtr<Layout::NodeArena> m_layout_node_arena;
-    NonnullOwnPtr<CommitMessages> m_commit_messages;
+    OwnPtr<CommitMessages> m_commit_messages;
     OwnPtr<Painting::DocumentPaintState> m_paint_state;
     mutable OwnPtr<RenderingStats> m_rendering_stats;
-    NonnullRefPtr<Painting::ChromeWidgetRegistry> m_chrome_widget_registry;
+    mutable RefPtr<Painting::ChromeWidgetRegistry> m_chrome_widget_registry;
 
     GC::Ptr<Node> m_hovered_node;
     GC::Ptr<Node> m_inspected_node;
@@ -2335,7 +2343,7 @@ private:
     GC::Ptr<HTML::HTMLAllCollection> m_all;
 
     // https://drafts.csswg.org/css-font-loading/#font-source
-    GC::Ref<CSS::FontFaceSet> m_fonts;
+    GC::Ptr<CSS::FontFaceSet> m_fonts;
 
     // https://drafts.csswg.org/css-highlight-api-1/#highlight-registry
     GC::Ptr<CSS::HighlightRegistry> m_highlight_registry;
@@ -2374,7 +2382,7 @@ private:
     GC::Ptr<NavigationTiming::PerformanceNavigationTiming> m_navigation_timing_entry;
 
     // https://w3c.github.io/selection-api/#dfn-selection
-    GC::Ptr<Selection::Selection> m_selection;
+    mutable GC::Ptr<Selection::Selection> m_selection;
 
     // https://html.spec.whatwg.org/multipage/interaction.html#fip-active-match
     GC::Ptr<Range> m_find_in_page_active_match;
@@ -2612,7 +2620,7 @@ private:
     mutable OwnPtr<Unicode::Segmenter> m_line_segmenter;
     mutable OwnPtr<Unicode::Segmenter> m_word_segmenter;
 
-    GC::Ref<EditingHostManager> m_editing_host_manager;
+    mutable GC::Ptr<EditingHostManager> m_editing_host_manager;
     bool m_is_input_method_composing { false };
 
     GC::Ptr<Editing::EditingHistory> m_editing_history;
@@ -2653,7 +2661,7 @@ private:
     bool m_rendering_suppression_for_view_transitions { false };
 
     // https://drafts.csswg.org/css-view-transitions-1/#document-dynamic-view-transition-style-sheet
-    RefPtr<CSS::StyleSheetState> m_dynamic_view_transition_style_sheet;
+    mutable RefPtr<CSS::StyleSheetState> m_dynamic_view_transition_style_sheet;
 
     // https://drafts.csswg.org/css-view-transitions-1/#document-show-view-transition-tree
     bool m_show_view_transition_tree { false };
@@ -2666,7 +2674,7 @@ private:
     HashMap<Utf16FlyString, CSS::CustomPropertyRegistration> m_cached_registered_properties_from_css_property_rules;
     bool m_needs_registered_properties_cache_update { true };
     size_t m_custom_property_registration_generation { 0 };
-    void const* m_rust_custom_property_registry { nullptr };
+    mutable void const* m_rust_custom_property_registry { nullptr };
     bool m_rust_custom_property_registry_synced { false };
     bool m_custom_property_environments_need_republishing { false };
 
