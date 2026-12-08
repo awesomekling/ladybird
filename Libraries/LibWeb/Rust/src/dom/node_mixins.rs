@@ -11,6 +11,7 @@
 
 use hashbrown::HashSet;
 
+use super::adopt::adopt;
 use super::insert::push_children;
 use super::insert::with_nodes_to_insert;
 use super::node::NodeCell;
@@ -22,6 +23,7 @@ use super::pre_insert::ChildrenToExclude;
 use super::pre_insert::PreInsertValidity;
 use super::pre_insert::ensure_pre_insert_validity_of;
 use super::pre_insert::pre_insert;
+use super::remove::remove_all_children;
 use super::replace::replace;
 use super::replace::replace_all;
 use super::replace::replace_all_collecting;
@@ -183,10 +185,13 @@ fn append(
 }
 
 /// OPTIMIZATION: Replaces all of the children of `this` with `nodes`, as replaceChildren() does, without making the
-///               DocumentFragment that converting the nodes into a node makes, which no one can observe, where there
-///               are two nodes or more, none a DocumentFragment, each with the node document of `this`, no parent and no
-///               second place in `nodes`, and `this` is no Document. Answers whether it did, or which DOMException to
-///               throw where the pre-insert validity of a node into `this` says to throw one.
+///               DocumentFragment that converting the nodes into a node makes, which no one can observe:
+///               1. When `nodes` are all of the children, in tree order, of a single disconnected parent whose document
+///                  has no registered mutation observers (such as `element.replaceChildren(...parsedDoc.body.childNodes)`),
+///                  detaches them in one batch with `remove_all_children`, adopts them into `this`'s document, and
+///                  replaces `this`'s children directly without a temporary fragment or double insertion/removal pass.
+///               2. When `nodes` have no parent, no DocumentFragment, and no duplicates, adopts any from another
+///                  document and replaces `this`'s children directly.
 fn replace_children_without_fragment(
     main_thread: &mut MainThread<'_>,
     this: NodeRef,
@@ -196,14 +201,80 @@ fn replace_children_without_fragment(
     if nodes.len() < 2 || this.node_type() == NodeType::DOCUMENT_NODE {
         return Ok(false);
     }
+
     let start = list.len();
-    let mut seen = HashSet::with_capacity(nodes.len());
+    let target_document = this.document();
+
+    // Fast path 1: `nodes` are the complete child list of a disconnected parent (or an inert data document without a
+    // browsing context or style engine, such as a DOMParser document) without mutation observers.
+    if let Some(first_node) = nodes[0].node()
+        && let Some(source_parent) = first_node.parent()
+        && source_parent != this
+        && (!source_parent.is_connected()
+            || (!source_parent.document_core().has_browsing_context()
+                && source_parent.document_core().style_engine_host().is_none()))
+        && source_parent.document_core().registered_observer_appends() == 0
+        && source_parent.first_child() == Some(first_node)
+    {
+        let mut expected = Some(first_node);
+        let mut matches_all_children = true;
+        for argument in nodes {
+            let Some(node) = argument.node() else {
+                matches_all_children = false;
+                break;
+            };
+            if expected != Some(node) {
+                matches_all_children = false;
+                break;
+            }
+            expected = node.next_sibling();
+            let validity =
+                ensure_pre_insert_validity_of(main_thread, node, this, None, ChildrenToExclude::ParentsChildren);
+            if validity != PreInsertValidity::Valid {
+                list.truncate(start);
+                return Err(validity);
+            }
+            list.push(node);
+        }
+        if matches_all_children && expected.is_none() {
+            let added_end = list.len();
+            remove_all_children(main_thread, source_parent, true);
+            if source_parent.document() != target_document {
+                for index in start..added_end {
+                    adopt(main_thread, list.get(index), target_document);
+                }
+            }
+            push_children(this, list);
+            let (added_nodes, removed_nodes) = list.as_slice()[start..].split_at(added_end - start);
+            replace_all(main_thread, None, this, added_nodes, removed_nodes);
+            list.truncate(start);
+            return Ok(true);
+        }
+        list.truncate(start);
+    }
+
+    // Fast path 2: Parentless nodes (possibly from another document) with no duplicates.
+    const INLINE_SEEN_CAPACITY: usize = 16;
+    let mut seen_inline = [core::ptr::null::<NodeCell>(); INLINE_SEEN_CAPACITY];
+    let mut seen_inline_len = 0usize;
+    let mut seen_set = (nodes.len() > INLINE_SEEN_CAPACITY).then(|| HashSet::with_capacity(nodes.len()));
+    let mut any_other_document = false;
+
     for argument in nodes {
         let can_take = argument.node().filter(|&node| {
-            node.node_type() != NodeType::DOCUMENT_FRAGMENT_NODE
-                && node.parent().is_none()
-                && node.document() == this.document()
-                && seen.insert(core::ptr::from_ref(node.cell()))
+            if node.node_type() == NodeType::DOCUMENT_FRAGMENT_NODE || node.parent().is_some() {
+                return false;
+            }
+            let ptr = core::ptr::from_ref(node.cell());
+            if let Some(set) = &mut seen_set {
+                set.insert(ptr)
+            } else if seen_inline[..seen_inline_len].contains(&ptr) {
+                false
+            } else {
+                seen_inline[seen_inline_len] = ptr;
+                seen_inline_len += 1;
+                true
+            }
         });
         let Some(node) = can_take else {
             list.truncate(start);
@@ -214,9 +285,20 @@ fn replace_children_without_fragment(
             list.truncate(start);
             return Err(validity);
         }
+        if node.document() != target_document {
+            any_other_document = true;
+        }
         list.push(node);
     }
     let removed_start = list.len();
+    if any_other_document {
+        for index in start..removed_start {
+            let node = list.get(index);
+            if node.document() != target_document {
+                adopt(main_thread, node, target_document);
+            }
+        }
+    }
     push_children(this, list);
     let (added_nodes, removed_nodes) = list.as_slice()[start..].split_at(removed_start - start);
     replace_all(main_thread, None, this, added_nodes, removed_nodes);
