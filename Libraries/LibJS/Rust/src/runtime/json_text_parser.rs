@@ -25,7 +25,7 @@ use crate::runtime::completion::{Must, ThrowCompletionOr};
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::object::MAX_TRANSITIONS_BEFORE_CONVERTING_TO_DICTIONARY;
-use crate::runtime::primitive_string::PrimitiveString;
+use crate::runtime::primitive_string::{INLINE_STRING_CAPACITY, PrimitiveString};
 use crate::runtime::property_attributes::DEFAULT_ATTRIBUTES;
 use crate::runtime::property_key::{NonSymbolPropertyKey, PropertyKey};
 use crate::runtime::realm::Realm;
@@ -37,10 +37,58 @@ trait CodeUnit: Copy + Eq + Into<u32> + 'static {
     fn make_string(units: &[Self]) -> Utf16String;
     fn make_primitive_string(vm: &Vm, units: &[Self]) -> Gc<PrimitiveString>;
     fn make_fly_string(units: &[Self]) -> Utf16FlyString;
+    fn equals_utf16_view(units: &[Self], view: Utf16View<'_>) -> bool;
 
     /// The position of the first unit at or after `position` that is a quotation mark, a reverse solidus or a
     /// control character, or the length of `units` if there is none.
     fn skip_ordinary_string_units(units: &[Self], position: usize) -> usize;
+}
+
+/// Compares two equal-length byte slices inline for short lengths (up to 32 bytes) using overlapping unaligned loads,
+/// avoiding PLT `bcmp` calls and `vzeroupper` transitions on typical JSON property keys and short strings.
+#[inline(always)]
+unsafe fn equal_bytes_inline(lhs: *const u8, rhs: *const u8, len: usize) -> bool {
+    // SAFETY: Caller guarantees `lhs` and `rhs` are valid for `len` bytes.
+    unsafe {
+        match len {
+            0 => true,
+            1 => *lhs == *rhs,
+            2..=3 => {
+                lhs.cast::<u16>().read_unaligned() == rhs.cast::<u16>().read_unaligned()
+                    && *lhs.add(len - 1) == *rhs.add(len - 1)
+            }
+            4..=7 => {
+                lhs.cast::<u32>().read_unaligned() == rhs.cast::<u32>().read_unaligned()
+                    && lhs.add(len - 4).cast::<u32>().read_unaligned()
+                        == rhs.add(len - 4).cast::<u32>().read_unaligned()
+            }
+            8..=16 => {
+                lhs.cast::<u64>().read_unaligned() == rhs.cast::<u64>().read_unaligned()
+                    && lhs.add(len - 8).cast::<u64>().read_unaligned()
+                        == rhs.add(len - 8).cast::<u64>().read_unaligned()
+            }
+            17..=32 => {
+                let first = (lhs.cast::<u64>().read_unaligned() ^ rhs.cast::<u64>().read_unaligned())
+                    | (lhs.add(8).cast::<u64>().read_unaligned() ^ rhs.add(8).cast::<u64>().read_unaligned());
+                let last = (lhs.add(len - 16).cast::<u64>().read_unaligned()
+                    ^ rhs.add(len - 16).cast::<u64>().read_unaligned())
+                    | (lhs.add(len - 8).cast::<u64>().read_unaligned()
+                        ^ rhs.add(len - 8).cast::<u64>().read_unaligned());
+                (first | last) == 0
+            }
+            _ => core::slice::from_raw_parts(lhs, len) == core::slice::from_raw_parts(rhs, len),
+        }
+    }
+}
+
+#[inline(always)]
+fn slices_equal_fast<C: CodeUnit>(lhs: &[C], rhs: &[C]) -> bool {
+    if lhs.len() != rhs.len() {
+        return false;
+    }
+    let byte_len = core::mem::size_of_val(lhs);
+    // SAFETY: `CodeUnit` is only implemented for `u8` and `u16`, which have no padding bytes.
+    unsafe { equal_bytes_inline(lhs.as_ptr().cast::<u8>(), rhs.as_ptr().cast::<u8>(), byte_len) }
 }
 
 impl CodeUnit for u8 {
@@ -56,16 +104,31 @@ impl CodeUnit for u8 {
         Utf16FlyString::from_utf8(core::str::from_utf8(units).expect("the text is ASCII"))
     }
 
+    #[inline(always)]
+    fn equals_utf16_view(units: &[u8], view: Utf16View<'_>) -> bool {
+        match view {
+            Utf16View::Ascii(bytes) | Utf16View::Latin1(bytes) => slices_equal_fast(units, bytes),
+            Utf16View::Utf16(code_units) => {
+                units.len() == code_units.len()
+                    && units.iter().zip(code_units).all(|(&byte, &unit)| u16::from(byte) == unit)
+            }
+        }
+    }
+
     fn skip_ordinary_string_units(units: &[u8], mut position: usize) -> usize {
-        while let Some(chunk) = units.get(position..position + 8) {
-            let word = u64::from_le_bytes(chunk.try_into().expect("the chunk has eight units"));
+        let (chunks, remainder) = units[position..].as_chunks::<8>();
+        for (index, chunk) in chunks.iter().enumerate() {
+            let word = u64::from_le_bytes(*chunk);
             let special_lanes = json_special_code_unit_lanes(word, 0x0101_0101_0101_0101);
             if special_lanes != 0 {
-                return position + (special_lanes.trailing_zeros() / 8) as usize;
+                return position + index * 8 + (special_lanes.trailing_zeros() / 8) as usize;
             }
-            position += 8;
         }
-        while position < units.len() && !is_json_special_code_unit(u32::from(units[position])) {
+        position += chunks.len() * 8;
+        for &byte in remainder {
+            if is_json_special_code_unit(u32::from(byte)) {
+                break;
+            }
             position += 1;
         }
         position
@@ -78,6 +141,20 @@ impl CodeUnit for u16 {
     }
 
     fn make_primitive_string(vm: &Vm, units: &[u16]) -> Gc<PrimitiveString> {
+        if units.len() <= INLINE_STRING_CAPACITY {
+            let mut ascii = [0u8; INLINE_STRING_CAPACITY];
+            let mut all_ascii = true;
+            for (destination, &unit) in ascii.iter_mut().zip(units) {
+                if unit >= 0x80 {
+                    all_ascii = false;
+                    break;
+                }
+                *destination = unit as u8;
+            }
+            if all_ascii {
+                return PrimitiveString::create_from_ascii(vm, &ascii[..units.len()]);
+            }
+        }
         PrimitiveString::create(vm, Utf16String::from_utf16(units))
     }
 
@@ -85,16 +162,34 @@ impl CodeUnit for u16 {
         Utf16FlyString::from_utf16(units)
     }
 
+    #[inline(always)]
+    fn equals_utf16_view(units: &[u16], view: Utf16View<'_>) -> bool {
+        match view {
+            Utf16View::Utf16(code_units) => slices_equal_fast(units, code_units),
+            Utf16View::Ascii(bytes) | Utf16View::Latin1(bytes) => {
+                units.len() == bytes.len()
+                    && bytes.iter().zip(units).all(|(&byte, &unit)| u16::from(byte) == unit)
+            }
+        }
+    }
+
     fn skip_ordinary_string_units(units: &[u16], mut position: usize) -> usize {
-        while let Some(chunk) = units.get(position..position + 4) {
-            let word = chunk.iter().rev().fold(0, |word, unit| (word << 16) | u64::from(*unit));
+        let (chunks, remainder) = units[position..].as_chunks::<4>();
+        for (index, chunk) in chunks.iter().enumerate() {
+            let word = u64::from(chunk[0])
+                | (u64::from(chunk[1]) << 16)
+                | (u64::from(chunk[2]) << 32)
+                | (u64::from(chunk[3]) << 48);
             let special_lanes = json_special_code_unit_lanes(word, 0x0001_0001_0001_0001);
             if special_lanes != 0 {
-                return position + (special_lanes.trailing_zeros() / 16) as usize;
+                return position + index * 4 + (special_lanes.trailing_zeros() / 16) as usize;
             }
-            position += 4;
         }
-        while position < units.len() && !is_json_special_code_unit(u32::from(units[position])) {
+        position += chunks.len() * 4;
+        for &unit in remainder {
+            if is_json_special_code_unit(u32::from(unit)) {
+                break;
+            }
             position += 1;
         }
         position
@@ -124,6 +219,7 @@ unsafe impl Trace for JsonParseCache {
 struct JsonParseTables {
     keys: KeyCache,
     shapes: ShapeCache,
+    strings: StringValueCache,
     /// The keys of the properties of the objects that are being parsed.
     property_keys: Vec<NonSymbolPropertyKey>,
 }
@@ -156,21 +252,136 @@ fn json_malformed<T>(vm: &Vm) -> ThrowCompletionOr<T> {
 
 /// Whether `units` are the code units of `key`.
 fn are_code_units_of<C: CodeUnit>(units: &[C], key: &PropertyKey) -> bool {
-    match Utf16View::of_fly_string(key.as_string()) {
-        Utf16View::Ascii(bytes) | Utf16View::Latin1(bytes) => {
-            bytes.len() == units.len()
-                && bytes
-                    .iter()
-                    .zip(units)
-                    .all(|(byte, unit)| u32::from(*byte) == (*unit).into())
+    C::equals_utf16_view(units, Utf16View::of_fly_string(key.as_string()))
+}
+
+struct StringValueEntry {
+    hash: u32,
+    weak: GcWeak<PrimitiveString>,
+}
+
+#[derive(Default)]
+struct StringValueBucket {
+    entries: [Option<StringValueEntry>; 2],
+    candidate_hash: u32,
+}
+
+/// Weakly cached `PrimitiveString` values for repeated unescaped JSON string literals, using 2-way set associativity
+/// and 2nd-touch admission when a bucket is full so unique string workloads never churn `GcWeak` handles.
+struct StringValueCache {
+    buckets: Box<[StringValueBucket; Self::BUCKET_COUNT]>,
+}
+
+impl Default for StringValueCache {
+    fn default() -> Self {
+        Self {
+            buckets: Box::new(core::array::from_fn(|_| StringValueBucket::default())),
         }
-        Utf16View::Utf16(code_units) => {
-            code_units.len() == units.len()
-                && code_units
-                    .iter()
-                    .zip(units)
-                    .all(|(code_unit, unit)| u32::from(*code_unit) == (*unit).into())
+    }
+}
+
+impl StringValueCache {
+    const BUCKET_COUNT: usize = 256;
+    const MAX_CACHED_LENGTH: usize = 128;
+
+    fn hash_units<C: CodeUnit>(units: &[C]) -> u32 {
+        let len = units.len();
+        let first: u32 = units[0].into();
+        let q1: u32 = units[len / 4].into();
+        let mid: u32 = units[len / 2].into();
+        let q3: u32 = units[(len * 3) / 4].into();
+        let last: u32 = units[len - 1].into();
+        let mut hash = (len as u32)
+            .wrapping_mul(0x9E37_79B9)
+            .wrapping_add(first)
+            .wrapping_mul(0x85EB_CA6B)
+            .wrapping_add(q1)
+            .wrapping_mul(0xC2B2_AE35)
+            .wrapping_add(mid)
+            .wrapping_mul(0x27D4_EB2F)
+            .wrapping_add(q3)
+            .wrapping_mul(0x1656_67B1)
+            .wrapping_add(last);
+        hash ^= hash >> 16;
+        hash | 1
+    }
+
+    fn get_or_create<C: CodeUnit>(&mut self, vm: &Vm, units: &[C]) -> Gc<PrimitiveString> {
+        if units.is_empty() {
+            return vm.empty_string();
         }
+        if units.len() == 1 {
+            let unit: u32 = units[0].into();
+            if unit < 0x80 {
+                return vm.single_ascii_character_string(unit as u8);
+            }
+        }
+        if units.len() > Self::MAX_CACHED_LENGTH {
+            return C::make_primitive_string(vm, units);
+        }
+
+        let hash = Self::hash_units(units);
+        let bucket = &mut self.buckets[(hash as usize) % Self::BUCKET_COUNT];
+
+        if let Some(entry) = &bucket.entries[0]
+            && entry.hash == hash
+        {
+            if let Some(string) = entry.weak.get() {
+                if string.length_in_utf16_code_units() == units.len()
+                    && C::equals_utf16_view(units, string.utf16_string_view())
+                {
+                    return string;
+                }
+            } else {
+                bucket.entries[0] = None;
+            }
+        }
+
+        if let Some(entry) = &bucket.entries[1]
+            && entry.hash == hash
+        {
+            if let Some(string) = entry.weak.get() {
+                if string.length_in_utf16_code_units() == units.len()
+                    && C::equals_utf16_view(units, string.utf16_string_view())
+                {
+                    bucket.entries.swap(0, 1);
+                    return string;
+                }
+            } else {
+                bucket.entries[1] = None;
+            }
+        }
+
+        let string = C::make_primitive_string(vm, units);
+
+        if bucket.entries[0].is_some() && bucket.entries[0].as_ref().is_some_and(|e| e.weak.get().is_none()) {
+            bucket.entries[0] = None;
+        }
+        if bucket.entries[1].is_some() && bucket.entries[1].as_ref().is_some_and(|e| e.weak.get().is_none()) {
+            bucket.entries[1] = None;
+        }
+
+        if bucket.entries[0].is_none() {
+            bucket.entries[0] = Some(StringValueEntry {
+                hash,
+                weak: GcWeak::new(vm.heap(), string),
+            });
+        } else if bucket.entries[1].is_none() {
+            bucket.entries[1] = Some(StringValueEntry {
+                hash,
+                weak: GcWeak::new(vm.heap(), string),
+            });
+        } else if bucket.candidate_hash == hash {
+            bucket.entries[1] = Some(StringValueEntry {
+                hash,
+                weak: GcWeak::new(vm.heap(), string),
+            });
+            bucket.entries.swap(0, 1);
+        } else {
+            bucket.candidate_hash = hash;
+        }
+
+        string
     }
 }
 
@@ -303,6 +514,26 @@ impl Hasher for KeysHasher {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct PredictedProperty {
+    key_start: u32,
+    key_length: u16,
+    prefix_length: u16,
+}
+
+#[derive(Clone, Copy)]
+struct PredictedObjectShape {
+    shape: Gc<Shape>,
+    property_count: u8,
+    properties: [PredictedProperty; Self::MAX_PROPERTIES],
+}
+
+impl PredictedObjectShape {
+    const MAX_PROPERTIES: usize = 12;
+}
+
+const PREDICTED_OBJECT_SLOTS: usize = 4;
+
 struct Parser<'a, 'vm, C: CodeUnit> {
     vm: &'vm Vm,
     realm: Gc<Realm>,
@@ -310,6 +541,8 @@ struct Parser<'a, 'vm, C: CodeUnit> {
     values: &'vm RefCell<Vec<Value>>,
     units: &'a [C],
     position: usize,
+    object_depth: usize,
+    predicted_objects: [Option<PredictedObjectShape>; PREDICTED_OBJECT_SLOTS],
 }
 
 /// Where a string of the text is, with what tells how to make its value.
@@ -328,6 +561,8 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
             values: &vm.json_parse_cache().values,
             units,
             position: 0,
+            object_depth: 0,
+            predicted_objects: [None; PREDICTED_OBJECT_SLOTS],
         }
     }
 
@@ -370,23 +605,17 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
     }
 
     fn parse_value(&mut self) -> ThrowCompletionOr<Value> {
-        // NB: Deeply nested texts would otherwise run out of stack.
-        if self.vm.did_reach_stack_space_limit() {
-            return self
-                .vm
-                .throw_completion(ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
-        }
-
         match self.peek() {
             Some(0x7B) => self.parse_object(),
             Some(0x5B) => self.parse_array(),
             Some(0x22) => {
                 let token = self.scan_string()?;
                 if !token.has_escapes {
-                    return Ok(Value::from_string(C::make_primitive_string(
-                        self.vm,
-                        &self.units[token.start..token.end],
-                    )));
+                    return Ok(Value::from_string(
+                        self.tables
+                            .strings
+                            .get_or_create(self.vm, &self.units[token.start..token.end]),
+                    ));
                 }
                 Ok(Value::from_string(PrimitiveString::create(
                     self.vm,
@@ -411,6 +640,13 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
     }
 
     fn parse_object(&mut self) -> ThrowCompletionOr<Value> {
+        // NB: Deeply nested texts would otherwise run out of stack.
+        if self.vm.did_reach_stack_space_limit() {
+            return self
+                .vm
+                .throw_completion(ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
+        }
+
         self.position += 1;
         let first_key = self.tables.property_keys.len();
         let first_value = self.values.borrow().len();
@@ -423,12 +659,124 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
                 Some(self.realm.object_prototype()),
             )));
         }
+
+        let depth_slot = self.object_depth & (PREDICTED_OBJECT_SLOTS - 1);
+        self.object_depth += 1;
+        let result = self.parse_non_empty_object(depth_slot, first_key, first_value);
+        self.object_depth -= 1;
+        result
+    }
+
+    fn parse_non_empty_object(
+        &mut self,
+        depth_slot: usize,
+        first_key: usize,
+        first_value: usize,
+    ) -> ThrowCompletionOr<Value> {
+        let mut partial_match = None;
+
+        if let Some(predicted) = &self.predicted_objects[depth_slot] {
+            let shape = predicted.shape;
+            let property_count = usize::from(predicted.property_count);
+            let properties = predicted.properties;
+            let mut matched_count = 0usize;
+            let mut bailed_at_separator = false;
+
+            for (index, property) in properties[..property_count].iter().enumerate() {
+                let prefix_start = property.key_start as usize - 1;
+                let prefix_len = usize::from(property.prefix_length);
+                let Some(candidate) = self.units.get(self.position..self.position + prefix_len) else {
+                    break;
+                };
+                if !slices_equal_fast(candidate, &self.units[prefix_start..prefix_start + prefix_len]) {
+                    break;
+                }
+                self.position += prefix_len;
+                self.skip_whitespace();
+                let value = self.parse_value()?;
+                self.values.borrow_mut().push(value);
+                matched_count = index + 1;
+
+                let mut next = self.peek();
+                if matches!(next, Some(0x09 | 0x0A | 0x0D | 0x20)) {
+                    self.skip_whitespace();
+                    next = self.peek();
+                }
+
+                if index + 1 < property_count {
+                    if next == Some(0x2C) {
+                        self.position += 1;
+                        if matches!(self.peek(), Some(0x09 | 0x0A | 0x0D | 0x20)) {
+                            self.skip_whitespace();
+                        }
+                    } else {
+                        bailed_at_separator = true;
+                        break;
+                    }
+                } else if next == Some(0x7D) {
+                    self.position += 1;
+                    let object = Object::create_with_premade_shape(self.vm, shape);
+                    let mut values = self.values.borrow_mut();
+                    for (offset, &value) in values[first_value..].iter().enumerate() {
+                        object.initialize_direct(offset as u32, value);
+                    }
+                    values.truncate(first_value);
+                    return Ok(Value::from_object(object));
+                } else {
+                    bailed_at_separator = true;
+                    break;
+                }
+            }
+
+            if matched_count > 0 {
+                partial_match = Some((properties, matched_count, bailed_at_separator));
+            }
+        }
+
+        let mut recorded_properties = [PredictedProperty::default(); PredictedObjectShape::MAX_PROPERTIES];
+        let mut recorded_count = 0usize;
+        let mut can_predict = true;
+
+        if let Some((properties, matched_count, bailed_at_separator)) = partial_match {
+            recorded_properties[..matched_count].copy_from_slice(&properties[..matched_count]);
+            recorded_count = matched_count;
+            for property in &properties[..matched_count] {
+                let start = property.key_start as usize;
+                let end = start + usize::from(property.key_length);
+                let key = self.tables.keys.key(&self.units[start..end]);
+                self.tables.property_keys.push(key);
+            }
+            if bailed_at_separator {
+                match self.peek() {
+                    Some(0x2C) => {
+                        self.position += 1;
+                        self.skip_whitespace();
+                    }
+                    Some(0x7D) => {
+                        self.position += 1;
+                        let (object, shape) = self.create_object(first_key, first_value);
+                        self.tables.property_keys.truncate(first_key);
+                        self.values.borrow_mut().truncate(first_value);
+                        self.predicted_objects[depth_slot] = shape.map(|shape| PredictedObjectShape {
+                            shape,
+                            property_count: recorded_count as u8,
+                            properties: recorded_properties,
+                        });
+                        return Ok(Value::from_object(object));
+                    }
+                    _ => return json_malformed(self.vm),
+                }
+            }
+        }
+
         loop {
             if self.peek() != Some(0x22) {
                 return json_malformed(self.vm);
             }
+            let opening_quote = self.position;
             let token = self.scan_string()?;
             let key = if token.has_escapes {
+                can_predict = false;
                 NonSymbolPropertyKey::from(&self.make_string(&token)?)
             } else {
                 self.tables.keys.key(&self.units[token.start..token.end])
@@ -436,6 +784,25 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
             self.skip_whitespace();
             self.consume(b':')?;
             self.skip_whitespace();
+            let after_colon_ws = self.position;
+
+            if can_predict {
+                if recorded_count < PredictedObjectShape::MAX_PROPERTIES
+                    && let Ok(key_start) = u32::try_from(token.start)
+                    && let Ok(key_length) = u16::try_from(token.end - token.start)
+                    && let Ok(prefix_length) = u16::try_from(after_colon_ws - opening_quote)
+                {
+                    recorded_properties[recorded_count] = PredictedProperty {
+                        key_start,
+                        key_length,
+                        prefix_length,
+                    };
+                    recorded_count += 1;
+                } else {
+                    can_predict = false;
+                }
+            }
+
             let value = self.parse_value()?;
             self.tables.property_keys.push(key);
             self.values.borrow_mut().push(value);
@@ -453,15 +820,24 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
             }
         }
 
-        let object = self.create_object(first_key, first_value);
+        let (object, shape) = self.create_object(first_key, first_value);
         self.tables.property_keys.truncate(first_key);
         self.values.borrow_mut().truncate(first_value);
+        self.predicted_objects[depth_slot] = if can_predict {
+            shape.map(|shape| PredictedObjectShape {
+                shape,
+                property_count: recorded_count as u8,
+                properties: recorded_properties,
+            })
+        } else {
+            None
+        };
         Ok(Value::from_object(object))
     }
 
     /// Creates the object of the properties parsed last, whose keys and values start at `first_key` and
-    /// `first_value`.
-    fn create_object(&mut self, first_key: usize, first_value: usize) -> Gc<Object> {
+    /// `first_value`, returning the premade shape if one was used.
+    fn create_object(&mut self, first_key: usize, first_value: usize) -> (Gc<Object>, Option<Gc<Shape>>) {
         let tables = &mut *self.tables;
         let keys = &tables.property_keys[first_key..];
         if let Some(shape) = tables.shapes.shape_for_keys(self.vm, self.realm, keys) {
@@ -469,7 +845,7 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
             for (offset, value) in self.values.borrow()[first_value..].iter().enumerate() {
                 object.initialize_direct(offset as u32, *value);
             }
-            return object;
+            return (object, Some(shape));
         }
 
         // NB: Keys that repeat or are array indices, and too many keys, take the generic path.
@@ -478,10 +854,17 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
             let value = self.values.borrow()[first_value + index];
             object.define_direct_property(self.vm, key, value, DEFAULT_ATTRIBUTES);
         }
-        object
+        (object, None)
     }
 
     fn parse_array(&mut self) -> ThrowCompletionOr<Value> {
+        // NB: Deeply nested texts would otherwise run out of stack.
+        if self.vm.did_reach_stack_space_limit() {
+            return self
+                .vm
+                .throw_completion(ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
+        }
+
         self.position += 1;
         let first_value = self.values.borrow().len();
         self.skip_whitespace();
