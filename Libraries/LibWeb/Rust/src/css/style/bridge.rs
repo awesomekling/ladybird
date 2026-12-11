@@ -1463,26 +1463,33 @@ pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties
         // SAFETY: Guaranteed by the caller.
         unsafe { ak::slice_from_raw_parts(properties.cast::<FfiDeclaredProperty>(), count) }
     };
-    // A hint may name a shorthand. Expanded as any declaration block is, it declares every longhand it decides, and so
-    // do all declarations the engine is given.
-    let mut hints = crate::css::declaration_block::DeclarationBlockBuilder::default();
-    for property in properties {
-        // SAFETY: Guaranteed by the caller.
-        hints.append_in_specified_order(unsafe { declaration_from_view(property) });
-    }
+    // StyleComputer already removed duplicate property IDs. Only shorthand expansion
+    // can introduce new duplicates, so longhands can go straight into the final slice.
+    let properties = if properties
+        .iter()
+        .any(|property| crate::css::property_metadata::property_is_shorthand(property.property_id))
+    {
+        let mut hints = crate::css::declaration_block::DeclarationBlockBuilder::default();
+        for property in properties {
+            // SAFETY: Guaranteed by the caller.
+            hints.append_in_specified_order(unsafe { declaration_from_view(property) });
+        }
+        hints.properties.into_boxed_slice()
+    } else {
+        properties
+            .iter()
+            // SAFETY: Guaranteed by the caller.
+            .map(|property| unsafe { declaration_from_view(property) })
+            .collect::<Box<[_]>>()
+    };
     let has_transitions = declares_transitions(
-        hints
-            .properties
+        properties
             .iter()
             .map(crate::css::declaration_block::DeclaredProperty::borrowed),
     );
     super::engine_calls::queue(
         host,
-        super::engine_calls::EngineWrite::PresentationalHints {
-            node,
-            kind,
-            properties: hints.properties.into_boxed_slice(),
-        },
+        super::engine_calls::EngineWrite::PresentationalHints { node, kind, properties },
     );
     has_transitions
 }

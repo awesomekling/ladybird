@@ -198,7 +198,7 @@ void StyleEngine::set_element_inline_style_properties(StyleNodeID node, Parser::
 
 void StyleEngine::set_element_presentational_hint_properties(StyleNodeID node, StyleEngineFFI::FfiElementDeclarationKind kind, ReadonlySpan<PresentationalHint> hints)
 {
-    Vector<Parser::ValueParserFFI::FfiDeclaredProperty> declarations;
+    Vector<Parser::ValueParserFFI::FfiDeclaredProperty, 8> declarations;
     declarations.ensure_capacity(hints.size());
     for (auto const& hint : hints) {
         declarations.unchecked_append({
