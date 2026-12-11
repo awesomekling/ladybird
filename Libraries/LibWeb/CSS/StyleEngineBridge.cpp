@@ -27,6 +27,7 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Platform/Timer.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/StyleValueRustFFI.h>
 
 namespace Web::CSS {
@@ -314,7 +315,7 @@ StyleAtomID StyleEngine::intern_language_atom(Utf16View text)
         return m_last_language_atom;
     auto atom = intern_text_atom(text);
     // The engine is given the language's tag the first time the host names it.
-    StyleEngineFFI::style_engine_set_element_language(host(), 0, atom.value(), StyleEngineFFI::ffi_utf16_view(text));
+    StyleEngineFFI::style_engine_set_element_language(host(), 0, atom.value(), ffi_utf16_view(text));
     m_last_language_text = Utf16String::from_utf16(text);
     m_last_language_atom = atom;
     m_last_language_atom_generation = generation;

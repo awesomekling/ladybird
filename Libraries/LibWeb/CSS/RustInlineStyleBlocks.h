@@ -8,7 +8,7 @@
 
 #include <AK/Noncopyable.h>
 #include <AK/Utf16View.h>
-#include <LibWeb/CSS/Parser/RustSyntaxParsing.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/ValueParserRustFFI.h>
 
 namespace Web::CSS {
@@ -30,14 +30,14 @@ public:
     // A new handle to the block of an element that wrote `text`, or null.
     Parser::ValueParserFFI::DeclarationBlock* find(Utf16View text, bool quirks) const
     {
-        return Parser::ValueParserFFI::rust_inline_style_blocks_find(m_blocks, Parser::ffi_utf16_view(text), quirks);
+        return Parser::ValueParserFFI::rust_inline_style_blocks_find(m_blocks, ffi_utf16_view(text), quirks);
     }
 
     // Keeps the block of an element that wrote `text`, and answers whether every element that writes it gets the block
     // that element got: false for a text whose block can differ from one element to the next.
     bool insert(Utf16View text, bool quirks, Parser::ValueParserFFI::DeclarationBlock const& block)
     {
-        return Parser::ValueParserFFI::rust_inline_style_blocks_insert(m_blocks, Parser::ffi_utf16_view(text), quirks, &block);
+        return Parser::ValueParserFFI::rust_inline_style_blocks_insert(m_blocks, ffi_utf16_view(text), quirks, &block);
     }
 
 private:

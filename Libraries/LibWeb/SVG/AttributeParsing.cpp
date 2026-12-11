@@ -9,15 +9,16 @@
  */
 
 #include <AK/Utf16View.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SVG/AttributeParsing.h>
-#include <LibWeb/SVG/ParserInput.h>
+#include <LibWeb/SVG/ParserRustFFI.h>
 
 namespace Web::SVG {
 
 Optional<float> parse_number(Utf16View input)
 {
     float value;
-    if (!RustFFI::rust_parse_svg_number(ffi_svg_input(input), &value))
+    if (!RustFFI::rust_parse_svg_number(ffi_utf16_view(input), &value))
         return {};
     return value;
 }
@@ -26,7 +27,7 @@ Optional<NumberPercentage> parse_number_percentage(Utf16View input)
 {
     float value;
     bool is_percentage;
-    if (!RustFFI::rust_parse_svg_number_percentage(ffi_svg_input(input), &value, &is_percentage))
+    if (!RustFFI::rust_parse_svg_number_percentage(ffi_utf16_view(input), &value, &is_percentage))
         return {};
     return NumberPercentage { value, is_percentage };
 }
@@ -34,7 +35,7 @@ Optional<NumberPercentage> parse_number_percentage(Utf16View input)
 Vector<float> parse_table_values(Utf16View input)
 {
     Vector<float> values;
-    RustFFI::rust_parse_svg_table_values(ffi_svg_input(input), &values, [](void* context, float const* data, size_t length) {
+    RustFFI::rust_parse_svg_table_values(ffi_utf16_view(input), &values, [](void* context, float const* data, size_t length) {
         auto& values = *static_cast<Vector<float>*>(context);
         values.ensure_capacity(length);
         for (size_t i = 0; i < length; ++i)
@@ -46,7 +47,7 @@ Vector<float> parse_table_values(Utf16View input)
 Optional<double> parse_clock_value_in_milliseconds(Utf16View input)
 {
     double value;
-    if (!RustFFI::rust_parse_svg_clock_value_in_milliseconds(ffi_svg_input(input), &value))
+    if (!RustFFI::rust_parse_svg_clock_value_in_milliseconds(ffi_utf16_view(input), &value))
         return {};
     return value;
 }

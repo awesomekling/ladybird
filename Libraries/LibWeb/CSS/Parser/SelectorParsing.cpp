@@ -7,6 +7,7 @@
  */
 
 #include <LibWeb/CSS/Parser/Parser.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SelectorRustFFI.h>
 
 namespace Web::CSS::Parser {
@@ -18,11 +19,7 @@ Optional<SelectorList> Parser::parse_as_selector(Utf16View source, SelectorParsi
 
 Optional<Selector::PseudoElementSelector> Parser::parse_as_pseudo_element_selector(Utf16View input_view, PseudoElementParsingMode mode)
 {
-    SelectorFFI::FfiUtf16View input {
-        .latin1 = input_view.has_latin1_storage() ? input_view.latin1_span().data() : nullptr,
-        .utf16 = input_view.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(input_view.utf16_span().data()),
-        .length = input_view.length_in_code_units(),
-    };
+    auto input = ffi_utf16_view(input_view);
     auto parsed = SelectorFFI::rust_selector_parse_pseudo_element(input, mode == PseudoElementParsingMode::ComputedStyle);
     if (!parsed.selector)
         return {};

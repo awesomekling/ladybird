@@ -17,6 +17,7 @@
 #include <LibWeb/CSS/StyleEngineBridge.h>
 #include <LibWeb/CSS/StyleSheetImport.h>
 #include <LibWeb/Layout/RenderDocument.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SelectorRustFFI.h>
 #include <LibWeb/StyleValueRustFFI.h>
 #include <LibWeb/ValueParserRustFFI.h>
@@ -321,12 +322,9 @@ TEST_CASE(native_descriptor_blocks_preserve_order_and_copy_on_write)
     auto second_value = values.properties()[1].value;
     auto first_name = DescriptorNameAndID::from_custom_name(Utf16FlyString::from_utf16(u"--first"sv));
     auto custom = DescriptorNameAndID::from_custom_name(Utf16FlyString::from_utf16(u"--色"sv));
-    auto name_view = [](Utf16View name) -> ValueParserFFI::FfiUtf16View {
-        return { nullptr, reinterpret_cast<u16 const*>(name.utf16_span().data()), name.length_in_code_units() };
-    };
     ValueParserFFI::FfiDescriptor descriptors[] {
-        { name_view(u"--first"sv), to_underlying(DescriptorID::Custom), first_value->rust_style_value_data() },
-        { name_view(u"--色"sv), to_underlying(DescriptorID::Custom), second_value->rust_style_value_data() },
+        { ffi_utf16_view(first_name.name()), to_underlying(DescriptorID::Custom), first_value->rust_style_value_data() },
+        { ffi_utf16_view(custom.name()), to_underlying(DescriptorID::Custom), second_value->rust_style_value_data() },
     };
     RustDescriptorBlock block { ValueParserFFI::rust_descriptor_block_create(descriptors, 2) };
     auto shared = block.share();

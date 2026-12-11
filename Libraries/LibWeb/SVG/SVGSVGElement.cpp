@@ -15,9 +15,10 @@
 #include <LibWeb/DOM/StaticNodeList.h>
 #include <LibWeb/Geometry/DOMPoint.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/FragmentIdentifier.h>
-#include <LibWeb/SVG/ParserInput.h>
+#include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/SMILTimeContainer.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWeb/SVG/SVGViewElement.h>
@@ -132,7 +133,7 @@ void SVGSVGElement::children_changed(ChildrenChangedMetadata const&)
         auto fragment = decode_fragment_identifier(*url.fragment());
         bool has_view_box = false;
         Layout::RustFFI::FfiSvgViewBox view_box {};
-        if (RustFFI::rust_parse_svg_view_specification(ffi_svg_input(fragment.utf16_view()), &has_view_box, &view_box.min_x, &view_box.min_y, &view_box.width, &view_box.height)) {
+        if (RustFFI::rust_parse_svg_view_specification(ffi_utf16_view(fragment.utf16_view()), &has_view_box, &view_box.min_x, &view_box.min_y, &view_box.width, &view_box.height)) {
             set_active_view({}, has_view_box ? Optional<Layout::RustFFI::FfiSvgViewBox> { view_box } : OptionalNone {});
             return;
         }

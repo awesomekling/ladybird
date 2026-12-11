@@ -7,11 +7,14 @@
 #pragma once
 
 #include <AK/Utf16View.h>
-#include <LibWeb/SVG/ParserRustFFI.h>
+#include <LibWeb/Utf16ViewRustFFI.h>
 
-namespace Web::SVG {
+namespace Web {
 
-inline RustFFI::FfiUtf16View ffi_svg_input(Utf16View input)
+// The caller keeps the underlying code units alive until Rust finishes reading them.
+// The HTML tokenizer crate exposes the same fields under its own type name.
+template<typename View = FfiUtf16View>
+inline View ffi_utf16_view(Utf16View input)
 {
     return {
         .latin1 = input.has_latin1_storage() ? input.latin1_span().data() : nullptr,

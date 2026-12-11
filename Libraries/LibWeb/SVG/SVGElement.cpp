@@ -21,8 +21,9 @@
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Painting/BoxViews.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SVG/AttributeParsing.h>
-#include <LibWeb/SVG/ParserInput.h>
+#include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDescElement.h>
 #include <LibWeb/SVG/SVGElement.h>
@@ -307,7 +308,7 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
 {
     // The d attribute is raw SVG path data. Avoid serializing and tokenizing it as a CSS path() function.
     if (property_id == CSS::PropertyID::D) {
-        auto const* parsed = RustFFI::rust_parse_svg_path_presentation_attribute(ffi_svg_input(value));
+        auto const* parsed = RustFFI::rust_parse_svg_path_presentation_attribute(ffi_utf16_view(value));
         if (!parsed)
             return {};
         return CSS::StyleValue::adopt_rust_style_value_data(static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed));
@@ -320,7 +321,7 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
     //     list, the shape the CSS parser produces for the transform property.
     if (property_id == CSS::PropertyID::Transform) {
         RustFFI::FfiSvgTransformMatrix matrix;
-        if (!RustFFI::rust_parse_svg_transform_matrix(ffi_svg_input(value), &matrix))
+        if (!RustFFI::rust_parse_svg_transform_matrix(ffi_utf16_view(value), &matrix))
             return {};
         CSS::StyleValueVector matrix_parameters {
             CSS::NumberStyleValue::create(matrix.a),

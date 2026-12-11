@@ -12,6 +12,7 @@
 #include <LibWeb/CSS/Parser/SyntaxParsing.h>
 #include <LibWeb/CSS/StyleComputeFFI.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/StyleValueRustFFI.h>
 #include <LibWeb/ValueParserRustFFI.h>
 
