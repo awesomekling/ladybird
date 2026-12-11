@@ -181,6 +181,16 @@ fn row_layout(count: usize, custom_count: usize) -> std::alloc::Layout {
 /// One of an element's own declarations, as a row is built from them.
 pub(in crate::css::style) type ElementDeclaration = (DeclarationEntry, RetainedStyleValueData);
 
+/// A declaration's checks depend only on its entry and the immutable value it was written with.
+fn same_declaration(
+    previous: DeclarationEntry,
+    previous_value: &RetainedStyleValueData,
+    entry: DeclarationEntry,
+    value: &RetainedStyleValueData,
+) -> bool {
+    previous == entry && previous_value.pointer() == value.pointer()
+}
+
 /// An element's own declarations, of every kind, with the custom properties its inline style
 /// declares, in one allocation.
 pub(in crate::css::style) struct ElementDeclarationRow(std::ptr::NonNull<RowHeader>);
@@ -354,14 +364,48 @@ impl ElementDeclarationRow {
         }
     }
 
-    /// The declarations of `kind`.
-    pub(in crate::css::style) fn declarations(&self, kind: ElementDeclarationKind) -> ElementDeclarations<'_> {
+    fn range(&self, kind: ElementDeclarationKind) -> std::ops::Range<usize> {
         let ends = self.ends();
         let start = match kind.index() {
             0 => 0,
             index => ends[index - 1] as usize,
         };
-        let range = start..ends[kind.index()] as usize;
+        start..ends[kind.index()] as usize
+    }
+
+    /// Keep a private allocation when the replacement fits its existing arrays. A row in the
+    /// recent-rows cache has another owner too, so no change can invalidate a cached hash.
+    fn replace_if_unique(&mut self, kind: ElementDeclarationKind, declarations: &mut [ElementDeclaration]) -> bool {
+        let range = self.range(kind);
+        if range.len() != declarations.len() || self.header().references.load(std::sync::atomic::Ordering::Acquire) != 1
+        {
+            return false;
+        }
+        let count = self.count();
+        let (declared, written, checks) = self.arrays(count);
+        // SAFETY: Each array has count initialized entries. The arrays are disjoint, and the
+        // exclusive borrow and sole reference give us exclusive access to all three.
+        let (declared, written, checks) = unsafe {
+            (
+                std::slice::from_raw_parts_mut(declared.cast_mut(), count),
+                std::slice::from_raw_parts_mut(written.cast_mut(), count),
+                std::slice::from_raw_parts_mut(checks.cast_mut(), count),
+            )
+        };
+        for (i, (entry, value)) in range.zip(declarations) {
+            if same_declaration(declared[i], &written[i], *entry, value) {
+                continue;
+            }
+            checks[i] = Checks::prepare(entry.property(), value);
+            declared[i] = *entry;
+            std::mem::swap(&mut written[i], value);
+        }
+        true
+    }
+
+    /// The declarations of `kind`.
+    pub(in crate::css::style) fn declarations(&self, kind: ElementDeclarationKind) -> ElementDeclarations<'_> {
+        let range = self.range(kind);
         let all = self.all();
         ElementDeclarations {
             declared: &all.declared[range.clone()],
@@ -791,21 +835,29 @@ impl ElementDeclarationStore {
         &mut self,
         node: StyleNodeID,
         kind: ElementDeclarationKind,
-        declarations: Vec<(DeclarationEntry, RetainedStyleValueData)>,
+        mut declarations: Vec<ElementDeclaration>,
     ) {
         let index = node.element_index().expect("only elements carry element declarations") as usize;
         debug_assert!(kind != ElementDeclarationKind::InlineStyle);
+        // Take the writable chunk before checking the row's reference count. A fork can
+        // share the entire chunk without holding a separate reference to each row.
+        if let Some(Some(row)) = self.rows.get_mut(index)
+            && row.replace_if_unique(kind, &mut declarations)
+        {
+            return;
+        }
         let row = self.row(node);
         let previous = row.map(|row| row.declarations(kind)).unwrap_or_default();
         let declarations = declarations.into_iter().enumerate().map(|(i, (declared, written))| {
             // Updating a presentation attribute usually leaves the other declarations in place.
             // Their checks depend only on the property and its immutable value.
-            let checks =
-                if previous.declared.get(i) == Some(&declared) && previous.written[i].pointer() == written.pointer() {
-                    previous.checks[i]
-                } else {
-                    Checks::prepare(declared.property(), &written)
-                };
+            let checks = if i < previous.declared.len()
+                && same_declaration(previous.declared[i], &previous.written[i], declared, &written)
+            {
+                previous.checks[i]
+            } else {
+                Checks::prepare(declared.property(), &written)
+            };
             (declared, written, checks)
         });
         let (row, had_custom) = match row {
@@ -953,6 +1005,30 @@ mod tests {
         store.set(node, hints, unwritten_declarations(&[declared(4)]));
         assert_eq!(fork.declared_properties(node, hints), &[declared(3)][..]);
         assert_eq!(store.declared_properties(node, hints), &[declared(4)][..]);
+    }
+
+    #[test]
+    fn only_a_private_row_is_overwritten_in_place() {
+        let mut store = ElementDeclarationStore::default();
+        let node = StyleNodeID::element(1);
+        let hints = ElementDeclarationKind::PresentationalHint;
+        let svg = ElementDeclarationKind::SvgPresentationAttribute;
+        let declared =
+            |property| DeclarationEntry::new(property, false, super::super::cascade::CascadeOperator::Declared);
+        store.set(node, hints, unwritten_declarations(&[declared(1)]));
+        store.set(node, svg, unwritten_declarations(&[declared(2)]));
+        store.recent = RecentRows::default();
+        let allocation = store.row(node).unwrap().0;
+        store.set(node, svg, unwritten_declarations(&[declared(3)]));
+        assert_eq!(store.row(node).unwrap().0, allocation);
+        assert_eq!(store.declared_properties(node, hints), &[declared(1)]);
+        assert_eq!(store.declared_properties(node, svg), &[declared(3)]);
+
+        let fork = store.clone();
+        store.set(node, svg, unwritten_declarations(&[declared(4)]));
+        assert_ne!(store.row(node).unwrap().0, allocation);
+        assert_eq!(fork.declared_properties(node, svg), &[declared(3)]);
+        assert_eq!(store.declared_properties(node, svg), &[declared(4)]);
     }
 
     #[test]
