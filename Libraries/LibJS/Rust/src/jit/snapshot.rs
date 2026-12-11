@@ -23,8 +23,8 @@ use libjs_jit::snapshot::{
     GlobalsSnapshot, InlinedFunctionSnapshot, InliningLimits, Intrinsic, KeyedFeedbackSnapshot,
     LexicalEnvironmentTemplateSnapshot, List, NativeCallTarget, ObjectShapeCacheSnapshot, OrdinaryHasInstanceSnapshot,
     PrimitiveMethodSnapshot, PrimitiveReceiver, PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind,
-    PropertyCacheSnapshot, Row, ShapeSnapshot, Snapshot, SnapshotWriter, StressOptions, SuperBaseSnapshot,
-    SuperConstructTarget, TypedArraySnapshot,
+    PropertyCacheSnapshot, Row, ShapeSnapshot, SmallObjectSnapshot, Snapshot, SnapshotWriter, StressOptions,
+    SuperBaseSnapshot, SuperConstructTarget, TypedArraySnapshot,
 };
 
 use super::allocation::{
@@ -35,7 +35,7 @@ use super::code::{CapturedBindingAccesses, InlinedFunction, SnapshotExecutable, 
 use crate::bytecode::executable::{Executable, PropertyLookupCacheEntryData, PropertyLookupCacheTier};
 use crate::bytecode::feedback::{CallFeedback, CallFeedbackForwarding, call_feedback_flags};
 use crate::bytecode::instruction::instruction_length_from_bytes;
-use crate::gc::class::Extends;
+use crate::gc::class::{Extends, GcCell, class_of};
 use crate::gc::defer_gc::{DeferGc, Deferred};
 use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
@@ -719,9 +719,42 @@ impl SnapshotBuilder<'_> {
         })
     }
 
+    // For a few names, a sequence of comparisons is cheaper than probing the
+    // keyed cache for each key of a for-in loop.
+    fn capture_small_object(&mut self, value: Value) {
+        const MAX_NAMES: usize = 4;
+        let object = value.as_object();
+        if !core::ptr::eq(class_of(object), Object::CLASS) {
+            return;
+        }
+        let shape = object.shape();
+        if shape.is_dictionary() || shape.property_count() as usize > MAX_NAMES {
+            return;
+        }
+        let mut names = [0; MAX_NAMES];
+        let mut count = 0;
+        shape.for_each_property_in_insertion_order(|key, _| {
+            if key.is_string() {
+                names[count] = key.as_string().raw_identity() as u64;
+                count += 1;
+            }
+            core::ops::ControlFlow::Continue(())
+        });
+        let names = self.snapshot.add(&names[..count]);
+        let shape = self.cell(shape);
+        self.snapshot.push(SmallObjectSnapshot {
+            bits: value.0,
+            shape,
+            names,
+        });
+    }
+
     /// The value of a global variable. Functions are inlining candidates of the call sites of `caller`, if given,
     /// since the code may call them after passing them on, which no call feedback of `caller` records.
     fn global_value(&mut self, value: Value, realm: Gc<Realm>, caller: Option<&Entry>) -> GlobalValueSnapshot {
+        if value.is_object() {
+            self.capture_small_object(value);
+        }
         let cell = value.is_cell().then(|| value.as_cell());
         GlobalValueSnapshot {
             bits: value.0,
@@ -1702,6 +1735,7 @@ pub fn capture_snapshot<'d>(
         .iter()
         .map(|template| template.as_ref().map(|(sample, _)| *sample))
         .collect::<Vec<_>>();
+    let small_objects = snapshot.begin::<SmallObjectSnapshot>();
     let mut builder = SnapshotBuilder {
         vm,
         defer_gc,
@@ -1798,6 +1832,7 @@ pub fn capture_snapshot<'d>(
     runtime.array_iterator_method_watchpoint_set_address =
         realm_watchpoints::array_iterator_method_watchpoint_set_address(realm);
     let options = &vm.jit.options;
+    builder.snapshot.small_objects = builder.snapshot.end(small_objects);
     let SnapshotBuilder {
         snapshot,
         cells,

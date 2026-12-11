@@ -583,6 +583,57 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Ok(())
     }
 
+    /// A for-in loop testing its keys against a small constant object can
+    /// compare the names directly. The iterator materializes named keys from
+    /// fly strings. Leave the packed index prefix to the ordinary probe.
+    fn emit_small_object_has_own(&mut self, node: NodeId, miss: Label, done: Label) -> bool {
+        let inputs = &self.graph.node(node).inputs;
+        let Some(bits) = self.graph.constant_value(inputs[0]) else {
+            return false;
+        };
+        let Some(object) = self.snapshot[self.snapshot.small_objects]
+            .iter()
+            .find(|object| object.bits == bits)
+        else {
+            return false;
+        };
+        // A shape check for the method load usually already keeps the shape
+        // and therefore all the names alive for the lifetime of the code.
+        if !self.graph.embedded_cells.contains(&object.shape) {
+            return false;
+        }
+
+        let temp = self.temp(node, 0);
+        let output = self.output(node);
+        let layout = self.runtime.layout;
+        self.emit_unbox_cell(temp, self.input(node, 0));
+        self.masm.branch32_memory_cell(
+            Condition::NotEqual,
+            &Address::new(temp, self.runtime.offsets.object_shape as i32),
+            object.shape.compressed(),
+            miss,
+        );
+        self.emit_unbox_cell(temp, self.input(node, 2));
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
+            &Address::new(temp, layout.property_iterator_indexed_property_count as i32),
+            0,
+            miss,
+        );
+        self.emit_unbox_cell(temp, self.input(node, 1));
+        self.masm
+            .load64(temp, &Address::new(temp, layout.primitive_string_storage as i32));
+        let found = self.masm.new_label();
+        for &name in &self.snapshot[object.names] {
+            self.masm.branch64_imm(Condition::Equal, temp, name as i64, found);
+        }
+        self.masm.move_imm64(output, value::FALSE);
+        self.masm.jump(done);
+        self.masm.bind(found);
+        self.masm.move_imm64(output, value::TRUE);
+        true
+    }
+
     /// A `ProbeHasProperty` node: whether the object in input 0 has the
     /// property the key in input 1 names, as its own (if `own`) or at all,
     /// where the VM can tell without running code. Inline: own properties
@@ -609,6 +660,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             hit: done,
             miss: failure.0,
         });
+        if own && self.graph.node(node).inputs.len() == 4 && self.emit_small_object_has_own(node, probe, done) {
+            self.bind_probe_failure(output, value::EMPTY, failure, done);
+            return;
+        }
         self.branch_on_tag(Condition::NotEqual, object, value::OBJECT_TAG, scratch, failure.0);
         if own && self.graph.node(node).inputs.len() == 4 {
             let probe_cache = self.masm.new_label();
