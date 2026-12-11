@@ -1029,15 +1029,13 @@ bool Element::presentational_hint_properties_need_publication(ReadonlySpan<CSS::
         published = own->span();
     else if (auto const* rare_data = element_rare_data())
         published = rare_data->published_presentational_hint_properties.span();
-    if (published.size() == properties.size()) {
-        bool properties_are_unchanged = true;
-        for (size_t index = 0; index < properties.size(); ++index)
-            properties_are_unchanged &= published[index] == properties[index];
-        if (properties_are_unchanged)
-            return false;
+    if (published.size() != properties.size())
+        return true;
+    for (size_t index = 0; index < properties.size(); ++index) {
+        if (published[index] != properties[index])
+            return true;
     }
-
-    return true;
+    return false;
 }
 
 void Element::did_publish_presentational_hint_properties(ReadonlySpan<CSS::PresentationalHint> properties)
@@ -1051,6 +1049,18 @@ void Element::did_publish_presentational_hint_properties(ReadonlySpan<CSS::Prese
             return;
         }
         published = &ensure_element_rare_data().published_presentational_hint_properties;
+    }
+    // Updating one presentation attribute usually leaves the other hints in place.
+    // Keep their handles and the backing allocation across publications.
+    if (published->size() == properties.size()) {
+        for (size_t index = 0; index < properties.size(); ++index) {
+            auto& previous = (*published)[index];
+            auto const& property = properties[index];
+            previous.property_id = property.property_id;
+            if (previous.value.data() != property.value.data())
+                previous.value = property.value;
+        }
+        return;
     }
     published->clear();
     published->ensure_capacity(properties.size());
