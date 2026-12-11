@@ -1,0 +1,15 @@
+<!doctype html>
+<script src="../include.js"></script>
+<svg>
+    <path d="M1 2L.1e+2 2" />
+    <rect width="10" height="10" transform="translate(7 +)" />
+</svg>
+<script>
+    test(() => {
+        // A fraction can start with a dot, but a dot cannot start an exponent.
+        println(document.querySelector("path").getTotalLength());
+        println(CSS.supports("width", "1.e1px"));
+        // A sign without digits cannot be consumed as an omitted optional argument.
+        println(getComputedStyle(document.querySelector("rect")).transform);
+    });
+</script>

@@ -6,27 +6,8 @@
 
 use smallvec::SmallVec;
 
-#[derive(Clone, Copy)]
-pub(super) enum Input<'a> {
-    Latin1(&'a [u8]),
-    Utf16(&'a [u16]),
-}
-
-impl Input<'_> {
-    fn len(self) -> usize {
-        match self {
-            Self::Latin1(input) => input.len(),
-            Self::Utf16(input) => input.len(),
-        }
-    }
-
-    fn code_unit_at(self, index: usize) -> u16 {
-        match self {
-            Self::Latin1(input) => u16::from(input[index]),
-            Self::Utf16(input) => input[index],
-        }
-    }
-}
+use crate::css::css_tokenizer::NumberSyntax;
+pub(super) use crate::css::css_tokenizer::TokenizerInput as Input;
 
 pub(super) struct Parser<'a> {
     input: Input<'a>,
@@ -100,85 +81,19 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn parse_number(&mut self) -> Result<f32, ()> {
-        let sign = match self.current_ascii() {
-            Some(b'-') => {
-                self.consume();
-                -1.0
-            }
-            Some(b'+') => {
-                self.consume();
-                1.0
-            }
-            _ => 1.0,
-        };
-        Ok(sign * self.parse_nonnegative_number()?)
+        self.parse_number_with_syntax(NumberSyntax::SvgPath)
     }
 
     // https://svgwg.org/svg2-draft/types.html#syntax
-    // A <number> as CSS defines it, which unlike a number in path data does not allow a dot that is not followed by a digit.
     pub(super) fn parse_css_number(&mut self) -> Result<f32, ()> {
-        let start = self.position;
-        let number = self.parse_number()?;
-        let dot = u16::from(b'.');
-        let is_digit = |unit: u16| (u16::from(b'0')..=u16::from(b'9')).contains(&unit);
-        for index in start..self.position {
-            if self.input.code_unit_at(index) == dot
-                && (index + 1 == self.position || !is_digit(self.input.code_unit_at(index + 1)))
-            {
-                return Err(());
-            }
-        }
-        Ok(number)
+        self.parse_number_with_syntax(NumberSyntax::Css)
     }
 
-    // https://www.w3.org/TR/SVG11/paths.html#PathDataBNF
-    pub(super) fn parse_nonnegative_number(&mut self) -> Result<f32, ()> {
-        let starts_with_digit = self.current_ascii().is_some_and(|unit| unit.is_ascii_digit());
-        let starts_with_fraction =
-            self.current_ascii() == Some(b'.') && self.ascii_at(1).is_some_and(|unit| unit.is_ascii_digit());
-        if !starts_with_digit && !starts_with_fraction {
-            return Err(());
-        }
-        let start = self.position;
-
-        let mut integer_digits = 0;
-        while self.current_ascii().is_some_and(|unit| unit.is_ascii_digit()) {
-            integer_digits += 1;
-            self.consume();
-        }
-
-        let mut fractional_digits = 0;
-        if self.current_ascii() == Some(b'.') {
-            self.consume();
-            while self.current_ascii().is_some_and(|unit| unit.is_ascii_digit()) {
-                fractional_digits += 1;
-                self.consume();
-            }
-        }
-        if integer_digits == 0 && fractional_digits == 0 {
-            return Err(());
-        }
-
-        if matches!(self.current_ascii(), Some(b'e' | b'E')) {
-            let exponent_start = self.position;
-            self.consume();
-            if matches!(self.current_ascii(), Some(b'+' | b'-')) {
-                self.consume();
-            }
-            let digits_start = self.position;
-            while self.current_ascii().is_some_and(|unit| unit.is_ascii_digit()) {
-                self.consume();
-            }
-            if self.position == digits_start {
-                self.position = exponent_start;
-            }
-        }
-
-        let number = self.ascii_range(start, self.position)?;
-        std::str::from_utf8(&number)
-            .map_err(|_| ())?
-            .parse::<f32>()
-            .map_err(|_| ())
+    fn parse_number_with_syntax(&mut self, syntax: NumberSyntax) -> Result<f32, ()> {
+        let input = self.input.slice(self.position..self.input.len());
+        let (value, _, length) = input.number_prefix(syntax, |integer| integer as f32).ok_or(())?;
+        self.position += length;
+        Ok(value)
     }
 
     pub(super) fn parse_integer(&mut self) -> Result<i32, ()> {

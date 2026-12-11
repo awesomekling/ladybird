@@ -128,6 +128,12 @@ impl Default for TokenizerInput<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NumberSyntax {
+    Css,
+    SvgPath,
+}
+
 impl TokenizerInput<'_> {
     /// # Safety
     /// Exactly one non-empty input pointer must identify `length` readable units.
@@ -169,7 +175,12 @@ impl TokenizerInput<'_> {
 
     /// https://www.w3.org/TR/css-syntax-3/#consume-number
     /// The number at the start of this input and its length in code units.
-    fn number_prefix(self) -> Option<(NumericValue, usize)> {
+    /// Parse directly at the caller's precision to avoid double rounding SVG coordinates.
+    pub(crate) fn number_prefix<T: std::str::FromStr + std::ops::Neg<Output = T>>(
+        self,
+        syntax: NumberSyntax,
+        from_integer: impl FnOnce(u32) -> T,
+    ) -> Option<(T, CssNumberType, usize)> {
         // Only ASCII can contribute to the number, so we can inspect code units directly.
         let at = |index| {
             match self {
@@ -192,8 +203,9 @@ impl TokenizerInput<'_> {
         } else {
             CssNumberType::IntegerWithExplicitSign
         };
-        if is_full_stop(at(end)) && is_digit(at(end + 1)) {
-            end = after_digits(end + 2);
+        // SVG path data also allows a trailing decimal point after an integer.
+        if is_full_stop(at(end)) && (is_digit(at(end + 1)) || (syntax == NumberSyntax::SvgPath && end > start)) {
+            end = after_digits(end + 1);
             number_type = CssNumberType::Number;
         } else if end == start {
             return None;
@@ -212,7 +224,7 @@ impl TokenizerInput<'_> {
             for index in start..end {
                 integer = integer * 10 + (at(index) - u32::from(b'0'));
             }
-            let value = f64::from(integer);
+            let value = from_integer(integer);
             if is_hyphen_minus(at(0)) { -value } else { value }
         } else {
             let narrow: SmallVec<[u8; 64]>;
@@ -224,14 +236,14 @@ impl TokenizerInput<'_> {
                 }
             };
             // SAFETY: The scanner only consumes ASCII digits, signs, a decimal point and E or e.
-            unsafe { std::str::from_utf8_unchecked(bytes) }.parse::<f64>().unwrap()
+            unsafe { std::str::from_utf8_unchecked(bytes) }.parse::<T>().ok()?
         };
-        Some((NumericValue { number_type, value }, end))
+        Some((value, number_type, end))
     }
 
     pub(crate) fn parse_number(self) -> Option<f64> {
-        let (number, length) = self.number_prefix()?;
-        (length == self.len()).then_some(number.value)
+        let (value, _, length) = self.number_prefix(NumberSyntax::Css, f64::from)?;
+        (length == self.len()).then_some(value)
     }
 
     pub(crate) fn append_to(self, output: &mut Vec<u16>) {
@@ -1306,7 +1318,9 @@ impl<'a> Tokenizer<'a> {
 
     fn consume_a_number(&mut self) -> NumericValue {
         let input = self.input.slice(self.index..self.input.len());
-        let (mut number, length) = input.number_prefix().expect("the input starts with a number");
+        let (value, number_type, length) = input
+            .number_prefix(NumberSyntax::Css, f64::from)
+            .expect("the input starts with a number");
         // A number is entirely ASCII and contains no line breaks. Advance to its last digit
         // in one step and consume that normally to keep the reconsume state up to date.
         self.index += length - 1;
@@ -1315,8 +1329,10 @@ impl<'a> Tokenizer<'a> {
             .column
             .saturating_add((length - 1).try_into().unwrap_or(u32::MAX));
         self.consume_code_point();
-        number.value = number.value.clamp(f64::from(f32::MIN), f64::from(f32::MAX));
-        number
+        NumericValue {
+            number_type,
+            value: value.clamp(f64::from(f32::MIN), f64::from(f32::MAX)),
+        }
     }
 
     // https://www.w3.org/TR/css-syntax-3/#consume-name

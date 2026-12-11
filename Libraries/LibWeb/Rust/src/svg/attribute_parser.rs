@@ -424,11 +424,7 @@ fn transform_matrix(transforms: Vec<Transform>) -> AffineTransform {
 
 /// The matrix that the transform list of a ‘transform’ value gives, as SVG parses it.
 pub(crate) fn parse_svg_transform_matrix(input: ak::Utf16StringUnits<'_>) -> Option<AffineTransform> {
-    parse_transform(units_input(input)).map(transform_matrix)
-}
-
-fn with_input<T>(input: FfiUtf16View<'_>, parse: impl FnOnce(Input<'_>) -> T) -> Option<T> {
-    Some(parse(super::path_parser::svg_input(input)?))
+    parse_transform(input.into()).map(transform_matrix)
 }
 
 /// The value of an <integer>, as SVG parses it.
@@ -438,7 +434,7 @@ pub fn parse_svg_integer(input: &[u16]) -> Option<i32> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_parse_svg_number(input: FfiUtf16View<'_>, value: &mut f32) -> bool {
-    let Some(parsed_value) = with_input(input, parse_number).flatten() else {
+    let Some(parsed_value) = input.units().and_then(parse_number) else {
         return false;
     };
     *value = parsed_value;
@@ -451,7 +447,7 @@ pub extern "C" fn rust_parse_svg_number_percentage(
     value: &mut f32,
     is_percentage: &mut bool,
 ) -> bool {
-    let Some(parsed_value) = with_input(input, parse_number_percentage).flatten() else {
+    let Some(parsed_value) = input.units().and_then(parse_number_percentage) else {
         return false;
     };
     *value = parsed_value.value;
@@ -463,7 +459,7 @@ pub extern "C" fn rust_parse_svg_number_percentage(
 /// is a valid transform list.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_parse_svg_transform_matrix(input: FfiUtf16View<'_>, matrix: &mut FfiSvgTransformMatrix) -> bool {
-    let Some(transform) = with_input(input, parse_transform).flatten().map(transform_matrix) else {
+    let Some(transform) = input.units().and_then(parse_transform).map(transform_matrix) else {
         return false;
     };
     let [a, b, c, d, e, f] = transform.values;
@@ -471,62 +467,55 @@ pub extern "C" fn rust_parse_svg_transform_matrix(input: FfiUtf16View<'_>, matri
     true
 }
 
-fn units_input(input: ak::Utf16StringUnits<'_>) -> Input<'_> {
-    match input {
-        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
-        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
-    }
-}
-
 /// The indices of the alignment and of the meet-or-slice keywords of a ‘preserveAspectRatio’ value, as SVG parses it.
 pub fn parse_svg_preserve_aspect_ratio(input: ak::Utf16StringUnits<'_>) -> Option<(u8, u8)> {
-    parse_preserve_aspect_ratio(units_input(input))
+    parse_preserve_aspect_ratio(input.into())
 }
 
 /// Whether a units value like ‘gradientUnits’ is objectBoundingBox (0) or userSpaceOnUse (1), as SVG parses it.
 pub fn parse_svg_units(input: ak::Utf16StringUnits<'_>) -> Option<u8> {
-    parse_units(units_input(input))
+    parse_units(input.into())
 }
 
 /// Whether a ‘spreadMethod’ value is pad (0), repeat (1) or reflect (2), as SVG parses it.
 pub fn parse_svg_spread_method(input: ak::Utf16StringUnits<'_>) -> Option<u8> {
-    parse_spread_method(units_input(input))
+    parse_spread_method(input.into())
 }
 
 /// The minimum x, minimum y, width and height of a ‘viewBox’ value, as SVG parses it.
 pub fn parse_svg_view_box(input: ak::Utf16StringUnits<'_>) -> Option<[f64; 4]> {
-    parse_view_box(units_input(input))
+    parse_view_box(input.into())
 }
 
 /// The value of a <number>, as SVG parses it.
 pub fn parse_svg_number(input: ak::Utf16StringUnits<'_>) -> Option<f32> {
-    parse_number(units_input(input))
+    parse_number(input.into())
 }
 
 /// The first number of a <number-optional-number> and its second number, if it has one, as SVG parses them.
 pub fn parse_svg_number_optional_number(input: ak::Utf16StringUnits<'_>) -> Option<(f32, Option<f32>)> {
-    parse_number_optional_number(units_input(input))
+    parse_number_optional_number(input.into())
 }
 
 /// The value of a <number> or <percentage>, and whether it is a percentage, as SVG parses it.
 pub fn parse_svg_number_percentage(input: ak::Utf16StringUnits<'_>) -> Option<(f32, bool)> {
-    parse_number_percentage(units_input(input)).map(|value| (value.value, value.is_percentage))
+    parse_number_percentage(input.into()).map(|value| (value.value, value.is_percentage))
 }
 
 /// The points of a ‘points’ value, as SVG parses it.
 pub fn parse_svg_points(input: ak::Utf16StringUnits<'_>) -> Vec<[f32; 2]> {
-    parse_points(units_input(input))
+    parse_points(input.into())
 }
 
 /// The numbers of a list of numbers like ‘tableValues’, as SVG parses it.
 pub fn parse_svg_table_values(input: ak::Utf16StringUnits<'_>) -> Vec<f32> {
-    parse_table_values(units_input(input))
+    parse_table_values(input.into())
 }
 
 /// The transform functions of a ‘transform’ value, each as one of the TRANSFORM_* kinds and its arguments, as SVG parses
 /// it.
 pub fn parse_svg_transform(input: ak::Utf16StringUnits<'_>) -> Option<Vec<(u8, [f32; 6])>> {
-    parse_transform(units_input(input)).map(|transforms| {
+    parse_transform(input.into()).map(|transforms| {
         transforms
             .into_iter()
             .map(|transform| (transform.kind, transform.values))
@@ -542,7 +531,7 @@ pub unsafe extern "C" fn rust_parse_svg_table_values(
     context: *mut c_void,
     set_values: unsafe extern "C" fn(*mut c_void, *const f32, usize),
 ) {
-    let values = with_input(input, parse_table_values).unwrap_or_default();
+    let values = input.units().map(parse_table_values).unwrap_or_default();
     unsafe { set_values(context, values.as_ptr(), values.len()) };
 }
 
@@ -626,10 +615,8 @@ pub extern "C" fn rust_parse_svg_view_specification(
     height: &mut f64,
 ) -> bool {
     let fragment: Vec<u16> = match fragment.units() {
-        Some(crate::css::css_tokenizer::TokenizerInput::Latin1(units)) => {
-            units.iter().copied().map(u16::from).collect()
-        }
-        Some(crate::css::css_tokenizer::TokenizerInput::Utf16(units)) => units.to_vec(),
+        Some(Input::Latin1(units)) => units.iter().copied().map(u16::from).collect(),
+        Some(Input::Utf16(units)) => units.to_vec(),
         None => Vec::new(),
     };
     let Some(parsed_view_box) = parse_view_specification(&fragment) else {
@@ -642,7 +629,7 @@ pub extern "C" fn rust_parse_svg_view_specification(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_parse_svg_clock_value_in_milliseconds(input: FfiUtf16View<'_>, value: &mut f64) -> bool {
-    let Some(parsed_value) = with_input(input, parse_clock_value_in_milliseconds).flatten() else {
+    let Some(parsed_value) = input.units().and_then(parse_clock_value_in_milliseconds) else {
         return false;
     };
     *value = parsed_value;
