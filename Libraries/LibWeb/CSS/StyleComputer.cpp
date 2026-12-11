@@ -16,7 +16,6 @@
 #include <AK/FixedBitmap.h>
 #include <AK/Function.h>
 #include <AK/HashMap.h>
-#include <AK/HashTable.h>
 #include <AK/JsonObject.h>
 #include <AK/Math.h>
 #include <AK/NeverDestroyed.h>
@@ -1277,22 +1276,14 @@ Vector<PresentationalHint> StyleComputer::collect_presentational_hint_properties
             collect_aspect_ratio_from_dimension_values(properties, width, height);
     }
     if (properties.size() > 1) {
-        if (properties.size() <= 16) {
-            for (size_t i = properties.size(); i > 0; --i) {
-                auto property_id = properties[i - 1].property_id;
-                for (size_t j = i; j < properties.size(); ++j) {
-                    if (properties[j].property_id == property_id) {
-                        properties.remove(i - 1);
-                        break;
-                    }
-                }
-            }
-        } else {
-            HashTable<CSS::PropertyID> seen_properties;
-            for (size_t i = properties.size(); i > 0; --i) {
-                if (seen_properties.set(properties[i - 1].property_id) != AK::HashSetResult::InsertedNewEntry)
-                    properties.remove(i - 1);
-            }
+        // A later hint wins. Walk backwards to keep the winning hints in their original order.
+        AK::FixedBitmap<to_underlying(last_property_id) + 1> seen_properties { false };
+        for (size_t i = properties.size(); i > 0; --i) {
+            auto id = to_underlying(properties[i - 1].property_id);
+            if (seen_properties.get(id))
+                properties.remove(i - 1);
+            else
+                seen_properties.set(id, true);
         }
     }
     // Which properties a hint decides is a fact about the element, and this is the one place that
