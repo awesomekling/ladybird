@@ -10,18 +10,9 @@
 
 #include <AK/Utf16View.h>
 #include <LibWeb/SVG/AttributeParsing.h>
-#include <LibWeb/SVG/ParserRustFFI.h>
+#include <LibWeb/SVG/ParserInput.h>
 
 namespace Web::SVG {
-
-static RustFFI::FfiUtf16View ffi_svg_input(Utf16View input)
-{
-    return {
-        .latin1 = input.has_latin1_storage() ? input.latin1_span().data() : nullptr,
-        .utf16 = input.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(input.utf16_span().data()),
-        .length = input.length_in_code_units(),
-    };
-}
 
 Optional<float> parse_number(Utf16View input)
 {
