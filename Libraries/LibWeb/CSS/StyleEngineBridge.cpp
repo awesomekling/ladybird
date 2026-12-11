@@ -199,17 +199,13 @@ void StyleEngine::set_element_inline_style_properties(StyleNodeID node, Parser::
 
 void StyleEngine::set_element_presentational_hint_properties(StyleNodeID node, StyleEngineFFI::FfiElementDeclarationKind kind, ReadonlySpan<PresentationalHint> hints)
 {
-    Vector<Parser::ValueParserFFI::FfiDeclaredProperty, 8> declarations;
-    declarations.ensure_capacity(hints.size());
-    for (auto const& hint : hints) {
-        declarations.unchecked_append({
-            .property_id = to_underlying(hint.property_id),
-            .important = false,
-            .value = hint.value.data(),
-            .name = {},
-        });
-    }
-    if (StyleEngineFFI::style_engine_set_element_presentational_hint_properties(host(), node.value(), kind, declarations.data(), declarations.size()))
+    // Both the style engine and detached geometry queries borrow the hints in place.
+    static_assert(sizeof(PresentationalHint) == sizeof(DOM::RustFFI::FfiPresentationalHint));
+    static_assert(alignof(PresentationalHint) == alignof(DOM::RustFFI::FfiPresentationalHint));
+    static_assert(offsetof(PresentationalHint, property_id) == offsetof(DOM::RustFFI::FfiPresentationalHint, property_id));
+    static_assert(offsetof(PresentationalHint, value) == offsetof(DOM::RustFFI::FfiPresentationalHint, value));
+    static_assert(sizeof(RustStyleValueHandle) == sizeof(void*));
+    if (StyleEngineFFI::style_engine_set_element_presentational_hint_properties(host(), node.value(), kind, hints.data(), hints.size()))
         note_css_transitions_may_observe_style_changes();
 }
 

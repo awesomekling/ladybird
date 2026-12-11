@@ -1429,37 +1429,26 @@ pub extern "C" fn style_engine_set_element_inline_style_properties(
     has_transitions
 }
 
-/// Registers borrowed presentation hints and returns whether they can define transitions.
-///
 /// # Safety
-/// `host` must be a live document host, on its document's thread. `properties` must borrow `count`
-/// `FfiDeclaredProperty` entries whose values point at live, Arc-backed `StyleValueData` roots.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties(
-    host: &DocumentHost,
-    node: u32,
-    kind: FfiElementDeclarationKind,
+/// `properties` must borrow `count` C++ PresentationalHints with live, Arc-backed values.
+unsafe fn presentational_hint_declarations(
     properties: *const c_void,
     count: usize,
-) -> bool {
-    use crate::css::declaration_block::{FfiDeclaredProperty, declaration_from_view};
-    let Some(node) = StyleNodeID::from_raw(node) else {
-        return false;
-    };
-    let properties = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: Guaranteed by the caller.
-        unsafe { ak::slice_from_raw_parts(properties.cast::<FfiDeclaredProperty>(), count) }
-    };
+) -> Vec<super::element_declarations::ElementDeclaration> {
+    use crate::css::declaration_block::{DeclaredProperty, retain_value};
+    use crate::dom::element_steps::FfiPresentationalHint;
+    // SAFETY: CSS::PresentationalHint has the layout of FfiPresentationalHint (checked in StyleEngineBridge.cpp).
+    let properties = unsafe { ak::slice_from_raw_parts(properties.cast::<FfiPresentationalHint>(), count) };
     // Build the entries the engine will install directly from the borrowed hints.
     // StyleComputer already removed duplicate property IDs. Only shorthand expansion
     // can introduce new duplicates that the declaration block builder must resolve.
-    let declarations = properties.iter().map(|property| {
+    let declarations = properties.iter().map(|property| DeclaredProperty {
+        property_id: property.property_id,
+        important: false,
         // SAFETY: Guaranteed by the caller.
-        unsafe { declaration_from_view(property) }
+        value: unsafe { retain_value(property.value) },
     });
-    let properties = if properties
+    if properties
         .iter()
         .any(|property| crate::css::property_metadata::property_is_shorthand(property.property_id))
     {
@@ -1470,7 +1459,27 @@ pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties
         super::specified_value::element_declared_properties(hints.properties.into_iter())
     } else {
         super::specified_value::element_declared_properties(declarations)
+    }
+}
+
+/// Registers borrowed presentation hints and returns whether they can define transitions.
+///
+/// # Safety
+/// `host` must be a live document host, on its document's thread. `properties` must borrow `count`
+/// `FfiPresentationalHint` entries whose values point at live, Arc-backed `StyleValueData` roots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties(
+    host: &DocumentHost,
+    node: u32,
+    kind: FfiElementDeclarationKind,
+    properties: *const c_void,
+    count: usize,
+) -> bool {
+    let Some(node) = StyleNodeID::from_raw(node) else {
+        return false;
     };
+    // SAFETY: Guaranteed by the caller.
+    let properties = unsafe { presentational_hint_declarations(properties, count) };
     let has_transitions = properties
         .iter()
         .any(|(entry, _)| crate::css::property_metadata::property_defines_a_css_transition(entry.property()));

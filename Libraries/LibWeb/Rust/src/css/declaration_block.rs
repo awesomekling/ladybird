@@ -1310,7 +1310,7 @@ pub extern "C" fn rust_declaration_block_replace(block: &mut DeclarationBlock, s
     block.replace(source);
 }
 
-unsafe fn retain_value(value: *const c_void) -> StyleValueArc {
+pub(super) unsafe fn retain_value(value: *const c_void) -> StyleValueArc {
     let value = value.cast::<StyleValueData>();
     assert!(!value.is_null());
     unsafe {
@@ -1319,7 +1319,7 @@ unsafe fn retain_value(value: *const c_void) -> StyleValueArc {
     }
 }
 
-pub(crate) unsafe fn declaration_from_view(property: &FfiDeclaredProperty) -> DeclaredProperty {
+unsafe fn declaration_from_view(property: &FfiDeclaredProperty) -> DeclaredProperty {
     DeclaredProperty {
         property_id: property.property_id,
         important: property.important,
