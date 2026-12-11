@@ -3843,7 +3843,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         if let Some(geometry) = self.place_unchanged_committed_shape(graphics_box) {
             return geometry;
         }
-        let graphics_box_cells = self.cells_of_svg_box(graphics_box);
         let facts = self.svg_facts(graphics_box);
         let attributes = self.svg_attributes(graphics_box);
         self.commit_svg_element_facts(graphics_box, facts, attributes);
