@@ -795,21 +795,20 @@ impl ElementDeclarationStore {
     ) {
         let index = node.element_index().expect("only elements carry element declarations") as usize;
         debug_assert!(kind != ElementDeclarationKind::InlineStyle);
-        let declarations = declarations.into_iter().map(|(declared, written)| {
-            let checks = Checks::prepare(declared.property(), &written);
+        let row = self.row(node);
+        let previous = row.map(|row| row.declarations(kind)).unwrap_or_default();
+        let declarations = declarations.into_iter().enumerate().map(|(i, (declared, written))| {
+            // Updating a presentation attribute usually leaves the other declarations in place.
+            // Their checks depend only on the property and its immutable value.
+            let checks =
+                if previous.declared.get(i) == Some(&declared) && previous.written[i].pointer() == written.pointer() {
+                    previous.checks[i]
+                } else {
+                    Checks::prepare(declared.property(), &written)
+                };
             (declared, written, checks)
         });
-        self.replace_kind(index, kind, declarations);
-    }
-
-    /// Replace the declarations of `kind` in the row at `index`.
-    fn replace_kind(
-        &mut self,
-        index: usize,
-        kind: ElementDeclarationKind,
-        declarations: impl ExactSizeIterator<Item = (DeclarationEntry, RetainedStyleValueData, Checks)>,
-    ) {
-        let (row, had_custom) = match self.rows.get_mut(index).and_then(Option::as_mut) {
+        let (row, had_custom) = match row {
             Some(row) => {
                 let had_custom = row.custom().is_some();
                 let custom = row.copy_custom();
