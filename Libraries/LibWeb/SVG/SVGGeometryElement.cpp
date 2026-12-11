@@ -30,7 +30,7 @@ SVGGeometryElement::SVGGeometryElement(DOM::RustMadePrefix prefix)
 // presentation attributes and inline style over the initial values, or none where the engine computes none.
 static CSS::InstalledStyle declared_only_style(Layout::BegunRead const& read, CSS::StyleComputer& style_computer, DOM::Document const& document, SVGGeometryElement& element)
 {
-    auto hints = CSS::StyleComputer::collect_presentational_hint_properties({ element });
+    auto const& hints = element.presentation_attribute_style();
     return CSS::InstalledStyle::adopt(CSS::StyleEngineFFI::style_engine_declared_only_record(
         style_computer.style_engine().host(),
         &read, document.style_node_id().value(),

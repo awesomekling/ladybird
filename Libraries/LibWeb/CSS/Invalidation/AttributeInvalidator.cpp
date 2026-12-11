@@ -130,7 +130,7 @@ void invalidate_style_after_attribute_change(
         // input the engine takes as current.
         record_element_declarations_changed(element, ElementDeclarationKind::SvgPresentationAttribute, true, true);
         if (!element.publishes_presentational_hints_on_arrival())
-            StyleComputer::collect_presentational_hint_properties({ element });
+            StyleComputer::publish_presentational_hint_properties(element);
     }
 
     // The pseudo-classes an attribute implies are separate facts about the element, and each is its

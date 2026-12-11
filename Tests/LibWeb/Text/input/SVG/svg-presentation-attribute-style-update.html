@@ -41,6 +41,15 @@ test(() => {
     duplicateTarget.removeAttribute("FILL");
     println(getComputedStyle(duplicateTarget).fill);
 
+    document.body.setAttribute("link", "green");
+    const link = document.createElementNS("http://www.w3.org/2000/svg", "a");
+    link.setAttribute("href", "#target");
+    link.setAttribute("color", "red");
+    document.querySelector("svg").appendChild(link);
+    println(getComputedStyle(link).color);
+    link.removeAttribute("color");
+    println(getComputedStyle(link).color);
+
     const transitionStyle = document.createElement("style");
     transitionStyle.textContent = ".transition { transition: fill 1000s linear; }";
     document.head.appendChild(transitionStyle);

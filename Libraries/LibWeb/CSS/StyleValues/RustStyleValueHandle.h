@@ -72,7 +72,7 @@ public:
     // allocation for a declaration that has not changed.
     bool operator==(RustStyleValueHandle const& other) const
     {
-        return StyleValueFFI::rust_style_value_equals(m_value, other.m_value);
+        return m_value == other.m_value || StyleValueFFI::rust_style_value_equals(m_value, other.m_value);
     }
 
 private:
