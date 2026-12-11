@@ -225,6 +225,7 @@
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Platform/Timer.h>
 #include <LibWeb/PointerLock/PointerLock.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SVG/SMILTimeContainer.h>
 #include <LibWeb/SVG/SVGAnimateMotionElement.h>
 #include <LibWeb/SVG/SVGAnimationElement.h>
@@ -467,15 +468,6 @@ Document::CachedTextGeometry& Document::CachedTextGeometry::operator=(CachedText
 Document::CachedTextGeometry::~CachedTextGeometry()
 {
     release_text_geometry_sources(sources);
-}
-
-static CSS::ComputedValuesFFI::FfiUtf16View ffi_utf16_view(Utf16View view)
-{
-    return {
-        .latin1 = view.has_latin1_storage() ? view.latin1_span().data() : nullptr,
-        .utf16 = view.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(view.utf16_span().data()),
-        .length = view.length_in_code_units(),
-    };
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
@@ -9947,11 +9939,7 @@ Vector<GC::Root<Range>> Document::find_matching_text(Utf16View query, CaseSensit
         }
         VERIFY_NOT_REACHED();
     };
-    auto query_view = Layout::RustFFI::FfiUtf16View {
-        .latin1 = query.has_latin1_storage() ? query.latin1_span().data() : nullptr,
-        .utf16 = query.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(query.utf16_span().data()),
-        .length = query.length_in_code_units(),
-    };
+    auto query_view = ffi_utf16_view(query);
     Layout::RustFFI::layout_script_find_matching_text(
         layout_node(read)->document_host(), Layout::Node::slot_id(layout_node(read)), query_view,
         case_sensitivity == CaseSensitivity::CaseSensitive,
@@ -11396,7 +11384,7 @@ void Document::sync_custom_property_registrations_to_rust()
             .syntax = registration->syntax.data(),
             .inherits = registration->inherit,
             .has_initial_value = initial_value.has_value(),
-            .initial_value = initial_value.has_value() ? ffi_utf16_view(*initial_value) : CSS::ComputedValuesFFI::FfiUtf16View {},
+            .initial_value = initial_value.has_value() ? ffi_utf16_view(*initial_value) : FfiUtf16View {},
             .computed_initial_value = computed_initial_values.last()->rust_style_value_data(),
         });
     }

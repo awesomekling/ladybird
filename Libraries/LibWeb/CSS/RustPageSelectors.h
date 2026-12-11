@@ -8,6 +8,7 @@
 
 #include <AK/Optional.h>
 #include <AK/Utf16String.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/ValueParserRustFFI.h>
 
 namespace Web::CSS {
@@ -43,11 +44,7 @@ public:
 
     static Optional<RustPageSelectors> parse(Utf16View text)
     {
-        auto* selectors = Parser::ValueParserFFI::rust_parse_page_selector_list({
-            .latin1 = text.has_latin1_storage() ? text.latin1_span().data() : nullptr,
-            .utf16 = text.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(text.utf16_span().data()),
-            .length = text.length_in_code_units(),
-        });
+        auto* selectors = Parser::ValueParserFFI::rust_parse_page_selector_list(ffi_utf16_view(text));
         if (!selectors)
             return {};
         RustPageSelectors result { selectors };

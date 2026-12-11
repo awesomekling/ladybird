@@ -5,9 +5,9 @@
  */
 
 #include <LibJS/Runtime/ExternalMemory.h>
-#include <LibWeb/CSS/Parser/RustSyntaxParsing.h>
 #include <LibWeb/CSS/RustDeclarationBlock.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
+#include <LibWeb/RustUtf16View.h>
 
 namespace Web::CSS {
 
@@ -19,7 +19,7 @@ static FfiDeclaredProperty property_view(PropertyID property_id, StyleValue cons
         .property_id = to_underlying(property_id),
         .important = important == Important::Yes,
         .value = value.rust_style_value_data(),
-        .name = Parser::ffi_utf16_view(name),
+        .name = ffi_utf16_view(name),
     };
 }
 
@@ -222,7 +222,7 @@ bool RustDeclarationBlock::remove_expanding_shorthands(PropertyID property_id)
 
 bool RustDeclarationBlock::remove_custom(Utf16FlyString const& name)
 {
-    return rust_declaration_block_remove_custom(m_block, Parser::ffi_utf16_view(name));
+    return rust_declaration_block_remove_custom(m_block, ffi_utf16_view(name));
 }
 
 }

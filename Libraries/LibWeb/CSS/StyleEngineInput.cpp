@@ -54,6 +54,7 @@
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/RenderDocument.h>
 #include <LibWeb/MathML/TagNames.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/SVG/SVGImageElement.h>
@@ -1970,7 +1971,7 @@ void record_element_language_and_directionality(DOM::Element& element)
     // engine is given the tag once per language, not once per element.
     StyleEngineFFI::style_engine_set_element_language(style_engine->host(), element.style_node_id().value(),
         language.has_value() ? style_engine->intern_text_atom(*language).value() : 0,
-        StyleEngineFFI::ffi_utf16_view(language.value_or({})));
+        ffi_utf16_view(language.value_or({})));
 
     record_element_directionality(element);
 

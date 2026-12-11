@@ -20,6 +20,7 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/BoxViews.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/ValueParserRustFFI.h>
 #include <LibWeb/WebIDL/CallbackType.h>
 
@@ -128,11 +129,7 @@ static Optional<Vector<CSS::LengthPercentage>> parse_a_margin(Utf16String const&
     Vector<CSS::LengthPercentage> tokens_length_percentage;
     bool valid = true;
     auto source_view = source.utf16_view();
-    CSS::Parser::ValueParserFFI::FfiUtf16View ffi_source {
-        .latin1 = source_view.has_latin1_storage() ? source_view.latin1_span().data() : nullptr,
-        .utf16 = source_view.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(source_view.utf16_span().data()),
-        .length = source_view.length_in_code_units(),
-    };
+    auto ffi_source = ffi_utf16_view(source_view);
     auto visit = [](void* context, u8 type, double value, u16 const* unit, size_t unit_length) {
         auto& state = *static_cast<MarginParsingContext*>(context);
         if (type == 1) {

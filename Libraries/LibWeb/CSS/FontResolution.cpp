@@ -378,7 +378,7 @@ static RequestedShapeFeatures shape_features_for(ComputedFontCacheKey const& key
     RequestedShapeFeatures features;
     Parser::ValueParserFFI::rust_font_shape_features(
         values.data(), family_feature_values,
-        [](void const* family_feature_values, Parser::ValueParserFFI::FontFeatureValuesRuleKind kind, Parser::ValueParserFFI::FfiUtf16View name, size_t* count) -> u32 const* {
+        [](void const* family_feature_values, Parser::ValueParserFFI::FontFeatureValuesRuleKind kind, FfiUtf16View name, size_t* count) -> u32 const* {
             auto values = static_cast<FontFeatureValues const*>(family_feature_values)->features.get({ kind, Utf16FlyString::from_utf16({ reinterpret_cast<char16_t const*>(name.utf16), name.length }) });
             if (!values.has_value())
                 return nullptr;

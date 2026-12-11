@@ -2309,6 +2309,11 @@ fn generate_css_enums(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn
     Ok(())
 }
 
+fn use_shared_utf16_view(config: &mut cbindgen::Config) {
+    config.export.exclude.push("FfiUtf16View".to_string());
+    config.includes.push("LibWeb/Utf16ViewRustFFI.h".to_string());
+}
+
 fn expose_css_pixel_types_as_web_types(config: &mut cbindgen::Config) {
     for (rust_name, cpp_name) in [
         ("CssPixels", "Web::CSSPixels"),
@@ -2986,6 +2991,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         Path::new("WebAudio/RustFFI.h"),
     );
 
+    // The parsers and style and layout engines borrow the same string view. Generate its
+    // definition once so their C++ callers can share it across the different namespaces.
+    let mut view_config = base_config.clone();
+    view_config.namespaces = Some(vec!["Web".to_string()]);
+    view_config.export.include = vec!["FfiUtf16View".to_string()];
+    generate_ffi_header_strict(
+        view_config,
+        &[manifest_dir.join("src/css/ffi_support.rs")],
+        &out_dir,
+        Path::new("Utf16ViewRustFFI.h"),
+    );
+
     // CSS tokenizer header — namespace Web::CSS::Parser::FFI, CSS types only.
     let mut css_config = base_config.clone();
     css_config.namespaces = Some(vec![
@@ -2999,9 +3016,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         "CssNumberType".to_string(),
         "CssSyntaxToken".to_string(),
         "CssTokenType".to_string(),
-        "FfiUtf16View".to_string(),
     ];
 
+    use_shared_utf16_view(&mut css_config);
     generate_ffi_header(
         css_config,
         &[
@@ -3015,7 +3032,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // SVG parser header - namespace Web::SVG::RustFFI.
     let mut svg_config = base_config.clone();
     svg_config.namespaces = Some(vec!["Web".to_string(), "SVG".to_string(), "RustFFI".to_string()]);
-    svg_config.export.include = vec!["FfiUtf16View".to_string(), "FfiSvgTransformMatrix".to_string()];
+    svg_config.export.include = vec!["FfiSvgTransformMatrix".to_string()];
     // A parsed path is opaque to C++, which holds it by pointer.
     svg_config
         .export
@@ -3023,6 +3040,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .insert("ParsedPath".to_string(), "void".to_string());
     svg_config.export.exclude.push("ParsedPath".to_string());
 
+    use_shared_utf16_view(&mut svg_config);
     generate_ffi_header_strict(
         svg_config,
         &[
@@ -3383,6 +3401,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .get_or_insert_with(String::new)
         .push_str("\nnamespace Web::CSS::Parser::ValueParserFFI { struct NativeNamespaceContext; }\nnamespace Web::DOM { class Node; }");
 
+    use_shared_utf16_view(&mut selector_config);
     generate_ffi_header(
         selector_config,
         &[
@@ -3442,6 +3461,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // The effects whose descriptions and samples cross here are named by their identities.
     declare_animation_effect_id_of_animations_header(&mut style_value_config);
+    use_shared_utf16_view(&mut style_value_config);
     generate_ffi_header(
         style_value_config,
         &[
@@ -3478,7 +3498,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "FontFeatureValuesRuleKind".to_string(),
         "FfiValueParsingContext".to_string(),
         "FfiValueParsingContextKind".to_string(),
-        "FfiUtf16View".to_string(),
         "FfiQueryHandle".to_string(),
         "FfiMediaEnvironment".to_string(),
         "FfiMediaFeatureValue".to_string(),
@@ -3515,6 +3534,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .get_or_insert_with(String::new)
         .push_str("\nnamespace Web::CSS::StyleValueFFI { union StyleValueData; }");
 
+    use_shared_utf16_view(&mut value_parser_config);
     generate_ffi_header(
         value_parser_config,
         &[
@@ -3671,6 +3691,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // The effects whose descriptions and samples cross here are named by their identities.
     declare_animation_effect_id_of_animations_header(&mut style_engine_config);
+    use_shared_utf16_view(&mut style_engine_config);
     generate_ffi_header(
         style_engine_config,
         &[
@@ -3756,7 +3777,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "TextResetValues".to_string(),
         "AnchorValues".to_string(),
         "FfiEffectiveLonghandValue".to_string(),
-        "FfiUtf16View".to_string(),
         "EFFECTIVE_LONGHAND_SOURCE_TABLE".to_string(),
         "EFFECTIVE_LONGHAND_SOURCE_OVERLAY".to_string(),
         "EFFECTIVE_LONGHAND_SOURCE_SPECIFIED".to_string(),
@@ -3840,6 +3860,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={}", libgfx_font_source.display());
     // The effects whose descriptions and samples cross here are named by their identities.
     declare_animation_effect_id_of_animations_header(&mut computed_values_config);
+    use_shared_utf16_view(&mut computed_values_config);
     generate_ffi_header(
         computed_values_config,
         &[
@@ -3896,7 +3917,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "FfiNodeIdentity".to_string(),
         "FfiPseudoElement".to_string(),
         "FfiStylePayloads".to_string(),
-        "FfiUtf16View".to_string(),
         // Lent and handed back through the layout header, which builds on this one.
         "ArcRef".to_string(),
         "OwnedArc".to_string(),
@@ -3912,6 +3932,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     declare_style_record_groups_of_computed_values_header(&mut tree_builder_config);
     expose_css_pixel_types_as_web_types(&mut tree_builder_config);
     expose_compositing_types_as_cpp_types(&mut tree_builder_config);
+    use_shared_utf16_view(&mut tree_builder_config);
     generate_ffi_header(
         tree_builder_config,
         &[

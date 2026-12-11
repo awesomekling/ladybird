@@ -13,6 +13,7 @@
 #include <LibWeb/CSS/Parser/SourcePosition.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/Platform/ThreadPoolWork.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/StyleValueRustFFI.h>
 #include <LibWeb/ValueParserRustFFI.h>
 

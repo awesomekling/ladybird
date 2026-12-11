@@ -9,7 +9,8 @@
 
 #include <AK/StringBuilder.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
-#include <LibWeb/SVG/ParserInput.h>
+#include <LibWeb/RustUtf16View.h>
+#include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/Path.h>
 
 namespace Web::SVG {
@@ -24,7 +25,7 @@ void append_path_vertices(void* context, Layout::RustFFI::FfiPathVertex const* v
 
 Path parse_path_data(Utf16View input)
 {
-    auto* path = RustFFI::rust_parse_svg_path_data(ffi_svg_input(input));
+    auto* path = RustFFI::rust_parse_svg_path_data(ffi_utf16_view(input));
     return path ? Path { path } : Path {};
 }
 

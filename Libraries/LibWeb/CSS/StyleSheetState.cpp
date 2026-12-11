@@ -360,7 +360,7 @@ void StyleSheetState::for_each_effective_rule_data(TraversalOrder order, Functio
         m_native_sheet.handle(),
         order == TraversalOrder::Preorder ? Parser::ValueParserFFI::FfiRuleTraversalOrder::Preorder : Parser::ValueParserFFI::FfiRuleTraversalOrder::Postorder,
         &callback,
-        [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, Parser::ValueParserFFI::FfiUtf16View prefix) {
+        [](void const* context, Parser::ValueParserFFI::NativeRuleView const* rule, FfiUtf16View prefix) {
             (*static_cast<Function<void(RustRuleView const&, Utf16View)> const*>(context))(
                 RustRuleView { *rule }, { reinterpret_cast<char16_t const*>(prefix.utf16), prefix.length });
         });

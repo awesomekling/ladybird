@@ -8,6 +8,7 @@
 #include <LibWeb/CSS/RustRule.h>
 #include <LibWeb/CSS/Selector.h>
 #include <LibWeb/CSS/StyleSheetState.h>
+#include <LibWeb/RustUtf16View.h>
 #include <LibWeb/SelectorRustFFI.h>
 
 namespace Web::CSS {
@@ -72,11 +73,7 @@ static Vector<u16> to_code_units(Utf16View view)
 Optional<SelectorList> parse_selector_list_in_rust(Utf16View input, RustNamespaceContext const& namespaces, bool is_relative, bool is_forgiving)
 {
     auto* parsed = SelectorFFI::rust_selector_parse_with_namespace_context(
-        {
-            .latin1 = input.has_latin1_storage() ? input.latin1_span().data() : nullptr,
-            .utf16 = input.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(input.utf16_span().data()),
-            .length = input.length_in_code_units(),
-        },
+        ffi_utf16_view(input),
         namespaces.handle(), is_relative, is_forgiving);
     if (!parsed)
         return {};

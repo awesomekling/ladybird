@@ -691,6 +691,7 @@ sync_rust_crate_ffi_headers(
         HTML/Parser/RustFFI.h
         RustFFI.h
         WebAudio/RustFFI.h
+        Utf16ViewRustFFI.h
         SVG/ParserRustFFI.h
         SelectorRustFFI.h
         StyleValueRustFFI.h

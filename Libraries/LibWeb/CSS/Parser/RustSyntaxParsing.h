@@ -50,15 +50,6 @@ private:
     ValueParserFFI::ParsedStyleSheet const* m_parse;
 };
 
-inline ValueParserFFI::FfiUtf16View ffi_utf16_view(Utf16View view)
-{
-    return {
-        .latin1 = view.has_latin1_storage() ? view.latin1_span().data() : nullptr,
-        .utf16 = view.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(view.utf16_span().data()),
-        .length = view.length_in_code_units(),
-    };
-}
-
 }
 
 GC_UNTRACED_CAPTURE(Web::CSS::Parser::RustStyleSheetParse);

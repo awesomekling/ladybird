@@ -274,7 +274,7 @@ struct DeclaredFontPaletteValues {
     HashMap<u16, size_t> override_positions;
 };
 
-static Utf16FlyString fly_string_from_ffi(Parser::ValueParserFFI::FfiUtf16View view)
+static Utf16FlyString fly_string_from_ffi(FfiUtf16View view)
 {
     return Utf16FlyString::from_utf16({ reinterpret_cast<char16_t const*>(view.utf16), view.length });
 }
@@ -285,10 +285,10 @@ static DeclaredFontPaletteValues font_palette_values_declared_by(RustRuleView co
     DeclaredFontPaletteValues declared;
     auto base_palette = Parser::ValueParserFFI::rust_rule_view_font_palette_values(
         &rule.ffi_view(), &declared,
-        [](void* context, Parser::ValueParserFFI::FfiUtf16View name) {
+        [](void* context, FfiUtf16View name) {
             static_cast<DeclaredFontPaletteValues*>(context)->name = fly_string_from_ffi(name);
         },
-        [](void* context, Parser::ValueParserFFI::FfiUtf16View family) {
+        [](void* context, FfiUtf16View family) {
             static_cast<DeclaredFontPaletteValues*>(context)->families.append(fly_string_from_ffi(family));
         },
         [](void* context, u16 index, u32 argb) {
