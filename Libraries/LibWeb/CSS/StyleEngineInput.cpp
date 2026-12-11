@@ -1233,7 +1233,7 @@ void republish_presentational_hints(DOM::Element& element)
     auto* style_engine = style_engine_for_identified(element);
     if (!style_engine)
         return;
-    StyleComputer::collect_presentational_hint_properties({ element });
+    StyleComputer::publish_presentational_hint_properties(element);
     // The hints moved, and so does the style they are cascaded into.
     record_element_declarations_changed(element, ElementDeclarationKind::SvgPresentationAttribute, true, true);
 }
@@ -1656,7 +1656,7 @@ static void finish_element_publication(StyleEngine& style_engine, ElementPublica
             record_element_inline_style_properties(element);
         auto const& kind = publication.kind_of(element);
         if (element_has_presentational_hints_to_publish(element, kind))
-            StyleComputer::collect_presentational_hint_properties({ element });
+            StyleComputer::publish_presentational_hint_properties(element);
         if (has_flag(kind.open_facts, ElementOpenFacts::ReplacedContent))
             publish_element_replaced_content_input(element, style_engine);
     }

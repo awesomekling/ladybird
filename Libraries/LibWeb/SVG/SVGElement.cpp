@@ -256,24 +256,25 @@ bool SVGElement::is_presentational_hint(Utf16FlyString const& name) const
     return property_id_for_presentational_attribute(name, local_name()).has_value();
 }
 
-void SVGElement::apply_presentational_hints(Vector<CSS::StyleProperty>& properties) const
+static CSS::RustStyleValueHandle presentation_attribute_value(SVGElement const& element, CSS::PropertyID property_id, Utf16View value)
 {
-    Base::apply_presentational_hints(properties);
-    properties.extend(presentation_attribute_style());
+    if (auto parsed = element.parse_presentation_attribute(property_id, value))
+        return CSS::RustStyleValueHandle::retained(parsed->rust_style_value_data());
+    return {};
 }
 
-Vector<CSS::StyleProperty> const& SVGElement::presentation_attribute_style() const
+Vector<CSS::PresentationalHint> const& SVGElement::presentation_attribute_style() const
 {
     if (m_presentation_attribute_style.has_value())
         return *m_presentation_attribute_style;
 
-    Vector<CSS::StyleProperty> presentation_attribute_style;
+    Vector<CSS::PresentationalHint> presentation_attribute_style;
     for_each_attribute([&](DOM::QualifiedName const& name, Utf16View const& value) {
         if (name.namespace_().has_value())
             return;
         if (auto property_id = property_id_for_presentational_attribute(name.as_string(), local_name()); property_id.has_value()) {
-            if (auto style_value = parse_presentation_attribute(*property_id, value))
-                presentation_attribute_style.append({ .property_id = *property_id, .value = style_value.release_nonnull() });
+            if (auto style_value = presentation_attribute_value(*this, *property_id, value))
+                presentation_attribute_style.append({ .property_id = *property_id, .value = move(style_value) });
         }
     });
     m_presentation_attribute_style = move(presentation_attribute_style);
@@ -377,19 +378,19 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
     if (!property_id.has_value())
         return;
 
-    RefPtr<CSS::StyleValue const> style_value;
+    CSS::RustStyleValueHandle style_value;
     if (value.has_value())
-        style_value = parse_presentation_attribute(*property_id, *value);
+        style_value = presentation_attribute_value(*this, *property_id, *value);
     auto existing_index = m_presentation_attribute_style->find_first_index_if([&](auto const& property) {
         return property.property_id == *property_id;
     });
     if (style_value) {
         if (existing_index.has_value()) {
-            if (*(*m_presentation_attribute_style)[*existing_index].value == *style_value)
+            if ((*m_presentation_attribute_style)[*existing_index].value == style_value)
                 return;
-            (*m_presentation_attribute_style)[*existing_index].value = style_value.release_nonnull();
+            (*m_presentation_attribute_style)[*existing_index].value = move(style_value);
         } else {
-            m_presentation_attribute_style->append({ .property_id = *property_id, .value = style_value.release_nonnull() });
+            m_presentation_attribute_style->append({ .property_id = *property_id, .value = move(style_value) });
         }
     } else if (existing_index.has_value()) {
         m_presentation_attribute_style->remove(*existing_index);
@@ -406,7 +407,7 @@ void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name,
 void SVGElement::publish_presentation_attribute_style()
 {
     document().flush_deferred_style_change_event();
-    (void)CSS::StyleComputer::collect_presentational_hint_properties({ *this });
+    CSS::StyleComputer::publish_presentational_hint_properties(*this);
 }
 
 bool SVGElement::should_include_in_accessibility_tree() const

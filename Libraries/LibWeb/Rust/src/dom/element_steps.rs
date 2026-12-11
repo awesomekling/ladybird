@@ -1333,10 +1333,6 @@ pub unsafe extern "C" fn rust_dom_element_append_presentational_hints(element: &
         }
         let collected = presentational_hints_for_cxx(&mut main_thread, element, collected);
         hooks::append_presentational_hints(&mut main_thread, hints, &collected);
-        return;
-    }
-    if class.steps() & NODE_CLASS_HAS_PRESENTATIONAL_HINTS != 0 {
-        hooks::apply_presentational_hints(&mut main_thread, element, hints);
     }
 }
 

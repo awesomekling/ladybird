@@ -49,10 +49,9 @@ public:
     bool is_referenceable_in_display_none_subtree() const;
 
     virtual bool is_presentational_hint(Utf16FlyString const&) const final override;
-    virtual void apply_presentational_hints(Vector<CSS::StyleProperty>&) const final override;
     virtual bool publishes_presentational_hints_on_arrival() const final override { return true; }
     virtual Vector<CSS::PresentationalHint>* own_published_presentational_hint_properties() const final override { return &m_published_presentational_hint_properties; }
-    Vector<CSS::StyleProperty> const& presentation_attribute_style() const;
+    Vector<CSS::PresentationalHint> const& presentation_attribute_style() const;
     void publish_presentation_attribute_style();
 
     void register_resource_box_referencing_element(Badge<DOM::CommitMessages>, DOM::Element&);
@@ -91,7 +90,7 @@ private:
     };
     void invalidate_element_instances(ElementInstancesToInvalidate);
 
-    mutable Optional<Vector<CSS::StyleProperty>> m_presentation_attribute_style;
+    mutable Optional<Vector<CSS::PresentationalHint>> m_presentation_attribute_style;
     mutable Vector<CSS::PresentationalHint> m_published_presentational_hint_properties;
 
     // Elements whose layout subtrees contain a <mask>, <clipPath>, or <pattern> resource box built

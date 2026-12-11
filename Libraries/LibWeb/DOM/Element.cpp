@@ -977,7 +977,7 @@ bool Element::has_presentational_hint_attribute() const
     return RustFFI::rust_dom_element_has_presentational_hint_attribute(this);
 }
 
-void Element::append_presentational_hints(Vector<CSS::PresentationalHint>& hints) const
+void Element::append_link_color_hints(Vector<CSS::PresentationalHint>& hints) const
 {
     auto append_link_color = [&](Color color) {
         hints.append({ CSS::PropertyID::Color, CSS::RustStyleValueHandle::retained(CSS::ColorStyleValue::create_from_color(color, CSS::ColorSyntax::Legacy)->rust_style_value_data()) });
@@ -1010,16 +1010,6 @@ void Element::append_presentational_hints(Vector<CSS::PresentationalHint>& hints
         if (auto const& active_link_color = document().active_link_color(); active_link_color.has_value())
             append_link_color(*active_link_color);
     }
-
-    if (auto const* svg_element = as_if<SVG::SVGElement>(*this)) {
-        auto const& presentation_style = svg_element->presentation_attribute_style();
-        hints.ensure_capacity(hints.size() + presentation_style.size());
-        for (auto const& property : presentation_style)
-            hints.unchecked_append({ property.property_id, CSS::RustStyleValueHandle::retained(property.value->rust_style_value_data()) });
-        return;
-    }
-
-    RustFFI::rust_dom_element_append_presentational_hints(this, &hints);
 }
 
 bool Element::presentational_hint_properties_need_publication(ReadonlySpan<CSS::PresentationalHint> properties) const

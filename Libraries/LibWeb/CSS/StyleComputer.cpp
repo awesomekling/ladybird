@@ -1254,14 +1254,20 @@ void StyleComputer::set_style_engine_sheet_id_for(StyleSheetState& sheet, SheetI
         sheet.set_style_engine_sheet_id(sheet_id);
 }
 
-Vector<PresentationalHint> StyleComputer::collect_presentational_hint_properties(DOM::AbstractElement abstract_element)
+static ReadonlySpan<PresentationalHint> collect_presentational_hint_properties(DOM::Element& element, Vector<PresentationalHint>& properties)
 {
-    Vector<PresentationalHint> properties;
-    if (abstract_element.pseudo_element().has_value())
-        return properties;
+    element.append_link_color_hints(properties);
+    if (auto const* svg_element = as_if<SVG::SVGElement>(element)) {
+        // Each SVG presentation attribute maps to a distinct property. Only link colors
+        // can introduce another hint for the same property.
+        auto const& style = svg_element->presentation_attribute_style();
+        if (properties.is_empty())
+            return style.span();
+        properties.extend(style);
+    } else {
+        DOM::RustFFI::rust_dom_element_append_presentational_hints(&element, &properties);
+    }
 
-    auto& element = abstract_element.element();
-    element.append_presentational_hints(properties);
     if (element.supports_dimension_attributes()) {
         auto const& dimension_source = is<HTML::HTMLImageElement>(element)
             ? static_cast<HTML::HTMLImageElement const&>(element).dimension_attribute_source()
@@ -1286,13 +1292,19 @@ Vector<PresentationalHint> StyleComputer::collect_presentational_hint_properties
                 seen_properties.set(id, true);
         }
     }
+    return properties.span();
+}
+
+void StyleComputer::publish_presentational_hint_properties(DOM::Element& element)
+{
+    Vector<PresentationalHint> storage;
+    auto properties = collect_presentational_hint_properties(element, storage);
     // Which properties a hint decides is a fact about the element, and this is the one place that
     // knows it: mapping the attributes needs the element fully built, and for a table cell it needs
     // the table's computed style, so it cannot be done when the element arrives.
     if (element.presentational_hint_properties_need_publication(properties)
         && record_element_presentational_hint_properties(element, properties))
         element.did_publish_presentational_hint_properties(properties);
-    return properties;
 }
 
 static OrderedHashMap<Utf16FlyString, StyleProperty> own_values_of_custom_property_store(void const* store)

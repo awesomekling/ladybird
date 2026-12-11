@@ -3246,16 +3246,6 @@ public:
         return as<Element>(*element).is_presentational_hint(Utf16FlyString::from_raw(name));
     }
 
-    static void apply_presentational_hints(Node* element, void* list)
-    {
-        Vector<CSS::StyleProperty> properties;
-        as<Element>(*element).apply_presentational_hints(properties);
-        auto& hints = *static_cast<Vector<CSS::PresentationalHint>*>(list);
-        hints.ensure_capacity(hints.size() + properties.size());
-        for (auto const& property : properties)
-            hints.unchecked_append({ property.property_id, CSS::RustStyleValueHandle::retained(property.value->rust_style_value_data()) });
-    }
-
     static u8 box_kind(Node* element)
     {
         return to_underlying(as<Element>(*element).box_kind());
@@ -4929,7 +4919,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     .drop_hook_exception = [](RustFFI::HookException* exception) { WebIDL::discard_exception(take_hook_exception(*exception)); },
     .presentational_hints = {
         .is_presentational_hint = RustDOMHooks::is_presentational_hint,
-        .apply_presentational_hints = RustDOMHooks::apply_presentational_hints,
         .append_presentational_hints = RustDOMHooks::append_presentational_hints,
     },
     .box_kind = RustDOMHooks::box_kind,

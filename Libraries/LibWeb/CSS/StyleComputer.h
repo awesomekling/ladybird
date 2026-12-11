@@ -45,7 +45,7 @@ class WEB_API StyleComputer final : public GC::Cell {
 public:
     static Optional<Utf16String> user_agent_style_sheet_source(Utf16View name);
 
-    static Vector<PresentationalHint> collect_presentational_hint_properties(DOM::AbstractElement);
+    static void publish_presentational_hint_properties(DOM::Element&);
 
     explicit StyleComputer(DOM::Document&);
     virtual ~StyleComputer() override = default;

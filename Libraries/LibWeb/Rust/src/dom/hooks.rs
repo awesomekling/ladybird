@@ -926,9 +926,6 @@ pub struct PresentationalHintHooks {
     /// Whether an attribute of the element whose qualified name is the string whose raw word is `name` is a
     /// presentational hint for it, as its C++ class says. Runs no script.
     pub is_presentational_hint: unsafe extern "C" fn(element: RawNodeRef, name: usize) -> bool,
-    /// Appends the presentational hints that the C++ class of the element maps its attributes to, to `list`. Runs no
-    /// script.
-    pub apply_presentational_hints: unsafe extern "C" fn(element: RawNodeRef, list: *mut c_void),
     /// Appends `hints`, whose references to their values pass to C++, to `list`. Runs no script.
     pub append_presentational_hints:
         unsafe extern "C" fn(list: *mut c_void, hints: ak::Span<'_, FfiPresentationalHint>),
@@ -4609,16 +4606,6 @@ pub(crate) fn construct_shadow_root(main_thread: &mut MainThread<'_>, shadow_roo
 pub(crate) fn is_presentational_hint(main_thread: &mut MainThread<'_>, element: NodeRef, name: usize) -> bool {
     // SAFETY: The callback is called on the main thread with a live element, and the caller holds the string.
     unsafe { (hooks(main_thread).presentational_hints.is_presentational_hint)(element, name) }
-}
-
-/// Appends the presentational hints that the C++ class of `element` maps its attributes to, to the C++ list `list`.
-///
-/// Runs no script, and leaves the tree as it is.
-#[inline]
-pub(crate) fn apply_presentational_hints(main_thread: &mut MainThread<'_>, element: NodeRef, list: *mut c_void) {
-    // SAFETY: The callback is called on the main thread with a live element, and the caller passes on the list C++
-    //         gave it.
-    unsafe { (hooks(main_thread).presentational_hints.apply_presentational_hints)(element, list) }
 }
 
 /// Appends `hints` to the C++ list `list`, which takes the references to their values.

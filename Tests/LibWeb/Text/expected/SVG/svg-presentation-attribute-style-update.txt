@@ -9,4 +9,6 @@ rgb(255, 0, 0)
 rgb(255, 0, 0)
 rgb(255, 0, 0)
 rgb(255, 0, 0)
+rgb(255, 0, 0)
+rgb(0, 128, 0)
 consecutive mutations preserved the transition start style: true
