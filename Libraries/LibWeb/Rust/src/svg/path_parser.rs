@@ -6,7 +6,6 @@
 
 use super::parser::Input;
 use super::path_data::{self, PathInstruction};
-use crate::css::css_tokenizer::TokenizerInput;
 use crate::css::ffi_support::{FfiUtf16View, OwnedBox};
 use libgfx_rust::path::Path;
 use libgfx_rust::{FloatPoint, FloatSize};
@@ -1001,22 +1000,10 @@ fn parse_instructions(input: Input<'_>, allow_error_recovery: bool) -> Option<Ve
     }
 }
 
-/// The units of `view`, or none for a view that names both or neither kind of storage.
-pub(super) fn svg_input(view: FfiUtf16View<'_>) -> Option<Input<'_>> {
-    Some(match view.units()? {
-        TokenizerInput::Latin1(units) => Input::Latin1(units),
-        TokenizerInput::Utf16(units) => Input::Utf16(units),
-    })
-}
-
 /// The path that the path data describes, as SVG parses it, with its error recovery: what parsing a string of path
 /// data gives Path2D's constructor, which is an empty path where the data describes none.
 pub fn gfx_path_from_path_data(input: ak::Utf16StringUnits<'_>) -> Path {
-    let input = match input {
-        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
-        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
-    };
-    let instructions = parse_instructions(input, true).unwrap_or_default();
+    let instructions = parse_instructions(input.into(), true).unwrap_or_default();
     ParsedPath { instructions }.to_gfx_path()
 }
 
@@ -1026,9 +1013,7 @@ pub extern "C" fn rust_parse_svg_path_presentation_attribute(input: FfiUtf16View
     use crate::css::parser::positions_shapes_parser::path_value;
     use crate::css::style_value_arc::StyleValueArc;
 
-    let value = svg_input(input)
-        .and_then(|input| parse_instructions(input, true))
-        .and_then(|instructions| path_value(ParsedPath { instructions }, 0));
+    let value = parse_path_attribute(input).and_then(|path| path_value(path, 0));
     value.map_or(std::ptr::null(), |value| {
         StyleValueArc::into_raw(StyleValueArc::new(value)).cast()
     })
@@ -1037,13 +1022,11 @@ pub extern "C" fn rust_parse_svg_path_presentation_attribute(input: FfiUtf16View
 /// The path `input` describes, as a new path C++ owns, or null where it describes none.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_parse_svg_path_data(input: FfiUtf16View<'_>) -> *mut ParsedPath {
-    let Some(input) = svg_input(input) else {
-        return std::ptr::null_mut();
-    };
-    let Some(instructions) = parse_instructions(input, true) else {
-        return std::ptr::null_mut();
-    };
-    Box::into_raw(Box::new(ParsedPath { instructions }))
+    parse_path_attribute(input).map_or(std::ptr::null_mut(), |path| Box::into_raw(Box::new(path)))
+}
+
+fn parse_path_attribute(input: FfiUtf16View<'_>) -> Option<ParsedPath> {
+    parse_instructions(input.units()?, true).map(|instructions| ParsedPath { instructions })
 }
 
 /// A copy of `path`, as a new path C++ owns.
