@@ -1961,10 +1961,21 @@ rows! {
     lexical_environment_templates: Option<LexicalEnvironmentTemplateSnapshot>,
     environment_templates: EnvironmentTemplateSnapshot,
     global_caches: Option<GlobalCacheSnapshot>,
+    small_objects: SmallObjectSnapshot,
     literal_fields: (u32, u64),
     derived_fields: (u32, u64, Option<CellId>),
     object_size_classes: ObjectSizeClass,
     storage_size_classes: StorageSizeClass,
+}
+
+/// The named properties of a plain object in a global or captured binding.
+/// A check of the non-dictionary shape guards the names and keeps their
+/// fly string identities alive. Indexed properties are independent of it.
+#[derive(Debug, Clone, Copy)]
+pub struct SmallObjectSnapshot {
+    pub bits: u64,
+    pub shape: CellId,
+    pub names: List<u64>,
 }
 
 /// The input of one compile job.
@@ -1977,6 +1988,7 @@ rows! {
 pub struct Snapshot {
     /// Index 0 is the function being compiled; the rest are inlining candidates.
     pub executables: Column<ExecutableSnapshot>,
+    pub small_objects: List<SmallObjectSnapshot>,
     rows: RowBlock,
     pub runtime: RuntimeInfo,
     pub options: CompileOptions,
@@ -1997,6 +2009,7 @@ impl Snapshot {
     pub fn new() -> Self {
         Self {
             executables: Column::new(Self::MAX_EXECUTABLES, c"JIT snapshot executables"),
+            small_objects: List::empty(),
             rows: RowBlock::new(Self::MAX_ROW_BYTES, c"JIT snapshot rows"),
             runtime: RuntimeInfo::default(),
             options: CompileOptions::default(),
@@ -2008,6 +2021,7 @@ impl Snapshot {
     /// after this.
     pub fn clear(&mut self) {
         self.executables.clear();
+        self.small_objects = List::empty();
         self.rows.clear();
         self.runtime = RuntimeInfo::default();
         self.options = CompileOptions::default();
