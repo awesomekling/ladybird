@@ -1408,6 +1408,12 @@ impl SnapshotBuilder<'_> {
             cache_value: self.list(feedback.cache_value().iter().map(core::cell::Cell::get)),
             call,
             keyed,
+            closure_created: self.list(
+                executable
+                    .shared_function_data_slice()
+                    .iter()
+                    .map(|data| u8::from(data.closure_count() != ClosureCount::None)),
+            ),
             bound_arguments: self.snapshot.add(&self.bound_arguments),
         };
         self.bound_arguments.clear();

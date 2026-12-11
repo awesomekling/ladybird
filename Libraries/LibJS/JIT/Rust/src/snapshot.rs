@@ -491,6 +491,8 @@ pub struct FeedbackSnapshot {
     pub cache_value: List<u16>,
     pub call: List<CallFeedbackSnapshot>,
     pub keyed: List<KeyedFeedbackSnapshot>,
+    /// Whether a closure has ever been created, indexed by shared function data.
+    pub closure_created: List<u8>,
     /// The bound arguments of the bound functions that call sites forwarded
     /// to, as NaN-boxed values (see `ForwardedCallSnapshot::bound_arguments_start`).
     pub bound_arguments: List<u64>,

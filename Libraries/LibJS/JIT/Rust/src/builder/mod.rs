@@ -1499,8 +1499,24 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     // Instructions.
 
     fn build_instruction(&mut self) -> Result<Flow, CompileFailure> {
-        // NB: An instruction that never ran exits, unless that already happened here.
-        let has_run = self.instruction_has_run(self.function.pc);
+        let instructions = self.function.instructions;
+        let instruction = &instructions[self.function.instruction_index].instruction;
+        // A function that has never been created tells us its NewFunction never ran.
+        // Exit before the allocation: its slow path publishes inlined frames, which
+        // would force even the hot paths to allocate their closures.
+        let created =
+            |index: usize| self.snapshot[self.function.executable.feedback.closure_created].get(index) != Some(&0);
+        let has_run = match instruction {
+            Instruction::NewFunction {
+                shared_function_data_index,
+                ..
+            } => created(usize::from(*shared_function_data_index)),
+            Instruction::NewFunctionWide {
+                shared_function_data_index,
+                ..
+            } => created(*shared_function_data_index as usize),
+            _ => self.instruction_has_run(self.function.pc),
+        };
         if !has_run && self.may_speculate(ExitKind::NoFeedback) {
             let frame_state = self.eager_frame_state();
             let exit = self.set_control(
@@ -1513,8 +1529,6 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             return Ok(Flow::Ended);
         }
 
-        let instructions = self.function.instructions;
-        let instruction = &instructions[self.function.instruction_index].instruction;
         if osr::is_loop_back_edge(instruction.opcode()) {
             self.emit_checked(Op::CheckInterrupt, &[], None);
         }
