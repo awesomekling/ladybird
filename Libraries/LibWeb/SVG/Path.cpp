@@ -9,19 +9,10 @@
 
 #include <AK/StringBuilder.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
-#include <LibWeb/SVG/ParserRustFFI.h>
+#include <LibWeb/SVG/ParserInput.h>
 #include <LibWeb/SVG/Path.h>
 
 namespace Web::SVG {
-
-static RustFFI::FfiUtf16View ffi_svg_input(Utf16View input)
-{
-    return {
-        .latin1 = input.has_latin1_storage() ? input.latin1_span().data() : nullptr,
-        .utf16 = input.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(input.utf16_span().data()),
-        .length = input.length_in_code_units(),
-    };
-}
 
 void append_path_vertices(void* context, Layout::RustFFI::FfiPathVertex const* vertices, size_t count)
 {
