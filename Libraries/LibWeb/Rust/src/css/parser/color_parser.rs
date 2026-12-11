@@ -155,81 +155,6 @@ fn input_equals_ascii_case_insensitive(input: TokenizerInput<'_>, expected: &[u8
         })
 }
 
-fn parse_fast_number(input: TokenizerInput<'_>) -> Option<f64> {
-    // NB: FastColorParsing.cpp used AK::parse_number<double>() after validating the
-    // CSS number syntax. Keep short numbers on the stack and let longer inputs use
-    // the full parser rather than allocating in this fast path.
-    const MAX_FAST_NUMBER_LENGTH: usize = 64;
-    if input.is_empty() || input.len() > MAX_FAST_NUMBER_LENGTH {
-        return None;
-    }
-    let is_ascii_digit = |code_unit| (u16::from(b'0')..=u16::from(b'9')).contains(&code_unit);
-
-    let mut offset = 0;
-    let mut is_negative = false;
-    if matches!(input.code_unit_at(offset), code_unit if code_unit == u16::from(b'+') || code_unit == u16::from(b'-')) {
-        is_negative = input.code_unit_at(offset) == u16::from(b'-');
-        offset += 1;
-        if offset == input.len() {
-            return None;
-        }
-    }
-
-    let digits_start = offset;
-    let mut has_digits = false;
-    while offset < input.len() && is_ascii_digit(input.code_unit_at(offset)) {
-        has_digits = true;
-        offset += 1;
-    }
-    if offset == input.len() && offset - digits_start <= 9 {
-        let mut integer = 0_u32;
-        for index in digits_start..offset {
-            integer = integer * 10 + u32::from(input.code_unit_at(index) - u16::from(b'0'));
-        }
-        let integer = f64::from(integer);
-        return Some(if is_negative { -integer } else { integer });
-    }
-
-    if offset < input.len() && input.code_unit_at(offset) == u16::from(b'.') {
-        offset += 1;
-        if offset == input.len() || !is_ascii_digit(input.code_unit_at(offset)) {
-            return None;
-        }
-        while offset < input.len() && is_ascii_digit(input.code_unit_at(offset)) {
-            offset += 1;
-        }
-    } else if !has_digits {
-        return None;
-    }
-
-    if offset < input.len()
-        && u8::try_from(input.code_unit_at(offset)).is_ok_and(|code_unit| code_unit.eq_ignore_ascii_case(&b'e'))
-    {
-        offset += 1;
-        if offset < input.len()
-            && matches!(input.code_unit_at(offset), code_unit if code_unit == u16::from(b'+') || code_unit == u16::from(b'-'))
-        {
-            offset += 1;
-        }
-        if offset == input.len() || !is_ascii_digit(input.code_unit_at(offset)) {
-            return None;
-        }
-        while offset < input.len() && is_ascii_digit(input.code_unit_at(offset)) {
-            offset += 1;
-        }
-    }
-    if offset != input.len() {
-        return None;
-    }
-
-    let mut bytes = [0; MAX_FAST_NUMBER_LENGTH];
-    for (index, byte) in bytes.iter_mut().enumerate().take(input.len()) {
-        *byte = u8::try_from(input.code_unit_at(index)).ok()?;
-    }
-    let number = std::str::from_utf8(&bytes[..input.len()]).ok()?.parse::<f64>().ok()?;
-    number.is_finite().then_some(number)
-}
-
 fn parse_fast_legacy_rgb_component(input: TokenizerInput<'_>) -> Option<(f64, bool)> {
     let mut input = trim_css_whitespace(input);
     if input.is_empty() {
@@ -239,7 +164,12 @@ fn parse_fast_legacy_rgb_component(input: TokenizerInput<'_>) -> Option<(f64, bo
     if is_percentage {
         input = input.slice(0..input.len() - 1);
     }
-    Some((parse_fast_number(input)?, is_percentage))
+    // Keep the conversion of UTF-16 numbers on the stack in the fast color parser.
+    if input.len() > 64 {
+        return None;
+    }
+    let number = input.parse_number()?;
+    number.is_finite().then_some((number, is_percentage))
 }
 
 fn fast_color_byte(value: f64, is_percentage: bool) -> u8 {
