@@ -352,21 +352,16 @@ pub unsafe extern "C" fn style_engine_declared_only_record(
             } else {
                 unsafe { ak::slice_from_raw_parts(hints.cast::<FfiDeclaredProperty>(), hint_count) }
             };
-            let hints = hints
-                .iter()
-                .map(|hint| unsafe { declaration_from_view(hint) })
-                .collect::<Vec<_>>();
+            let hints = hints.iter().map(|hint| unsafe { declaration_from_view(hint) });
             let inline_data = unsafe { inline_block.cast::<DeclarationBlock>().as_ref() }.map(DeclarationBlock::data);
             let hint_kind = decode_element_declaration_kind(hint_kind);
             let mut by_kind: [Vec<_>; ElementDeclarationKind::COUNT] = Default::default();
-            by_kind[hint_kind.index()] = crate::css::style::specified_value::element_declared_properties(
-                hints
-                    .iter()
-                    .map(crate::css::declaration_block::DeclaredProperty::borrowed),
-            );
+            by_kind[hint_kind.index()] = crate::css::style::specified_value::element_declared_properties(hints);
             if let Some(data) = &inline_data {
                 by_kind[ElementDeclarationKind::InlineStyle.index()] =
-                    crate::css::style::specified_value::element_declared_properties(data.properties().iter());
+                    crate::css::style::specified_value::element_declared_properties(
+                        data.properties().iter().map(|property| property.to_declared()),
+                    );
             }
             let custom_declarations = collect_native_custom_declarations(
                 engine,

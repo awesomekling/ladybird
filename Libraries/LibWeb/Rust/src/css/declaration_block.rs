@@ -30,17 +30,6 @@ pub(crate) struct DeclaredProperty {
     pub(crate) value: StyleValueArc,
 }
 
-impl DeclaredProperty {
-    pub(crate) fn borrowed(&self) -> DeclarationRef<'_> {
-        DeclarationRef {
-            property_id: self.property_id,
-            important: self.important,
-            operator: declaration_operator(&self.value),
-            value: &self.value,
-        }
-    }
-}
-
 /// How a declaration of `value` takes part in the cascade: as a value, or as the CSS-wide keyword
 /// it is.
 pub(crate) fn declaration_operator(value: &StyleValueData) -> CascadeOperator {

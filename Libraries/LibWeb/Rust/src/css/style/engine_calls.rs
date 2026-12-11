@@ -89,8 +89,11 @@ pub(crate) enum EngineWrite {
     /// The presentational hints of one kind an element declares, expanded to the longhands they decide.
     PresentationalHints {
         node: StyleNodeID,
-        kind: super::bridge::FfiElementDeclarationKind,
-        properties: Box<[crate::css::declaration_block::DeclaredProperty]>,
+        kind: super::input_types::ElementDeclarationKind,
+        properties: Vec<(
+            crate::css::declaration_block::DeclarationEntry,
+            crate::css::style_value::RetainedStyleValueData,
+        )>,
     },
     /// The custom properties an element's inline declaration block declares, which the engine names in atoms of its own.
     /// The rest of the block reaches it with the host's rows.
@@ -261,14 +264,7 @@ impl EngineWrite {
                 }
             }
             Self::PresentationalHints { node, kind, properties } => {
-                super::bridge::register_element_declared_properties(
-                    engine,
-                    node,
-                    kind,
-                    properties
-                        .iter()
-                        .map(crate::css::declaration_block::DeclaredProperty::borrowed),
-                );
+                engine.set_element_declared_properties(node, kind, properties);
             }
             Self::AnimationKeyframes { tree_scope, row } => engine.animation_keyframes.set(tree_scope, row),
             Self::PositionTryRules { tree_scope, row } => engine.position_try_rules.set(tree_scope, row),
