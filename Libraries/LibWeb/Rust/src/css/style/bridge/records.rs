@@ -329,7 +329,7 @@ pub(in crate::css::style) fn ffi_record_demand_answer(
 ///
 /// # Safety
 /// `host` must be a live document host, on its document's thread. `hints` must borrow `hint_count`
-/// `FfiDeclaredProperty` entries whose values point at live, Arc-backed `StyleValueData` roots. A
+/// `FfiPresentationalHint` entries whose values point at live, Arc-backed `StyleValueData` roots. A
 /// non-null `inline_block` must borrow a live `DeclarationBlock`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn style_engine_declared_only_record(
@@ -344,19 +344,14 @@ pub unsafe extern "C" fn style_engine_declared_only_record(
 ) -> *const Record {
     // SAFETY: Guaranteed by the caller.
     let record = with_engine(read, host, |engine| {
-        use crate::css::declaration_block::{DeclarationBlock, FfiDeclaredProperty, declaration_from_view};
+        use crate::css::declaration_block::DeclarationBlock;
         abort_on_panic(|| {
             let subject = StyleNodeID::from_raw(subject)?;
-            let hints = if hint_count == 0 {
-                &[]
-            } else {
-                unsafe { ak::slice_from_raw_parts(hints.cast::<FfiDeclaredProperty>(), hint_count) }
-            };
-            let hints = hints.iter().map(|hint| unsafe { declaration_from_view(hint) });
             let inline_data = unsafe { inline_block.cast::<DeclarationBlock>().as_ref() }.map(DeclarationBlock::data);
             let hint_kind = decode_element_declaration_kind(hint_kind);
             let mut by_kind: [Vec<_>; ElementDeclarationKind::COUNT] = Default::default();
-            by_kind[hint_kind.index()] = crate::css::style::specified_value::element_declared_properties(hints);
+            // SAFETY: Guaranteed by the caller.
+            by_kind[hint_kind.index()] = unsafe { presentational_hint_declarations(hints, hint_count) };
             if let Some(data) = &inline_data {
                 by_kind[ElementDeclarationKind::InlineStyle.index()] =
                     crate::css::style::specified_value::element_declared_properties(
