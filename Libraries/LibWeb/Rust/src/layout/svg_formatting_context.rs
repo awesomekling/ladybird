@@ -3422,18 +3422,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         StyleValues::for_node(&self.run.pass, node)
     }
 
-    /// Cells for `node`, a box this context lays out in them.
-    fn cells_of_svg_box(&self, node: Node) -> Cell<used_values::RootInputCells> {
-        // SVG descendants deliberately carry no percentage basis.
-        // SVG layout resolves percentages against the SVG viewport, not a CSS containing
-        // block, so boxes inside the SVG subtree carry no percentage basis.
-        Cell::new(used_values::cells_before_sizing(
-            &self.run.pass,
-            node,
-            ContainingBlockConstraints::default(),
-        ))
-    }
-
     fn set_svg_viewport_transform(&self, node: Node, transform: FfiAffineTransform) {
         self.update_svg_payload_of(node, |svg| svg.facts.viewport_transform = Some(transform));
     }
@@ -3586,22 +3574,19 @@ impl<'pass> SvgFormattingContext<'pass> {
         );
     }
 
-    /// Gives the box laid out in `cells` a content size that is definite in both axes.
-    fn set_definite_content_size(cells: &Cell<used_values::RootInputCells>, width: CssPixels, height: CssPixels) {
+    /// SVG resolves both dimensions against its own viewport or the geometry of its contents.
+    /// No preferred size or constraint from CSS box sizing survives that calculation.
+    fn cells_for_svg_size(width: CssPixels, height: CssPixels) -> Cell<used_values::RootInputCells> {
+        let mut cells = used_values::RootInputCells::default();
         cells.set_content_inline_size(width);
         cells.set_content_block_size(height);
-        cells.update_cells(|cells| cells.has_definite_block_size = true);
+        cells.has_definite_block_size = true;
+        Cell::new(cells)
     }
 
-    fn set_content_rect(
-        &self,
-        node: Node,
-        cells: &Cell<used_values::RootInputCells>,
-        rect: SvgCssPixelRect,
-        object_bounding_box: FloatRect,
-    ) -> SvgGeometry {
-        Self::set_definite_content_size(cells, rect.width, rect.height);
-        self.place_child(node, cells, rect.x, rect.y, object_bounding_box)
+    fn set_content_rect(&self, node: Node, rect: SvgCssPixelRect, object_bounding_box: FloatRect) -> SvgGeometry {
+        let cells = Self::cells_for_svg_size(rect.width, rect.height);
+        self.place_child(node, &cells, rect.x, rect.y, object_bounding_box)
     }
 
     fn first_child_of_kind(&self, node: Node, kind: NodeKind) -> Option<Node> {
@@ -3753,7 +3738,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         if self.svg_attributes(child).is_fit_to_view_box {
             return Some(self.layout_nested_viewport(run, child));
         } else if kind == NodeKind::SVGForeignObjectBox {
-            // SVG descendants carry no percentage basis, as `cells_of_svg_box` explains.
+            // The SVG viewport supplies the percentage basis for the foreign object.
             let mut child_cells =
                 used_values::cells_before_sizing(&self.run.pass, child, ContainingBlockConstraints::default());
             let style = self.style(child);
@@ -3815,7 +3800,6 @@ impl<'pass> SvgFormattingContext<'pass> {
     fn layout_nested_viewport(&mut self, run: &FormattingContextRun<'pass>, viewport: Node) -> SvgGeometry {
         // Layout for a nested SVG viewport.
         // https://svgwg.org/svg2-draft/coords.html#EstablishingANewSVGViewport.
-        let viewport_cells = self.cells_of_svg_box(viewport);
         let style = self.style(viewport);
         let nested_viewport_x = nearest_px_of(style.x(), self.viewport_width);
         let nested_viewport_y = nearest_px_of(style.y(), self.viewport_height);
@@ -3832,7 +3816,7 @@ impl<'pass> SvgFormattingContext<'pass> {
             nearest_px_of_size(style.height(), self.viewport_height)
         };
 
-        Self::set_definite_content_size(&viewport_cells, nested_viewport_width, nested_viewport_height);
+        let viewport_cells = Self::cells_for_svg_size(nested_viewport_width, nested_viewport_height);
 
         let mut nested_context = Self::new_nested(
             run,
@@ -3859,7 +3843,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         if let Some(geometry) = self.place_unchanged_committed_shape(graphics_box) {
             return geometry;
         }
-        let graphics_box_cells = self.cells_of_svg_box(graphics_box);
         let facts = self.svg_facts(graphics_box);
         let attributes = self.svg_attributes(graphics_box);
         self.commit_svg_element_facts(graphics_box, facts, attributes);
@@ -3878,12 +3861,12 @@ impl<'pass> SvgFormattingContext<'pass> {
             // https://svgwg.org/svg2-draft/struct.html#Groups
             // 5.2. Grouping: the ‘g’ element
             // The ‘g’ element is a container element for grouping together related graphics elements.
-            self.layout_container_element(run, graphics_box, &graphics_box_cells)
+            self.layout_container_element(run, graphics_box)
         } else if kind == NodeKind::SVGImageBox {
-            self.layout_image_element(graphics_box, &graphics_box_cells)
+            self.layout_image_element(graphics_box)
         } else {
             // Assume this is a path-like element.
-            self.layout_path_like_element(run, graphics_box, &graphics_box_cells, facts)
+            self.layout_path_like_element(run, graphics_box, facts)
         };
 
         if !self.first_child(graphics_box).is_invalid() {
@@ -4028,7 +4011,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         &mut self,
         run: &FormattingContextRun<'pass>,
         graphics_box: Node,
-        cells: &Cell<used_values::RootInputCells>,
         facts: SvgElementFacts,
     ) -> SvgGeometry {
         // A shape's geometry is its own attributes and computed style against the viewport, and
@@ -4102,7 +4084,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         } else {
             path_bounding_box
         };
-        self.set_content_rect(graphics_box, cells, bounding_box, object_bounding_box)
+        self.set_content_rect(graphics_box, bounding_box, object_bounding_box)
     }
 
     /// Lays out the text content elements inside a <textPath>, or inside one of those, each with the glyphs its own text
@@ -4174,9 +4156,9 @@ impl<'pass> SvgFormattingContext<'pass> {
         }
     }
 
-    fn layout_image_element(&self, image_box: Node, cells: &Cell<used_values::RootInputCells>) -> SvgGeometry {
+    fn layout_image_element(&self, image_box: Node) -> SvgGeometry {
         let bounding_box = self.svg_image_bounding_box(image_box);
-        self.set_content_rect(image_box, cells, bounding_box, bounding_box.to_float_rect())
+        self.set_content_rect(image_box, bounding_box, bounding_box.to_float_rect())
     }
 
     /// Lays out `resource`, a mask, clip or pattern of an element whose object bounding box is `target_bounding_box`.
@@ -4191,7 +4173,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         let attributes = self.svg_attributes(resource);
         assert!(node_facts::kind_is_svg_resource_box(kind));
         // FIXME: Somehow limit <clipPath> contents to: shape elements, <text>, and <use>.
-        let resource_cells = self.cells_of_svg_box(resource);
         self.commit_svg_element_facts(resource, facts, attributes);
         self.commit_resource_facts_for_target(resource, attributes, target_bounding_box);
 
@@ -4220,7 +4201,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         } else {
             (self.viewport_width, self.viewport_height)
         };
-        Self::set_definite_content_size(&resource_cells, width, height);
+        let resource_cells = Self::cells_for_svg_size(width, height);
         // Resource content lays out in its own user space; objectBoundingBox content scaling is a
         // paint-time transform in the resource's nested visual context tree.
         let mut nested_context = Self::new_nested(
@@ -4246,12 +4227,7 @@ impl<'pass> SvgFormattingContext<'pass> {
         }
     }
 
-    fn layout_container_element(
-        &mut self,
-        run: &FormattingContextRun<'pass>,
-        container: Node,
-        cells: &Cell<used_values::RootInputCells>,
-    ) -> SvgGeometry {
+    fn layout_container_element(&mut self, run: &FormattingContextRun<'pass>, container: Node) -> SvgGeometry {
         let mut object_bounding_box = None;
         let mut stroke_bounding_box = None;
         for child in self.run.pass.children(container) {
@@ -4278,7 +4254,6 @@ impl<'pass> SvgFormattingContext<'pass> {
         }
         self.set_content_rect(
             container,
-            cells,
             float_rect_to_css_pixels(stroke_bounding_box.unwrap_or_default()),
             object_bounding_box.unwrap_or_default(),
         )
