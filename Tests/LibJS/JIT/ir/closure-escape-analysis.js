@@ -88,3 +88,24 @@ jit.compile(strictCaller);
 // CHECK-FUNCTION: strictCaller
 // CHECK-PASS: escape analysis
 // CHECK-NOT: AllocateFunction
+
+// A nested function on a path that never ran need not publish the inlined caller's frame.
+// If that path is later taken, resume at the creation of the nested function.
+function chooseClosure(enabled) {
+    return (function (flag) {
+        if (flag) return () => 42;
+        return null;
+    })(enabled);
+}
+jit.prepare(chooseClosure);
+for (let i = 0; i < 20; ++i) chooseClosure(false);
+jit.compile(chooseClosure);
+if (chooseClosure(true)() !== 42) throw new Error("failed to resume at closure creation");
+
+// CHECK-FUNCTION: chooseClosure
+// CHECK-PASS: graph building
+// CHECK: AllocateFunction
+// CHECK: Exit NoFeedback
+// CHECK-PASS: escape analysis
+// CHECK-NOT: AllocateFunction
+// CHECK: Exit NoFeedback
