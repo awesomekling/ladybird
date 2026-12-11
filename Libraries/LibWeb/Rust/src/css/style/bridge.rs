@@ -1362,17 +1362,6 @@ fn collect_native_custom_declarations(
         .collect()
 }
 
-pub(super) fn register_element_declared_properties<'a>(
-    engine: &mut StyleEngine,
-    node: StyleNodeID,
-    kind: FfiElementDeclarationKind,
-    declarations: impl ExactSizeIterator<Item = crate::css::declaration_block::DeclarationRef<'a>>,
-) {
-    let declarations = super::specified_value::element_declared_properties(declarations);
-    engine.set_element_declared_properties(node, decode_element_declaration_kind(kind), declarations);
-    // The engine holds the declarations as they were published.
-}
-
 /// Records the custom properties an element's inline declaration block declares.
 pub(super) fn register_element_custom_properties(
     engine: &mut StyleEngine,
@@ -1463,30 +1452,29 @@ pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties
         // SAFETY: Guaranteed by the caller.
         unsafe { ak::slice_from_raw_parts(properties.cast::<FfiDeclaredProperty>(), count) }
     };
+    // Build the entries the engine will install directly from the borrowed hints.
     // StyleComputer already removed duplicate property IDs. Only shorthand expansion
-    // can introduce new duplicates, so longhands can go straight into the final slice.
+    // can introduce new duplicates that the declaration block builder must resolve.
+    let declarations = properties.iter().map(|property| {
+        // SAFETY: Guaranteed by the caller.
+        unsafe { declaration_from_view(property) }
+    });
     let properties = if properties
         .iter()
         .any(|property| crate::css::property_metadata::property_is_shorthand(property.property_id))
     {
         let mut hints = crate::css::declaration_block::DeclarationBlockBuilder::default();
-        for property in properties {
-            // SAFETY: Guaranteed by the caller.
-            hints.append_in_specified_order(unsafe { declaration_from_view(property) });
+        for declaration in declarations {
+            hints.append_in_specified_order(declaration);
         }
-        hints.properties.into_boxed_slice()
+        super::specified_value::element_declared_properties(hints.properties.into_iter())
     } else {
-        properties
-            .iter()
-            // SAFETY: Guaranteed by the caller.
-            .map(|property| unsafe { declaration_from_view(property) })
-            .collect::<Box<[_]>>()
+        super::specified_value::element_declared_properties(declarations)
     };
-    let has_transitions = declares_transitions(
-        properties
-            .iter()
-            .map(crate::css::declaration_block::DeclaredProperty::borrowed),
-    );
+    let has_transitions = properties
+        .iter()
+        .any(|(entry, _)| crate::css::property_metadata::property_defines_a_css_transition(entry.property()));
+    let kind = decode_element_declaration_kind(kind);
     super::engine_calls::queue(
         host,
         super::engine_calls::EngineWrite::PresentationalHints { node, kind, properties },

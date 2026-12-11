@@ -6,45 +6,52 @@
 
 //! The entries elements' own declarations take.
 
-use crate::css::declaration_block;
 use crate::css::declaration_block::DeclarationEntry;
+use crate::css::declaration_block::{DeclaredProperty, declaration_operator};
 use crate::css::style_value::RetainedStyleValueData;
 use crate::css::style_value::StyleValueData;
 
 /// The entries of the longhands `declarations` declare, each with the value an element declaring
 /// it is written with, a shorthand's longhands taking its value.
-pub(crate) fn element_declared_properties<'a>(
-    declarations: impl ExactSizeIterator<Item = declaration_block::DeclarationRef<'a>>,
+pub(crate) fn element_declared_properties(
+    declarations: impl ExactSizeIterator<Item = DeclaredProperty>,
 ) -> Vec<(DeclarationEntry, RetainedStyleValueData)> {
-    fn append(
-        property: u16,
-        declaration: declaration_block::DeclarationRef<'_>,
-        declarations: &mut Vec<(DeclarationEntry, RetainedStyleValueData)>,
-    ) {
+    fn append(declaration: DeclaredProperty, declarations: &mut Vec<(DeclarationEntry, RetainedStyleValueData)>) {
         use crate::css::property_metadata::{longhands_for_shorthand, property_is_shorthand};
         // Element declarations decide longhands. Presentation attributes can name shorthands
         // whose children are themselves shorthands, so expand the complete property inventory.
         // The longhands of a shorthand awaiting substitution have declarations of their own, which
         // a later change to the block may have replaced or removed.
+        let property = declaration.property_id;
         if property_is_shorthand(property)
             && !matches!(
-                &**declaration.value,
+                &*declaration.value,
                 StyleValueData::Unresolved { .. } | StyleValueData::PendingSubstitution { .. }
             )
         {
             for &longhand in longhands_for_shorthand(property) {
-                append(longhand, declaration, declarations);
+                append(
+                    DeclaredProperty {
+                        property_id: longhand,
+                        ..declaration.clone()
+                    },
+                    declarations,
+                );
             }
         } else {
             declarations.push((
-                DeclarationEntry::new(property, declaration.important, declaration.operator),
-                RetainedStyleValueData::from_arc(declaration.value.clone()),
+                DeclarationEntry::new(
+                    property,
+                    declaration.important,
+                    declaration_operator(&declaration.value),
+                ),
+                RetainedStyleValueData::from_arc(declaration.value),
             ));
         }
     }
     let mut entries = Vec::with_capacity(declarations.len());
     for declaration in declarations {
-        append(declaration.property_id, declaration, &mut entries);
+        append(declaration, &mut entries);
     }
     entries
 }
@@ -53,7 +60,6 @@ pub(crate) fn element_declared_properties<'a>(
 mod tests {
     use super::*;
     use crate::css::declaration_block::DeclarationBlockBuilder;
-    use crate::css::declaration_block::DeclaredProperty;
     use crate::css::property_metadata::property_id;
     use crate::css::style_value::shared_style_value;
 
@@ -67,7 +73,7 @@ mod tests {
                 keyword: crate::css::style_compute::keyword::INHERIT,
             }),
         });
-        let declared = element_declared_properties(hints.properties.iter().map(DeclaredProperty::borrowed));
+        let declared = element_declared_properties(hints.properties.into_iter());
         // The longhands comprise four widths, four styles, four colors, and five border-image properties.
         assert_eq!(declared.len(), 17);
         assert!(

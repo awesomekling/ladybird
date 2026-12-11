@@ -583,7 +583,7 @@ pub(crate) fn note_attr_names_read_by_change(host: &DocumentHost, change: &Arena
         },
         ArenaChange::Engine(write) => match write {
             Engine::PresentationalHints { properties, .. } => {
-                note_attr_names_read_by(host, properties.iter().map(|property| &*property.value));
+                note_attr_names_read_by(host, properties.iter().map(|(_, value)| value.data()));
             }
             Engine::AnimationEffectDescriptions { effects, .. } => {
                 for effect in effects {
