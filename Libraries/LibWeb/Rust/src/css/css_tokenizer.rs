@@ -167,6 +167,73 @@ impl TokenizerInput<'_> {
         }
     }
 
+    /// https://www.w3.org/TR/css-syntax-3/#consume-number
+    /// The number at the start of this input and its length in code units.
+    fn number_prefix(self) -> Option<(NumericValue, usize)> {
+        // Only ASCII can contribute to the number, so we can inspect code units directly.
+        let at = |index| {
+            match self {
+                Self::Latin1(bytes) => bytes.get(index).copied().map(u32::from),
+                Self::Utf16(units) => units.get(index).copied().map(u32::from),
+            }
+            .unwrap_or(TOKENIZER_EOF)
+        };
+        let sign = |c| is_plus_sign(c) || is_hyphen_minus(c);
+        let start = usize::from(sign(at(0)));
+        let after_digits = |mut index| {
+            while is_digit(at(index)) {
+                index += 1;
+            }
+            index
+        };
+        let mut end = after_digits(start);
+        let mut number_type = if start == 0 {
+            CssNumberType::Integer
+        } else {
+            CssNumberType::IntegerWithExplicitSign
+        };
+        if is_full_stop(at(end)) && is_digit(at(end + 1)) {
+            end = after_digits(end + 2);
+            number_type = CssNumberType::Number;
+        } else if end == start {
+            return None;
+        }
+        // Leave an incomplete exponent for the following token or dimension unit.
+        if is_e(at(end)) || is_uppercase_e(at(end)) {
+            let exponent = end + 1 + usize::from(sign(at(end + 1)));
+            if is_digit(at(exponent)) {
+                end = after_digits(exponent + 1);
+                number_type = CssNumberType::Number;
+            }
+        }
+
+        let value = if number_type != CssNumberType::Number && end - start <= 9 {
+            let mut integer = 0u32;
+            for index in start..end {
+                integer = integer * 10 + (at(index) - u32::from(b'0'));
+            }
+            let value = f64::from(integer);
+            if is_hyphen_minus(at(0)) { -value } else { value }
+        } else {
+            let narrow: SmallVec<[u8; 64]>;
+            let bytes = match self {
+                Self::Latin1(bytes) => &bytes[..end],
+                Self::Utf16(units) => {
+                    narrow = units[..end].iter().map(|&unit| unit as u8).collect();
+                    &narrow[..]
+                }
+            };
+            // SAFETY: The scanner only consumes ASCII digits, signs, a decimal point and E or e.
+            unsafe { std::str::from_utf8_unchecked(bytes) }.parse::<f64>().unwrap()
+        };
+        Some((NumericValue { number_type, value }, end))
+    }
+
+    pub(crate) fn parse_number(self) -> Option<f64> {
+        let (number, length) = self.number_prefix()?;
+        (length == self.len()).then_some(number.value)
+    }
+
     pub(crate) fn append_to(self, output: &mut Vec<u16>) {
         match self {
             Self::Latin1(units) => output.extend(units.iter().copied().map(u16::from)),
@@ -1237,94 +1304,19 @@ impl<'a> Tokenizer<'a> {
         )
     }
 
-    // https://www.w3.org/TR/css-syntax-3/#consume-number
     fn consume_a_number(&mut self) -> NumericValue {
-        // This section describes how to consume a number from a stream of code points.
-        // It returns a numeric value, and a type which is either "integer" or "number".
-        //
-        // Note: This algorithm does not do the verification of the first few code points
-        // that are necessary to ensure a number can be obtained from the stream. Ensure
-        // that the stream starts with a number before calling this algorithm.
-
-        // Execute the following steps in order:
-
-        // 1. Initially set type to "integer". Let repr be the empty string.
-        let mut repr = SmallVec::<[u8; 32]>::new();
-        let mut number_type = CssNumberType::Integer;
-
-        // 2. If the next input code point is U+002B PLUS SIGN (+) or U+002D HYPHEN-MINUS (-),
-        // consume it and append it to repr.
-        let mut has_explicit_sign = false;
-        let next_input = self.peek_code_point(0);
-        if is_plus_sign(next_input) || is_hyphen_minus(next_input) {
-            has_explicit_sign = true;
-            append_ascii_code_point(&mut repr, self.consume_code_point());
-        }
-
-        // 3. While the next input code point is a digit, consume it and append it to repr.
-        while is_digit(self.peek_code_point(0)) {
-            append_ascii_code_point(&mut repr, self.consume_code_point());
-        }
-
-        // 4. If the next 2 input code points are U+002E FULL STOP (.) followed by a digit, then:
-        let (first, second) = self.peek_twin();
-        if is_full_stop(first) && is_digit(second) {
-            // 1. Consume them.
-            // 2. Append them to repr.
-            append_ascii_code_point(&mut repr, self.consume_code_point());
-            append_ascii_code_point(&mut repr, self.consume_code_point());
-
-            // 3. Set type to "number".
-            number_type = CssNumberType::Number;
-
-            // 4. While the next input code point is a digit, consume it and append it to repr.
-            while is_digit(self.peek_code_point(0)) {
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-            }
-        }
-
-        // 5. If the next 2 or 3 input code points are U+0045 LATIN CAPITAL LETTER E (E) or
-        // U+0065 LATIN SMALL LETTER E (e), optionally followed by U+002D HYPHEN-MINUS (-)
-        // or U+002B PLUS SIGN (+), followed by a digit, then:
-        let (first, second, third) = self.peek_triplet();
-        if (is_e(first) || is_uppercase_e(first))
-            && (((is_plus_sign(second) || is_hyphen_minus(second)) && is_digit(third)) || is_digit(second))
-        {
-            // 1. Consume them.
-            // 2. Append them to repr.
-            if (is_plus_sign(second) || is_hyphen_minus(second)) && is_digit(third) {
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-            } else if is_digit(second) {
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-            }
-
-            // 3. Set type to "number".
-            number_type = CssNumberType::Number;
-
-            // 4. While the next input code point is a digit, consume it and append it to repr.
-            while is_digit(self.peek_code_point(0)) {
-                append_ascii_code_point(&mut repr, self.consume_code_point());
-            }
-        }
-
-        // 6. Convert repr to a number, and set the value to the returned value.
-        let value = unsafe { std::str::from_utf8_unchecked(&repr) }
-            .parse::<f64>()
-            .unwrap()
-            .clamp(f64::from(f32::MIN), f64::from(f32::MAX));
-
-        // 7. Return value and type.
-        if number_type == CssNumberType::Integer && has_explicit_sign {
-            return NumericValue {
-                number_type: CssNumberType::IntegerWithExplicitSign,
-                value,
-            };
-        }
-
-        NumericValue { number_type, value }
+        let input = self.input.slice(self.index..self.input.len());
+        let (mut number, length) = input.number_prefix().expect("the input starts with a number");
+        // A number is entirely ASCII and contains no line breaks. Advance to its last digit
+        // in one step and consume that normally to keep the reconsume state up to date.
+        self.index += length - 1;
+        self.position.column = self
+            .position
+            .column
+            .saturating_add((length - 1).try_into().unwrap_or(u32::MAX));
+        self.consume_code_point();
+        number.value = number.value.clamp(f64::from(f32::MIN), f64::from(f32::MAX));
+        number
     }
 
     // https://www.w3.org/TR/css-syntax-3/#consume-name
