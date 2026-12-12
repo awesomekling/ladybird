@@ -631,6 +631,32 @@ fn memory_compares() {
 }
 
 #[test]
+fn memory_flag_tests() {
+    type Test = extern "sysv64" fn(*const u16) -> u64;
+    for condition in [Condition::Zero, Condition::NonZero] {
+        for mask in [0x01, 0x80, 0xff, 0x100, 0x114, 0xffff] {
+            let code = assemble(|masm| {
+                let taken = masm.new_label();
+                masm.branch_test16_memory(condition, &Address::new(RDI, 0), mask, RDI, taken);
+                masm.move_imm32(RAX, 0);
+                masm.ret();
+                masm.bind(taken);
+                masm.move_imm32(RAX, 1);
+                masm.ret();
+            });
+            // SAFETY: The code reads at most one u16 through the first argument and returns a boolean in RAX.
+            let test: Test = unsafe { code.function() };
+            for value in [0, 1, 0x80, 0xff, 0x100, 0xff00, 0xffff] {
+                assert_eq!(
+                    test(&value),
+                    u64::from((value & mask == 0) == (condition == Condition::Zero))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn additions_to_memory() {
     type Add = extern "sysv64" fn(*mut u64);
     for imm in IMMEDIATES.map(|imm| imm as i32) {

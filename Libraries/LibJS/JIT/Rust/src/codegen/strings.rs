@@ -184,14 +184,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (scratch, function) = (self.pinned.scratch, self.temp(node, 0));
         let layout = self.runtime.layout;
         self.unbox_object_or_branch(function, value, no);
-        self.masm.load16(
-            scratch,
-            &Address::new(function, self.runtime.offsets.object_flags as i32),
-        );
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(function, self.runtime.offsets.object_flags as i32),
+            self.runtime.object_flag_is_function,
             scratch,
-            u32::from(self.runtime.object_flag_is_function),
             no,
         );
         self.masm

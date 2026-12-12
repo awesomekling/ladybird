@@ -619,12 +619,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let layout = self.runtime.dynamic_calls;
         self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, fail);
         self.emit_unbox_cell(temp, value);
-        self.masm
-            .load16(scratch, &Address::new(temp, self.runtime.offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(temp, self.runtime.offsets.object_flags as i32),
+            layout.object_flag_is_ecmascript_function,
             scratch,
-            u32::from(layout.object_flag_is_ecmascript_function),
             fail,
         );
         // OPTIMIZATION: The function's compressed shared data is the shared
@@ -1513,11 +1512,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // NB: An ordinary object made from a wrapper's prototype has the wrapper's shape, but no implementation.
         self.emit_unbox_cell(receiver, object);
-        self.masm.load16(scratch, &field(receiver, offsets.object_flags));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &field(receiver, offsets.object_flags),
+            layout.object_flag_is_platform_object,
             scratch,
-            u32::from(layout.object_flag_is_platform_object),
             call,
         );
         self.masm
@@ -1542,11 +1541,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.branch64_imm(Condition::Equal, temp, 0, call);
         self.masm.load64(temp, &field(temp, fields.weak_impl_value));
         self.masm.branch64_imm(Condition::Equal, temp, 0, call);
-        self.masm.load16(scratch, &field(temp, offsets.object_flags));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::NonZero,
+            &field(temp, offsets.object_flags),
+            layout.object_flag_is_global_object,
             scratch,
-            u32::from(layout.object_flag_is_global_object),
             call,
         );
         self.box_cell_with_tag(M::RETURN_GPRS[0], temp, value::OBJECT_TAG);

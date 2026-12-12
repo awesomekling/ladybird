@@ -103,11 +103,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // Only declarative environments have shapes, and module environments
         // find bindings their shapes do not have.
-        self.masm.load8(
-            scratch,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(environment, layout.environment_declarative as i32),
+            u8::MAX,
+            scratch,
+            fail,
         );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
         self.emit_load_class(scratch, environment);
         self.masm.move_imm64(shape, layout.module_environment_class);
         self.masm.branch64(Condition::Equal, scratch, shape, fail);
@@ -117,11 +119,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             &Address::new(environment, layout.declarative_environment_shape as i32),
             fail,
         );
-        self.masm.load8(
-            scratch,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(shape, layout.environment_shape_has_unique_binding_names as i32),
+            u8::MAX,
+            scratch,
+            fail,
         );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
         self.masm.load32(
             index,
             &Address::new(environment, layout.declarative_environment_binding_values_size as i32),
@@ -281,14 +285,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     fn load_global_binding_index(&mut self, registers: &GlobalRegisters, slow: Label) {
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
-        self.masm.load8(
-            scratch,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(
                 registers.cache,
                 layout.global_variable_cache_has_environment_binding as i32,
             ),
+            u8::MAX,
+            scratch,
+            slow,
         );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, slow);
         self.masm.load32(
             registers.temp,
             &Address::new(
@@ -362,11 +368,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: The address uses `temp` and the scratch register; `object` is free.
         self.masm.load64(object, &property);
         self.branch_on_tag(Condition::Equal, object, value::ACCESSOR_TAG, object, slow);
-        self.masm.load8(
-            object,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(cache, layout.global_variable_cache_writes_data_property as i32),
+            u8::MAX,
+            object,
+            slow,
         );
-        self.masm.branch_test32(Condition::Zero, object, 0xFF, slow);
         self.masm.store64(&property, source);
         self.masm.jump(stored);
 

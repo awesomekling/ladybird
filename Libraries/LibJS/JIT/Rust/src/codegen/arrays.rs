@@ -56,12 +56,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         self.unbox_object_or_branch(array, receiver, exit);
         self.branch_unless_plain_array(array, prototype, exit);
-        self.masm
-            .load8(scratch, &Address::new(array, layout.array_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test8_memory(
             Condition::NonZero,
+            &Address::new(array, layout.array_flags as i32),
+            layout.array_flag_length_not_writable,
             scratch,
-            u32::from(layout.array_flag_length_not_writable),
             exit,
         );
         // Packed indexed storage, or none yet.
@@ -99,12 +98,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .and32_imm(scratch, scratch, u32::from(flags | layout.object_flag_may_interfere));
         self.masm
             .branch32_imm(Condition::NotEqual, scratch, i32::from(flags), fail);
-        self.masm
-            .load8(scratch, &Address::new(array, layout.array_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test8_memory(
             Condition::NonZero,
+            &Address::new(array, layout.array_flags as i32),
+            layout.array_flag_is_proxy_target,
             scratch,
-            u32::from(layout.array_flag_is_proxy_target),
             fail,
         );
 
@@ -129,12 +127,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let scratch = self.pinned.scratch;
         let other = self.masm.new_label();
         let fail = if invert { target } else { other };
-        self.masm
-            .load16(scratch, &Address::new(object, self.runtime.offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(object, self.runtime.offsets.object_flags as i32),
+            self.runtime.layout.object_flag_has_magical_length,
             scratch,
-            u32::from(self.runtime.layout.object_flag_has_magical_length),
             fail,
         );
         // NB: %Object.prototype% is an immutable prototype exotic object,
@@ -164,12 +161,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let layout = self.runtime.layout;
         let other = self.masm.new_label();
         let fail = if invert { target } else { other };
-        self.masm
-            .load16(scratch, &Address::new(object, offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(object, offsets.object_flags as i32),
+            layout.object_flag_has_magical_length,
             scratch,
-            u32::from(layout.object_flag_has_magical_length),
             fail,
         );
         self.emit_load_compressed_cell(shape, &Address::new(object, offsets.object_shape as i32));
@@ -247,12 +243,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             &Address::new(dst, layout.object_indexed_array_like_size as i32),
         );
         self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, fail);
-        self.masm
-            .load16(scratch, &Address::new(dst, offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::NonZero,
+            &Address::new(dst, offsets.object_flags as i32),
+            layout.object_flag_may_interfere,
             scratch,
-            u32::from(layout.object_flag_may_interfere),
             fail,
         );
     }
