@@ -13,6 +13,26 @@ describe("polymorphic property caches", () => {
         expect(objects.map(readValue)).toEqual([1, 2, "getter", 4]);
     });
 
+    test("getters in different cache entries use the original receiver", () => {
+        const read = object => object.result;
+        const own = {
+            id: 2,
+            get result() {
+                return this.id;
+            },
+        };
+        const inherited = Object.create({
+            get result() {
+                return this.id + 1;
+            },
+        });
+        inherited.id = 3;
+        const objects = [{ result: 1 }, own, {}, inherited];
+        for (let round = 0; round < 4; ++round) {
+            expect(objects.map(read)).toEqual([1, 2, undefined, 4]);
+        }
+    });
+
     test("prototype chains that change after being cached", () => {
         const base = { value: "base" };
         const middle = Object.create(base);
