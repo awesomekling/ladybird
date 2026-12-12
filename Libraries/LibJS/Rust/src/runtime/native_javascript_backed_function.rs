@@ -208,10 +208,14 @@ impl NativeJavaScriptBackedFunction {
         Ok(rust_executable)
     }
 
+    pub fn can_run_in_inline_frame(&self) -> bool {
+        self.kind() == FunctionKind::Normal && !self.function_environment_needed()
+    }
+
     /// The executable an inline call of this builtin runs, if the interpreter can call it inline: it is a normal
     /// function that needs no function environment.
     pub fn inline_call_executable(&self, vm: &Vm) -> Option<Gc<Executable>> {
-        if self.kind() != FunctionKind::Normal || self.function_environment_needed() {
+        if !self.can_run_in_inline_frame() {
             return None;
         }
         self.bytecode_executable(vm).ok()

@@ -375,17 +375,20 @@ pub fn call(
         record_callback(vm, vm.running_execution_context_ref(), pc, builtin, arguments);
         // NB: Stack traces show the caller at its program counter.
         vm.running_execution_context_ref().program_counter.set(pc);
-        if vm
-            .push_builtin_inline_frame(
-                builtin,
-                executable,
-                arguments,
-                argument_count_of(arguments.len()),
-                pc + instruction.length(),
-                instruction.dst.0.into(),
-                values.this_value,
-            )
-            .is_some()
+        // The inline frame dispatches straight to bytecode. Let the ordinary call enter
+        // compiled code through run_executable() when the builtin has its own JIT entry.
+        if !crate::jit::entry_exit::can_enter_jit_code(vm, &executable)
+            && vm
+                .push_builtin_inline_frame(
+                    builtin,
+                    executable,
+                    arguments,
+                    argument_count_of(arguments.len()),
+                    pc + instruction.length(),
+                    instruction.dst.0.into(),
+                    values.this_value,
+                )
+                .is_some()
         {
             return SlowPathControl::dispatch_at(0);
         }
