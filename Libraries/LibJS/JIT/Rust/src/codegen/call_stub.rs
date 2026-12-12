@@ -698,7 +698,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.store64(&field(slot(THIS_VALUE_REGISTER)), receiver);
         let mut constants = self.spare_fields.take();
         constants.clear();
-        constants.extend(self.emit_stub_call_site_fields(callee_frame, scratch, true));
+        // The frame holds the function now. Keep the passed count in its register through the argument copy.
+        let passed = function_register;
+        self.masm.load32(passed, &argument_count_local);
+        constants.extend(self.emit_stub_call_site_fields(callee_frame, passed, scratch, true));
         for register in (0..RESERVED_REGISTER_COUNT).filter(|register| *register != THIS_VALUE_REGISTER) {
             constants.push((slot(register), 8, Field::Value(value::EMPTY)));
         }
@@ -733,27 +736,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 displacement: offsets.execution_context_slots as i32,
             },
         );
-        // The frame now holds the function, so reuse its register as the copy index.
-        self.masm.load64(temp, &argument_count_local);
-        self.emit_stub_copy_arguments(scratch, temp, function_register, receiver);
-        // The formal parameters not passed, up to formal_count.
-        self.masm.sub32(formal_count, formal_count, temp);
+        self.emit_stub_copy_arguments(scratch, passed, temp, receiver);
+        // Fill from the passed count up to the number of argument slots.
         let fill = self.masm.new_label();
         let filled = self.masm.new_label();
-        self.masm.branch32_imm(Condition::Equal, formal_count, 0, filled);
+        self.masm.branch32(Condition::Equal, passed, formal_count, filled);
         self.masm.move_imm64(receiver, value::UNDEFINED);
         self.masm.bind(fill);
         self.masm.store64(
             &Address {
                 base: scratch,
-                index: Some((temp, Scale::Eight)),
+                index: Some((passed, Scale::Eight)),
                 displacement: 0,
             },
             receiver,
         );
-        self.masm.add32_imm(temp, temp, 1);
-        self.masm.sub32_imm(formal_count, formal_count, 1);
-        self.masm.branch32_imm(Condition::NotEqual, formal_count, 0, fill);
+        self.masm.add32_imm(passed, passed, 1);
+        self.masm.branch32(Condition::NotEqual, passed, formal_count, fill);
         self.masm.bind(filled);
 
         // Enter the callee through its executable's entry in the JIT entry
@@ -785,7 +784,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .store64(&vm_field(offsets.vm_running_execution_context), frame);
         self.masm
             .add32_to_memory_imm(&vm_field(offsets.vm_execution_generation), 1);
-        self.emit_stub_continuation();
         self.masm.jump(leave);
 
         // The callee's frame still runs: let the runtime finish the call.
@@ -906,7 +904,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.move64(result, temp);
         self.masm.bind(have_result);
         self.emit_stub_store_result(result, temp);
-        self.emit_stub_continuation();
         self.masm.jump(leave);
 
         // A derived constructor returned something other than an object.
@@ -975,15 +972,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     fn emit_stub_call_site_fields(
         &mut self,
         new_frame: crate::asm::Gpr,
+        passed: crate::asm::Gpr,
         temp: crate::asm::Gpr,
         ecmascript: bool,
     ) -> [super::call::ConstantField; 7] {
         let offsets = self.runtime.offsets;
         let field = |offset: u32| Address::new(new_frame, offset as i32);
-        let argument_count_local = self.stub_local(local::ARGUMENT_COUNT);
-        self.masm.load32(temp, &argument_count_local);
         self.masm
-            .store32(&field(offsets.execution_context_passed_argument_count), temp);
+            .store32(&field(offsets.execution_context_passed_argument_count), passed);
         let pcs_local = Address::new(M::STACK_POINTER, self.stub_local(local::PCS).displacement + 4);
         self.masm.load32(temp, &pcs_local);
         self.masm
@@ -1025,7 +1021,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(copied);
     }
 
-    /// Stores the call's result into the calling frame's destination slot.
+    /// Stores the result in the caller and returns its continuation in the first return register.
     /// Clobbers `temp`.
     fn emit_stub_store_result(&mut self, result: crate::asm::Gpr, temp: crate::asm::Gpr) {
         let dst_local = self.stub_local(local::DST);
@@ -1040,22 +1036,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         // Stack traces show the caller at its next instruction from now on.
         let next_pc = Address::new(M::STACK_POINTER, self.stub_local(local::PCS).displacement + 4);
-        self.masm.load32(temp, &next_pc);
+        let control = M::RETURN_GPRS[0];
+        self.masm.load32(control, &next_pc);
         self.masm.store32(
             &Address::new(
                 self.pinned.frame,
                 self.runtime.offsets.execution_context_program_counter as i32,
             ),
-            temp,
+            control,
         );
-    }
-
-    /// Puts a continuation at the call's next pc in the first return
-    /// register.
-    fn emit_stub_continuation(&mut self) {
-        let control = M::RETURN_GPRS[0];
-        let next_pc = Address::new(M::STACK_POINTER, self.stub_local(local::PCS).displacement + 4);
-        self.masm.load32(control, &next_pc);
         self.masm.or64_imm(control, control, super::CONTINUATION_BIT);
     }
 
@@ -1120,7 +1109,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .store32(&field(offsets.execution_context_argument_count), count);
         let mut constants = self.spare_fields.take();
         constants.clear();
-        constants.extend(self.emit_stub_call_site_fields(native_frame, temp, false));
+        constants.extend(self.emit_stub_call_site_fields(native_frame, count, temp, false));
         constants.extend([(offsets.execution_context_executable, 8, Field::Cell(CellId::NULL))]);
         self.emit_constant_fields_with_vector(native_frame, temp, &mut constants, Some(M::ARGUMENT_FPRS[0]), &[])?;
         self.spare_fields = constants;
@@ -1179,7 +1168,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm
             .store64(&vm_field(offsets.vm_running_execution_context), frame);
         self.emit_stub_store_result(value_register, temp);
-        self.emit_stub_continuation();
         self.masm.jump(leave);
 
         // The runtime unwinds the frame of a native function that threw.
