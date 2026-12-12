@@ -1901,11 +1901,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (executable, pc) = (*executable, *pc);
                 // NB: A call in an inlined callee that does not run without
                 //     the frames of its inlined calls runs in them.
-                let (registers, published) = if self.publishes_frames(node_id) {
-                    self.emit_publish_frames_or_save_inputs(node_id)?
-                } else {
-                    (InputRegisters::Saved(RegisterList::new()), 0)
-                };
+                let (registers, published) = self.emit_publish_frames_or_save_inputs(node_id, false)?;
                 if matches!(self.graph.node(node_id).op, Op::CallDirect { .. }) {
                     self.emit_call_direct(node_id, executable, pc, &registers)?;
                 } else {
@@ -3103,7 +3099,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.slow_path_call_operands(opcode, executable, pc, &mut operands, &mut ssa_outputs)?;
         // NB: In an inlined callee, the slow path runs in the frames of the
         //     inlined calls, which compiled code pops again if it continues.
-        let (registers, published) = self.emit_publish_frames_or_save_inputs(node)?;
+        // A JS call stores its inputs to the frame using only scratch registers
+        // before setting up the call arguments, just like a direct call.
+        let (registers, published) = self.emit_publish_frames_or_save_inputs(node, !is_js_call)?;
         // NB: The runtime's call helper and the call stub read the operands
         //     of calls from the frame, and calls leave their result there.
         if is_js_call {
@@ -3170,9 +3168,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// `emit_publish_frames()`), and otherwise saves the registers of its
     /// inputs that marshalling its operands may clobber. Returns where its
     /// inputs in registers are then, and how many frames were published.
-    fn emit_publish_frames_or_save_inputs(&mut self, node: NodeId) -> Result<(InputRegisters, usize), CompileFailure> {
+    fn emit_publish_frames_or_save_inputs(
+        &mut self,
+        node: NodeId,
+        save_inputs: bool,
+    ) -> Result<(InputRegisters, usize), CompileFailure> {
         if !self.publishes_frames(node) {
-            return Ok((InputRegisters::Saved(self.save_input_registers(node)), 0));
+            let saved = if save_inputs {
+                self.save_input_registers(node)
+            } else {
+                RegisterList::new()
+            };
+            return Ok((InputRegisters::Saved(saved), 0));
         }
         // NB: Publishing uses the registers a call clobbers, which the call
         //     clobbers anyway.
@@ -3200,9 +3207,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             if *operand == crate::bytecode::Operand::INVALID {
                 continue;
             }
-            self.load_input(scratch, node, index, registers);
+            let value = self.input_register_or_load(scratch, node, index, registers);
             let address = self.slot_address(*operand)?;
-            self.masm.store64(&address, scratch);
+            self.masm.store64(&address, value);
         }
         Ok(())
     }
@@ -3269,6 +3276,13 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// Loads the boxed value of input `index` of `node` into `dst`, with its
     /// inputs in registers where `registers` says.
     fn load_input(&mut self, dst: Gpr, node: NodeId, index: usize, registers: &InputRegisters) {
+        let value = self.input_register_or_load(dst, node, index, registers);
+        self.masm.move64(dst, value);
+    }
+
+    /// Returns the input's register if it already holds the tagged value.
+    /// Otherwise materializes the value in `dst`.
+    fn input_register_or_load(&mut self, dst: Gpr, node: NodeId, index: usize, registers: &InputRegisters) -> Gpr {
         let input = self.graph.node(node).inputs[index];
         let repr = self.graph.node(input).repr.unwrap_or(crate::code::Repr::Tagged);
         match self.allocation.node(node).inputs[index] {
@@ -3290,6 +3304,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                         self.masm.load64(dst, &address);
                         self.emit_box(dst, dst, repr);
                     }
+                    None if repr == Repr::Tagged => return Gpr(register),
                     None => self.emit_box_register(dst, register, repr),
                 }
             }
@@ -3313,6 +3328,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Location::Frame(slot) => self.emit_load_frame_home(dst, slot),
         }
+        dst
     }
 
     /// Calls a slow path that takes the instruction's `Op` record, passing
