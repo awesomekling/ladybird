@@ -1203,6 +1203,31 @@ mod tests {
     }
 
     #[test]
+    fn dom_bookkeeping_preserves_facts_until_style_input_is_published() {
+        use crate::css::style::boundary::StyleChange;
+        use crate::css::style::engine_calls::EngineWrite;
+        use crate::css::style::tree::StyleNodeID;
+
+        let test_host = TestHost::new();
+        let host = test_host.host();
+        host.fresh_rows(ScriptForcedRead::for_test());
+        let node = StyleNodeID::element(1);
+        host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes(Box::new([node.raw()]))));
+        host.queue_change(ArenaChange::Style(StyleChange::SetNodeDomPaintFacts {
+            node: Some(node),
+            facts: 0,
+        }));
+        host.queue_change(ArenaChange::Style(StyleChange::ConsumeElementStyleInput {
+            node: Some(node),
+        }));
+        assert!(host.known_engine_facts().is_some());
+        host.engine_memo().note_backing_element(node);
+        assert!(host.known_engine_facts().is_none());
+        host.publish_element_writes();
+        assert!(host.known_engine_facts_ignoring_unpublished_writes().is_none());
+    }
+
+    #[test]
     fn only_a_change_that_writes_the_rows_makes_the_host_read_them_again() {
         use crate::layout::layout_changes::LayoutChange;
         use crate::layout::node_data::{NodeFlag, NodeSlotId};

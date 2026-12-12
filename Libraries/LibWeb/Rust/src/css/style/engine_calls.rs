@@ -172,10 +172,20 @@ pub(crate) struct UnpublishedInputs {
 }
 
 impl EngineWrite {
-    /// Whether the write may move a fact the host knows of the render state. What a text, an attribute name or an
-    /// attribute value spells never does: it stages no style input and touches no layout box.
+    /// The engine stores node identities, DOM order, text and declaration data separately
+    /// from the projection and declaration deltas that actually schedule style work.
     pub(crate) fn may_move_facts(&self) -> bool {
-        !matches!(self, Self::TextData { .. } | Self::EndStyleUpdate { .. })
+        !matches!(
+            self,
+            Self::TextData { .. }
+                | Self::EndStyleUpdate { .. }
+                | Self::MintStyleNodes(_)
+                | Self::ElementUniqueNodeIds(_)
+                | Self::DomOrderLinks(_)
+                | Self::TextArrivals(_)
+                | Self::RetireTexts(_)
+                | Self::PresentationalHints { .. }
+        )
     }
 
     pub(crate) fn apply(self, engine: &mut StyleEngine) {

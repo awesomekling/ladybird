@@ -318,6 +318,21 @@ impl DocumentHost {
     /// Writes `change` to the document's render state, before anything that reads what it changes: the render owner
     /// applies it ahead of the host's next job. A write never reaches the render state as the host makes it.
     pub(crate) fn queue_change(&self, change: ArenaChange) {
+        // Disconnecting an element consumes any style input deferred for it. If there are
+        // none, keep the known facts intact. A write held behind a style update can run
+        // after that update has created new deferred inputs.
+        if matches!(
+            change,
+            ArenaChange::Style(crate::css::style::boundary::StyleChange::ConsumeElementStyleInput { .. })
+        ) && !self.changes.sets_writes_aside()
+            && !self.changes.holds(&change)
+            && self.knows_engine_between_jobs()
+            && self
+                .known_engine_facts_ignoring_unpublished_writes()
+                .is_some_and(|facts| !facts.has_deferred_element_style_inputs)
+        {
+            return;
+        }
         crate::css::style::host_atoms::note_attr_names_read_by_change(self, &change);
         if change.stales_paint_preparation() {
             self.note_render_state_write();
@@ -2016,6 +2031,23 @@ mod tests {
         }
         assert!(host.changes.is_empty());
         assert_eq!(host.known_layout_up_to_date_unless_built(), Some(true));
+    }
+
+    #[test]
+    fn a_disconnect_held_until_after_a_style_drain_consumes_input_from_the_drain() {
+        let test_host = TestHost::new();
+        let host = test_host.host();
+        let [node] = style_nodes(host);
+        assert!(host.changes.take_for_flight(true).is_empty());
+        host.queue_change(ArenaChange::Style(StyleChange::ConsumeElementStyleInput {
+            node: Some(node),
+        }));
+        begin_drain(host);
+        record_input(host, node);
+        host.end_style_drain();
+        assert!(!host.ask(ScriptForcedRead::for_test(), |state| {
+            state.engine_mut().has_deferred_element_style_input(node)
+        }));
     }
 
     #[test]
