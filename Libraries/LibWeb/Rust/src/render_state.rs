@@ -424,44 +424,38 @@ impl ArenaChange {
 impl ArenaChange {
     /// Applies the change to `state`. A style change reaches the engine only through the state's own borrow of it.
     fn apply(self, state: &mut RenderState) {
+        use crate::layout::layout_changes::LayoutWrite;
+
         let arena = state.arena.arena_mut();
-        let owed = &mut state.owed;
-        match self {
-            Self::Layout(change) => {
-                let host_work = change.apply_owing(arena);
-                if !host_work.is_empty() {
-                    owed.push(host_work);
-                }
-            }
-            Self::DetachForRemoval(nodes) => owed.push(
-                crate::layout::layout_changes::LayoutWrite::DetachRemainingRowsForRemoval(&nodes)
+        let host_work = match self {
+            Self::Layout(change) => change.apply_owing(arena),
+            Self::DetachForRemoval(nodes) => {
+                LayoutWrite::DetachRemainingRowsForRemoval(&nodes)
                     .apply(arena)
-                    .host_work,
-            ),
-            // A job or frame the host has not had back yet may have freed the row since.
+                    .host_work
+            }
             Self::ReinheritAnonymousDescendants(node) => {
-                if arena.slot_is_live(node) {
-                    owed.push(
-                        crate::layout::layout_changes::LayoutWrite::ReinheritAnonymousDescendants { node }
-                            .apply(arena)
-                            .host_work,
-                    );
+                // A job or frame the host has not had back yet may have freed the row since.
+                if !arena.slot_is_live(node) {
+                    return;
                 }
+                LayoutWrite::ReinheritAnonymousDescendants { node }
+                    .apply(arena)
+                    .host_work
             }
-            Self::ReinheritDisplayContentsText(element) => owed.push(
-                crate::layout::layout_changes::LayoutWrite::ReinheritDisplayContentsText { element }
+            Self::ReinheritDisplayContentsText(element) => {
+                LayoutWrite::ReinheritDisplayContentsText { element }
                     .apply(arena)
-                    .host_work,
-            ),
-            Self::RefreshFirstLetterStyles => owed.push(
-                crate::layout::layout_changes::LayoutWrite::RefreshFirstLetterStyles
-                    .apply(arena)
-                    .host_work,
-            ),
-            Self::Paint(change) => change.apply(arena),
-            Self::Style(change) => change.apply(state.engine_mut()),
-            Self::Engine(write) => write.apply(state.engine_mut()),
-            Self::Rule { write, .. } => write.apply(state.engine_mut()),
+                    .host_work
+            }
+            Self::RefreshFirstLetterStyles => LayoutWrite::RefreshFirstLetterStyles.apply(arena).host_work,
+            Self::Paint(change) => return change.apply(arena),
+            Self::Style(change) => return change.apply(state.engine_mut()),
+            Self::Engine(write) => return write.apply(state.engine_mut()),
+            Self::Rule { write, .. } => return write.apply(state.engine_mut()),
+        };
+        if !host_work.is_empty() {
+            state.owed.push(host_work);
         }
     }
 
