@@ -1341,7 +1341,7 @@ fn record_move_damage(
         let mut effective_changed = [false; NUMBER_OF_LONGHAND_PROPERTIES];
         let mut to_compare = shared.map_or(
             [u64::MAX; crate::css::property_metadata::LONGHAND_WORD_COUNT],
-            super::computed::SharedLonghands::longhands_to_compare,
+            |shared| shared.longhands_to_compare(old_overlay.is_some() || new_overlay.is_some()),
         );
         for (word, animated_word) in to_compare.iter_mut().zip(animated) {
             *word |= animated_word;

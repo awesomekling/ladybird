@@ -97,6 +97,7 @@ pub(crate) struct ViewLonghands<'a>(&'a super::pipeline::Record);
 pub(crate) struct SharedLonghands {
     /// The groups the records share, one bit per group.
     shared_groups: u32,
+    same_bits: bool,
 }
 
 impl SharedLonghands {
@@ -109,21 +110,15 @@ impl SharedLonghands {
         layout.holds_value(longhand) && place.bit_field().is_none() && self.shared_groups & (1 << place.group()) != 0
     }
 
-    /// The longhands whose values the records may hold differently, one bit per longhand from the
-    /// first: those in a group they do not share, and those that map elsewhere or hold no value of a
-    /// group.
-    pub(crate) fn longhands_to_compare(self) -> [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT] {
-        use crate::css::property_metadata::LONGHAND_WORD_COUNT;
-        let group_longhands = crate::css::computed_values::GroupValueLayout::group_longhands();
-        let mut longhands = [u64::MAX; LONGHAND_WORD_COUNT];
-        for (group, group_words) in group_longhands.iter().enumerate() {
-            if self.shared_groups & (1 << group) != 0 {
-                for (word, group_word) in longhands.iter_mut().zip(group_words) {
-                    *word &= !group_word;
-                }
-            }
-        }
-        longhands
+    pub(crate) fn longhands_to_compare(
+        self,
+        has_overlay: bool,
+    ) -> [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT] {
+        crate::css::computed_values::GroupValueLayout::longhands_to_compare(
+            self.shared_groups,
+            self.same_bits,
+            has_overlay,
+        )
     }
 }
 
@@ -159,8 +154,12 @@ impl<'a> ViewLonghands<'a> {
     /// The longhands whose computed values these and `other` hold as one, where both are the engine
     /// records sharing any group.
     pub(crate) fn shared_with(self, other: Self) -> Option<SharedLonghands> {
-        let shared_groups = self.0.value_groups().shared_group_mask(other.0.value_groups());
-        (shared_groups != 0).then_some(SharedLonghands { shared_groups })
+        let (old, new) = (self.0.value_groups(), other.0.value_groups());
+        let shared_groups = old.shared_group_mask(new);
+        (shared_groups != 0).then(|| SharedLonghands {
+            shared_groups,
+            same_bits: old.style_bits() == new.style_bits(),
+        })
     }
 
     /// Whether these are the longhands of `record`.
