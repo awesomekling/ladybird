@@ -486,6 +486,10 @@ void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Ut
 
 bool SVGElement::describes_svg_paint_resource() const
 {
+    auto const* arena = document().layout_node_arena_if_created();
+    if (!arena || !Layout::RustFFI::render_state_may_observe_svg_paint_resource_changes(arena->host()))
+        return false;
+
     for (auto const* element = this; element; element = as_if<SVGElement>(element->parent_element().ptr())) {
         if (is<SVGGradientElement>(*element) || is<SVGPatternElement>(*element) || is<SVGFilterElement>(*element))
             return true;

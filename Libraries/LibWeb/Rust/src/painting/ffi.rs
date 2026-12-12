@@ -1306,6 +1306,12 @@ pub unsafe extern "C" fn layout_arena_paint_push_bytes(sink: *mut c_void, bytes:
     }
 }
 
+/// Whether it is worth walking the ancestors of an SVG element to find a paint resource.
+#[unsafe(no_mangle)]
+pub extern "C" fn render_state_may_observe_svg_paint_resource_changes(host: &DocumentHost) -> bool {
+    host.may_observe_svg_paint_resource_changes()
+}
+
 /// Notes that the SVG paint resources the document's rows enrolled may have changed, and answers whether any row
 /// enrolled one, which only then are synced again. A row a frame in flight enrolls is synced as it enrolls.
 #[unsafe(no_mangle)]
