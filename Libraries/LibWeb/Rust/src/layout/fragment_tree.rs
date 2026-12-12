@@ -168,7 +168,8 @@ pub(crate) struct SvgPayload {
 
 pub(crate) struct CommittedSvgPath {
     pub(crate) path: libgfx_rust::path::Path,
-    latest_stroke_outline: std::sync::Mutex<Option<StrokeOutline>>,
+    // Only stroke hit testing needs this second path and its style.
+    latest_stroke_outline: std::sync::Mutex<Option<Box<StrokeOutline>>>,
 }
 
 struct StrokeOutline {
@@ -191,10 +192,10 @@ impl CommittedSvgPath {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let stroke_outline = match latest_stroke_outline.take() {
             Some(stroke_outline) if stroke_outline.style_it_was_built_for == *style => stroke_outline,
-            _ => StrokeOutline {
+            _ => Box::new(StrokeOutline {
                 style_it_was_built_for: style.clone(),
                 outline: self.path.stroke_to_fill(style),
-            },
+            }),
         };
         latest_stroke_outline
             .insert(stroke_outline)
