@@ -248,8 +248,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         ];
         for (tag, string) in tags {
             let next = self.masm.new_label();
-            self.masm
-                .branch32_imm(Condition::NotEqual, scratch, i32::from(tag), next);
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, tag, next);
             self.move_value(output, string);
             self.masm.jump(done);
             self.masm.bind(next);
@@ -299,7 +298,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let value = self.input(node, 0);
         let output = self.output(node);
         let (is, is_not, done) = (self.masm.new_label(), self.masm.new_label(), self.masm.new_label());
-        self.masm.shr64_imm(scratch, value, value::TAG_SHIFT);
+        self.extract_tag(scratch, value);
         let tag = |kind| match kind {
             TypeofKind::String => Some(value::STRING_TAG),
             TypeofKind::Symbol => Some(value::SYMBOL_TAG),
@@ -308,17 +307,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             _ => None,
         };
         if let Some(tag) = tag(kind) {
-            self.masm.branch32_imm(Condition::Equal, scratch, i32::from(tag), is);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, tag, is);
             self.masm.jump(is_not);
         } else if kind == TypeofKind::Number {
-            self.masm
-                .branch32_imm(Condition::Equal, scratch, i32::from(crate::ir::value::INT32_TAG), is);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::INT32_TAG, is);
             // NB: Canonical NaN has the tag bits other values have set.
-            self.masm
-                .branch32_imm(Condition::Equal, scratch, i32::from(value::BASE_TAG), is);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, is);
             self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-            self.masm
-                .branch32_imm(Condition::NotEqual, scratch, i32::from(value::BASE_TAG), is);
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::BASE_TAG, is);
             self.masm.jump(is_not);
         } else {
             // Undefined, null and objects, by their flags.
@@ -327,24 +323,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 TypeofKind::Object => (is_not, is),
                 _ => (is_not, is_not),
             };
-            self.masm.branch32_imm(
-                Condition::Equal,
-                scratch,
-                i32::from(crate::ir::value::UNDEFINED_TAG),
-                undefined_is,
-            );
-            self.masm.branch32_imm(
-                Condition::Equal,
-                scratch,
-                i32::from(crate::ir::value::NULL_TAG),
-                null_is,
-            );
-            self.masm.branch32_imm(
-                Condition::NotEqual,
-                scratch,
-                i32::from(crate::ir::value::OBJECT_TAG),
-                is_not,
-            );
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::UNDEFINED_TAG, undefined_is);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::NULL_TAG, null_is);
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::OBJECT_TAG, is_not);
             if kind == TypeofKind::Undefined && !self.htmldda_objects_may_exist() {
                 // NB: Without `[[IsHTMLDDA]]` objects, no object is "undefined".
                 self.masm.jump(is_not);
