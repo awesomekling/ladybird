@@ -415,7 +415,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     spare_fields: ZoneVec<'a, call::ConstantField>,
     spare_frame_values: ZoneVec<'a, (u32, ValueLocation)>,
     spare_bytes: ZoneVec<'a, u8>,
-    /// The target of the branch on the result of the cache probe being
+    /// The target of the branch on the result of the probe being
     /// emitted, which the probe branches to itself where it finds nothing
     /// (see `fused_probe_branch()`).
     fused_probe_failure: Option<Label>,
@@ -802,7 +802,7 @@ impl core::fmt::Display for CodeDump<'_> {
     }
 }
 
-/// For a block that ends in a cache probe and a branch on its result, where
+/// For a block that ends in a probe and a branch on its result, where
 /// the result is not live into the branch's target for failure: the branch,
 /// that target and the target for success. The probe branches to the target
 /// for failure itself, without producing a value, and the branch only
@@ -820,13 +820,22 @@ fn fused_probe_branch(graph: &Graph, allocation: &Allocation, block: BlockId) ->
             Op::ProbePropertyCache { .. }
             | Op::ProbeKeyedCache { .. }
             | Op::ProbeGlobalCache { .. }
-            | Op::ProbeHasProperty { .. },
+            | Op::ProbeHasProperty { .. }
+            | Op::StringsEqual
+            | Op::IntegerToString
+            | Op::ConcatenateStrings { .. },
             Op::Branch {
-                condition: BranchCondition::TaggedEquals { equal: true },
+                condition: BranchCondition::TaggedEquals { equal },
                 if_true,
                 if_false,
             },
-        ) if graph.constant_value(inputs[1]) == Some(value::EMPTY) => (*if_true, *if_false),
+        ) if graph.constant_value(inputs[1]) == Some(value::EMPTY) => {
+            if *equal {
+                (*if_true, *if_false)
+            } else {
+                (*if_false, *if_true)
+            }
+        }
         (
             Op::ProbeKeyedStore { .. } | Op::ProbePropertyStore { .. } | Op::ProbeGlobalStore { .. },
             Op::Branch {

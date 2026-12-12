@@ -12,6 +12,8 @@ for (let i = 0; i < 10; ++i) {
     text("y", "z");
 }
 jit.compile(text);
+if (!text("x", 1) || !text("x", "1") || text("x", -1) || text("x", "2"))
+    throw new Error("Wrong result after string conversion or concatenation");
 
 // CHECK-FUNCTION: text
 // CHECK-PASS: dead code elimination

@@ -41,7 +41,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ) -> Result<(), CompileFailure> {
         let (lhs, rhs, output) = (self.input(node, 0), self.input(node, 1), self.output(node));
         let temps = [self.temp(node, 0), self.temp(node, 1), self.temp(node, 2)];
-        let (slow, done) = (self.masm.new_label(), self.masm.new_label());
+        let failure = self.probe_failure_label();
+        let slow = failure.0;
+        let done = self.masm.new_label();
         let mut resume = None;
         if self.runtime.rope_allocation.allocator != 0 && self.rope_template_fits() {
             let allocate = if self.runtime.rope_allocation.slow_path != 0 {
@@ -52,10 +54,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 slow
             };
             self.emit_concatenation_of_strings(node, [lhs, rhs], temps, key, allocate, slow, done)?;
+        } else {
+            self.masm.jump(slow);
         }
-        self.masm.bind(slow);
-        self.masm.move_imm64(output, value::EMPTY);
-        self.masm.bind(done);
+        self.bind_probe_failure(output, value::EMPTY, failure, done);
         if let Some(resume) = resume {
             self.masm.bind(resume);
         }
@@ -70,12 +72,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (integer, string) = (self.input(node, 0), self.output(node));
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
-        let (large, found, missing, done) = (
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-        );
+        let failure = self.probe_failure_label();
+        let missing = failure.0;
+        let large = self.masm.new_label();
+        let found = self.masm.new_label();
+        let done = self.masm.new_label();
         if layout.numeric_string_cache == 0 {
             self.masm.jump(missing);
         }
@@ -121,10 +122,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(found);
         self.masm.branch_test64(Condition::Zero, string, u64::MAX, missing);
         self.box_cell_with_tag(string, string, value::STRING_TAG);
-        self.masm.jump(done);
-        self.masm.bind(missing);
-        self.masm.move_imm64(string, value::EMPTY);
-        self.masm.bind(done);
+        self.bind_probe_failure(string, value::EMPTY, failure, done);
     }
 
     /// Whether the fields JIT code stores into a new rope string are within
@@ -225,7 +223,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(done);
 
         self.masm.bind(short);
-        self.emit_short_string_concatenation(node, [lhs, rhs], [cell, other, length], allocate, done);
+        self.emit_short_string_concatenation(node, [lhs, rhs], [cell, other, length], allocate);
         Ok(())
     }
 
@@ -271,7 +269,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// The concatenation of the non-empty strings `lhs` and `rhs`, whose
     /// lengths add up to that of a short string, into the node's output if
     /// both are short strings and the VM's fly string cache has the result,
-    /// continuing at `done`; branches to `slow` otherwise. Uses `word` and
+    /// falling through on success. Branches to `slow` otherwise. Uses `word` and
     /// `other`, and `amount` once done with `lhs` and `rhs`.
     fn emit_short_string_concatenation(
         &mut self,
@@ -279,7 +277,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         [lhs, rhs]: [Gpr; 2],
         [word, other, amount]: [Gpr; 3],
         slow: Label,
-        done: Label,
     ) {
         let layout = self.runtime.layout;
         if layout.fly_string_cache == 0 {
@@ -333,7 +330,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm
             .branch64_memory(Condition::NotEqual, &Address::new(other, storage), word, slow);
         self.box_cell_with_tag(output, other, value::STRING_TAG);
-        self.masm.jump(done);
     }
 }
 
