@@ -534,10 +534,16 @@ impl StyleChange {
         )
     }
 
-    /// Whether the change may move a fact the host knows of the render state. One that keeps records alive never does:
-    /// it stages no style input and touches no layout box.
+    /// Record lifetimes and DOM bookkeeping neither stage style inputs nor touch layout boxes.
+    /// The selector tree changes separately through the projection.
     pub(crate) fn may_move_facts(&self) -> bool {
         !self.only_keeps_records_alive()
+            && !matches!(
+                self,
+                Self::UnlinkStyleNodeFromDomOrder { .. }
+                    | Self::SetNodeDomPaintFacts { .. }
+                    | Self::SetElementUniqueNodeId { .. }
+            )
     }
 }
 
