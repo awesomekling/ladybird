@@ -2655,7 +2655,7 @@ fn x86_64_shifts_find_their_amount_in_cl() {
     let text = crate::asm::disassembler::x86_64(&compiled.code[..compiled.data_offset as usize]).join("\n");
     // NB: The macro assembler shifts amounts in other registers in a scratch register, saving RCX in another.
     assert!(text.contains(", cl"), "{text}");
-    assert!(!text.contains("r11d, cl") && !text.contains("mov r10, rcx"), "{text}");
+    assert!(!text.contains("r11d, cl") && !text.contains("movq xmm15, rcx"), "{text}");
 }
 
 #[test]

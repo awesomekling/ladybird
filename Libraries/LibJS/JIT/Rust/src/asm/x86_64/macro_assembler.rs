@@ -34,8 +34,6 @@ use ak::ZoneVec;
 
 /// General scratch register: immediates, call targets, working values.
 const SCRATCH: Gpr = R11;
-/// Second scratch register, only used where `SCRATCH` is already taken.
-const SCRATCH2: Gpr = R10;
 const FP_SCRATCH: Fpr = XMM15;
 
 /// Which of two doubles `min_or_max_double()` takes.
@@ -234,7 +232,7 @@ impl<'a> MacroAssembler<'a> {
     }
 
     /// Shifts by a register amount, which x86 needs in CL. The register allocator puts the amounts of shift nodes there
-    /// (see `SHIFT_AMOUNT_GPR`), and other amounts go through the scratch registers.
+    /// (see `SHIFT_AMOUNT_GPR`), and other amounts borrow RCX, saved in the floating point scratch register.
     fn shift_register(&mut self, op: ShiftOp, width: Width, dst: Gpr, src: Gpr, amount: Gpr) {
         if amount == RCX && dst != RCX {
             self.mov_if_needed(width, dst, src);
@@ -243,12 +241,12 @@ impl<'a> MacroAssembler<'a> {
         }
         self.assembler.mov_rr(W64, SCRATCH, src);
         if amount != RCX {
-            self.assembler.mov_rr(W64, SCRATCH2, RCX);
+            self.assembler.movq_xr(FP_SCRATCH, RCX);
             self.assembler.mov_rr(W64, RCX, amount);
         }
         self.assembler.shift_rcl(op, width, SCRATCH);
         if amount != RCX {
-            self.assembler.mov_rr(W64, RCX, SCRATCH2);
+            self.assembler.movq_rx(RCX, FP_SCRATCH);
         }
         self.assembler.mov_rr(width, dst, SCRATCH);
     }
@@ -409,9 +407,9 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     const CALLEE_SAVED_FPRS: FprSet = FprSet::EMPTY;
     const CALLER_SAVED_GPRS: GprSet = GprSet::of(&[RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11]);
     const CALLER_SAVED_FPRS: FprSet = FprSet(0xffff);
-    const SCRATCH_GPRS: GprSet = GprSet::of(&[SCRATCH, SCRATCH2]);
+    const SCRATCH_GPRS: GprSet = GprSet::of(&[SCRATCH]);
     const SCRATCH_FPRS: FprSet = FprSet::of(&[FP_SCRATCH]);
-    const ALLOCATABLE_GPRS: GprSet = GprSet::of(&[RAX, RCX, RDX, RBX, RSI, RDI, R8, R9, R12, R13, R14, R15]);
+    const ALLOCATABLE_GPRS: GprSet = GprSet::of(&[RAX, RCX, RDX, RBX, RSI, RDI, R8, R9, R10, R12, R13, R14, R15]);
     const ALLOCATABLE_FPRS: FprSet = FprSet(0x7fff);
     const SHIFT_AMOUNT_GPR: Option<Gpr> = Some(RCX);
     const STACK_POINTER: Gpr = RSP;
@@ -1324,9 +1322,12 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             self.assembler.mov_rm(W32, SCRATCH, &Address::new(RSP, 0));
             let bytes = i32::try_from(bytes).expect("stack allocations are smaller than 2 GiB");
             if needs_stack_probes(bytes) {
-                self.assembler.mov_rr(W64, SCRATCH2, RSP);
+                // The probe needs two registers. Borrow R10 only for large stack allocations.
+                self.assembler.movq_xr(FP_SCRATCH, R10);
+                self.assembler.mov_rr(W64, R10, RSP);
                 self.assembler.lea(W64, SCRATCH, &Address::new(RSP, -bytes));
-                self.assembler.probe_stack(SCRATCH2, SCRATCH, Some(bytes));
+                self.assembler.probe_stack(R10, SCRATCH, Some(bytes));
+                self.assembler.movq_rx(R10, FP_SCRATCH);
                 self.assembler.mov_rr(W64, RSP, SCRATCH);
                 return;
             }

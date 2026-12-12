@@ -509,7 +509,7 @@ mod macro_assembler {
             "and rax, qword ptr [8]" => |m| m.and64_imm(RAX, RAX, 0xffff_0000_0000_0000);
             "mov rax, rbx; or rax, qword ptr [0x10]" => |m| m.or64_imm(RAX, RBX, 0xffff_0000_0000_0000);
             "mov rax, rbx; sub rax, qword ptr [0x10]" => |m| m.sub64_imm(RAX, RBX, 1 << 40);
-            "mov r11, rbx; mov r10, rcx; mov rcx, rdx; shl r11, cl; mov rcx, r10; mov rax, r11" => |m| m.shl64(RAX, RBX, RDX);
+            "mov r11, rbx; movq xmm15, rcx; mov rcx, rdx; shl r11, cl; movq rcx, xmm15; mov rax, r11" => |m| m.shl64(RAX, RBX, RDX);
             "mov eax, ebx; shl eax, cl" => |m| m.shl32(RAX, RBX, RCX);
             "mov eax, eax" => |m| m.shl32_imm(RAX, RAX, 32);
             "cmp rbx, rcx; setl al; movzx eax, al" => |m| m.compare64_set(Condition::LessThan, RAX, RBX, RCX);
@@ -578,7 +578,7 @@ mod macro_assembler {
         assert!(!M::ALLOCATABLE_GPRS.contains(M::FRAME_POINTER));
         assert!(M::CALLEE_SAVED_GPRS.intersection(M::CALLER_SAVED_GPRS).is_empty());
         assert!(M::SCRATCH_GPRS.difference(M::CALLER_SAVED_GPRS).is_empty());
-        assert_eq!(M::ALLOCATABLE_GPRS.len(), 12);
+        assert_eq!(M::ALLOCATABLE_GPRS.len(), 13);
         assert_eq!(M::ALLOCATABLE_FPRS.len(), 15);
     }
 }
