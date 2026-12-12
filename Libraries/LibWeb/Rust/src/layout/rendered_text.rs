@@ -1002,13 +1002,18 @@ mod tests {
         arena.write_shape(node).set_parent(parent);
         let sharp_s_first = || content("SSS", 0, 2, vec![edit(0, 1, 0, 2)]);
         arena.set_text_content(node, sharp_s_first());
+        // Consume the initial invalidation so the parent can have cached layout to invalidate again.
+        crate::layout::run_state::LayoutScratch::default().apply_memo_invalidations(&mut arena);
         let epoch = arena.data(parent).fragment_cache_epoch;
+        let text_epoch = arena.data(node).fragment_cache_epoch;
         assert_eq!(arena.rendered_text_offset_for_dom_offset(node, 1, Start), 2);
         arena.set_text_content(node, sharp_s_first());
         assert_eq!(arena.data(parent).fragment_cache_epoch, epoch);
+        assert_eq!(arena.data(node).fragment_cache_epoch, text_epoch);
 
         arena.set_text_content(node, content("SSS", 0, 2, vec![edit(1, 1, 1, 2)]));
         assert_ne!(arena.data(parent).fragment_cache_epoch, epoch);
+        assert_ne!(arena.data(node).fragment_cache_epoch, text_epoch);
         assert_eq!(arena.rendered_text_offset_for_dom_offset(node, 1, Start), 1);
         assert_eq!(arena.dom_offset_for_rendered_text_offset(node, 2, End), 2);
     }

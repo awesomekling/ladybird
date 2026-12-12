@@ -14,7 +14,7 @@
 
 use super::fc_run_cache::FcRunCacheStore;
 use super::in_flow_block_cache::InFlowBlockCacheStore;
-use super::layout_node_arena::IntrinsicSizeCaches;
+use super::layout_node_arena::{AncestorIntrinsicSizes, IntrinsicSizeCaches};
 use super::node_data::NodeSlotId;
 use super::prepared_inline_content::PreparedInlineContentMemos;
 use super::rendered_text::TextMemos;
@@ -41,6 +41,9 @@ pub(crate) struct MemoInvalidations {
     pages: Vec<Option<Box<[SlotNotes; NOTES_PER_PAGE]>>>,
     noted_slots: Vec<u32>,
     dropped_text_states: Vec<u32>,
+    /// The last ancestor chain invalidated for a content change, with its ancestry version.
+    /// Taking the notes before a pass that can cache new results forgets the chain too.
+    pub(super) invalidated_chain: Option<(NodeSlotId, u64, AncestorIntrinsicSizes)>,
 }
 
 impl MemoInvalidations {

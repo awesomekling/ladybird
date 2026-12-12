@@ -55,6 +55,7 @@ impl<T: Copy> ShapeCell<T> {
 pub(crate) struct ShapeWrites {
     all: u64,
     identity: u64,
+    parent_writes: u64,
     style: u64,
     /// One bit per chunk holding a node marked since the last publication, so that publishing visits those alone.
     written_chunks: ForkVec<u64>,
@@ -70,6 +71,11 @@ impl ShapeWrites {
     /// its [`NodeFlag::IDENTITY`] flags, and the node whose style it carries. Installing a style changes none of it.
     pub(crate) fn identity(&self) -> u64 {
         self.identity
+    }
+
+    /// Changes to which boxes a walk up the tree visits, including slot reuse and changes of kind.
+    pub(super) fn ancestry_version(&self) -> u64 {
+        self.identity + self.parent_writes
     }
 
     /// The writes among them that gave a row a style record, but for a row they made, which changes what the row is.
@@ -176,6 +182,7 @@ impl ShapeWriter<'_> {
     }
 
     pub(crate) fn set_parent(&mut self, parent: NodeSlotId) {
+        self.writes.parent_writes += 1;
         self.write(|data| &mut data.parent, parent);
     }
 
