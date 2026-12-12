@@ -30,7 +30,8 @@ if (count(ordered) !== 2 || count(hidden) !== 2 || count(indexed) !== 1 || count
 // CHECK: [[CACHED:v[0-9]+]] = OpenPropertyIteration
 // CHECK: [[HIT:v[0-9]+]] = RefineNotTaggedEquals ([[CACHED]], #empty)
 // CHECK: [[MISS:v[0-9]+]] = CallSlowPath GetObjectPropertyIterator
-// CHECK: [[CACHE:v[0-9]+]] = Phi ([[HIT]], [[MISS]])
+// CHECK: [[KEYS:v[0-9]+]] = Phi ([[HIT]], [[MISS]])
+// CHECK: [[CACHE:v[0-9]+]]:pointer = CellAddress ([[KEYS]])
 // CHECK: [[KEY:v[0-9]+]] = LoadPropertyIteratorKey ([[CACHE]], [[INDEX:v[0-9]+]])
 // CHECK: ProbeHasOwnProperty ({{v[0-9]+}}, [[KEY]], [[CACHE]], [[INDEX]])
 // CHECK: ProbeKeyedCache cache {{[0-9]+}} ({{v[0-9]+}}, [[KEY]], [[CACHE]], [[INDEX]])

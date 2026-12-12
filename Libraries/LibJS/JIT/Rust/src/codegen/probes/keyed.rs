@@ -344,13 +344,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
         let [cache, offset] = temps;
-        self.emit_unbox_cell(cache, keys);
         // NB: Both shapes are compressed.
         self.masm
             .load32(scratch, &Address::new(cell, self.runtime.offsets.object_shape as i32));
         self.masm.branch32_memory(
             Condition::NotEqual,
-            &Address::new(cache, layout.property_iterator_shape as i32),
+            &Address::new(keys, layout.property_iterator_shape as i32),
             scratch,
             miss,
         );
@@ -358,7 +357,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: Int32 values only have their low 32 bits defined.
         self.masm.move32(offset, index);
         self.masm
-            .load8(scratch, &Address::new(cache, layout.property_iterator_fast_path as i32));
+            .load8(scratch, &Address::new(keys, layout.property_iterator_fast_path as i32));
         self.masm.branch32_imm(
             Condition::Equal,
             scratch,
@@ -367,7 +366,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.load64(
             cache,
-            &Address::new(cache, layout.property_iterator_property_offsets as i32),
+            &Address::new(keys, layout.property_iterator_property_offsets as i32),
         );
         self.masm.branch64_imm(Condition::Equal, cache, 0, miss);
         self.masm
@@ -557,10 +556,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             object.shape.compressed(),
             miss,
         );
-        self.emit_unbox_cell(temp, self.input(node, 2));
         self.masm.branch32_memory_imm(
             Condition::NotEqual,
-            &Address::new(temp, layout.property_iterator_indexed_property_count as i32),
+            &Address::new(
+                self.input(node, 2),
+                layout.property_iterator_indexed_property_count as i32,
+            ),
             0,
             miss,
         );
