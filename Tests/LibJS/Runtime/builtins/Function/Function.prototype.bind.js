@@ -11,6 +11,25 @@ describe("basic behavior", () => {
         expect(getB.bind("bar")()).toBe("B");
     });
 
+    test("a bound callback can unwind through map and run again", () => {
+        function add(offset, value, index, array) {
+            if (value === this.stop) throw array;
+            return offset + value + index;
+        }
+
+        const callback = add.bind({ stop: 3 }, 10);
+        const values = [1, 2, 3];
+        for (let i = 0; i < 10; ++i) {
+            try {
+                values.map(callback);
+                expect().fail();
+            } catch (error) {
+                expect(error).toBe(values);
+            }
+            expect([4, 5].map(callback)).toEqual([14, 16]);
+        }
+    });
+
     test("bound functions work with array functions", () => {
         var Make3 = Number.bind(null, 3);
         expect([55].map(Make3)[0]).toBe(3);

@@ -157,6 +157,9 @@ profilingTest("calls record where their callee forwarded them to", () => {
     function viaBound(f) {
         return f(2);
     }
+    function viaBoundInline(f) {
+        return f(3);
+    }
     let sum = 0;
     function add(value) {
         sum += value;
@@ -166,10 +169,14 @@ profilingTest("calls record where their callee forwarded them to", () => {
         values.forEach(add);
         return sum;
     }
-    for (const f of [viaCall, viaApply, viaBound, viaCallback]) jit.prepare(f);
+    for (const f of [viaCall, viaApply, viaBound, viaBoundInline, viaCallback]) jit.prepare(f);
+    // The first call compiles target. Once it has bytecode, the inline frame returns directly
+    // to the caller, bypassing the slow path that records the return value.
+    const bound = target.bind(null, 1);
+    expect(viaBound(bound)).toBe(3);
+    expect(viaBoundInline(bound)).toBe(4);
     viaCall(target);
     viaApply(target);
-    viaBound(target.bind(null, 1));
     viaCallback([1, 2]);
     expect(feedbackOf(viaCall, "Call")).toBe(
         "call#0: target=native function call flags=SawNative forwarded by call with 2 arguments to function target returned: Int32"
@@ -179,6 +186,9 @@ profilingTest("calls record where their callee forwarded them to", () => {
     );
     expect(feedbackOf(viaBound, "Call")).toBe(
         "call#0: target=function target flags=SawNative forwarded by bound with 2 arguments to function target returned: Int32"
+    );
+    expect(feedbackOf(viaBoundInline, "Call")).toBe(
+        "call#0: target=function target flags=SawNative forwarded by bound with 2 arguments to function target returned: none"
     );
     expect(feedbackOf(viaCallback, "Call")).toBe(
         "call#0: target=native function forEach flags=SawNative forwarded by callback with 0 arguments to function add returned: none"

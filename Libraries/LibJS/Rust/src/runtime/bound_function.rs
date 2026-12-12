@@ -200,10 +200,6 @@ impl BoundFunction {
         self.bound_arguments().len()
     }
 
-    pub fn bound_argument(&self, index: usize) -> Value {
-        self.bound_arguments()[index]
-    }
-
     pub fn bound_arguments(&self) -> &[Value] {
         let values = self.bound_arguments.values.get();
         if values.is_null() {

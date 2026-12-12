@@ -353,46 +353,6 @@ pub fn call(
     values: &mut op::CallValues,
     arguments: &[Value],
 ) -> SlowPathControl {
-    if values.callee.is_object()
-        && let Some(bound) = values.callee.as_object().downcast::<BoundFunction>()
-    {
-        let target = Value::from_object(bound.bound_target_function()).as_cell();
-        let argument_count = bound.bound_arguments_count() + arguments.len();
-        feedback::record_forwarded_call(
-            vm,
-            vm.running_execution_context_ref(),
-            pc,
-            values.callee.as_cell(),
-            target,
-            CallFeedbackForwarding::Bound,
-            argument_count,
-        );
-    }
-    if let Some(builtin) = value_as_native_javascript_backed_function(values.callee)
-        && vm.is_in_current_realm(builtin.as_function_object_gc())
-        && let Some(executable) = builtin.inline_call_executable(vm)
-    {
-        record_callback(vm, vm.running_execution_context_ref(), pc, builtin, arguments);
-        // NB: Stack traces show the caller at its program counter.
-        vm.running_execution_context_ref().program_counter.set(pc);
-        // The inline frame dispatches straight to bytecode. Let the ordinary call enter
-        // compiled code through run_executable() when the builtin has its own JIT entry.
-        if !crate::jit::entry_exit::can_enter_jit_code(vm, &executable)
-            && vm
-                .push_builtin_inline_frame(
-                    builtin,
-                    executable,
-                    arguments,
-                    argument_count_of(arguments.len()),
-                    pc + instruction.length(),
-                    instruction.dst.0.into(),
-                    values.this_value,
-                )
-                .is_some()
-        {
-            return SlowPathControl::dispatch_at(0);
-        }
-    }
     asm_try!(
         vm,
         pc,
@@ -1063,40 +1023,90 @@ pub(crate) fn record_callback(
     );
 }
 
-/// `value` as a builtin written in JavaScript, if it is one.
-pub(crate) fn value_as_native_javascript_backed_function(value: Value) -> Option<Gc<NativeJavaScriptBackedFunction>> {
-    if !value.is_object() {
-        return None;
+// 10.4.1.1 [[Call]] ( thisArgument, argumentsList ), https://tc39.es/ecma262/#sec-bound-function-exotic-objects-call-thisargument-argumentslist
+/// Forward one bound call. Only the outermost call has a feedback site of its own.
+pub(crate) fn forward_bound_call<R>(
+    vm: &Vm,
+    site: Option<(&ExecutionContext, u32)>,
+    bound: Gc<BoundFunction>,
+    arguments: &[Value],
+    call: impl FnOnce(Value, Value, &[Value]) -> R,
+) -> R {
+    let target = Value::from_object(bound.bound_target_function());
+    let bound_arguments = bound.bound_arguments();
+    let count = bound_arguments.len() + arguments.len();
+    if let Some((frame, pc)) = site {
+        feedback::record_forwarded_call(
+            vm,
+            frame,
+            pc,
+            bound.upcast::<CellHeader>(),
+            target.as_cell(),
+            CallFeedbackForwarding::Bound,
+            count,
+        );
     }
-    value.as_object().downcast::<NativeJavaScriptBackedFunction>()
+    if bound_arguments.is_empty() {
+        return call(target, bound.bound_this(), arguments);
+    }
+    let mut list = ArgumentStorage::empty();
+    list.fill(vm, count, |slots| {
+        let (prefix, suffix) = slots.split_at_mut(bound_arguments.len());
+        prefix.copy_from_slice(bound_arguments);
+        suffix.copy_from_slice(arguments);
+    });
+    call(target, bound.bound_this(), &list.values())
 }
 
-// Try to inline a JS-to-JS call by building the callee frame through the
-// shared VM::push_inline_frame() helper. Returns whether the callee frame
-// was pushed; if not, the caller keeps handling the Call itself.
+/// Try to push a frame for the interpreter's Call handler, which enters either bytecode or JIT code.
 pub fn try_inline_call(vm: &Vm, pc: u32, instruction: &op::Call, values: &op::CallValues, arguments: &[Value]) -> bool {
-    let callee = values.callee;
-    let Some(callee_function) = value_as_ecmascript_function_object(callee) else {
-        return false;
+    let caller = vm.running_execution_context_ref();
+    // NB: Stack traces show the caller at its program counter.
+    caller.program_counter.set(pc);
+    let return_pc = pc + instruction.length();
+    let dst = instruction.dst.0.into();
+    let push = |callee, this_value, arguments: &[Value]| {
+        let Some(function) = value_as_ecmascript_function_object(callee) else {
+            return false;
+        };
+        if !function.can_inline_call() || !vm.is_in_current_realm(function.as_function_object_gc()) {
+            return false;
+        }
+        vm.push_inline_frame(
+            function,
+            function.inline_call_executable(),
+            arguments,
+            return_pc,
+            dst,
+            this_value,
+            None,
+            false,
+        )
+        .is_some()
     };
 
-    if !callee_function.can_inline_call() || !vm.is_in_current_realm(callee_function.as_function_object_gc()) {
-        return false;
+    let callee = values.callee.as_object();
+    if let Some(bound) = callee.downcast::<BoundFunction>() {
+        return forward_bound_call(vm, Some((caller, pc)), bound, arguments, push);
     }
-
-    // NB: Stack traces show the caller at its program counter.
-    vm.running_execution_context_ref().program_counter.set(pc);
-    vm.push_inline_frame(
-        callee_function,
-        callee_function.inline_call_executable(),
-        arguments,
-        pc + instruction.length(),
-        instruction.dst.0.into(),
-        values.this_value,
-        None,
-        false,
-    )
-    .is_some()
+    if let Some(builtin) = callee.downcast::<NativeJavaScriptBackedFunction>()
+        && vm.is_in_current_realm(builtin.as_function_object_gc())
+        && let Some(executable) = builtin.inline_call_executable(vm)
+    {
+        record_callback(vm, caller, pc, builtin, arguments);
+        return vm
+            .push_builtin_inline_frame(
+                builtin,
+                executable,
+                arguments,
+                argument_count_of(arguments.len()),
+                return_pc,
+                dst,
+                values.this_value,
+            )
+            .is_some();
+    }
+    push(values.callee, values.this_value, arguments)
 }
 
 fn function_name_prefix_of(raw_prefix: u8) -> FunctionNamePrefix {
