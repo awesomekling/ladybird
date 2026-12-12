@@ -38,7 +38,7 @@ pub struct ImageProviderCore {
 }
 
 /// Where SVGImageElement holds its ImageProviderCore, which SVG/SVGImageElement.cpp asserts.
-pub const SVG_IMAGE_ELEMENT_IMAGE_PROVIDER_CORE_OFFSET: usize = 264;
+pub const SVG_IMAGE_ELEMENT_IMAGE_PROVIDER_CORE_OFFSET: usize = 240;
 /// Where HTMLObjectElement holds its ImageProviderCore, which HTML/HTMLObjectElement.cpp asserts.
 pub const HTML_OBJECT_ELEMENT_IMAGE_PROVIDER_CORE_OFFSET: usize = 240;
 /// Where HTMLEmbedElement holds its ImageProviderCore, which HTML/HTMLEmbedElement.cpp asserts.
