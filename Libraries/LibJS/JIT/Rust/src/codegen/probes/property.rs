@@ -31,6 +31,9 @@ use crate::snapshot::PropertyCacheKind;
 pub(in crate::codegen) enum CacheProbe {
     GetById {
         cache: u32,
+        primitive: Label,
+        have_object: Label,
+        missing: Label,
     },
     PutById,
     /// The runtime's `hasOwnProperty` (if `own`) or `in` helper, which
@@ -356,10 +359,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (failure, done) = (self.probe_failure_label(), self.masm.new_label());
         let fail = failure.0;
         let probe = self.masm.new_label();
+        let primitive = self.masm.new_label();
+        let have_object = self.masm.new_label();
+        let missing = self.masm.new_label();
         self.deferred_cache_probes.push(DeferredCacheProbe {
             node,
             executable,
-            probe: CacheProbe::GetById { cache: cache_index },
+            probe: CacheProbe::GetById {
+                cache: cache_index,
+                primitive,
+                have_object,
+                missing,
+            },
             entry: probe,
             hit: done,
             miss: fail,
@@ -367,30 +378,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         let base = self.input(node, 0);
         self.extract_tag(scratch, base);
-        let snapshot = &self.snapshot.executables[executable as usize];
-        let prototypes = [
-            (value::STRING_TAG, snapshot.string_prototype),
-            (value::INT32_TAG, snapshot.number_prototype),
-            (value::BOOLEAN_TAG, snapshot.boolean_prototype),
-        ]
-        .map(|(tag, prototype)| Some((tag, prototype?, self.masm.new_label())));
-        let (is_object, have_object) = (self.masm.new_label(), self.masm.new_label());
-        self.branch_on_extracted_tag(Condition::Equal, scratch, value::OBJECT_TAG, is_object);
-        for (tag, _, label) in prototypes.iter().flatten() {
-            self.branch_on_extracted_tag(Condition::Equal, scratch, *tag, *label);
-        }
-        // Doubles are numbers too.
-        if let Some((_, _, number)) = prototypes.iter().flatten().find(|(tag, ..)| *tag == value::INT32_TAG) {
-            self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::BASE_TAG, *number);
-        }
-        self.masm.jump(fail);
-        for (_, prototype, label) in prototypes.into_iter().flatten() {
-            self.masm.bind(label);
-            self.move_cell(object, prototype);
-            self.masm.jump(have_object);
-        }
-        self.masm.bind(is_object);
+        self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::OBJECT_TAG, primitive);
         self.emit_unbox_cell(object, base);
         self.masm.bind(have_object);
         // NB: The runtime also fills the VM's keyed lookup cache for the names of megamorphic caches (see
@@ -404,23 +392,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             MegamorphicKey::Named,
             vm_cache.unwrap_or(probe),
         )?;
-        let present = self.masm.new_label();
         self.masm.branch32_memory_imm(
-            Condition::NotEqual,
+            Condition::Equal,
             &Address::new(entry, layout.property_lookup_cache_entry_type as i32),
             layout.property_lookup_cache_entry_type_get_missing_property as i32,
-            present,
+            missing,
         );
-        let validity = Address::new(
-            entry,
-            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
-        );
-        self.branch_unless_property_absence_applies(object, shape, &validity, probe);
-        self.masm.move_imm64(output, value::UNDEFINED);
-        self.masm.jump(done);
 
         // Properties found in a prototype need its chain to be unchanged.
-        self.masm.bind(present);
         let own = self.masm.new_label();
         self.masm.load64(
             scratch,
@@ -897,10 +876,67 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Ok(())
     }
 
+    /// Keep the common case of an object with a property contiguous. A primitive
+    /// arrives with its tag in the scratch register and rejoins the same lookup
+    /// with its prototype. A cached absence still needs its validity checks.
+    fn emit_deferred_get_by_id(
+        &mut self,
+        deferred: &DeferredCacheProbe,
+        primitive: Label,
+        have_object: Label,
+        missing: Label,
+    ) {
+        let CacheRegisters { object, shape, entry } = self.cache_registers(deferred.node);
+        let scratch = self.pinned.scratch;
+        let layout = self.runtime.layout;
+        let executable = deferred.executable;
+        let fail = deferred.miss;
+        self.masm.bind(primitive);
+        let snapshot = &self.snapshot.executables[executable as usize];
+        let prototypes = [
+            (value::STRING_TAG, snapshot.string_prototype),
+            (value::INT32_TAG, snapshot.number_prototype),
+            (value::BOOLEAN_TAG, snapshot.boolean_prototype),
+        ]
+        .map(|(tag, prototype)| Some((tag, prototype?, self.masm.new_label())));
+        for (tag, _, label) in prototypes.iter().flatten() {
+            self.branch_on_extracted_tag(Condition::Equal, scratch, *tag, *label);
+        }
+        // Doubles are numbers too.
+        if let Some((_, _, number)) = prototypes.iter().flatten().find(|(tag, ..)| *tag == value::INT32_TAG) {
+            self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::BASE_TAG, *number);
+        }
+        self.masm.jump(fail);
+        for (_, prototype, label) in prototypes.into_iter().flatten() {
+            self.masm.bind(label);
+            self.move_cell(object, prototype);
+            self.masm.jump(have_object);
+        }
+
+        self.masm.bind(missing);
+        let validity = Address::new(
+            entry,
+            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
+        );
+        self.branch_unless_property_absence_applies(object, shape, &validity, deferred.entry);
+        self.masm.move_imm64(self.output(deferred.node), value::UNDEFINED);
+        self.masm.jump(deferred.hit);
+    }
+
     /// The runtime probes of the cache probe nodes, out of line.
     pub(in crate::codegen) fn emit_deferred_cache_probes(&mut self) -> Result<(), CompileFailure> {
         for deferred in self.deferred_cache_probes.take() {
             self.emitting = Some(deferred.node);
+            if let CacheProbe::GetById {
+                primitive,
+                have_object,
+                missing,
+                ..
+            } = deferred.probe
+            {
+                self.emit_deferred_get_by_id(&deferred, primitive, have_object, missing);
+            }
             self.masm.bind(deferred.entry);
             let pc = self.graph.node(deferred.node).pc;
             self.emit_cache_probe(
@@ -939,7 +975,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let hit = self.masm.new_label();
         let base = self.input(node, 0);
         match probe {
-            CacheProbe::GetById { cache } => {
+            CacheProbe::GetById { cache, .. } => {
                 if base != arguments[0] {
                     self.masm.move64(arguments[0], base);
                 }
