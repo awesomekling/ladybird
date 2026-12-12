@@ -39,31 +39,33 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
         let is_interned = layout.primitive_string_is_interned as i32;
-        let interned_mask = u32::from(layout.primitive_string_interned_mask);
+        // Both tagged inputs are dead after unboxing, so the output can hold the second
+        // pointer through the flag, length and storage comparisons.
+        self.emit_unbox_cell(temp, lhs);
+        self.emit_unbox_cell(output, rhs);
         let contents = self.masm.new_label();
-        for string in [lhs, rhs] {
-            self.emit_unbox_cell(temp, string);
-            self.masm.load8(scratch, &Address::new(temp, is_interned));
-            self.masm
-                .branch_test32(Condition::Zero, scratch, interned_mask, contents);
+        for string in [temp, output] {
+            self.masm.branch_test8_memory(
+                Condition::Zero,
+                &Address::new(string, is_interned),
+                layout.primitive_string_interned_mask,
+                scratch,
+                contents,
+            );
         }
         self.masm.jump(not_equal);
 
         self.masm.bind(contents);
         let length = layout.primitive_string_length as i32;
-        self.emit_unbox_cell(temp, lhs);
-        self.masm.load32(temp, &Address::new(temp, length));
-        self.emit_unbox_cell(scratch, rhs);
+        self.masm.load32(scratch, &Address::new(temp, length));
         self.masm
-            .branch32_memory(Condition::NotEqual, &Address::new(scratch, length), temp, not_equal);
+            .branch32_memory(Condition::NotEqual, &Address::new(output, length), scratch, not_equal);
         // NB: Strings without storage yet (deferred ones) have no short flag.
         let storage = layout.primitive_string_storage as i32;
         let short_flag = u32::from(layout.utf16_short_string_flag);
-        self.emit_unbox_cell(temp, lhs);
         self.masm.load64(temp, &Address::new(temp, storage));
         self.masm.branch_test32(Condition::Zero, temp, short_flag, slow);
-        self.emit_unbox_cell(scratch, rhs);
-        self.masm.load64(scratch, &Address::new(scratch, storage));
+        self.masm.load64(scratch, &Address::new(output, storage));
         self.masm.branch_test32(Condition::Zero, scratch, short_flag, slow);
         self.masm.branch64(Condition::Equal, temp, scratch, equal);
         self.masm.jump(not_equal);
