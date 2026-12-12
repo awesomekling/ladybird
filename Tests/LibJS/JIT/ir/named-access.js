@@ -45,7 +45,8 @@ jit.compile(getY);
 // CHECK: ShapeSwitch ([[OBJECT:v[0-9]+]], [[ADDRESS:v[0-9]+]])
 // CHECK: [[REFINED:v[0-9]+]] = RefineShape {{.*}}([[OBJECT]], [[ADDRESS]])
 // CHECK-NEXT: [[CASE_ADDRESS:v[0-9]+]]:pointer = CellAddress ([[REFINED]])
-// CHECK-NEXT: LoadNamed {{.*}}([[REFINED]], [[CASE_ADDRESS]])
+// CHECK-NEXT: [[STORAGE:v[0-9]+]]:pointer = LoadPropertyStorage ([[CASE_ADDRESS]])
+// CHECK-NEXT: LoadNamed {{.*}}([[REFINED]], [[STORAGE]])
 
 // Global variables whose caches found nothing to speculate on, like these
 // accessors, probe the global variable caches like the interpreter does. The

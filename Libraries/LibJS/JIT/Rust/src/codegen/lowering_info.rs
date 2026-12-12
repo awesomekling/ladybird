@@ -448,7 +448,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckAccessorFunction { .. } => plain.with_temps(1),
         Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => plain,
         // The object's property storage.
-        Op::AddNamed { .. } | Op::StoreNamed { .. } => plain.with_temps(1),
+        Op::LoadPropertyStorage | Op::StoreNamed { .. } => plain,
+        Op::AddNamed { .. } => plain.with_temps(1),
         Op::Jump { .. } => plain,
         Op::Branch { condition, .. } => branch_lowering_info(*condition, plain),
         Op::BranchTruthy { .. } | Op::BranchOnPc { .. } | Op::ShapeSwitch { .. } => plain,

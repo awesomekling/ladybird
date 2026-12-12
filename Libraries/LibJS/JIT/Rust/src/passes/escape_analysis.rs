@@ -138,8 +138,10 @@ fn analyze<'w>(graph: &Graph, work: &'w Zone, placed: &[NodeId], escaping: &[Nod
         changed = false;
         for node in placed {
             let data = graph.node(*node);
-            let stands_for_input = matches!(data.op, Op::EmptyToUndefined | Op::CellAddress)
-                || data.op.refined_input() == Some(0) && data.repr.is_some();
+            let stands_for_input = matches!(
+                data.op,
+                Op::EmptyToUndefined | Op::CellAddress | Op::LoadPropertyStorage
+            ) || data.op.refined_input() == Some(0) && data.repr.is_some();
             if !stands_for_input || roots.contains_key(node) {
                 continue;
             }
@@ -232,13 +234,16 @@ fn analyze<'w>(graph: &Graph, work: &'w Zone, placed: &[NodeId], escaping: &[Nod
             };
             // NB: Closures have no properties that this pass knows.
             if closures.contains(&root) {
-                if !matches!(data.op, Op::EmptyToUndefined | Op::CellAddress | Op::CheckObject) {
+                if !matches!(
+                    data.op,
+                    Op::EmptyToUndefined | Op::CellAddress | Op::LoadPropertyStorage | Op::CheckObject
+                ) {
                     escaped.insert(root.index());
                 }
                 continue;
             }
             let accesses_object = match &data.op {
-                Op::EmptyToUndefined | Op::CellAddress | Op::CheckObject => true,
+                Op::EmptyToUndefined | Op::CellAddress | Op::LoadPropertyStorage | Op::CheckObject => true,
                 Op::LoadNamed { offset, .. } => *offset < count,
                 Op::CheckShape { shapes } => shapes
                     .iter()
@@ -684,7 +689,11 @@ fn replace_objects<'w>(graph: &mut Graph, analysis: &Analysis, work: &'w Zone) -
                     replacements.replace(node, value);
                     removed.insert(node.index());
                 }
-                Op::CheckShape { .. } | Op::CheckObject | Op::EmptyToUndefined | Op::CellAddress
+                Op::CheckShape { .. }
+                | Op::CheckObject
+                | Op::EmptyToUndefined
+                | Op::CellAddress
+                | Op::LoadPropertyStorage
                     if object.is_some() =>
                 {
                     // NB: What a removed check refined is the object itself.

@@ -1037,8 +1037,9 @@ pub(crate) mod property_access {
               CheckObject ([[V1]]) [[[FS0]]]
               [[V3]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100] ([[V1]], [[V3]]) [[[FS0]]]
-              [[V6]] = LoadNamed +2 ([[V1]], [[V3]]) [[[FS0]]]
-              [[V16]] = LoadNamed +3 ([[V1]], [[V3]]) [[[FS1]]]
+              [[V100]]:pointer = LoadPropertyStorage ([[V3]])
+              [[V6]] = LoadNamed +2 ([[V1]], [[V100]]) [[[FS0]]]
+              [[V16]] = LoadNamed +3 ([[V1]], [[V100]]) [[[FS1]]]
               [[V17]] = EmptyToUndefined ([[V16]])
               Return ([[V17]])
             frame states:
@@ -1072,13 +1073,14 @@ pub(crate) mod property_access {
               CheckObject ([[V1]]) [[[FS0]]]
               [[V3]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100, 0x200] ([[V1]], [[V3]]) [[[FS0]]]
-              [[V6]] = LoadNamed +2 ([[V1]], [[V3]]) [[[FS0]]]
+              [[V100]]:pointer = LoadPropertyStorage ([[V3]])
+              [[V6]] = LoadNamed +2 ([[V1]], [[V100]]) [[[FS0]]]
               ShapeSwitch ([[V1]], [[V3]]) [0x100 -> [[B2]], 0x200 -> [[B3]]] [[[FS1]]]
             [[B2]] <- [[B1]]:
-              [[V12]] = LoadNamed +4 ([[V1]], [[V3]]) [[[FS1]]]
+              [[V12]] = LoadNamed +4 ([[V1]], [[V100]]) [[[FS1]]]
               Jump [[B4]]
             [[B3]] <- [[B1]]:
-              [[V16]] = LoadNamed +5 ([[V1]], [[V3]]) [[[FS1]]]
+              [[V16]] = LoadNamed +5 ([[V1]], [[V100]]) [[[FS1]]]
               Jump [[B4]]
             [[B4]] <- [[B2]], [[B3]]:
               [[V18]] = Phi ([[V12]], [[V16]])
@@ -1180,7 +1182,8 @@ pub(crate) mod property_access {
               [[V3]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100@3] ([[V1]], [[V3]]) [[[FS0]]]
               CheckPrototypeChainValid 0x8000 [[[FS0]]]
-              [[V8]] = LoadNamed +1 (#0xfff9000000007000, #pointer:0x7000) [[[FS0]]]
+              [[V100]]:pointer = LoadPropertyStorage (#pointer:0x7000)
+              [[V8]] = LoadNamed +1 (#0xfff9000000007000, [[V100]]) [[[FS0]]]
               [[V9]] = EmptyToUndefined ([[V8]])
               Return ([[V9]])
             frame states:
@@ -1398,7 +1401,8 @@ pub(crate) mod property_access {
               [[V3]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100] ([[V1]], [[V3]]) [[[FS0]]]
               CheckPrototypeChainValid 0x8000 [[[FS0]]]
-              [[V9]] = LoadNamed +1 (#0xfff9000000007000, #pointer:0x7000) [[[FS0]]]
+              [[V100]]:pointer = LoadPropertyStorage (#pointer:0x7000)
+              [[V9]] = LoadNamed +1 (#0xfff9000000007000, [[V100]]) [[[FS0]]]
               CheckValue 0xfff9000000009000 ([[V9]]) [[[FS0]]]
               Return (#0xfff9000000009000)
             frame states:
@@ -1556,7 +1560,8 @@ pub(crate) mod property_access {
               CheckObject ([[V2]]) [[[FS0]]]
               [[V4]]:pointer = CellAddress ([[V2]])
               CheckShape [0x100] ([[V2]], [[V4]]) [[[FS0]]]
-              [[V7]] = LoadNamed +2 ([[V2]], [[V4]]) [[[FS0]]]
+              [[V100]]:pointer = LoadPropertyStorage ([[V4]])
+              [[V7]] = LoadNamed +2 ([[V2]], [[V100]]) [[[FS0]]]
               [[V8]] = EmptyToUndefined ([[V7]])
               Return ([[V8]])
             frame states:
@@ -1694,10 +1699,12 @@ pub(crate) mod property_access {
               CheckObject ([[V1]]) [[[FS0]]]
               [[V4]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100] ([[V1]], [[V4]]) [[[FS0]]]
-              StoreNamed +2 ([[V1]], #10, [[V4]]) [[[FS0]]]
+              [[V100]]:pointer = LoadPropertyStorage ([[V4]])
+              StoreNamed +2 ([[V1]], #10, [[V100]]) [[[FS0]]]
               [[V14]] = CallSlowPath Exp @15 ([[V13]], #10) [[[FS1]]]
               CheckShape [0x100] ([[V1]], [[V4]]) [[[FS2]]]
-              [[V19]] = LoadNamed +2 ([[V1]], [[V4]]) [[[FS2]]]
+              [[V101]]:pointer = LoadPropertyStorage ([[V4]])
+              [[V19]] = LoadNamed +2 ([[V1]], [[V101]]) [[[FS2]]]
               [[V20]] = EmptyToUndefined ([[V19]])
               Return ([[V20]])
             frame states:

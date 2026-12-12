@@ -116,9 +116,9 @@ impl Inputs {
     const POINTER: Self = Self::Exactly(&[Repr::Pointer]);
     const POINTER_2: Self = Self::Exactly(&[Repr::Pointer, Repr::Pointer]);
     const POINTER_INT32: Self = Self::Exactly(&[Repr::Pointer, Repr::Int32]);
-    /// An object and its `CellAddress`.
+    /// An object and its `CellAddress` or `LoadPropertyStorage`.
     const OBJECT: Self = Self::Exactly(&[Repr::Tagged, Repr::Pointer]);
-    /// An object, a value and the object's `CellAddress`.
+    /// An object, a value and the object's `CellAddress` or `LoadPropertyStorage`.
     const OBJECT_VALUE: Self = Self::Exactly(&[Repr::Tagged, Repr::Tagged, Repr::Pointer]);
     /// Any number of tagged values.
     const TAGGED_ANY: Self = Self::AtLeast(&[], Repr::Tagged);
@@ -386,6 +386,9 @@ impl Op<'_> {
             }
             Op::CheckNotHole => OpInfo::check(ExitKind::OutOfBounds, I::TAGGED),
             Op::CheckInitialized => OpInfo::check(ExitKind::Uninitialized, I::TAGGED),
+            Op::LoadPropertyStorage => {
+                OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::PROPERTY_STORAGE))
+            }
             Op::CellAddress => OpInfo::pure(I::TAGGED),
             Op::AllocateObject { .. } => OpInfo::pure(I::NONE)
                 .with_properties(P {

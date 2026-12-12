@@ -2072,13 +2072,17 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm
                     .branch32_memory_cell(Condition::NotEqual, &field, function.compressed(), exit);
             }
+            Op::LoadPropertyStorage => {
+                let storage = Address::new(
+                    self.input(node_id, 0),
+                    self.runtime.offsets.object_named_properties as i32,
+                );
+                self.masm.load64(self.output(node_id), &storage);
+            }
             Op::LoadNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
                 let output = self.output(node_id);
-                let slot = self.named_property_address(output, *offset)?;
-                let cell = self.cell_address_of(node_id, output, 1);
-                let storage = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
-                self.masm.load64(output, &storage);
+                let slot = self.named_property_address(self.input(node_id, 1), *offset)?;
                 if let Some(exit) = exit {
                     self.emit_exit_if_accessor(&slot, exit);
                 }
@@ -2086,11 +2090,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::StoreNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
-                let storage = self.temp(node_id, 0);
-                let slot = self.named_property_address(storage, *offset)?;
-                let cell = self.cell_address_of(node_id, storage, 2);
-                let storage_field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
-                self.masm.load64(storage, &storage_field);
+                let slot = self.named_property_address(self.input(node_id, 2), *offset)?;
                 if let Some(exit) = exit {
                     self.emit_exit_if_accessor(&slot, exit);
                 }

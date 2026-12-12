@@ -466,6 +466,8 @@ pub(super) enum Location {
     Binding { environment: NodeId, index: u32 },
     /// An element count of `object`.
     ElementCount { count: ElementCount, object: NodeId },
+    /// The pointer to the named properties of `object`.
+    PropertyStorage { object: NodeId },
     /// The cached storage offset of a typed array.
     TypedArrayDataOffset { object: NodeId },
     /// The element at `index` of the elements of `kind` of `storage`: the
@@ -505,6 +507,7 @@ impl Location {
     /// The abstract locations whose writes change the contents.
     fn locations(self) -> Locations {
         match self {
+            Location::PropertyStorage { .. } => Locations::PROPERTY_STORAGE,
             Location::Named { .. } => Locations::NAMED_SLOTS,
             Location::GlobalBinding { .. } => Locations::GLOBAL_BINDINGS,
             Location::Binding { .. } => Locations::BINDINGS.union(Locations::GLOBAL_BINDINGS),
@@ -518,6 +521,7 @@ impl Location {
         match self {
             Location::Named { object, .. }
             | Location::ElementCount { object, .. }
+            | Location::PropertyStorage { object }
             | Location::TypedArrayDataOffset { object } => Some(object),
             // NB: Typed arrays may share their buffers, so every write of
             //     elements may change the elements of any storage.

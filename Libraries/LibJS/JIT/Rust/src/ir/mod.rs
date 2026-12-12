@@ -824,6 +824,9 @@ define_ops! {
         /// Nodes accessing an object take it as an extra input, so that one
         /// decoding of the tagged value serves all of them.
         CellAddress,
+        /// The pointer to the named properties of the object at the cell address in input 0.
+        /// Users also take the tagged object to keep it alive.
+        LoadPropertyStorage,
         /// A new plain object of `shape` (see `ObjectAllocationInfo`), whose
         /// `property_count` named properties are all `undefined`, with room for
         /// `reserve` (at least `property_count`) properties inline, for the
@@ -1002,8 +1005,7 @@ define_ops! {
         },
         /// Loads the named property at `offset` of the object in input 0. Exits
         /// if the property holds an accessor, unless checks before it ensure
-        /// that it `holds_data`. An optional input 1 is the object's
-        /// `CellAddress`.
+        /// that it `holds_data`. Input 1 is its `LoadPropertyStorage`.
         LoadNamed {
             offset: u32,
             holds_data: bool,
@@ -1021,8 +1023,8 @@ define_ops! {
         },
         /// Stores input 1 into the named property at `offset` of the object in
         /// input 0, which already exists. Exits if the property holds an accessor,
-        /// unless checks before it ensure that it `holds_data`. An optional input
-        /// 2 is the object's `CellAddress`.
+        /// unless checks before it ensure that it `holds_data`. Input 2 is its
+        /// `LoadPropertyStorage`.
         StoreNamed {
             offset: u32,
             holds_data: bool,

@@ -248,6 +248,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         Op::CheckIdentityComparable => inputs.after(f, format_args!("CheckIdentityComparable")),
         Op::BoxInt32 => inputs.after(f, format_args!("BoxInt32")),
         Op::BoxBool => inputs.after(f, format_args!("BoxBool")),
+        Op::LoadPropertyStorage => inputs.after(f, format_args!("LoadPropertyStorage")),
         Op::CellAddress => inputs.after(f, format_args!("CellAddress")),
         Op::Int32Binary { op } => inputs.after(f, format_args!("Int32{op:?}")),
         Op::Int32WrappingBinary { op } => inputs.after(f, format_args!("Int32Wrapping{op:?}")),

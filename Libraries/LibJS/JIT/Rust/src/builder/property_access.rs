@@ -162,6 +162,11 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         self.emit_checked(Op::AssumeValid, &[], None);
     }
 
+    fn load_property_storage(&mut self, object: NodeId) -> NodeId {
+        let address = self.cell_address(object);
+        self.emit(Op::LoadPropertyStorage, &[address], Some(Repr::Pointer))
+    }
+
     pub(super) fn load_named(&mut self, object: NodeId, offset: u32) -> NodeId {
         self.load_named_holding(object, offset, false)
     }
@@ -169,7 +174,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// Loads the named property at `offset` of `object`, which checks before
     /// ensure holds data if `holds_data`.
     pub(super) fn load_named_holding(&mut self, object: NodeId, offset: u32, holds_data: bool) -> NodeId {
-        let address = self.cell_address(object);
+        let address = self.load_property_storage(object);
         let op = Op::LoadNamed { offset, holds_data };
         if holds_data {
             return self.emit(op, &[object, address], Some(Repr::Tagged));
@@ -184,7 +189,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// Stores into the named property at `offset` of `object`, which checks
     /// before ensure holds data if `holds_data`.
     pub(super) fn store_named_holding(&mut self, object: NodeId, offset: u32, value: NodeId, holds_data: bool) {
-        let address = self.cell_address(object);
+        let address = self.load_property_storage(object);
         let op = Op::StoreNamed { offset, holds_data };
         if holds_data {
             self.emit(op, &[object, value, address], None);

@@ -53,6 +53,9 @@ impl Locations {
     /// Every location.
     pub const ALL: Self = Self(u16::MAX);
 
+    /// Growing either named or indexed storage can move the named properties.
+    pub const PROPERTY_STORAGE: Self = Self::SHAPES.union(Self::ELEMENT_COUNTS);
+
     /// Named properties: their values and which objects have them.
     pub const NAMED: Self = Self::NAMED_SLOTS.union(Self::SHAPES);
     /// Indexed elements: their values and how they are stored.

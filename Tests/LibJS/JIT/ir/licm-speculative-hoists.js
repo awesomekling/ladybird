@@ -21,6 +21,7 @@ jit.compile(sum);
 // CHECK-PASS: loop invariant code motion
 // CHECK: CheckShape
 // CHECK-NEXT: CellAddress
+// CHECK-NEXT: LoadPropertyStorage
 // CHECK-NEXT: LoadNamed +0
 // CHECK-NOT: CheckShape
 // CHECK: loop:

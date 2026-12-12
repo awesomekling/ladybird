@@ -640,7 +640,7 @@ fn visit_value_branch<'f>(
 /// (or shape) the node accesses, and nothing else.
 fn accesses_properties(op: &Op, index: usize) -> bool {
     match op {
-        Op::CheckObject | Op::CellAddress | Op::InitializeNamed { .. } => index == 0,
+        Op::CheckObject | Op::CellAddress | Op::LoadPropertyStorage | Op::InitializeNamed { .. } => index == 0,
         Op::CheckShape { .. }
         | Op::ShapeSwitch { .. }
         | Op::LoadNamed { .. }
@@ -773,6 +773,7 @@ fn visit_node_with_inputs(
         | Op::LoadElementsLength
         | Op::LoadElementsCapacity
         | Op::LoadTypedArrayLength
+        | Op::LoadPropertyStorage
         | Op::LoadTypedArrayDataOffset
         | Op::LoadElementAt { .. } => {
             let location = loaded_location(graph, decisions, node_id).expect("loads load a location");
@@ -899,6 +900,9 @@ fn loaded_location(graph: &Graph, decisions: &Decisions, load: NodeId) -> Option
     let node = graph.node(load);
     let input = |index: usize| decisions.value(graph, node.inputs[index]);
     Some(match node.op {
+        Op::LoadPropertyStorage => Location::PropertyStorage {
+            object: storage_object(graph, decisions, input(0)),
+        },
         Op::LoadNamed { offset, .. } => Location::Named {
             object: input(0),
             offset,
