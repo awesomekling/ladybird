@@ -3204,6 +3204,17 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         Ok(())
     }
 
+    /// Calls in the compiled function run with an initialized frame. Its unwritten arguments and
+    /// `this` register still hold their entry values. Constants also live in frame memory, even
+    /// written constants (see GraphBuilder::write). An inlined call can have an uninitialized frame.
+    fn call_operand_in_frame(&self, executable: u32, operand: u32) -> bool {
+        executable == 0
+            && (self.graph.is_unwritten_slot(operand)
+                || (self.snapshot.executables[0].layout.constants_base()
+                    ..self.snapshot.executables[0].layout.arguments_base())
+                    .contains(&operand))
+    }
+
     /// Returns the register that still holds the input if storing it did not need scratch.
     fn emit_store_operand_input(
         &mut self,
@@ -3213,10 +3224,19 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         registers: &InputRegisters,
     ) -> Result<Option<Gpr>, CompileFailure> {
         let scratch = self.pinned.scratch;
-        let value = self.input_register_or_load(scratch, node, index, registers);
-        let address = self.slot_address(operand)?;
-        self.masm.store64(&address, value);
-        Ok((value != scratch).then_some(value))
+        let executable = match self.graph.node(node).op {
+            Op::CallSlowPath { executable, .. }
+            | Op::CallDirect { executable, .. }
+            | Op::CallNative { executable, .. } => executable,
+            _ => unreachable!("only calls store their operand inputs"),
+        };
+        let needs_store = !self.call_operand_in_frame(executable, operand);
+        let value = self.input_register_or_load(needs_store.then_some(scratch), node, index, registers);
+        if needs_store {
+            let address = self.slot_address(operand)?;
+            self.masm.store64(&address, value.expect("materialized the input"));
+        }
+        Ok(value.filter(|reg| *reg != scratch))
     }
 
     /// Calls the slow path of a `CallSlowPath` node with the values of the
@@ -3280,16 +3300,33 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// Loads the boxed value of input `index` of `node` into `dst`, with its
     /// inputs in registers where `registers` says.
     fn load_input(&mut self, dst: Gpr, node: NodeId, index: usize, registers: &InputRegisters) {
-        let value = self.input_register_or_load(dst, node, index, registers);
+        let value = self
+            .input_register_or_load(Some(dst), node, index, registers)
+            .expect("materialized the input");
         self.masm.move64(dst, value);
     }
 
     /// Returns the input's register if it already holds the tagged value.
-    /// Otherwise materializes the value in `dst`.
-    fn input_register_or_load(&mut self, dst: Gpr, node: NodeId, index: usize, registers: &InputRegisters) -> Gpr {
+    /// Otherwise materializes the value if given a destination.
+    fn input_register_or_load(
+        &mut self,
+        dst: Option<Gpr>,
+        node: NodeId,
+        index: usize,
+        registers: &InputRegisters,
+    ) -> Option<Gpr> {
         let input = self.graph.node(node).inputs[index];
         let repr = self.graph.node(input).repr.unwrap_or(crate::code::Repr::Tagged);
-        match self.allocation.node(node).inputs[index] {
+        let location = self.allocation.node(node).inputs[index];
+        if let Location::Register(register) = location
+            && repr == Repr::Tagged
+            && let InputRegisters::Saved(saved) = registers
+            && !saved.contains(&Gpr(register))
+        {
+            return Some(Gpr(register));
+        }
+        let dst = dst?;
+        match location {
             Location::Register(register) => {
                 let saved_at = match (registers, register_of(register)) {
                     (InputRegisters::Saved(saved), Register::General(gpr)) => saved
@@ -3308,7 +3345,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                         self.masm.load64(dst, &address);
                         self.emit_box(dst, dst, repr);
                     }
-                    None if repr == Repr::Tagged => return Gpr(register),
                     None => self.emit_box_register(dst, register, repr),
                 }
             }
@@ -3332,7 +3368,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Location::Frame(slot) => self.emit_load_frame_home(dst, slot),
         }
-        dst
+        Some(dst)
     }
 
     /// Calls a slow path that takes the instruction's `Op` record, passing

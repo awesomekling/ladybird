@@ -939,6 +939,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Ok(returned)
     }
 
+    fn store_call_operands(
+        &mut self,
+        executable: u32,
+        operands: impl Iterator<Item = Operand>,
+        inputs: &[Gpr],
+    ) -> Result<(), CompileFailure> {
+        for (operand, source) in operands.zip(inputs.iter().copied()) {
+            if !self.call_operand_in_frame(executable, operand.raw()) {
+                let address = self.slot_address(operand.raw())?;
+                self.masm.store64(&address, source);
+            }
+        }
+        Ok(())
+    }
+
     /// The generic call of `call`, through the call stub if the runtime has
     /// one and the runtime's call helper otherwise, and the continuation of
     /// every path, with the result of the `CallDirect` node `target_node`,
@@ -954,21 +969,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (slow, check, done, dynamic_call) = (call.slow, call.check, call.done, call.dynamic_call);
         // The generic call, which the call stub also falls back to, reads
         // its operands from the frame.
-        let operand_slots = || {
-            [(callee, callee_operand), (this_value, this_operand)]
-                .into_iter()
-                .chain(arguments.iter().copied().zip(argument_operands.iter().copied()))
-                .filter_map(|(operand, source)| match source {
-                    CallOperand::Register(register) if input_registers.is_some() => Some((operand, register)),
-                    _ => None,
-                })
-        };
-        let store_operands = |codegen: &mut Self| -> Result<(), CompileFailure> {
-            for (operand, register) in operand_slots() {
-                let address = codegen.slot_address(operand.raw())?;
-                codegen.masm.store64(&address, register);
-            }
-            Ok(())
+        let store_operands = |codegen: &mut Self| {
+            let operands = [callee, this_value].into_iter().chain(arguments.iter().copied());
+            codegen.store_call_operands(
+                call.executable,
+                operands,
+                input_registers.as_deref().unwrap_or_default(),
+            )
         };
         let inputs = input_registers.unwrap_or_default();
         if call_stub != 0 {
@@ -1406,10 +1413,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_push_inlined_call_frames(site, &inputs);
         }
         let operands = [callee, this_value].into_iter().chain(arguments.iter().copied());
-        for (operand, source) in operands.zip(inputs.iter().copied()) {
-            let address = self.slot_address(operand.raw())?;
-            self.masm.store64(&address, source);
-        }
+        self.store_call_operands(executable, operands, &inputs)?;
         self.emit_frame_runtime_call(runtime.jit_call, pc);
         self.masm.bind(check);
         self.emit_continuation_check(next_pc, &[]);
