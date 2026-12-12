@@ -582,3 +582,62 @@ mod macro_assembler {
         assert_eq!(M::ALLOCATABLE_FPRS.len(), 15);
     }
 }
+
+#[test]
+fn forward_jumps_shorten_only_within_rel8_range() {
+    for distance in [127, 128] {
+        let (mut code, work) = (crate::asm::test_code(), crate::asm::test_work());
+        let mut a = Assembler::new(&mut code, &work);
+        a.pad_branches = false;
+        a.buffer.defer_patching();
+        let target = a.new_label();
+        a.jmp(target);
+        a.nops(distance);
+        a.bind(target);
+        a.buffer.relax_x86_branches(|_| {});
+        let bytes = a.finish().unwrap();
+        if distance == 127 {
+            assert_eq!(&bytes[..2], &[0xeb, 127]);
+        } else {
+            assert_eq!(&bytes[..5], &[0xe9, 128, 0, 0, 0]);
+        }
+    }
+}
+
+#[test]
+fn shortening_jumps_moves_references_and_relocations() {
+    use crate::asm::relocation::RelocationKind;
+
+    let (mut code, work) = (crate::asm::test_code(), crate::asm::test_work());
+    let mut a = Assembler::new(&mut code, &work);
+    a.pad_branches = false;
+    a.buffer.defer_patching();
+    let start = a.new_label();
+    let next = a.new_label();
+    let back = a.new_label();
+    let pool = a.new_label();
+    a.bind(start);
+    a.jcc(Cond::Equal, back);
+    a.jmp(next);
+    a.bind(next);
+    a.call_label_indirect(pool);
+    a.mov_ri32(RAX, 42);
+    let cell = a.offset() - 4;
+    a.buffer.note_cell_place(cell, RelocationKind::X86CompressedImmediate);
+    a.bind(back);
+    a.jmp(start);
+    a.call(start);
+    a.buffer.relax_x86_branches(|translate| {
+        assert_eq!(translate(0), 0);
+        assert_eq!(translate(cell as u32), 9);
+    });
+    assert_eq!(a.label_offset(next), Some(2));
+    assert_eq!(a.label_offset(back), Some(13));
+    assert_eq!(a.buffer.cell_places()[0].0, 9);
+    a.align_data(8);
+    a.bind(pool);
+    a.data_u64(0);
+    let bytes = a.finish().unwrap();
+    assert_eq!(&bytes[..8], &[0x74, 11, 0xff, 0x15, 16, 0, 0, 0]);
+    assert_eq!(&bytes[13..20], &[0xeb, 0xf1, 0xe8, 0xec, 0xff, 0xff, 0xff]);
+}

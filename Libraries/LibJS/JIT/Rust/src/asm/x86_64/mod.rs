@@ -962,7 +962,7 @@ impl<'a> Assembler<'a> {
                 a.jcc_short(cond, label);
             } else {
                 a.buffer.emit_bytes(&[0x0f, 0x80 | cond as u8]);
-                a.emit_rel32(label);
+                a.emit_rel32(label, FixupKind::X86Jump(0x70 | cond as u8));
             }
         });
     }
@@ -980,7 +980,7 @@ impl<'a> Assembler<'a> {
                 a.jmp_short(label);
             } else {
                 a.buffer.emit_u8(0xe9);
-                a.emit_rel32(label);
+                a.emit_rel32(label, FixupKind::X86Jump(0xeb));
             }
         });
     }
@@ -995,7 +995,7 @@ impl<'a> Assembler<'a> {
     pub fn call(&mut self, label: Label) {
         self.branch_group(|a| {
             a.buffer.emit_u8(0xe8);
-            a.emit_rel32(label);
+            a.emit_rel32(label, FixupKind::X86Rel32);
         });
     }
 
@@ -1046,10 +1046,10 @@ impl<'a> Assembler<'a> {
         self.buffer.add_fixup(label, at, FixupKind::X86Rel8);
     }
 
-    fn emit_rel32(&mut self, label: Label) {
+    fn emit_rel32(&mut self, label: Label, kind: FixupKind) {
         let at = self.offset();
         self.buffer.emit_u32(0);
-        self.buffer.add_fixup(label, at, FixupKind::X86Rel32);
+        self.buffer.add_fixup(label, at, kind);
     }
 
     pub fn push(&mut self, reg: Gpr) {

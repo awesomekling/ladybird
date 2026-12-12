@@ -38,6 +38,8 @@ pub enum FixupKind {
     X86Rel8,
     /// x86-64 rel32 at the fixup offset, relative to the end of the field.
     X86Rel32,
+    /// As X86Rel32, for a jump with the given short-form opcode.
+    X86Jump(u8),
     /// AArch64 B/BL: imm26 word offset in bits 0..26.
     A64Branch26,
     /// AArch64 B.cond/CBZ/CBNZ: imm19 word offset in bits 5..24.
@@ -53,7 +55,7 @@ impl FixupKind {
     pub const fn max_forward_distance(self) -> i64 {
         match self {
             FixupKind::X86Rel8 => i8::MAX as i64,
-            FixupKind::X86Rel32 => i32::MAX as i64,
+            FixupKind::X86Rel32 | FixupKind::X86Jump(_) => i32::MAX as i64,
             FixupKind::A64Branch26 => ((1 << 25) - 1) * 4,
             FixupKind::A64Branch19 => ((1 << 18) - 1) * 4,
             FixupKind::A64Branch14 => ((1 << 13) - 1) * 4,
@@ -65,7 +67,7 @@ impl FixupKind {
     pub const fn max_backward_distance(self) -> i64 {
         match self {
             FixupKind::X86Rel8 => 128,
-            FixupKind::X86Rel32 => 1 << 31,
+            FixupKind::X86Rel32 | FixupKind::X86Jump(_) => 1 << 31,
             FixupKind::A64Branch26 => (1 << 25) * 4,
             FixupKind::A64Branch19 => (1 << 18) * 4,
             FixupKind::A64Branch14 => (1 << 13) * 4,
@@ -83,7 +85,7 @@ impl FixupKind {
     const fn origin(self, at: usize) -> usize {
         match self {
             FixupKind::X86Rel8 => at + 1,
-            FixupKind::X86Rel32 => at + 4,
+            FixupKind::X86Rel32 | FixupKind::X86Jump(_) => at + 4,
             _ => at,
         }
     }
@@ -143,6 +145,8 @@ pub struct CodeBuffer<'a> {
     /// there, but nothing is written or patched any more: `finish()` fails.
     lost: usize,
     labels: ZoneVec<'a, LabelState>,
+    /// Keep even backward references until the final positions of instructions are known.
+    defer_patching: bool,
     fixups: ZoneVec<'a, Fixup>,
     /// Where the code emitted so far holds cells in its instructions (see `crate::asm::relocation`). They are here, with
     /// the code, so that rewinding the code drops them too.
@@ -159,9 +163,83 @@ impl<'a> CodeBuffer<'a> {
             bytes,
             lost: 0,
             labels: ZoneVec::new_in(work),
+            defer_patching: false,
             fixups: ZoneVec::new_in(work),
             cell_places: ZoneVec::new_in(work),
             error: None,
+        }
+    }
+
+    pub(super) fn defer_patching(&mut self) {
+        assert_eq!(self.offset(), 0);
+        self.defer_patching = true;
+    }
+
+    /// Shorten forward x86 jumps once their destinations are known. Test the original
+    /// displacement: removing bytes between a jump and its target can only make it
+    /// smaller. No iteration is needed, at the cost of missing a few more short jumps.
+    pub(super) fn relax_x86_branches(&mut self, remap: impl FnOnce(&dyn Fn(u32) -> u32)) {
+        if !self.defer_patching || self.lost != 0 {
+            return;
+        }
+        self.defer_patching = false;
+        let mut references = self.fixups.take();
+        let mut cuts = ZoneVec::new_in(references.zone());
+        let mut copied = 0;
+        let mut removed = 0;
+        for reference in &mut *references {
+            let at = reference.at as usize;
+            reference.at -= removed as u32;
+            let FixupKind::X86Jump(opcode) = reference.kind else {
+                continue;
+            };
+            let end = at + 4;
+            let Some(target) = self.label_offset(reference.label) else {
+                continue;
+            };
+            if !(end..=end + i8::MAX as usize).contains(&target) {
+                continue;
+            }
+            // Near JMP has one opcode byte, near Jcc two. Both short forms have one.
+            let start = at - if opcode == 0xeb { 1 } else { 2 };
+            self.bytes.copy_within(copied..start, copied - removed);
+            let dest = start - removed;
+            if target == end {
+                // A jump to the next instruction can fall through.
+                reference.resolved = true;
+                removed += end - start;
+            } else {
+                self.bytes[dest] = opcode;
+                reference.at = Self::offset_u32(dest + 1);
+                reference.kind = FixupKind::X86Rel8;
+                removed += end - start - 2;
+            }
+            copied = end;
+            cuts.push((end as u32, removed as u32));
+        }
+        if removed != 0 {
+            self.bytes.copy_within(copied.., copied - removed);
+            self.bytes.truncate(self.bytes.len() - removed);
+            let translate = |offset| {
+                let i = cuts.partition_point(|&(end, _)| end <= offset);
+                if i == 0 { offset } else { offset - cuts[i - 1].1 }
+            };
+            for label in &mut *self.labels {
+                if let LabelState::Bound(offset) = label {
+                    *offset = translate(*offset);
+                }
+            }
+            for (offset, _) in &mut *self.cell_places {
+                *offset = translate(*offset);
+            }
+            remap(&translate);
+        }
+
+        // Patch references to code now and leave references to the constant pool for bind().
+        for reference in &*references {
+            if !reference.resolved {
+                self.add_fixup(reference.label, reference.at as usize, reference.kind);
+            }
         }
     }
 
@@ -232,7 +310,7 @@ impl<'a> CodeBuffer<'a> {
         }
     }
 
-    /// Binds `label` to the current offset and patches every reference to it.
+    /// Binds `label` to the current offset and patches its references unless patching is deferred.
     pub fn bind(&mut self, label: Label) {
         let offset = self.offset();
         let state = &mut self.labels[label.0 as usize];
@@ -251,28 +329,31 @@ impl<'a> CodeBuffer<'a> {
         }
     }
 
-    /// Records a reference of `kind` at `at` to `label`. If the label is
-    /// already bound, the reference is patched immediately. Returns the
-    /// fixup's id if it is still pending.
+    /// Records a reference of `kind` at `at` to `label`. Unless patching is deferred
+    /// until branch relaxation, patch bound references immediately and link pending
+    /// ones to the label. Return the id of a recorded reference.
     pub fn add_fixup(&mut self, label: Label, at: usize, kind: FixupKind) -> Option<u32> {
-        match self.labels[label.0 as usize] {
-            LabelState::Bound(target) => {
-                self.patch(at, kind, target as usize);
-                None
+        let id = u32::try_from(self.fixups.len()).expect("too many fixups");
+        let next = if self.defer_patching {
+            NO_FIXUP
+        } else {
+            match &mut self.labels[label.0 as usize] {
+                LabelState::Bound(target) => {
+                    let target = *target as usize;
+                    self.patch(at, kind, target);
+                    return None;
+                }
+                LabelState::Unbound { first_fixup } => core::mem::replace(first_fixup, id),
             }
-            LabelState::Unbound { first_fixup } => {
-                let id = u32::try_from(self.fixups.len()).expect("too many fixups");
-                self.fixups.push(Fixup {
-                    at: Self::offset_u32(at),
-                    kind,
-                    label,
-                    next: first_fixup,
-                    resolved: false,
-                });
-                self.labels[label.0 as usize] = LabelState::Unbound { first_fixup: id };
-                Some(id)
-            }
-        }
+        };
+        self.fixups.push(Fixup {
+            at: Self::offset_u32(at),
+            kind,
+            label,
+            next,
+            resolved: false,
+        });
+        Some(id)
     }
 
     /// The fixup with `id`, if it is still pending.
@@ -360,7 +441,7 @@ impl<'a> CodeBuffer<'a> {
         let distance = target as i64 - kind.origin(at) as i64;
         match kind {
             FixupKind::X86Rel8 => self.bytes[at] = distance as i8 as u8,
-            FixupKind::X86Rel32 => {
+            FixupKind::X86Rel32 | FixupKind::X86Jump(_) => {
                 self.bytes[at..at + 4].copy_from_slice(&(distance as i32).to_le_bytes());
             }
             FixupKind::A64Branch26 => {

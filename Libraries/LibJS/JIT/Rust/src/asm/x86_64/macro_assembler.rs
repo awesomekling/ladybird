@@ -439,6 +439,17 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         }
     }
 
+    fn begin_branch_relaxation(&mut self) {
+        // Moving branches would invalidate the padding for the JCC erratum.
+        if !self.assembler.pad_branches {
+            self.assembler.buffer_mut().defer_patching();
+        }
+    }
+
+    fn relax_branches(&mut self, remap: impl FnOnce(&dyn Fn(u32) -> u32)) {
+        self.assembler.buffer_mut().relax_x86_branches(remap);
+    }
+
     fn offset(&self) -> usize {
         self.assembler.offset()
     }
