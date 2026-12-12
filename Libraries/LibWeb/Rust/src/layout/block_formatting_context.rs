@@ -6339,6 +6339,8 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// Checks that laying out and placing `child`, a child of `block_container`, again, which gave `fold` and put its
     /// content box at `content_offset`, left what placing it from its kept layout left, and kept the same layout
     /// again. The memos the store keeps of the child, and the trace, are as placing the child left them.
+    // Keep the verification state off the recursive block layout stack, even in builds that enable the check.
+    #[inline(never)]
     fn check_clean_child(
         &self,
         child: Node,
