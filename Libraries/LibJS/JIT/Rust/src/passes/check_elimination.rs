@@ -155,10 +155,6 @@ impl<'f> Store<'f> {
         self.facts[slot as usize].take().expect("a slot in use holds facts")
     }
 
-    fn get(&self, slot: u32) -> &Facts<'f> {
-        self.facts[slot as usize].as_ref().expect("a slot in use holds facts")
-    }
-
     fn get_mut(&mut self, slot: u32) -> &mut Facts<'f> {
         self.facts[slot as usize].as_mut().expect("a slot in use holds facts")
     }
@@ -262,7 +258,6 @@ struct Round<'a, 'g, 'w> {
     /// they decide when the rounds are done.
     revisited: ZoneVec<'w, bool>,
     visited: ZoneVec<'w, bool>,
-    skipped: ZoneVec<'w, BlockId>,
     /// For each block, the edges out of it from its latest visit that no block took the facts of yet.
     edges: ZoneVec<'w, EdgeSlots<'w>>,
     /// For each block that `revisited` holds for, the slot of its facts at entry from its latest visit, if any.
@@ -298,7 +293,6 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
             decisions,
             revisited,
             visited: ZoneVec::from_elem_in(false, block_count, work),
-            skipped: ZoneVec::new_in(work),
             edges: ZoneVec::from_iter_in((0..block_count).map(|_| ZoneVec::new_in(work)), work),
             entry_facts: ZoneVec::from_elem_in(None, block_count, work),
             free: ZoneVec::new_in(work),
@@ -314,7 +308,6 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
         self.decisions.clear();
         self.changed = false;
         self.visited.fill(false);
-        self.skipped.clear();
         self.next = 0;
     }
 
@@ -323,19 +316,6 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
     fn run(&mut self, store: &mut Store, limit: usize) -> bool {
         loop {
             if self.next == self.graph.blocks.len() {
-                // NB: A block that only back edges lead to (code after an entry that comes later in the order,
-                //     such as an on-stack replacement entry) is skipped until they bring facts, which they did if
-                //     a predecessor visited later has facts along its edge. What can be reached from it then saw
-                //     other facts along the other paths in this round.
-                let edges = &self.edges;
-                let graph = &*self.graph;
-                self.changed |= self.skipped.iter().any(|block| {
-                    graph
-                        .block(*block)
-                        .predecessors
-                        .iter()
-                        .any(|predecessor| edges[predecessor.index()].iter().any(|(target, _)| target == block))
-                });
                 if !self.changed {
                     return true;
                 }
@@ -373,21 +353,13 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
         let Some(mut facts) = facts else {
             // No visited predecessor reaches this block.
             self.clear_edges(store, block);
-            self.skipped.push(block_id);
             return;
         };
         self.visited[block] = true;
         if self.revisited[block] {
             match self.entry_facts[block] {
-                Some(slot) if *store.get(slot) == facts => {}
-                Some(slot) => {
-                    self.changed = true;
-                    *store.get_mut(slot) = facts.share();
-                }
-                None => {
-                    self.changed = true;
-                    self.entry_facts[block] = Some(store.put(facts.share(), &mut self.free));
-                }
+                Some(slot) => *store.get_mut(slot) = facts.share(),
+                None => self.entry_facts[block] = Some(store.put(facts.share(), &mut self.free)),
             }
         }
         self.clear_edges(store, block);
@@ -400,7 +372,17 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
             self.decisions,
             &mut outgoing,
         );
-        for (target, facts) in outgoing.drain_all() {
+        for (target, mut facts) in outgoing.drain_all() {
+            // A back edge only requires another round if it reaches a skipped block or weakens a fact
+            // the target used. Check that here, while both the assumption and the edge are available.
+            if target.index() <= block && !self.changed {
+                self.changed = !self.visited[target.index()] || {
+                    let slot = self.entry_facts[target.index()].expect("visited back edge targets keep their facts");
+                    let zone = store.zone;
+                    let entry = store.get_mut(slot);
+                    Facts::merge(zone, [entry.share(), facts.share()].into_iter()) != *entry
+                };
+            }
             let slot = store.put(facts, &mut self.free);
             self.edges[block].push((target, slot));
         }
@@ -411,7 +393,7 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
 /// The facts at the start of `block`, which takes them from the edges into
 /// it: what holds on every edge into it from a visited predecessor. Edges
 /// from predecessors not visited yet in this round (loop back edges) are
-/// assumed to agree, and checked when the next round sees what they bring.
+/// assumed to agree, and checked as the predecessors are visited.
 /// Roots start knowing nothing, except that the code is valid: invalidated
 /// code is discarded, so nothing enters it.
 ///
