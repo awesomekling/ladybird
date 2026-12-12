@@ -2912,8 +2912,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm.bind(other);
         self.emit_truthiness_of_other_values(input, true_label, false_label, fallback_label);
         self.masm.bind(boolean);
-        self.masm.branch_test64(Condition::NonZero, input, 1, true_label);
-        self.jump_to(if_false);
+        self.emit_branch(node, BranchCondition::Bool, if_true, if_false);
     }
 
     // Generic nodes.

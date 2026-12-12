@@ -46,10 +46,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         fallback: Label,
     ) {
         let scratch = self.pinned.scratch;
-        let not_object = self.masm.new_label();
-        let not_string = self.masm.new_label();
-        self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::OBJECT_TAG, not_object);
         if self.htmldda_objects_may_exist() {
+            let not_object = self.masm.new_label();
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::OBJECT_TAG, not_object);
             self.emit_unbox_cell(scratch, value);
             self.masm.branch_test16_memory(
                 Condition::Zero,
@@ -59,24 +58,29 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 if_true,
             );
             self.masm.jump(if_false);
+            self.masm.bind(not_object);
         } else {
-            self.masm.jump(if_true);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::OBJECT_TAG, if_true);
         }
-        self.masm.bind(not_object);
+        let not_string = self.masm.new_label();
         self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::STRING_TAG, not_string);
         self.emit_unbox_cell(scratch, value);
-        self.masm.load32(
-            scratch,
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
             &Address::new(scratch, self.runtime.layout.primitive_string_length as i32),
+            0,
+            if_true,
         );
-        self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, if_true);
         self.masm.jump(if_false);
         self.masm.bind(not_string);
         self.masm.or32_imm(scratch, scratch, 1);
         self.branch_on_extracted_tag(Condition::Equal, scratch, value::NULL_TAG, if_false);
         // NB: Doubles are falsy only as +0, -0 and NaN, which goes to the
         //     fallback with the values that are not doubles.
-        self.branch_if_not_double(value, fallback);
+        // The nullish check only changed the low bit, which the mask drops.
+        const _: () = assert!(value::BASE_TAG & 1 == 0);
+        self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, fallback);
         self.masm.shl64_imm(scratch, value, 1);
         self.masm.branch_test64(Condition::NonZero, scratch, u64::MAX, if_true);
         self.masm.jump(if_false);
@@ -107,14 +111,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(super) fn branch_on_tag(&mut self, condition: Condition, value: Gpr, tag: u16, temp: Gpr, target: Label) {
         self.extract_tag(temp, value);
         self.branch_on_extracted_tag(condition, temp, tag, target);
-    }
-
-    /// Branches to `target` unless `value` is a double other than NaN.
-    fn branch_if_not_double(&mut self, value: Gpr, target: Label) {
-        let scratch = self.pinned.scratch;
-        self.extract_tag(scratch, value);
-        self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, target);
     }
 
     fn box_int32(&mut self, dst: Gpr, integer: Gpr) {
