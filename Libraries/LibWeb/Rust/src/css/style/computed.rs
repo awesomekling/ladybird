@@ -91,13 +91,14 @@ pub(crate) struct ViewLonghands<'a>(&'a super::pipeline::Record);
 /// The longhands two records hold the very same computed values of, being in groups the records
 /// share.
 #[derive(Clone, Copy)]
-pub(crate) struct SharedLonghands {
+pub(crate) struct SharedLonghands<'a> {
+    groups: [&'a crate::css::computed_values::StyleGroups; 2],
     /// The groups the records share, one bit per group.
     shared_groups: u32,
     same_bits: bool,
 }
 
-impl SharedLonghands {
+impl SharedLonghands<'_> {
     /// Whether both records hold the very same computed value of `property`.
     pub(crate) fn holds(self, property: u16) -> bool {
         let layout = crate::css::computed_values::GroupValueLayout::get();
@@ -112,6 +113,7 @@ impl SharedLonghands {
         has_overlay: bool,
     ) -> [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT] {
         crate::css::computed_values::GroupValueLayout::longhands_to_compare(
+            self.groups,
             self.shared_groups,
             self.same_bits,
             has_overlay,
@@ -150,10 +152,11 @@ impl<'a> ViewLonghands<'a> {
 
     /// The longhands whose computed values these and `other` hold as one, where both are the engine
     /// records sharing any group.
-    pub(crate) fn shared_with(self, other: Self) -> Option<SharedLonghands> {
+    pub(crate) fn shared_with(self, other: Self) -> Option<SharedLonghands<'a>> {
         let (old, new) = (self.0.value_groups(), other.0.value_groups());
         let shared_groups = old.shared_group_mask(new);
         (shared_groups != 0).then(|| SharedLonghands {
+            groups: [old, new],
             shared_groups,
             same_bits: old.style_bits() == new.style_bits(),
         })

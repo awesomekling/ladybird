@@ -992,35 +992,15 @@ fn allocation_layout(group: usize) -> Layout {
     .expect("style group layout overflow")
 }
 
-/// The computed values the allocation of `payload`, a payload of `group`, holds after it.
-///
-/// # Safety
-/// `payload` must be a live payload of the group, allocated by `allocate_payload`.
-unsafe fn values_of<'a>(group: usize, payload: *const c_void) -> &'a [RetainedStyleValueData] {
-    // SAFETY: The allocation holds `value_count` initialized values at `values_offset`.
-    unsafe {
-        let start = (payload as *const u8)
-            .sub(header_size(payload_align(group)))
-            .add(values_offset(group))
-            .cast::<RetainedStyleValueData>();
-        ak::slice_from_raw_parts(start, value_count(group))
-    }
-}
-
 /// The computed values of a payload nothing else references yet, to write.
 ///
 /// # Safety
 /// `payload` must be a live payload of the group, allocated by `allocate_payload`, that only the
 /// caller references.
 unsafe fn values_of_mut<'a>(group: usize, payload: *mut c_void) -> &'a mut [RetainedStyleValueData] {
-    // SAFETY: As in `values_of`, and the caller holds the only reference.
-    unsafe {
-        let start = (payload as *mut u8)
-            .sub(header_size(payload_align(group)))
-            .add(values_offset(group))
-            .cast::<RetainedStyleValueData>();
-        ak::slice_from_raw_parts_mut(start, value_count(group))
-    }
+    let (offset, count) = GROUP_VALUE_SPANS[group];
+    // SAFETY: As in `group_values`, and the caller holds the only reference.
+    unsafe { ak::slice_from_raw_parts_mut(payload.byte_add(offset).cast::<RetainedStyleValueData>(), count) }
 }
 
 /// Destroys the payload and the values of an allocation nothing references, and frees it.
@@ -2066,7 +2046,7 @@ impl<'a> GroupPayloadRef<'a> {
     /// The computed values the payload's group holds.
     pub(crate) fn group_values(self) -> &'a [RetainedStyleValueData] {
         // SAFETY: The payload is live for 'a.
-        unsafe { values_of(self.group_index, self.as_ptr()) }
+        unsafe { group_values(self.group_index, self.as_ptr()) }
     }
 
     pub(crate) fn as_ptr(self) -> *const c_void {
@@ -2252,7 +2232,7 @@ pub(crate) unsafe fn clone_group_payload(group_index: usize, source: *const c_vo
     let payload = allocate_payload(group_index, 1);
     unsafe {
         copy_construct(group_index, payload, source);
-        values_of_mut(group_index, payload).clone_from_slice(values_of(group_index, source));
+        values_of_mut(group_index, payload).clone_from_slice(group_values(group_index, source));
     }
     payload
 }
@@ -2353,6 +2333,7 @@ unsafe fn value_in_groups_of<'a>(
 }
 
 /// The computed value at `place` of `group`, a payload of the place's group.
+#[inline]
 pub(crate) fn value_at(group: GroupPayloadRef<'_>, place: LonghandPlace) -> &RetainedStyleValueData {
     // SAFETY: The payload is live for as long as `group` is borrowed and holds its group's values.
     unsafe { place.value_in(group.as_ptr(), group.group_values()) }
@@ -2397,7 +2378,7 @@ pub(crate) unsafe fn groups_hold_the_same(group_index: usize, first: *const c_vo
     first == second
         || unsafe {
             payloads_equal(group_index, first, second)
-                && same_group_values(values_of(group_index, first), values_of(group_index, second))
+                && same_group_values(group_values(group_index, first), group_values(group_index, second))
         }
 }
 
@@ -2422,7 +2403,7 @@ unsafe fn group_with_values(
     let written = || written_values(values, writes);
     // SAFETY: The caller passes live payloads of the group.
     unsafe {
-        if values_of(group_index, payload)
+        if group_values(group_index, payload)
             .iter()
             .zip(written())
             .all(|(held, value)| held.pointer() == value.pointer() || held == value)
@@ -2432,7 +2413,7 @@ unsafe fn group_with_values(
         if writes.is_empty()
             && seed != payload
             && payloads_equal(group_index, seed, payload)
-            && values_of(group_index, seed)
+            && group_values(group_index, seed)
                 .iter()
                 .zip(written())
                 .all(|(held, value)| held.pointer() == value.pointer())
@@ -3499,6 +3480,7 @@ impl LonghandPlace {
     ///
     /// # Safety
     /// `payload` must be a live payload of the place's group, holding `values`, live for `'a`.
+    #[inline]
     unsafe fn value_in(self, payload: *const c_void, values: &[RetainedStyleValueData]) -> &RetainedStyleValueData {
         let Some(offset) = self.handle_offset() else {
             return &values[self.index()];
@@ -3871,6 +3853,7 @@ const GROUP_LONGHANDS: GroupLonghands = {
                 masks.groups[group as usize][word] |= bit;
             }
             if !alias {
+                assert!(physical == property);
                 break;
             }
             flow += 1;
@@ -3887,7 +3870,12 @@ impl GroupValueLayout {
 
     /// The records have the same writing mode and direction. An animation can change the
     /// physical value of an alias even when the underlying group is shared.
-    pub(crate) fn longhands_to_compare(shared_groups: u32, same_bits: bool, has_overlay: bool) -> LonghandMask {
+    pub(crate) fn longhands_to_compare(
+        groups: [&StyleGroups; 2],
+        shared_groups: u32,
+        same_bits: bool,
+        has_overlay: bool,
+    ) -> LonghandMask {
         let masks = &GROUP_LONGHANDS;
         let mut result = if same_bits {
             [0; crate::css::property_metadata::LONGHAND_WORD_COUNT]
@@ -3904,7 +3892,23 @@ impl GroupValueLayout {
         }
         let mut changed = !shared_groups & ((1 << group_index::COUNT) - 1);
         while changed != 0 {
-            include(&masks.groups[changed.trailing_zeros() as usize]);
+            // The group changed, but many of its longhands still share their value. Fetch
+            // both payloads once and leave only distinct values for deep comparison. An
+            // alias may resolve to another group, so keep it for the writing mode lookup.
+            let group = changed.trailing_zeros() as usize;
+            let [old, new] = groups.map(|groups| groups.group(StyleGroupIndex::new(group)));
+            let mut candidates = masks.groups[group];
+            for index in crate::css::property_metadata::longhand_indices(candidates) {
+                let bit = 1 << (index % 64);
+                if masks.aliases[index / 64] & bit != 0 {
+                    continue;
+                }
+                let place = GROUP_VALUE_LAYOUT.places[index];
+                if value_at(old, place).pointer() == value_at(new, place).pointer() {
+                    candidates[index / 64] &= !bit;
+                }
+            }
+            include(&candidates);
             changed &= changed - 1;
         }
         result
@@ -7097,12 +7101,32 @@ mod tests {
     }
 
     #[test]
+    fn comparison_skips_identical_values_within_a_changed_group() {
+        use crate::css::property_metadata::property_id;
+
+        let defaults = DefaultGroups::default();
+        let old = defaults.groups();
+        let mut new = old.clone();
+        // SAFETY: SVG_RESET holds SVGResetValues.
+        unsafe {
+            new.write_group::<SVGResetValues>(group_index::SVG_RESET, |svg| {
+                svg.x = ComputedStyleValueHandle::length(42.0);
+            });
+        }
+        let mask = GroupValueLayout::longhands_to_compare([old, &new], old.shared_group_mask(&new), true, false);
+        let includes = |index: usize| mask[index / 64] & (1 << (index % 64)) != 0;
+        assert!(includes(longhand_index_of(property_id::X)));
+        assert!(!includes(longhand_index_of(property_id::Y)));
+    }
+
+    #[test]
     fn comparison_masks_cover_every_flow() {
         use crate::css::property_metadata::{FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID};
         use crate::css::style_compute::{DIRECTION_COUNT, WRITING_MODE_COUNT, map_logical_alias_to_physical};
 
         let layout = GroupValueLayout::get();
-        let overlay = GroupValueLayout::longhands_to_compare(u32::MAX, true, true);
+        let defaults = DefaultGroups::default();
+        let overlay = GroupValueLayout::longhands_to_compare([defaults.groups(); 2], u32::MAX, true, true);
         for property in FIRST_LONGHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID {
             let index = longhand_index_of(property);
             let includes = |mask: LonghandMask| mask[index / 64] & (1 << (index % 64)) != 0;
@@ -7112,9 +7136,9 @@ mod tests {
                     let physical = map_logical_alias_to_physical(property, mode as u8, direction as u8);
                     let place = layout.place(LonghandID::new(physical));
                     let mask = if place.bit_field().is_some() {
-                        GroupValueLayout::longhands_to_compare(u32::MAX, false, false)
+                        GROUP_LONGHANDS.bits
                     } else {
-                        GroupValueLayout::longhands_to_compare(!(1 << place.group()), true, false)
+                        GROUP_LONGHANDS.groups[place.group()]
                     };
                     assert!(includes(mask), "missing property {property} in flow {mode}/{direction}");
                 }

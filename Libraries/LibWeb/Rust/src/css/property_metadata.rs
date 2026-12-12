@@ -20,6 +20,23 @@ pub(crate) const NUMBER_OF_LONGHAND_PROPERTIES: usize =
     (LAST_LONGHAND_PROPERTY_ID - FIRST_LONGHAND_PROPERTY_ID + 1) as usize;
 pub(crate) const LONGHAND_WORD_COUNT: usize = NUMBER_OF_LONGHAND_PROPERTIES.div_ceil(64);
 
+/// The indices of the longhands whose bits are set in `words`, one bit per longhand from the first.
+pub(crate) fn longhand_indices(words: [u64; LONGHAND_WORD_COUNT]) -> impl Iterator<Item = usize> {
+    words
+        .into_iter()
+        .enumerate()
+        .flat_map(|(word_index, mut word)| {
+            std::iter::from_fn(move || {
+                let bit = word.trailing_zeros() as usize;
+                (word != 0).then(|| {
+                    word &= word - 1;
+                    word_index * 64 + bit
+                })
+            })
+        })
+        .take_while(|&index| index < NUMBER_OF_LONGHAND_PROPERTIES)
+}
+
 pub(crate) fn property_name(property_id: u16) -> &'static str {
     if property_id == 0 {
         return "--custom";
