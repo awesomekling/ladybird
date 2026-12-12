@@ -548,6 +548,18 @@ impl<'a> GraphBuilder<'a, '_> {
             self.graph.blocks[edge.index()].is_cold = true;
             slow_paths.cold.push(edge);
         }
+        // Publishing the frame of a closure created by its caller would force the allocation
+        // even on the hot path. Exit on a miss until feedback shows the site needs the slow
+        // path. Leave callbacks alone: one allocation may serve many calls there.
+        if slow_paths.exits.is_none()
+            && !slow_paths.cold.is_empty()
+            && let Some(call) = &self.function.inline
+            && let Some(closure) = call.closure
+            && let Op::AllocateFunction { executable, .. } = self.graph.node(closure).op
+            && executable == self.graph.frame_state(call.caller_frame_state).executable
+        {
+            self.exit_instead_of_slow_path(&mut slow_paths);
+        }
         let slow = self.build_slow_path(&slow_paths).map(|mut outputs| {
             slow_values(self, &mut outputs);
             (self.block, outputs)
