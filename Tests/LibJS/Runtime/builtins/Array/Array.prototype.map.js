@@ -45,3 +45,26 @@ describe("normal behavior", () => {
         expect(squaredNumbers).toEqual([0, 1, 4, 9, 16]);
     });
 });
+
+test("rechecks the species result after each callback", () => {
+    const source = [1, 2, 3];
+    let result;
+    source.constructor = {
+        [Symbol.species]: function (length) {
+            result = new Array(length);
+            return result;
+        },
+    };
+
+    expect(() => {
+        source.map((value, index) => {
+            if (index === 1) {
+                expect(result[0]).toBe(1);
+                Object.preventExtensions(result);
+            }
+            return value;
+        });
+    }).toThrow(TypeError);
+    expect(1 in result).toBeFalse();
+    expect(2 in result).toBeFalse();
+});

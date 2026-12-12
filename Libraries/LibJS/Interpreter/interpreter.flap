@@ -211,6 +211,14 @@ inline fn array_index(value: Value, else failure: Label) -> u32 {
     index
 }
 
+# The array-like size lives on the object, but the buffer can be absent or smaller.
+inline fn materialized_elements(object: Object, index: u32, else missing: Label) -> Sequence<Value> {
+    let elements = object.indexed_elements;
+    guard elements != 0 else missing;
+    guard index < elements.capacity else missing;
+    elements
+}
+
 inline fn load_global_variable_cache(
     cache: GlobalVariableCacheIndex
 ) -> GlobalVariableCache {
@@ -3131,9 +3139,7 @@ handler PutByValue(
 
             INDEXED_STORAGE_KIND_HOLEY => {
                 guard index < object.indexed_array_like_size else slow;
-                let indexed_elements = object.indexed_elements;
-                guard indexed_elements != 0 else try_holey_array_slow;
-                guard index < indexed_elements.capacity else try_holey_array_slow;
+                guard let indexed_elements = materialized_elements(object, index) else try_holey_array_slow;
                 guard indexed_elements[index] is not Value<Empty> else try_holey_array_slow;
                 record_keyed_feedback(keyed_feedback, KEYED_FEEDBACK_INT32_INDEX_HOLEY);
                 indexed_elements[index] = load(src);
@@ -3697,9 +3703,7 @@ handler GetByValue(
 
             INDEXED_STORAGE_KIND_HOLEY => {
                 guard index < object.indexed_array_like_size else slow;
-                let indexed_elements = object.indexed_elements;
-                guard indexed_elements != 0 else slow;
-                guard index < indexed_elements.capacity else slow;
+                guard let indexed_elements = materialized_elements(object, index) else slow;
                 let value = indexed_elements[index];
                 guard value is not Value<Empty> else slow;
                 record_keyed_feedback(keyed_feedback, KEYED_FEEDBACK_INT32_INDEX_HOLEY);
@@ -4511,9 +4515,7 @@ handler IteratorNextUnpack(
     }
 
     let next_element = || {
-        let indexed_elements = array.indexed_elements;
-        guard indexed_elements != 0 else slow;
-        guard unsigned_index < indexed_elements.capacity else slow;
+        guard let indexed_elements = materialized_elements(array, unsigned_index) else slow;
         let value = indexed_elements[unsigned_index];
         guard value is not Value<Empty> else slow;
         guard let next_index = checked_add(index, 1) else slow;
@@ -4707,7 +4709,26 @@ handler CreateDataPropertyOrThrow(
     object: Operand,
     property: Operand,
     value: Operand
-) @cold = call_slow_path(create_data_property_or_throw);
+) {
+    let slow = || @cold {
+        call_slow_path(create_data_property_or_throw);
+    };
+
+    # Defining an element in an extensible array does not consult the prototype chain.
+    # Leave the final index to indexed_put, which can promote a filled array to packed.
+    guard let Value<Object>(array) = load(object) else slow;
+    let flags = array.flags;
+    guard flags has OBJECT_FLAG_HAS_MAGICAL_LENGTH else slow;
+    guard flags has OBJECT_FLAG_IS_EXTENSIBLE else slow;
+    guard flags lacks OBJECT_FLAG_MAY_INTERFERE else slow;
+    guard array.indexed_storage_kind == INDEXED_STORAGE_KIND_HOLEY else slow;
+    guard let index = array_index(load(property)) else slow;
+    guard index < array.indexed_array_like_size else slow;
+    guard index + 1 != array.indexed_array_like_size else slow;
+    guard let elements = materialized_elements(array, index) else slow;
+    elements[index] = load(value);
+    dispatch_next;
+}
 
 handler CreateImmutableBinding(
     environment: Operand,
