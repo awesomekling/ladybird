@@ -1189,7 +1189,8 @@ impl<'a> Scratch<'a> {
                 true => &self.applied,
                 false => &self.matches,
             };
-            self.cascade.cascade_element(state, context.index, node, matches);
+            self.cascade
+                .cascade_element(state, context.index, node, matches, context.uses_caches);
             return true;
         };
         let projection = &state.projection;

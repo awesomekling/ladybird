@@ -93,6 +93,9 @@ struct CustomCandidate {
 
 /// Reusable scratch for cascading one element after another.
 pub(super) struct Cascade {
+    /// The last ordinary element cascaded by this worker in the current pass, and its matches.
+    previous_element: Option<StyleNodeID>,
+    previous_matches: Vec<ElementMatch>,
     /// Each block with the rule index entry it is of, or `u32::MAX` for an element's own, the
     /// tree scope its rule decides from, and whether it may declare custom properties.
     blocks: Vec<(CascadePriority, WinnerSource, bool, u32, TreeScopeID, bool)>,
@@ -150,6 +153,8 @@ impl Cascade {
 
     pub(super) fn new() -> Self {
         Self {
+            previous_element: None,
+            previous_matches: Vec::new(),
             blocks: Vec::new(),
             decided: [0; LONGHAND_WORDS],
             best: Box::new_uninit_slice(LONGHAND_COUNT),
@@ -201,7 +206,26 @@ impl Cascade {
         index: &RuleIndex,
         node: StyleNodeID,
         matches: &[ElementMatch],
+        uses_caches: bool,
     ) {
+        // A longhand winner identifies a declaration by source and index. Its value is
+        // read from the current element during computation. Within a pass rules are fixed,
+        // so equal matches, encapsulation context and declaration entries (including order,
+        // importance and cascade operators) give the same winners. Inline custom properties
+        // are different: their winners retain the actual written values.
+        let declarations = &state.element_declarations;
+        let reusable = uses_caches && declarations.custom(node).is_none();
+        if reusable
+            && let Some(previous) = self.previous_element
+            && self.previous_matches == matches
+            && state.projection.tree_scope(previous) == state.projection.tree_scope(node)
+            && ElementDeclarationKind::ALL.into_iter().all(|kind| {
+                declarations.declared_properties(previous, kind) == declarations.declared_properties(node, kind)
+            })
+        {
+            self.statistics.winners += self.winners.len() as u64;
+            return;
+        }
         self.backed_kind = u8::MAX;
         self.cascade(
             state,
@@ -210,6 +234,11 @@ impl Cascade {
             matches,
             super::PseudoElementTarget::of_kind(super::rules::ELEMENT_PSEUDO_KIND),
         );
+        if reusable {
+            self.previous_element = Some(node);
+            self.previous_matches.clear();
+            self.previous_matches.extend_from_slice(matches);
+        }
     }
 
     /// Cascade an element standing for its shadow host's pseudo-element of `kind`, such as the
@@ -264,6 +293,7 @@ impl Cascade {
         matches: &[ElementMatch],
         target: super::PseudoElementTarget,
     ) {
+        self.previous_element = None;
         let pseudo_kind = target.kind;
         self.pseudo_kind = pseudo_kind;
         self.decided = [0; LONGHAND_WORDS];
