@@ -29,6 +29,15 @@
         removed.removeAttribute("data-state");
         document.body.offsetWidth;
 
+        changed.setAttribute("data-label", "first");
+        document.body.offsetWidth;
+        changed.setAttribute("data-label", "second");
+        document.body.offsetWidth;
+        changed.style.content = "attr(data-label)";
+        println(`inline attr(): ${getComputedStyle(changed).content}`);
+        changed.setAttribute("data-label", "third");
+        println(`updated attr(): ${getComputedStyle(changed).content}`);
+
         const style = document.createElement("style");
         style.textContent = `
             [data-state="on"] { color: rgb(0, 128, 0); }
