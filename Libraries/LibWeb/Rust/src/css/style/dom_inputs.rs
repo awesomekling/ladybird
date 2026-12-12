@@ -631,14 +631,9 @@ pub unsafe extern "C" fn style_engine_stage_element_attribute_change(
     value: Option<&StringField>,
 ) -> bool {
     // SAFETY: Guaranteed by the caller.
-    let name = unsafe { host_atoms::intern_attribute_name(host, local_name, namespace) };
-    // OPTIMIZATION: Nothing of the engine reads this name, so the element's row need not hear of the change. The name
-    //               is noted as an arrival withholding it is, and is published if something comes to read it.
-    if host_atoms::attribute_is_known_unread(host, name) {
-        // SAFETY: Guaranteed by the caller.
-        unsafe { host_atoms::note_attribute_withheld(host, local_name, namespace) };
+    let Some(name) = (unsafe { host_atoms::attribute_name_to_publish(host, local_name, namespace) }) else {
         return false;
-    }
+    };
     let value = value.map(|value| {
         let value = value.to_fly_string();
         // SAFETY: The value lives for the call.
@@ -679,7 +674,7 @@ struct ArrivingNames<'h> {
     /// The tag, folded tag and namespace atoms of each qualified name of an element.
     kinds: TableByName<(StyleAtomID, StyleAtomID, StyleAtomID), 64>,
     /// The atom of each qualified name of an attribute, and whether nothing of the engine reads it.
-    attribute_names: TableByName<(StyleAtomID, bool), 32>,
+    attribute_names: TableByName<Option<StyleAtomID>, 32>,
     classes: Vec<StyleAtomID>,
     attributes: Vec<AttributeFact>,
 }
@@ -740,24 +735,17 @@ impl<'h> ArrivingNames<'h> {
         let attributes_start = self.attributes.len();
         for attribute in element.attributes() {
             let attribute_name = attribute.name();
-            let (name, is_known_unread) = self.attribute_names.get_or_insert(attribute_name.identity(), || {
+            let Some(name) = self.attribute_names.get_or_insert(attribute_name.identity(), || {
                 let local_name = attribute_name.local_name().raw_identity();
                 let namespace = attribute_name
                     .namespace()
                     .filter(|namespace| !namespace.is_empty())
                     .map_or(0, FlyStringField::raw_identity);
                 // SAFETY: The attribute's name lives for the call, and its parts with it.
-                let name = unsafe { host_atoms::intern_attribute_name(host, local_name, namespace) };
-                let is_known_unread = host_atoms::attribute_is_known_unread(host, name);
-                if is_known_unread {
-                    // SAFETY: As above.
-                    unsafe { host_atoms::note_attribute_withheld(host, local_name, namespace) };
-                }
-                (name, is_known_unread)
-            });
-            if is_known_unread {
+                unsafe { host_atoms::attribute_name_to_publish(host, local_name, namespace) }
+            }) else {
                 continue;
-            }
+            };
             let value = attribute.value().to_fly_string();
             // SAFETY: The value lives for the call.
             let value = unsafe { host_atoms::intern_attribute_value(host, name, value.raw_identity()) };

@@ -53,6 +53,9 @@ pub(crate) struct HostAtoms {
     names_unread_attr_generation: u64,
     /// What the `attr()`s of the declarations the host handed the engine can read.
     attr_names_read: AttrNamesRead,
+    /// The attr() generation at which all withheld names were known unread. A change to
+    /// the selectors clears this even if the declarations stayed the same.
+    withheld_checked_at: Option<u64>,
     /// The attribute names the host withheld from the engine as nothing read them, by the raw identities of their local
     /// names and namespaces, zero for none: once something may read one, the host publishes it for every element.
     withheld_attribute_names: FastMap<(usize, usize), (RetainedUtf16FlyString, Option<RetainedUtf16FlyString>)>,
@@ -65,6 +68,13 @@ struct PublishedAttributeName {
 }
 
 impl HostAtoms {
+    fn withheld_names_are_unread(&self, host: &DocumentHost) -> bool {
+        self.withheld_checked_at == Some(self.attr_names_read.generation())
+            && host
+                .known_selector_attribute_value_text_requirements_version()
+                .is_some()
+    }
+
     /// The bytes the atoms' tables hold on the heap, but for the names, which the host's strings hold.
     pub(crate) fn heap_size(&self) -> usize {
         use crate::heap_size::{map_bytes, set_bytes};
@@ -484,12 +494,30 @@ pub(crate) fn attribute_is_known_unread(host: &DocumentHost, name: StyleAtomID) 
     !read
 }
 
-/// Notes the attribute in `namespace` called `local_name` as one the host withholds from the engine.
+/// The name to publish for an attribute, unless nothing reads it. Remember withheld
+/// names so another write need not even intern the name until selector or attr() demand changes.
 ///
 /// # Safety
 /// `host` must be a live document host, on its document's thread, `local_name` the raw identity of a live
 /// `AK::Utf16FlyString`, and `namespace` that of a live non-empty one, or zero for no namespace.
-pub(crate) unsafe fn note_attribute_withheld(host: &DocumentHost, local_name: usize, namespace: usize) {
+pub(crate) unsafe fn attribute_name_to_publish(
+    host: &DocumentHost,
+    local_name: usize,
+    namespace: usize,
+) -> Option<StyleAtomID> {
+    {
+        let atoms = host.engine_memo().atoms.borrow();
+        if atoms.withheld_names_are_unread(host)
+            && atoms.withheld_attribute_names.contains_key(&(local_name, namespace))
+        {
+            return None;
+        }
+    }
+    // SAFETY: Guaranteed by the caller.
+    let name = unsafe { intern_attribute_name(host, local_name, namespace) };
+    if !attribute_is_known_unread(host, name) {
+        return Some(name);
+    }
     let mut atoms = host.engine_memo().atoms.borrow_mut();
     atoms
         .withheld_attribute_names
@@ -503,6 +531,7 @@ pub(crate) unsafe fn note_attribute_withheld(host: &DocumentHost, local_name: us
                 )
             }
         });
+    None
 }
 
 /// Hands `append` the local name and namespace, zero for none, of each attribute name the host withheld from the engine
@@ -518,18 +547,17 @@ pub unsafe extern "C" fn document_host_take_withheld_attribute_names_now_read(
     context: *mut std::ffi::c_void,
     append: unsafe extern "C" fn(*mut std::ffi::c_void, usize, usize),
 ) {
-    let withheld: Vec<(usize, usize)> = host
-        .engine_memo()
-        .atoms
-        .borrow()
-        .withheld_attribute_names
-        .keys()
-        .copied()
-        .collect();
-    if withheld.is_empty() {
+    if host.engine_memo().atoms.borrow().withheld_attribute_names.is_empty() {
         return;
     }
     document_host_learn_selector_requirements(host, read);
+    let withheld: Vec<_> = {
+        let atoms = host.engine_memo().atoms.borrow();
+        if atoms.withheld_names_are_unread(host) {
+            return;
+        }
+        atoms.withheld_attribute_names.keys().copied().collect()
+    };
     for (local_name, namespace) in withheld {
         // SAFETY: The host holds a reference to each name it withheld.
         let name = unsafe { intern_attribute_name(host, local_name, namespace) };
@@ -546,6 +574,8 @@ pub unsafe extern "C" fn document_host_take_withheld_attribute_names_now_read(
         unsafe { append(context, local_name, namespace) };
         drop(names);
     }
+    let mut atoms = host.engine_memo().atoms.borrow_mut();
+    atoms.withheld_checked_at = Some(atoms.attr_names_read.generation());
 }
 
 /// Notes what the `attr()`s of the declarations `change` hands the engine can read. Every write of the host goes through
@@ -667,7 +697,9 @@ pub(crate) fn note_attr_names_read_by_tokens(
 
 /// Forgets which attribute names the host knew nothing reads, once the engine's selectors test other names.
 pub(crate) fn forget_attribute_names_known_unread(host: &DocumentHost) {
-    host.engine_memo().atoms.borrow_mut().names_known_unread.clear();
+    let mut atoms = host.engine_memo().atoms.borrow_mut();
+    atoms.names_known_unread.clear();
+    atoms.withheld_checked_at = None;
 }
 
 /// Brings what the host knows of the engine's requirements of attribute value text up to date, and hands the engine
