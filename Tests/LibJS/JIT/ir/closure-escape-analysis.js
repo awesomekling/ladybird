@@ -109,3 +109,55 @@ if (chooseClosure(true)() !== 42) throw new Error("failed to resume at closure c
 // CHECK-PASS: escape analysis
 // CHECK-NOT: AllocateFunction
 // CHECK: Exit NoFeedback
+
+// A keyed cache miss can reconstruct the inlined closure on exit. Once a miss is recorded,
+// recompilation should keep a slow path instead of repeatedly exiting.
+function lookup(target, key) {
+    "use strict";
+    return (function read(table, name) {
+        return table[name];
+    })(target, key);
+}
+jit.prepare(lookup);
+const table = { a: 12, b: 23 };
+for (let i = 0; i < 20; ++i) lookup(table, i % 2 ? "a" : "b");
+jit.compile(lookup);
+if (lookup(table, "b") !== 23) throw new Error("wrong cached value");
+const accessor = {
+    get value() {
+        return 42;
+    },
+    get throws() {
+        throw table;
+    },
+};
+if (lookup(accessor, "value") !== 42) throw new Error("wrong getter result");
+try {
+    lookup(accessor, "throws");
+    throw new Error("getter did not throw");
+} catch (error) {
+    if (error !== table) throw error;
+}
+
+// CHECK-FUNCTION: lookup
+// CHECK-PASS: graph building
+// CHECK: AllocateFunction
+// CHECK-PASS: escape analysis
+// CHECK-NOT: AllocateFunction
+// CHECK: ProbeKeyedCache
+// CHECK: Exit SlowPath
+
+// A callback passed to another function can run many times for one allocation.
+function viaCallback(key) {
+    "use strict";
+    return apply(name => table[name], key);
+}
+jit.prepare(viaCallback);
+for (let i = 0; i < 20; ++i) viaCallback(i % 2 ? "a" : "b");
+jit.compile(viaCallback);
+if (viaCallback("a") !== 12) throw new Error("wrong callback result");
+
+// CHECK-FUNCTION: viaCallback
+// CHECK-PASS: graph building
+// CHECK: ProbeKeyedCache
+// CHECK: CallSlowPath GetByValue
