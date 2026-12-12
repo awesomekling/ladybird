@@ -2995,9 +2995,8 @@ struct FakeCachedObject {
     entry: Vec<u64>,
     caches: Vec<u64>,
     executable: Vec<u64>,
-    /// Whether the snapshot says cache 1 is megamorphic, which compiles
-    /// lookups that start in its hash tables.
-    megamorphic_in_snapshot: std::cell::Cell<bool>,
+    /// The tier of cache 1 when compilation started.
+    cache_kind: std::cell::Cell<crate::snapshot::PropertyCacheKind>,
     /// The entries of the VM's keyed lookup cache the code looks in, or 0.
     keyed_lookup_cache: std::cell::Cell<u64>,
     /// The entries of the VM's keyed store cache the code looks in, or 0.
@@ -3016,7 +3015,7 @@ impl FakeCachedObject {
             entry: vec![0; 6],
             caches: vec![0; 2],
             executable: vec![0; 4],
-            megamorphic_in_snapshot: std::cell::Cell::new(false),
+            cache_kind: Default::default(),
             keyed_lookup_cache: std::cell::Cell::new(0),
             keyed_store_cache: std::cell::Cell::new(0),
         });
@@ -3072,11 +3071,11 @@ impl FakeCachedObject {
             |snapshot| {
                 snapshot.runtime.layout.keyed_lookup_cache_entries = self.keyed_lookup_cache.get();
                 snapshot.runtime.layout.keyed_store_cache_entries = self.keyed_store_cache.get();
-                if self.megamorphic_in_snapshot.get() {
+                if self.cache_kind.get() != crate::snapshot::PropertyCacheKind::Empty {
                     snapshot.executables[0].property_caches = snapshot.add(&[
                         crate::snapshot::PropertyCacheSnapshot::default(),
                         crate::snapshot::PropertyCacheSnapshot {
-                            kind: crate::snapshot::PropertyCacheKind::Megamorphic,
+                            kind: self.cache_kind.get(),
                             ..Default::default()
                         },
                     ]);
@@ -3460,8 +3459,11 @@ fn get_by_id_through_megamorphic_property_caches() {
     const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // Lookups compiled for caches that were megamorphic start in the tables.
-    for megamorphic_in_snapshot in [false, true] {
-        fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
+    for kind in [
+        crate::snapshot::PropertyCacheKind::Empty,
+        crate::snapshot::PropertyCacheKind::Megamorphic,
+    ] {
+        fake.cache_kind.set(kind);
         let shape = fake.shape.as_ptr() as u64;
         let (primary_index, secondary_index) = megamorphic_indices(shape, 0);
         // The most recently used entry, then the primary and the secondary table.
@@ -4258,6 +4260,8 @@ fn get_by_value_through_the_vm_keyed_lookup_cache() {
     entry[2] = shape;
     entry[5] = NAME;
     assert_eq!(get(&fake, key.value()), value::int32(11));
+    fake.cache_kind.set(crate::snapshot::PropertyCacheKind::KeyedGeneric);
+    assert_eq!(get(&fake, key.value()), value::int32(11));
     // Other names, keys that are not strings, other generations and other
     // kinds of entries miss.
     assert_eq!(get(&fake, other_key.value()), MARKER);
@@ -4308,6 +4312,8 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     entry[2] = shape;
     entry[5] = NAME;
     assert_eq!(put(&fake, key.value(), value::int32(21)), 0);
+    fake.cache_kind.set(crate::snapshot::PropertyCacheKind::KeyedGeneric);
+    assert_eq!(put(&fake, key.value(), value::int32(21)), 0);
     assert_eq!(fake.properties[2], value::int32(21));
     // Other names, keys that are not strings, other generations, other
     // kinds of entries and accessors miss.
@@ -4331,8 +4337,11 @@ fn get_by_value_through_megamorphic_property_caches() {
     const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // Lookups compiled for caches that were megamorphic start in the tables.
-    for megamorphic_in_snapshot in [false, true] {
-        fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
+    for kind in [
+        crate::snapshot::PropertyCacheKind::Empty,
+        crate::snapshot::PropertyCacheKind::Megamorphic,
+    ] {
+        fake.cache_kind.set(kind);
         let shape = fake.shape.as_ptr() as u64;
         let key = u64::from(STRING_TAG) << 48 | 0x5000;
         let other_key = u64::from(STRING_TAG) << 48 | 0x6000;

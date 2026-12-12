@@ -24,6 +24,7 @@ use crate::asm::PortableMacroAssembler;
 use crate::asm::Scale;
 use crate::ir::NodeId;
 use crate::ir::value;
+use crate::snapshot::PropertyCacheKind;
 
 /// The name a lookup in a VM-wide keyed cache is for: the string in a
 /// register, or a name whose identity (the storage word of its fly string)
@@ -366,6 +367,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(hit);
     }
 
+    /// Emit the instruction's lookup and return the label for a miss. Once it stops
+    /// learning new keys, go straight to the VM cache, which checks the key and shape itself.
+    fn probe_keyed_site(
+        &mut self,
+        registers: &CacheRegisters,
+        executable: u32,
+        cache: u32,
+        key: Gpr,
+    ) -> Result<Option<Label>, CompileFailure> {
+        if self.property_cache_kind(executable, cache) == PropertyCacheKind::KeyedGeneric {
+            return Ok(None);
+        }
+        let miss = self.masm.new_label();
+        self.probe_cache_entry(registers, executable, cache, MegamorphicKey::Keyed { key }, miss)?;
+        Ok(Some(miss))
+    }
+
     /// A `ProbeKeyedCache` node: an entry of the property lookup cache for
     /// an own data property or a missing property, or the VM's keyed lookup
     /// cache.
@@ -387,38 +405,32 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_enumerated_property(node, object, [shape, entry], true, output, done, probe);
             self.masm.bind(probe);
         }
-        let lookup_cache = self.masm.new_label();
         let registers = CacheRegisters { object, shape, entry };
-        self.probe_cache_entry(
-            &registers,
-            executable,
-            cache,
-            MegamorphicKey::Keyed { key },
-            lookup_cache,
-        )?;
-        let missing = self.masm.new_label();
-        self.masm.branch32_memory_imm(
-            Condition::Equal,
-            &Address::new(entry, layout.property_lookup_cache_entry_type as i32),
-            layout.property_lookup_cache_entry_type_get_missing_property as i32,
-            missing,
-        );
-        let property = self.keyed_cache_property_address(object, entry, shape);
-        self.masm.load64(entry, &property);
-        self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, scratch, fail);
-        self.masm.move64(output, entry);
-        self.masm.jump(done);
+        if let Some(miss) = self.probe_keyed_site(&registers, executable, cache, key)? {
+            let missing = self.masm.new_label();
+            self.masm.branch32_memory_imm(
+                Condition::Equal,
+                &Address::new(entry, layout.property_lookup_cache_entry_type as i32),
+                layout.property_lookup_cache_entry_type_get_missing_property as i32,
+                missing,
+            );
+            let property = self.keyed_cache_property_address(object, entry, shape);
+            self.masm.load64(entry, &property);
+            self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, scratch, fail);
+            self.masm.move64(output, entry);
+            self.masm.jump(done);
 
-        self.masm.bind(missing);
-        let validity = Address::new(
-            entry,
-            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
-        );
-        self.branch_unless_property_absence_applies(object, shape, &validity, fail);
-        self.masm.move_imm64(output, value::UNDEFINED);
-        self.masm.jump(done);
+            self.masm.bind(missing);
+            let validity = Address::new(
+                entry,
+                layout.property_lookup_cache_entry_prototype_chain_validity as i32,
+            );
+            self.branch_unless_property_absence_applies(object, shape, &validity, fail);
+            self.masm.move_imm64(output, value::UNDEFINED);
+            self.masm.jump(done);
 
-        self.masm.bind(lookup_cache);
+            self.masm.bind(miss);
+        }
         self.emit_keyed_lookup_cache_get(base, key, registers, output, fail, done);
         self.bind_probe_failure(output, value::EMPTY, failure, done);
         Ok(())
@@ -446,40 +458,34 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (failure, stored, done) = (self.probe_failure_label(), self.masm.new_label(), self.masm.new_label());
         let fail = failure.0;
         self.unbox_object_or_branch(object, base, fail);
-        let store_cache = self.masm.new_label();
         let registers = CacheRegisters { object, shape, entry };
-        self.probe_cache_entry(
-            &registers,
-            executable,
-            cache,
-            MegamorphicKey::Keyed { key },
-            store_cache,
-        )?;
-        let add = self.masm.new_label();
-        self.masm.branch32_memory_imm(
-            Condition::Equal,
-            &Address::new(entry, layout.property_lookup_cache_entry_type as i32),
-            layout.property_lookup_cache_entry_type_add_own_property as i32,
-            add,
-        );
-        self.masm.load8(
-            scratch,
-            &Address::new(entry, layout.property_lookup_cache_entry_writes_data_property as i32),
-        );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
-        // NB: The address uses the scratch register, so the tag check must not.
-        let property = self.keyed_cache_property_address(object, entry, shape);
-        self.masm.load64(entry, &property);
-        self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, fail);
-        self.masm.store64(&property, source);
-        self.masm.jump(stored);
+        if let Some(miss) = self.probe_keyed_site(&registers, executable, cache, key)? {
+            let add = self.masm.new_label();
+            self.masm.branch32_memory_imm(
+                Condition::Equal,
+                &Address::new(entry, layout.property_lookup_cache_entry_type as i32),
+                layout.property_lookup_cache_entry_type_add_own_property as i32,
+                add,
+            );
+            self.masm.load8(
+                scratch,
+                &Address::new(entry, layout.property_lookup_cache_entry_writes_data_property as i32),
+            );
+            self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
+            // NB: The address uses the scratch register, so the tag check must not.
+            let property = self.keyed_cache_property_address(object, entry, shape);
+            self.masm.load64(entry, &property);
+            self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, fail);
+            self.masm.store64(&property, source);
+            self.masm.jump(stored);
 
-        self.masm.bind(add);
-        let fields = self.site_addition_entry_fields();
-        self.emit_add_own_property(node, &registers, fields, source, storage, fail);
-        self.masm.jump(stored);
+            self.masm.bind(add);
+            let fields = self.site_addition_entry_fields();
+            self.emit_add_own_property(node, &registers, fields, source, storage, fail);
+            self.masm.jump(stored);
 
-        self.masm.bind(store_cache);
+            self.masm.bind(miss);
+        }
         self.emit_keyed_store_cache_put(
             node,
             base,

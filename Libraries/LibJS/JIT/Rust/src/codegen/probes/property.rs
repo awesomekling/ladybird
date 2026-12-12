@@ -149,6 +149,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Ok(())
     }
 
+    pub(super) fn property_cache_kind(&self, executable: u32, cache_index: u32) -> PropertyCacheKind {
+        self.snapshot[self.snapshot.executables[executable as usize].property_caches]
+            .get(cache_index as usize)
+            .map_or(PropertyCacheKind::Empty, |cache| cache.kind)
+    }
+
     /// Finds the cache entry for the object's shape and, for keyed accesses, the key.
     /// Keyed loads and stores handle only own or missing properties here.
     pub(super) fn probe_cache_entry(
@@ -165,9 +171,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let found = self.masm.new_label();
         self.property_cache_address(entry, executable, cache_index)?;
         self.masm.load64(entry, &Address::new(entry, 0));
-        let was_megamorphic = self.snapshot[self.snapshot.executables[executable as usize].property_caches]
-            .get(cache_index as usize)
-            .is_some_and(|cache| cache.kind == PropertyCacheKind::Megamorphic);
+        let was_megamorphic = self.property_cache_kind(executable, cache_index) == PropertyCacheKind::Megamorphic;
         self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         self.masm.move64(scratch, entry);
         self.masm
@@ -469,15 +473,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// shapes than their hash tables hold, so their accesses also look in
     /// the VM's keyed caches.
     fn megamorphic_cache_name(&self, executable: u32, cache_index: u32, property: u32) -> Option<u64> {
+        if self.property_cache_kind(executable, cache_index) != PropertyCacheKind::Megamorphic {
+            return None;
+        }
         let snapshot = &self.snapshot.executables[executable as usize];
-        self.snapshot[snapshot.property_caches]
-            .get(cache_index as usize)
-            .filter(|cache| cache.kind == PropertyCacheKind::Megamorphic)
-            .and_then(|_| {
-                self.snapshot[snapshot.property_key_names]
-                    .get(property as usize)
-                    .copied()
-            })
+        self.snapshot[snapshot.property_key_names]
+            .get(property as usize)
+            .copied()
             .filter(|name| *name != 0)
     }
 

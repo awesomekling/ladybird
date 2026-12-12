@@ -760,9 +760,10 @@ pub enum PropertyCacheKind {
     Monomorphic,
     /// Up to four shapes, most recently used first.
     Polymorphic,
-    /// Too many shapes. `entries` holds only the most recently used one, or
-    /// none for a keyed access that saw too many keys to cache at all.
+    /// Too many shapes. `entries` holds only the most recently used one.
     Megamorphic,
+    /// The instruction stopped caching (shape, key) pairs. Only the VM caches them.
+    KeyedGeneric,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

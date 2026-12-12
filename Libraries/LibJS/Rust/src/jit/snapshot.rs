@@ -480,6 +480,7 @@ impl SnapshotBuilder<'_> {
             PropertyLookupCacheTier::Empty => PropertyCacheKind::Empty,
             PropertyLookupCacheTier::Monomorphic => PropertyCacheKind::Monomorphic,
             PropertyLookupCacheTier::Polymorphic => PropertyCacheKind::Polymorphic,
+            PropertyLookupCacheTier::Megamorphic if cache.is_keyed_generic() => PropertyCacheKind::KeyedGeneric,
             PropertyLookupCacheTier::Megamorphic => PropertyCacheKind::Megamorphic,
         };
         // NB: The interpreter caches the properties strings, numbers and booleans get from their prototypes as
