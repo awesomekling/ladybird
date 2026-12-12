@@ -431,14 +431,41 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             u32::from(layout.object_flag_is_ecmascript_function),
             ecmascript_function,
         );
+        let other_function = self.masm.new_label();
         if !construct && layout.object_flag_is_raw_native_function != 0 && runtime.raw_native_exception != 0 {
             self.masm.branch_test32(
                 Condition::Zero,
                 temp,
                 u32::from(layout.object_flag_is_raw_native_function),
-                slow,
+                other_function,
             );
             self.emit_stub_native_call(slow, leave)?;
+        }
+
+        self.masm.bind(other_function);
+        if !construct && layout.bound_function_class != 0 {
+            // With no bound arguments, [[Call]] can pass the caller's arguments
+            // unchanged. Substitute the target and receiver in the stub only:
+            // the runtime still sees the original call if a later check fails.
+            self.emit_load_class(temp, function_register);
+            self.masm
+                .branch64_imm(Condition::NotEqual, temp, layout.bound_function_class as i64, slow);
+            let bound_field = |offset: u32| Address::new(function_register, offset as i32);
+            self.masm
+                .branch64_memory_imm(Condition::NotEqual, &bound_field(layout.bound_argument_values), 0, slow);
+            self.masm.load64(temp, &bound_field(layout.bound_this));
+            self.emit_load_compressed_cell(function_register, &bound_field(layout.bound_target_function));
+            self.masm.branch_test16_memory(
+                Condition::Zero,
+                &Address::new(function_register, offsets.object_flags as i32),
+                layout.object_flag_is_ecmascript_function,
+                scratch,
+                slow,
+            );
+            self.masm.store64(&self.stub_local(local::THIS), temp);
+            // Preparing a call environment may reload the callee after a collection.
+            self.box_cell_with_tag(temp, function_register, value::OBJECT_TAG);
+            self.masm.store64(&self.stub_local(local::CALLEE_OR_FRAME), temp);
         } else {
             self.masm.jump(slow);
         }

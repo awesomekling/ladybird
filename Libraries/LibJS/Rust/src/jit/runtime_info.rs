@@ -65,6 +65,9 @@ use crate::layout::shape::{Shape, WatchpointSet};
 use crate::layout::value::Value;
 use crate::layout::vm::VmHead;
 use crate::runtime::array_iterator::ArrayIterator;
+use crate::runtime::bound_function::{
+    BOUND_ARGUMENT_VALUES_OFFSET, BOUND_TARGET_FUNCTION_OFFSET, BOUND_THIS_OFFSET, BoundFunction,
+};
 use crate::runtime::function_environment::{
     FUNCTION_ENVIRONMENT_FUNCTION_OBJECT_OFFSET, FUNCTION_ENVIRONMENT_THIS_VALUE_OFFSET,
 };
@@ -615,6 +618,10 @@ fn dynamic_call_layout(vm: &Vm) -> DynamicCallLayout {
         .expect("the VM has a JIT entry table while the JIT is on");
     DynamicCallLayout {
         object_flag_is_ecmascript_function: object_flag::IS_ECMASCRIPT_FUNCTION_OBJECT,
+        bound_function_class: core::ptr::from_ref(BoundFunction::CLASS) as u64,
+        bound_target_function: offset(BOUND_TARGET_FUNCTION_OFFSET),
+        bound_this: offset(BOUND_THIS_OFFSET),
+        bound_argument_values: offset(BOUND_ARGUMENT_VALUES_OFFSET),
         ecmascript_function_shared_data: offset(ECMASCRIPT_FUNCTION_OBJECT_SHARED_DATA_OFFSET),
         shared_data_executable: offset(offset_of!(SharedFunctionInstanceData, executable)),
         shared_data_asm_call_metadata: offset(offset_of!(SharedFunctionInstanceData, asm_call_metadata)),

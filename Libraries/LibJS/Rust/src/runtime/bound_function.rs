@@ -37,6 +37,13 @@ pub struct BoundFunction {
     bound_arguments: BoundArguments,               // [[BoundArguments]]
 }
 
+#[cfg(feature = "jit")]
+pub(crate) const BOUND_TARGET_FUNCTION_OFFSET: usize = core::mem::offset_of!(BoundFunction, bound_target_function);
+#[cfg(feature = "jit")]
+pub(crate) const BOUND_THIS_OFFSET: usize = core::mem::offset_of!(BoundFunction, bound_this);
+#[cfg(feature = "jit")]
+pub(crate) const BOUND_ARGUMENT_VALUES_OFFSET: usize = core::mem::offset_of!(BoundFunction, bound_arguments.values);
+
 // NB: The bound arguments are in value storage, so the sweep frees dead bound functions without reading them.
 const _: () = assert!(!core::mem::needs_drop::<BoundFunction>());
 
