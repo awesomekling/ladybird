@@ -121,6 +121,7 @@
 #include <LibWeb/PermissionsAPI/PermissionStore.h>
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/PictureInPicture/PictureInPictureController.h>
+#include <LibWeb/SVG/SVGElement.h>
 #include <LibWeb/ServiceWorker/ServiceWorker.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/Streams/ReadableStream.h>
@@ -3632,13 +3633,13 @@ JsonObject Internals::style_memory_report()
         define(owners, StringView { name, name_length }, bytes[index]);
     }
 
-    // NB: What the elements hold of style on the C++ side: the installed style view each carries and the presentational
-    //     hints it published. The custom-property environments they hold are the style engine's stores.
+    // The host keeps an installed style view on each element and the parsed presentation attributes on SVG elements.
     u64 installed_style_bytes = 0;
     u64 hint_bytes = 0;
     document.for_each_in_inclusive_subtree_of_type<DOM::Element>([&](DOM::Element& element) {
         installed_style_bytes += sizeof(CSS::InstalledStyle);
-        hint_bytes += element.published_presentational_hint_properties_heap_size();
+        if (auto const* svg = as_if<SVG::SVGElement>(element))
+            hint_bytes += svg->presentation_attribute_style_heap_size();
         return TraversalDecision::Continue;
     });
     define(owners, "cppInstalledStyles"sv, installed_style_bytes);

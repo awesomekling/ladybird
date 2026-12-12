@@ -50,7 +50,10 @@ public:
 
     virtual bool is_presentational_hint(Utf16FlyString const&) const final override;
     virtual bool publishes_presentational_hints_on_arrival() const final override { return true; }
-    virtual Vector<CSS::PresentationalHint>* own_published_presentational_hint_properties() const final override { return &m_published_presentational_hint_properties; }
+    size_t presentation_attribute_style_heap_size() const
+    {
+        return m_presentation_attribute_style.has_value() ? m_presentation_attribute_style->capacity() * sizeof(CSS::PresentationalHint) : 0;
+    }
     Vector<CSS::PresentationalHint> const& presentation_attribute_style() const;
     void publish_presentation_attribute_style();
 
@@ -91,7 +94,6 @@ private:
     void invalidate_element_instances(ElementInstancesToInvalidate);
 
     mutable Optional<Vector<CSS::PresentationalHint>> m_presentation_attribute_style;
-    mutable Vector<CSS::PresentationalHint> m_published_presentational_hint_properties;
 
     // Elements whose layout subtrees contain a <mask>, <clipPath>, or <pattern> resource box built
     // from this element. Their subtrees must be rebuilt when this element is removed, since resource

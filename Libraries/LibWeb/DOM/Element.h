@@ -341,10 +341,7 @@ public:
     // Appends the hints the element's attributes map to, as its class maps them, in order.
     void append_link_color_hints(Vector<CSS::PresentationalHint>&) const;
     virtual bool publishes_presentational_hints_on_arrival() const { return false; }
-    // The hints last published for an element that keeps them itself rather than in its rare data.
-    virtual Vector<CSS::PresentationalHint>* own_published_presentational_hint_properties() const { return nullptr; }
-    bool presentational_hint_properties_need_publication(ReadonlySpan<CSS::PresentationalHint>) const;
-    void did_publish_presentational_hint_properties(ReadonlySpan<CSS::PresentationalHint>);
+    void publish_presentational_hints(ReadonlySpan<CSS::PresentationalHint>);
 
     enum class AttributeValueChanged : bool {
         No,
@@ -589,7 +586,6 @@ public:
     // Whether the environment `custom_property_data()` answers is the overlay of what the element's or the
     // pseudo-element's own animations sample.
     [[nodiscard]] bool custom_property_data_is_animation_overlay(Optional<CSS::PseudoElement>) const;
-    [[nodiscard]] size_t published_presentational_hint_properties_heap_size() const;
 
     // Publish the environment the element's custom-property data moved to on its record, so the
     // engine reads the environment the element holds.
@@ -1025,6 +1021,7 @@ private:
     friend class RustDOMHooks;
 
     bool m_is_being_activated : 1 { false };
+    bool m_has_published_presentational_hints : 1 { false };
     bool m_is_marked_on_focus_within_chain : 1 { false };
     // Authoritative dependency marks left by this element's latest style computation.
     bool m_style_uses_attr_css_function : 1 { false };

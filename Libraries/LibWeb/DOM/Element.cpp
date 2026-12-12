@@ -1012,58 +1012,14 @@ void Element::append_link_color_hints(Vector<CSS::PresentationalHint>& hints) co
     }
 }
 
-bool Element::presentational_hint_properties_need_publication(ReadonlySpan<CSS::PresentationalHint> properties) const
+void Element::publish_presentational_hints(ReadonlySpan<CSS::PresentationalHint> properties)
 {
-    ReadonlySpan<CSS::PresentationalHint> published;
-    if (auto const* own = own_published_presentational_hint_properties())
-        published = own->span();
-    else if (auto const* rare_data = element_rare_data())
-        published = rare_data->published_presentational_hint_properties.span();
-    if (published.size() != properties.size())
-        return true;
-    for (size_t index = 0; index < properties.size(); ++index) {
-        if (published[index] != properties[index])
-            return true;
-    }
-    return false;
-}
-
-void Element::did_publish_presentational_hint_properties(ReadonlySpan<CSS::PresentationalHint> properties)
-{
-    auto* published = own_published_presentational_hint_properties();
-    if (!published) {
-        // NB: An element without rare data published no hints.
-        if (properties.is_empty()) {
-            if (auto* rare_data = element_rare_data())
-                rare_data->published_presentational_hint_properties.clear();
-            return;
-        }
-        published = &ensure_element_rare_data().published_presentational_hint_properties;
-    }
-    // Updating one presentation attribute usually leaves the other hints in place.
-    // Keep their handles and the backing allocation across publications.
-    if (published->size() == properties.size()) {
-        for (size_t index = 0; index < properties.size(); ++index) {
-            auto& previous = (*published)[index];
-            auto const& property = properties[index];
-            previous.property_id = property.property_id;
-            if (previous.value.data() != property.value.data())
-                previous.value = property.value;
-        }
+    // The style engine owns the published declarations. We only need to
+    // distinguish an empty initial block from removal of the last hint.
+    if (properties.is_empty() && !m_has_published_presentational_hints)
         return;
-    }
-    published->clear();
-    published->ensure_capacity(properties.size());
-    for (auto const& property : properties)
-        published->unchecked_append(property);
-}
-
-size_t Element::published_presentational_hint_properties_heap_size() const
-{
-    if (auto const* own = own_published_presentational_hint_properties())
-        return own->capacity() * sizeof(CSS::PresentationalHint);
-    auto const* rare_data = element_rare_data();
-    return rare_data ? rare_data->published_presentational_hint_properties.capacity() * sizeof(CSS::PresentationalHint) : 0;
+    if (CSS::record_element_presentational_hint_properties(*this, properties))
+        m_has_published_presentational_hints = !properties.is_empty();
 }
 
 void Element::run_attribute_change_steps(Utf16FlyString const& local_name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_, AttributeValueChanged value_changed)
@@ -2499,10 +2455,7 @@ void Element::set_style_node_id(CSS::StyleNodeID style_node_id)
 {
     if (m_core.style_node_id == style_node_id)
         return;
-    if (auto* own = own_published_presentational_hint_properties())
-        own->clear();
-    if (auto* rare_data = element_rare_data())
-        rare_data->published_presentational_hint_properties.clear();
+    m_has_published_presentational_hints = false;
     forget_published_effect_descriptions();
     auto old_style_node_id = m_core.style_node_id;
     m_core.style_node_id = style_node_id;

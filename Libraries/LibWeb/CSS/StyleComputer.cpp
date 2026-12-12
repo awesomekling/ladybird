@@ -1302,9 +1302,7 @@ void StyleComputer::publish_presentational_hint_properties(DOM::Element& element
     // Which properties a hint decides is a fact about the element, and this is the one place that
     // knows it: mapping the attributes needs the element fully built, and for a table cell it needs
     // the table's computed style, so it cannot be done when the element arrives.
-    if (element.presentational_hint_properties_need_publication(properties)
-        && record_element_presentational_hint_properties(element, properties))
-        element.did_publish_presentational_hint_properties(properties);
+    element.publish_presentational_hints(properties);
 }
 
 static OrderedHashMap<Utf16FlyString, StyleProperty> own_values_of_custom_property_store(void const* store)
