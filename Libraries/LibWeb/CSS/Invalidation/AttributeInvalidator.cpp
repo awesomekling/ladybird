@@ -122,15 +122,16 @@ void invalidate_style_after_attribute_change(
             });
         }
     }
-    if (attribute_name != HTML::AttributeNames::style
+    // SVG records changes to its parsed presentation attributes when it
+    // queues the hints for publication. Avoid looking up the property again.
+    if (attribute_name != HTML::AttributeNames::style && !element.publishes_presentational_hints_on_arrival()
         && (element.attribute_is_presentational_hint(attribute_name)
             || (element.supports_dimension_attributes() && attribute_name.is_one_of(HTML::AttributeNames::width, HTML::AttributeNames::height)))) {
         // The width and height attributes of an element that supports them map to hints the way
         // the presentational hint attributes do. The hints are published now, as a declaration
         // input the engine takes as current.
         record_element_declarations_changed(element, ElementDeclarationKind::SvgPresentationAttribute, true, true);
-        if (!element.publishes_presentational_hints_on_arrival())
-            StyleComputer::publish_presentational_hint_properties(element);
+        StyleComputer::publish_presentational_hint_properties(element);
     }
 
     // The pseudo-classes an attribute implies are separate facts about the element, and each is its

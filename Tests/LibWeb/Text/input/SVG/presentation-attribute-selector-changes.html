@@ -29,5 +29,13 @@
         rect.removeAttribute("x");
         rect.removeAttribute("style");
         read();
+        rect.setAttribute("x", "20");
+        circle.setAttribute("r", "3");
+        rect.setAttribute("y", "6");
+        rect.setAttribute("width", "12");
+        read();
+        // The presentation value is unchanged, but both selectors stop matching.
+        rect.setAttribute("x", "20.0");
+        read();
     });
 </script>
