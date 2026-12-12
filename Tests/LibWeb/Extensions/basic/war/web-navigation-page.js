@@ -133,10 +133,19 @@
     );
     opened.close();
 
-    // A tab that the page opens without a URL does not tell of its opener again as it navigates later.
-    const blank = window.open();
-    blank.location.href = second;
+    // A tab that the page opens without a URL tells of the load of its about:blank document, and does not tell of its
+    // opener again as it navigates later.
+    const blankLoads = [];
+    browser.webNavigation.onCompleted.addListener(details => {
+        if (details.url !== "about:blank" || details.frameId !== 0) return;
+        blankLoads.push(details.tabId);
+        for (const waiter of waiters.splice(0)) waiter();
+    });
     const isOtherTab = tabId => tabId !== first.tabId && tabId !== created.tabId;
+    const blank = window.open();
+    await until(() => blankLoads.some(isOtherTab));
+    report(`blank tab, about:blank loads: ${blankLoads.filter(isOtherTab).length}`);
+    blank.location.href = second;
     await until(() => events.some(event => event.name === "onCommitted" && isOtherTab(event.details.tabId)));
     report(`blank tab, navigation targets: ${count("onCreatedNavigationTarget")}`);
     blank.close();
