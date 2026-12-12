@@ -1886,7 +1886,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.call_absolute(function);
             }
             Op::Generic { opcode, executable, pc } => {
-                self.emit_generic(*opcode, *executable, *pc)?;
+                self.emit_generic(*opcode, *executable, *pc, None)?;
             }
             Op::CallNativeAccessor {
                 executable,
@@ -2957,10 +2957,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         opcode: crate::bytecode::OpCode,
         executable: u32,
         pc: u32,
+        call_inputs: Option<(NodeId, &[u32], &InputRegisters)>,
     ) -> Result<Option<OutputSource>, CompileFailure> {
         if opcode == crate::bytecode::OpCode::Call && self.makes_dynamic_calls() {
-            self.emit_generic_js_call(executable, pc)?;
+            self.emit_generic_js_call(
+                executable,
+                pc,
+                call_inputs.map(|(node, _, registers)| (node, registers)),
+            )?;
             return Ok(None);
+        }
+        if let Some((node, operands, registers)) = call_inputs {
+            self.emit_store_operand_inputs(node, operands, registers)?;
         }
         if opcode == crate::bytecode::OpCode::CallWithRestArguments
             && self.makes_dynamic_calls()
@@ -3114,8 +3122,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         // NB: The runtime's call helper and the call stub read the operands
         //     of calls from the frame, and calls leave their result there.
         if is_js_call {
-            self.emit_store_operand_inputs(node, &operands, &registers)?;
-            self.emit_generic(opcode, executable, pc)?;
+            self.emit_generic(opcode, executable, pc, Some((node, &operands, &registers)))?;
             if let (Some(destination), Some(Location::Register(output))) =
                 (ssa_outputs.first(), self.allocation.node(node).output)
             {
@@ -3131,7 +3138,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.set_slow_path_values(node, &operands, registers);
         self.slow_path_ssa_outputs = ssa_outputs;
         self.spare_operands = operands;
-        let source = self.emit_generic(opcode, executable, pc);
+        let source = self.emit_generic(opcode, executable, pc, None);
         self.slow_path_values = None;
         let source = source?;
         // NB: The value of a conditional jump is the control word, which is
@@ -3189,16 +3196,27 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         operands: &[u32],
         registers: &InputRegisters,
     ) -> Result<(), CompileFailure> {
-        let scratch = self.pinned.scratch;
         for (index, operand) in operands.iter().enumerate() {
-            if *operand == crate::bytecode::Operand::INVALID {
-                continue;
+            if *operand != crate::bytecode::Operand::INVALID {
+                self.emit_store_operand_input(node, index, *operand, registers)?;
             }
-            let value = self.input_register_or_load(scratch, node, index, registers);
-            let address = self.slot_address(*operand)?;
-            self.masm.store64(&address, value);
         }
         Ok(())
+    }
+
+    /// Returns the register that still holds the input if storing it did not need scratch.
+    fn emit_store_operand_input(
+        &mut self,
+        node: NodeId,
+        index: usize,
+        operand: u32,
+        registers: &InputRegisters,
+    ) -> Result<Option<Gpr>, CompileFailure> {
+        let scratch = self.pinned.scratch;
+        let value = self.input_register_or_load(scratch, node, index, registers);
+        let address = self.slot_address(operand)?;
+        self.masm.store64(&address, value);
+        Ok((value != scratch).then_some(value))
     }
 
     /// Calls the slow path of a `CallSlowPath` node with the values of the
@@ -3224,8 +3242,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             //     operands of calls from the frame, and calls leave their
             //     result there.
             if slow_path_call(opcode) == Some(SlowPathCall::JitCall) {
-                self.emit_store_operand_inputs(node, &operands, registers)?;
-                self.emit_generic(opcode, executable, pc)?;
+                self.emit_generic(opcode, executable, pc, Some((node, &operands, registers)))?;
                 let destination = ssa_outputs.first().copied();
                 (self.spare_operands, self.slow_path_ssa_outputs) = (operands, ssa_outputs);
                 let Some(destination) = destination else {
@@ -3239,7 +3256,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             self.set_slow_path_values(node, &operands, *registers);
             self.slow_path_ssa_outputs = ssa_outputs;
             self.spare_operands = operands;
-            let source = self.emit_generic(opcode, executable, pc);
+            let source = self.emit_generic(opcode, executable, pc, None);
             self.slow_path_values = None;
             return source;
         }

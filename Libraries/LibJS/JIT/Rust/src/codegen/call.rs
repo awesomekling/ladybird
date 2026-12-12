@@ -220,7 +220,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_store_operand_inputs(node, &operands, registers)?;
             self.spare_operands = operands;
         }
-        self.emit_js_call(executable, pc, Some((target, node)), None)
+        self.emit_js_call(executable, pc, Some((target, node)), None, None)
     }
 
     /// Whether the call `node` takes all its operands as inputs anywhere and
@@ -275,7 +275,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// A generic `Call`: through the dynamic call path, calling the `this`
     /// value directly if the site's single callee is `Function.prototype.call`.
-    pub(super) fn emit_generic_js_call(&mut self, executable: u32, pc: u32) -> Result<(), CompileFailure> {
+    pub(super) fn emit_generic_js_call(
+        &mut self,
+        executable: u32,
+        pc: u32,
+        inputs: Option<(NodeId, &super::InputRegisters)>,
+    ) -> Result<(), CompileFailure> {
         let snapshot = &self.snapshot.executables[executable as usize];
         let call_function = match self.decoded(executable, pc) {
             Ok(decoded) => match decoded.instruction {
@@ -286,7 +291,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             },
             Err(_) => None,
         };
-        self.emit_js_call(executable, pc, None, call_function)
+        self.emit_js_call(executable, pc, None, call_function, inputs)
     }
 
     /// A generic `CallWithRestArguments` of an executable that makes no array for its rest parameter (see
@@ -444,8 +449,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ///
     /// A `CallDirect` node with inputs has the callee, the `this` value if
     /// the target reads it, and the arguments in them (see
-    /// `DIRECT_CALL_MAX_INPUTS`); other calls read their operands from the
-    /// frame.
+    /// `DIRECT_CALL_MAX_INPUTS`). Generic calls with inputs store them
+    /// in the frame and forward available registers to the call stub.
     ///
     /// With `call_function` (`Function.prototype.call`, which the code must
     /// embed), the call is made like `Function.prototype.call` does if the
@@ -457,6 +462,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         pc: u32,
         target: Option<(DirectCallTarget, NodeId)>,
         call_function: Option<CellId>,
+        inputs: Option<(NodeId, &super::InputRegisters)>,
     ) -> Result<(), CompileFailure> {
         let invalid = |reason| CompileFailure::InvalidBytecode { pc, reason };
         let decoded = self.decoded(executable, pc)?;
@@ -492,6 +498,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             Some((_, node)) => self.inlined_call_site(node),
             None => None,
         };
+        // Stack traces show the caller at its call, which is the call of the
+        // compiled function that the call is inlined in, if it is.
+        let program_counter = self.frame_field(runtime.offsets.execution_context_program_counter);
+        self.masm
+            .store_imm32(&program_counter, site.as_ref().map_or(pc, |site| site.outer_pc));
+
+        let slow = self.masm.new_label();
         let mut argument_operands = self.spare_call_operands.take();
         argument_operands.clear();
         let (callee_operand, this_operand, [callee_frame, temp, aux]) = match (&input_registers, target) {
@@ -507,31 +520,42 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 (CallOperand::Register(inputs[0]), this_operand, temps)
             }
             _ => {
-                // What the called function gets: the `this` value and the
-                // arguments, which `Function.prototype.call` takes from its
-                // own arguments.
-                let this_operand = match call_function {
-                    Some(_) => {
-                        argument_operands.extend(arguments.iter().skip(1).map(|operand| CallOperand::Slot(*operand)));
-                        arguments
-                            .first()
-                            .map_or(CallOperand::Undefined, |operand| CallOperand::Slot(*operand))
+                // The runtime fallback needs every operand in the frame. Keep using the registers that
+                // still hold tagged inputs for the stub, which only needs scratch until it sets up its
+                // argument registers. Visit the inputs in bytecode order, including Function.prototype.call.
+                let mut operand = |index, slot: Operand| -> Result<_, CompileFailure> {
+                    if let Some((node, registers)) = inputs
+                        && let Some(value) = self.emit_store_operand_input(node, index, slot.raw(), registers)?
+                    {
+                        return Ok(CallOperand::Register(value));
                     }
-                    None => {
-                        argument_operands.extend(arguments.iter().map(|operand| CallOperand::Slot(*operand)));
-                        CallOperand::Slot(this_value)
-                    }
+                    Ok(CallOperand::Slot(slot))
                 };
-                // NB: The callee is loaded into the second register.
-                (
-                    CallOperand::Register(registers[2]),
-                    this_operand,
-                    [registers[1], registers[2], registers[4]],
-                )
+                let mut function = operand(0, callee)?;
+                let mut receiver = operand(1, this_value)?;
+                let mut forwarded_receiver = CallOperand::Undefined;
+                for (index, argument) in arguments.iter().enumerate() {
+                    let value = operand(index + 2, *argument)?;
+                    if index == 0 && call_function.is_some() {
+                        forwarded_receiver = value;
+                    } else {
+                        argument_operands.push(value);
+                    }
+                }
+                if let Some(call_function) = call_function {
+                    let checked = self.pinned.scratch;
+                    self.load_call_operand(checked, function)?;
+                    self.branch64_value(Condition::NotEqual, checked, self.boxed_object(call_function), slow);
+                    function = receiver;
+                    receiver = forwarded_receiver;
+                } else if target.is_some() {
+                    self.load_call_operand(registers[2], function)?;
+                    function = CallOperand::Register(registers[2]);
+                }
+                (function, receiver, [registers[1], registers[2], registers[4]])
             }
         };
         let argument_count = u32::try_from(argument_operands.len()).map_err(|_| invalid("too many arguments"))?;
-        let slow = self.masm.new_label();
         let dynamic_call = if runtime.dynamic_calls.call_stub != 0 {
             self.masm.new_label()
         } else {
@@ -559,22 +583,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             done: self.masm.new_label(),
             dynamic_call,
         };
-
-        // Stack traces show the caller at its call, which is the call of the
-        // compiled function that the call is inlined in, if it is.
-        let program_counter = self.frame_field(runtime.offsets.execution_context_program_counter);
-        self.masm
-            .store_imm32(&program_counter, call.site.as_ref().map_or(pc, |site| site.outer_pc));
-
-        if call.input_registers.is_none() {
-            let callee_address = self.slot_address(callee.raw())?;
-            self.masm.load64(temp, &callee_address);
-            if let Some(call_function) = call_function {
-                self.branch64_value(Condition::NotEqual, temp, self.boxed_object(call_function), slow);
-                let function_address = self.slot_address(this_value.raw())?;
-                self.masm.load64(temp, &function_address);
-            }
-        }
 
         let Some((target, target_node)) = target else {
             let result = self.emit_js_call_fallbacks(&call, None);
