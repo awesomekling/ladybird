@@ -946,11 +946,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             Some(Location::Register(register)) => Some(Gpr(register)),
             _ => None,
         };
-        let mut saved = slow_path_saved_registers::<M>();
-        if let Some(output) = output {
-            saved = saved.without(output);
-        }
-        let saved = saved.iter().collect::<RegisterList<_>>();
+        let saved = self.registers_to_preserve(node);
         self.emit_save_registers(&saved);
 
         let hit = self.masm.new_label();

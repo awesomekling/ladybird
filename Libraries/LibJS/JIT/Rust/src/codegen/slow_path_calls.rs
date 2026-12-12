@@ -62,6 +62,16 @@ pub(super) fn slow_path_saved_registers_of<M: PortableMacroAssembler>(allocation
 }
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
+    /// The registers a helper call must preserve when its arguments are passed directly
+    /// and it produces the node's output. Calls that read inputs from the saves area
+    /// also need registers whose last use is the call itself.
+    pub(super) fn registers_to_preserve(&self, node: NodeId) -> RegisterList<Gpr> {
+        slow_path_saved_registers::<M>()
+            .intersection(self.allocation.node(node).live_across)
+            .iter()
+            .collect()
+    }
+
     /// The out of line code of nodes, after the last block.
     pub(super) fn emit_deferred_code(&mut self) -> Result<(), CompileFailure> {
         self.emit_deferred_vm_cache_probes()?;
