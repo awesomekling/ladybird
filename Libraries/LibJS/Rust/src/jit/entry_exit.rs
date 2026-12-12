@@ -204,6 +204,9 @@ pub fn helper_enter_jit_code(vm: &Vm) -> i64 {
         return 0;
     }
     let frame = vm.running_execution_context().expect("a frame is running");
+    if let Some(caller) = NonNull::new(frame_of(frame).caller_frame.get()) {
+        super::tier_up::charge_call_to_compiled_code(&executable_of(frame_of(caller)));
+    }
     // NB: The interpreter's Call enters the code before the callee's Enter could bind its this value.
     crate::interpreter::execution_context::coerce_this(vm, frame_of(frame));
     let result = enter_jit_code(vm, frame);

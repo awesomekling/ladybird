@@ -93,6 +93,19 @@ pub fn recompile_budget(jit: &JitState) -> i32 {
 /// or the next few loop iterations install the code if the job has finished, and run it.
 const QUEUED_BUDGET: i32 = tier_up_costs::FUNCTION_ENTRY;
 
+/// Count an interpreter-to-JIT call like an invocation of its caller. Loops that repeatedly
+/// cross this boundary can spend most of their time setting up calls, even when the caller
+/// itself runs only a few times. Let the next entry or back edge handle an exhausted budget.
+#[inline]
+pub fn charge_call_to_compiled_code(caller: &Executable) {
+    if caller.jit_compile_state() == CompileState::None && caller.interpreter_tier() == InterpreterTier::Profiling {
+        let budget = &caller.head.tier_up_budget;
+        if budget.get() > 0 {
+            budget.set(budget.get() - tier_up_costs::FUNCTION_ENTRY);
+        }
+    }
+}
+
 /// Charges the tier-up budget of `executable`, which the interpreter is about to run from its entry for a call from
 /// compiled code, for the extra invocations the "callee-boost" option counts such a call as. Code that is hot enough
 /// to be compiled calls the function, so the function is likely to be hot as well.
