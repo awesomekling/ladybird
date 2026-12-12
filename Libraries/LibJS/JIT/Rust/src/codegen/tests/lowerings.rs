@@ -167,8 +167,6 @@ const PLAIN_OBJECT_CLASS: u64 = 0x7000;
 
 /// Word 0 of fake String objects and of the fake `%String.prototype%`, like
 /// the classes of real ones.
-const STRING_OBJECT_CLASS: u64 = 0x7200;
-const STRING_PROTOTYPE_CLASS: u64 = 0x7300;
 
 /// What the fake cache probes find: objects whose word 0 is 1 have the
 /// property 42 in every cache, and accept every store into their word 1.
@@ -1273,6 +1271,7 @@ fn conditional_jumps() {
 // size (bytes 4-7), 4 the typed array data offset, 5 the typed array length
 // (bytes 0-3) and kind (byte 4). Strings have their length at byte 16.
 
+const FLAG_HAS_EXOTIC_PROPERTY_ENUMERATION: u16 = 1 << 15;
 const FLAG_HAS_MAGICAL_LENGTH: u16 = 1 << 2;
 const FLAG_IS_TYPED_ARRAY: u16 = 1 << 3;
 const FLAG_MAY_INTERFERE: u16 = 1 << 4;
@@ -1296,8 +1295,7 @@ fn fake_object_layout() -> RuntimeLayout {
         object_flag_is_extensible: FLAG_IS_EXTENSIBLE,
         object_flag_has_magical_length: FLAG_HAS_MAGICAL_LENGTH,
         object_class: PLAIN_OBJECT_CLASS,
-        string_object_class: STRING_OBJECT_CLASS,
-        string_prototype_class: STRING_PROTOTYPE_CLASS,
+        object_flag_has_exotic_property_enumeration: FLAG_HAS_EXOTIC_PROPERTY_ENUMERATION,
         object_flag_may_interfere: FLAG_MAY_INTERFERE,
         array_flags: 0,
         array_flag_length_not_writable: 1,
@@ -1446,7 +1444,7 @@ fn fake_object_layout() -> RuntimeLayout {
         class_cell_size: 0,
         class_object_methods: 8,
         object_methods_get_prototype_of: 0,
-        object_methods_is_cacheable_for_property_absence: 0,
+        object_methods_is_cacheable_for_property_absence: 8,
         // NB: Tests that look in the VM's keyed lookup cache set its entries.
         keyed_lookup_cache_entries: 0,
         keyed_store_cache_entries: 0,
@@ -3007,6 +3005,21 @@ struct FakeCachedObject {
 }
 
 impl FakeCachedObject {
+    /// Give the object an exotic enumerator and a method table that says whether missing
+    /// named properties can be cached. Keep the table and class alive for the probe.
+    fn with_exotic_enumeration<T>(&mut self, cacheable: bool, probe: impl FnOnce(&Self) -> T) -> T {
+        let methods = [0, u64::from(cacheable)];
+        let class = [0, methods.as_ptr() as u64];
+        let (old_class, old_flags) = (self.object[0], self.object[1]);
+        self.object[0] = class.as_ptr() as u64;
+        self.object[1] |= u64::from(FLAG_HAS_EXOTIC_PROPERTY_ENUMERATION);
+        let result = probe(self);
+        std::hint::black_box((&methods, &class));
+        self.object[0] = old_class;
+        self.object[1] = old_flags;
+        result
+    }
+
     fn new(properties: &[u64]) -> Box<Self> {
         let mut fake = Box::new(Self {
             object: vec![0; 11],
@@ -3184,7 +3197,7 @@ fn get_by_id_through_property_caches() {
     // Missing properties, other shapes and generations go to the probe, and
     // to the slow path if it misses.
     fake.set_entry(6, 0, false);
-    assert_eq!(fake.get(fake.value()), MARKER);
+    assert_eq!(fake.with_exotic_enumeration(false, |o| o.get(o.value())), MARKER);
     fake.set_entry(2, 0, false);
     fake.entry[3] = 8;
     assert_eq!(fake.get(fake.value()), MARKER);
@@ -4445,22 +4458,13 @@ fn get_by_id_of_missing_properties_through_property_caches() {
     fake.set_entry(6, 0, false);
     fake.object[0] = PLAIN_OBJECT_CLASS;
     assert_eq!(fake.get(fake.value()), value::UNDEFINED);
-    // Objects of other classes may have properties their shapes do not
-    // describe: the probe, then the slow path. ECMAScript functions, arrays
-    // and String objects only do for names whose absence is never cached.
-    fake.object[0] = 0;
-    assert_eq!(fake.get(fake.value()), MARKER);
-    for flag in [FLAG_IS_ECMASCRIPT_FUNCTION, FLAG_HAS_MAGICAL_LENGTH] {
-        fake.object[1] = u64::from(flag);
-        assert_eq!(fake.get(fake.value()), value::UNDEFINED);
-    }
-    fake.object[1] = 0;
-    for class in [STRING_OBJECT_CLASS, STRING_PROTOTYPE_CLASS] {
-        fake.object[0] = class;
-        assert_eq!(fake.get(fake.value()), value::UNDEFINED);
-    }
+    // Exotic enumerators can still cache named property absence if the class allows it.
+    assert_eq!(fake.with_exotic_enumeration(false, |o| o.get(o.value())), MARKER);
+    assert_eq!(
+        fake.with_exotic_enumeration(true, |o| o.get(o.value())),
+        value::UNDEFINED
+    );
     // Shapes with a prototype need a valid prototype chain.
-    fake.object[0] = PLAIN_OBJECT_CLASS;
     fake.shape[0] = 0x8000;
     assert_eq!(fake.get(fake.value()), MARKER);
     let mut validity = vec![1u64];
@@ -4626,9 +4630,8 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     set_entry(&mut data, 6, 0, 0, shape);
     assert_eq!(get(&fake, key), value::UNDEFINED);
     assert_eq!(get(&fake, other_key), MARKER);
-    fake.object[0] = 0;
-    assert_eq!(get(&fake, key), MARKER);
-    fake.object[0] = PLAIN_OBJECT_CLASS;
+    assert_eq!(fake.with_exotic_enumeration(false, |o| get(o, key)), MARKER);
+    assert_eq!(fake.with_exotic_enumeration(true, |o| get(o, key)), value::UNDEFINED);
 
     // Changes of existing properties.
     set_entry(&mut data, 2, 1, 0, shape);

@@ -2222,11 +2222,10 @@ pub struct RuntimeLayout {
     pub object_flag_is_extensible: u16,
     /// `Object::Flag::HasMagicalLengthProperty`, which only arrays have.
     pub object_flag_has_magical_length: u16,
-    /// The classes (pointers) of plain objects, of `StringObject`s and of
-    /// `%String.prototype%`.
+    /// The class (pointer) of plain objects.
     pub object_class: u64,
-    pub string_object_class: u64,
-    pub string_prototype_class: u64,
+    /// When clear, the class allows caching the absence of a named property.
+    pub object_flag_has_exotic_property_enumeration: u16,
     /// `Object::Flag::MayInterfereWithIndexedPropertyAccess`.
     pub object_flag_may_interfere: u16,
     /// Where an array keeps its flags (u8), and the bits of them that say that its length is not writable and that it

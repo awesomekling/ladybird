@@ -282,43 +282,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
-    /// Branches to `miss` unless the object `object` has no other properties
-    /// than those of its shape, for the names `GetMissingProperty` entries
-    /// can be for: only objects whose class has
-    /// `ObjectMethods::is_cacheable_for_property_absence` set do. Plain
-    /// objects, ECMAScript functions, arrays and String objects are told
-    /// apart without loading it. Clobbers `class` and the scratch register.
+    /// The enumeration flag is set for every class that cannot cache property absence.
+    /// Some classes with the flag, such as String objects, still allow it for named
+    /// properties. Check their method table as Object::is_cacheable_for_property_absence does.
     pub(in crate::codegen) fn branch_unless_cacheable_for_property_absence(
         &mut self,
         object: Gpr,
         class: Gpr,
         miss: Label,
     ) {
-        let shape = class;
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
-        let offsets = self.runtime.offsets;
-        if layout.object_class == 0 {
-            self.masm.jump(miss);
-            return;
-        }
         let cacheable = self.masm.new_label();
-        self.emit_load_class(shape, object);
-        for class in [
-            layout.object_class,
-            layout.string_object_class,
-            layout.string_prototype_class,
-        ] {
-            self.masm.move_imm64(scratch, class);
-            self.masm.branch64(Condition::Equal, shape, scratch, cacheable);
-        }
-        let flags =
-            self.runtime.dynamic_calls.object_flag_is_ecmascript_function | layout.object_flag_has_magical_length;
-        if flags != 0 {
+        if layout.object_flag_has_exotic_property_enumeration != 0 {
             self.masm.branch_test16_memory(
-                Condition::NonZero,
-                &Address::new(object, offsets.object_flags as i32),
-                flags,
+                Condition::Zero,
+                &Address::new(object, self.runtime.offsets.object_flags as i32),
+                layout.object_flag_has_exotic_property_enumeration,
                 scratch,
                 cacheable,
             );
@@ -326,11 +306,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if layout.object_methods_is_cacheable_for_property_absence == 0 || layout.class_object_methods == 0 {
             self.masm.jump(miss);
         } else {
+            self.emit_load_class(class, object);
             self.masm
-                .load64(shape, &Address::new(shape, layout.class_object_methods as i32));
+                .load64(class, &Address::new(class, layout.class_object_methods as i32));
             self.masm.branch_test8_memory(
                 Condition::Zero,
-                &Address::new(shape, layout.object_methods_is_cacheable_for_property_absence as i32),
+                &Address::new(class, layout.object_methods_is_cacheable_for_property_absence as i32),
                 u8::MAX,
                 scratch,
                 miss,

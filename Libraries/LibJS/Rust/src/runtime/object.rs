@@ -629,11 +629,10 @@ impl Object {
             indexed_elements: Cell::new(core::ptr::null_mut()),
             inline_named_storage: [],
         };
-        if class
-            .object_methods
-            .expect("an object class has internal methods")
-            .has_exotic_property_enumeration
-        {
+        let methods = class.object_methods.expect("an object class has internal methods");
+        // Objects whose shape cannot tell us a property is absent must also stay off the shape-based
+        // enumeration path. This lets a clear flag prove absence is cacheable, including in JIT code.
+        if methods.has_exotic_property_enumeration || !methods.is_cacheable_for_property_absence {
             object.set_flag(object_flag::HAS_EXOTIC_PROPERTY_ENUMERATION);
         }
         if may_interfere_with_indexed_property_access == MayInterfereWithIndexedPropertyAccess::Yes {
@@ -2269,7 +2268,7 @@ impl Object {
     }
 
     pub fn is_cacheable_for_property_absence(&self) -> bool {
-        self.methods().is_cacheable_for_property_absence
+        !self.has_flag(object_flag::HAS_EXOTIC_PROPERTY_ENUMERATION) || self.methods().is_cacheable_for_property_absence
     }
 
     pub fn is_cacheable_for_absence_of(&self, vm: &Vm, property_key: &PropertyKey) -> bool {

@@ -75,8 +75,6 @@ use crate::runtime::generator_object::GeneratorObject;
 use crate::runtime::module_environment::ModuleEnvironment;
 use crate::runtime::object::{ObjectMethods, PropertyKind};
 use crate::runtime::proxy_object::ProxyObject;
-use crate::runtime::string_object::StringObject;
-use crate::runtime::string_prototype::StringPrototype;
 
 // JIT code compresses and decodes the compressed cell pointers of cells like the runtime does.
 const _: () =
@@ -196,8 +194,7 @@ fn runtime_layout() -> RuntimeLayout {
         object_flag_is_extensible: object_flag::IS_EXTENSIBLE,
         object_flag_has_magical_length: object_flag::HAS_MAGICAL_LENGTH_PROPERTY,
         object_class: core::ptr::from_ref(Object::CLASS) as u64,
-        string_object_class: core::ptr::from_ref(StringObject::CLASS) as u64,
-        string_prototype_class: core::ptr::from_ref(StringPrototype::CLASS) as u64,
+        object_flag_has_exotic_property_enumeration: object_flag::HAS_EXOTIC_PROPERTY_ENUMERATION,
         object_flag_may_interfere: object_flag::MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS,
         array_flags: offset(offset_of!(Object, class_bits)),
         array_flag_length_not_writable: array_flags::LENGTH_NOT_WRITABLE,
