@@ -57,7 +57,7 @@ use crate::layout::object::{
 use crate::layout::primitive_string::{DEFERRED_KIND_MASK, DeferredKind, INTERNED_FLAG, InlineString, PrimitiveString};
 use crate::layout::property_lookup_cache::{
     GlobalVariableCache, ObjectPropertyIteratorCacheData, ObjectPropertyIteratorFastPath,
-    PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK, PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA,
+    PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK, PROPERTY_LOOKUP_CACHE_INLINE_TAG, PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA,
     PROPERTY_LOOKUP_CACHE_POLYMORPHIC_DATA_TAG, PropertyLookupCacheEntry, PropertyLookupCacheEntryType,
 };
 use crate::layout::realm::Realm;
@@ -349,6 +349,7 @@ fn runtime_layout() -> RuntimeLayout {
         property_iterator_fast_path_none: ObjectPropertyIteratorFastPath::None as u8,
         property_iterator_fast_path_packed_indexed: ObjectPropertyIteratorFastPath::PackedIndexed as u8,
         executable_property_lookup_caches: offset(offset_of!(ExecutableHead, property_lookup_caches.data)),
+        property_lookup_cache_inline_tag: PROPERTY_LOOKUP_CACHE_INLINE_TAG as u64,
         property_lookup_cache_data_pointer_mask: {
             const { assert!(PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA & !PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK == 0) };
             !(PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK as u64)

@@ -165,25 +165,30 @@ inline fn integer_value_to_i64(value: Value, else failure: Label) -> i64 {
     }
 }
 
-inline fn load_property_lookup_cache_with_tag(
-    cache: PropertyLookupCacheIndex,
-    else fail: Label
-) -> (PropertyLookupCache, u64) {
+inline fn property_lookup_cache_data(cache: PropertyLookupCacheIndex) -> u64 {
     let executable = exec_ctx.executable;
     assert(executable != 0);
-    let mut property_cache = executable.property_lookup_caches[load(cache)];
-    guard property_cache != 0 else fail;
-    let tagged: u64 = alias(property_cache);
-    and(property_cache, PROPERTY_LOOKUP_CACHE_DATA_POINTER_MASK);
-    assert(property_cache != 0);
-    (property_cache, tagged)
+    let tagged: u64 = alias(executable.property_lookup_caches[load(cache)]);
+    tagged
+}
+
+inline fn untag_property_lookup_cache(tagged: u64, else fail: Label) -> PropertyLookupCache {
+    let entry: PropertyLookupCache = alias(tagged & PROPERTY_LOOKUP_CACHE_DATA_POINTER_MASK);
+    guard entry != 0 else fail;
+    entry
+}
+
+inline fn property_lookup_cache_entry(tagged: u64, else fail: Label) -> PropertyLookupCache {
+    guard tagged lacks PROPERTY_LOOKUP_CACHE_INLINE_TAG else fail;
+    guard let entry = untag_property_lookup_cache(tagged) else fail;
+    entry
 }
 
 inline fn load_property_lookup_cache(
     cache: PropertyLookupCacheIndex,
     else fail: Label
 ) -> PropertyLookupCache {
-    guard let [entry, tagged] = load_property_lookup_cache_with_tag(cache) else fail;
+    guard let entry = property_lookup_cache_entry(property_lookup_cache_data(cache)) else fail;
     entry
 }
 
@@ -194,13 +199,10 @@ inline fn load_keyed_property_lookup_cache(
     generic: Label,
     else empty: Label
 ) -> PropertyLookupCache {
-    let executable = exec_ctx.executable;
-    assert(executable != 0);
-    let mut property_cache = executable.property_lookup_caches[load(cache)];
-    guard property_cache != 0 else empty;
-    branch_eq(property_cache, PROPERTY_LOOKUP_CACHE_KEYED_GENERIC, generic);
-    and(property_cache, PROPERTY_LOOKUP_CACHE_DATA_POINTER_MASK);
-    property_cache
+    let tagged = property_lookup_cache_data(cache);
+    guard tagged != PROPERTY_LOOKUP_CACHE_KEYED_GENERIC else generic;
+    guard let entry = property_lookup_cache_entry(tagged) else empty;
+    entry
 }
 
 inline fn array_index(value: Value, else failure: Label) -> u32 {
@@ -3317,10 +3319,10 @@ handler GetById(
         goto_handler(pc);
     };
 
-    let invoke_accessor = |accessor_value: Value, receiver_object: Object, property_cache: PropertyLookupCache| @cold {
+    let invoke_accessor = |accessor_value: Value, receiver_object: Object, entry_address: u64| @cold {
         # The accessor helpers read the first entry themselves.
-        guard let first = load_property_lookup_cache(cache) else try_cache;
-        guard property_cache == first else try_cache;
+        guard let property_cache = load_property_lookup_cache(cache) else try_cache;
+        guard entry_address == alias(property_cache) else try_cache;
         let accessor: Accessor = unbox_object(accessor_value);
         let getter = accessor.getter;
         guard getter != 0 else {
@@ -3465,14 +3467,25 @@ handler GetById(
 
     guard let Value<Object>(object) = load(base) else try_primitive;
     let shape = object.shape;
-    guard let [property_cache, tagged_cache] = load_property_lookup_cache_with_tag(cache) else try_cache;
-    guard property_cache.shape == shape else try_polymorphic_entries(object, shape, tagged_cache);
-    goto use_entry(object, property_cache, shape);
+    let tagged_cache = property_lookup_cache_data(cache);
+    # An inline entry describes an own property of a shape at dictionary generation zero.
+    guard tagged_cache has PROPERTY_LOOKUP_CACHE_INLINE_TAG else use_full_entry(object, shape, tagged_cache);
+    let cached_shape: u64 = tagged_cache >> PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT;
+    guard cached_shape == alias(shape) else try_cache;
+    guard shape.dictionary_generation == 0 else try_cache;
+    let offset: u32 = u32(tagged_cache & PROPERTY_LOOKUP_CACHE_INLINE_MASK) >> PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT;
+    goto load_cached_value(object, object, tagged_cache, offset);
+
+    let use_full_entry = |receiver: Object, receiver_shape: Shape, tagged: u64| {
+        guard let entry = untag_property_lookup_cache(tagged) else try_cache;
+        guard entry.shape == receiver_shape else try_polymorphic_entries(receiver, receiver_shape, tagged);
+        goto use_entry(receiver, entry, receiver_shape);
+    };
 
     let use_entry = |receiver: Object, entry: PropertyLookupCache, receiver_shape: Shape| {
         guard entry.shape_dictionary_generation == receiver_shape.dictionary_generation else try_cache;
         guard entry.entry_type == PROPERTY_LOOKUP_CACHE_ENTRY_TYPE_GET_OWN_PROPERTY else try_prototype(receiver, entry);
-        goto load_cached_value(receiver, receiver, entry);
+        goto load_cached_value(receiver, receiver, alias(entry), entry.property_offset);
     };
 
     let try_prototype = |receiver: Object, entry: PropertyLookupCache| @cold {
@@ -3482,12 +3495,12 @@ handler GetById(
         let validity = entry.prototype_chain_validity;
         guard validity != 0 else try_cache;
         guard validity.valid != 0 else try_cache;
-        goto load_cached_value(prototype, receiver, entry);
+        goto load_cached_value(prototype, receiver, alias(entry), entry.property_offset);
     };
 
-    let load_cached_value = |holder: Object, receiver: Object, entry: PropertyLookupCache| {
-        let value = holder.named_properties[entry.property_offset];
-        guard value is not Value<Accessor> else invoke_accessor(value, receiver, entry);
+    let load_cached_value = |holder: Object, receiver: Object, entry_address: u64, property_offset: u32| {
+        let value = holder.named_properties[property_offset];
+        guard value is not Value<Accessor> else invoke_accessor(value, receiver, entry_address);
         record_cache_value_feedback(cache, value);
         store(dst, value);
         dispatch_next;
@@ -3626,10 +3639,9 @@ handler GetByValue(
         # Keys that are not array indices: the property lookup cache remembers the shapes and keys it has
         # seen, and matches string and symbol keys by identity.
         guard let Value<Object>(object) = load(base) else slow;
-        let keyed_executable = exec_ctx.executable;
-        let tagged_cache: u64 = alias(keyed_executable.property_lookup_caches[load(cache)]);
+        let tagged_cache = property_lookup_cache_data(cache);
         guard tagged_cache != PROPERTY_LOOKUP_CACHE_KEYED_GENERIC else try_vm_keyed_property_lookup_cache(object);
-        guard let property_cache = load_keyed_property_lookup_cache(cache, slow_without_cache) else slow;
+        guard let property_cache = property_lookup_cache_entry(tagged_cache) else slow;
         guard property_cache.key is key else try_cache;
         let shape = object.shape;
         guard property_cache.shape == shape else try_cache;

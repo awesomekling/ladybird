@@ -2471,6 +2471,8 @@ pub struct RuntimeLayout {
     pub property_iterator_fast_path_packed_indexed: u8,
     /// The pointer to the first `PropertyLookupCache` of an `Executable`.
     pub executable_property_lookup_caches: u32,
+    /// Set when the slot itself holds a named own-property lookup.
+    pub property_lookup_cache_inline_tag: u64,
     /// Masks the tag bits off `PropertyLookupCache::data`, leaving the pointer to its most recently used entry.
     pub property_lookup_cache_data_pointer_mask: u64,
     /// `PropertyLookupCache::Entry::type` (u32).

@@ -172,6 +172,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(entry, &Address::new(entry, 0));
         let was_megamorphic = self.property_cache_kind(executable, cache_index) == PropertyCacheKind::Megamorphic;
         self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
+        // An inline entry has no pointer to probe. The runtime expands it on the first miss.
+        if !was_megamorphic {
+            self.masm
+                .branch_test64(Condition::NonZero, entry, layout.property_lookup_cache_inline_tag, miss);
+        }
         self.masm.move64(scratch, entry);
         self.masm
             .and64_imm(entry, entry, layout.property_lookup_cache_data_pointer_mask);

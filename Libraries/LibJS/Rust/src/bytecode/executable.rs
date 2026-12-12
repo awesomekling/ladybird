@@ -42,12 +42,15 @@ use crate::layout::feedback::ExecutableFeedbackHead;
 use crate::layout::function_object::FunctionObject;
 use crate::layout::member::NullableMember;
 use crate::layout::object::Object;
-use crate::layout::property_lookup_cache::KeyedPropertyLookupCacheEntryLayout;
 pub use crate::layout::property_lookup_cache::{
     EnvironmentCoordinate, GlobalVariableCache, ObjectPropertyIteratorCache, ObjectPropertyIteratorCacheData,
     ObjectPropertyIteratorFastPath, PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK, PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA,
     PROPERTY_LOOKUP_CACHE_POLYMORPHIC_DATA_TAG, PropertyLookupCache, PropertyLookupCacheEntry,
     PropertyLookupCacheEntryType,
+};
+use crate::layout::property_lookup_cache::{
+    KeyedPropertyLookupCacheEntryLayout, PROPERTY_LOOKUP_CACHE_INLINE_TAG, PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT,
+    PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT,
 };
 use crate::layout::shape::{Shape, WatchpointSet};
 use crate::layout::value::Value;
@@ -100,6 +103,45 @@ impl Default for PropertyLookupCacheEntryData {
 }
 
 impl PropertyLookupCacheEntryData {
+    /// Most named loads only need a shape and a slot. Leave larger offsets, wider addresses and
+    /// dictionary generations to the ordinary cache entry.
+    fn packed(&self) -> Option<usize> {
+        let shape = self.shape?;
+        let address = shape.shape.as_ptr().expose_provenance();
+        let offset = self.property_offset as usize;
+        if self.entry_type != PropertyLookupCacheEntryType::GetOwnProperty
+            || self.key != 0
+            || shape.dictionary_generation != 0
+            || self.getter.is_some()
+            || address > usize::MAX >> PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT
+            || offset >= 1 << (PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT - PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT)
+        {
+            return None;
+        }
+        let packed = (address << PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT)
+            | (offset << PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT)
+            | PROPERTY_LOOKUP_CACHE_INLINE_TAG;
+        debug_assert_eq!(Self::unpack(packed), *self);
+        Some(packed)
+    }
+
+    fn unpack(packed: usize) -> Self {
+        let address = packed >> PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT;
+        let pointer = core::ptr::with_exposed_provenance_mut(address);
+        // SAFETY: packed() stored this shape, and remove_dead_entries() clears the word if it dies or moves.
+        let shape = unsafe { Gc::from_non_null(core::ptr::NonNull::new(pointer).unwrap()) };
+        let low = packed & ((1 << PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT) - 1);
+        Self {
+            entry_type: PropertyLookupCacheEntryType::GetOwnProperty,
+            shape: Some(ShapeKey {
+                shape,
+                dictionary_generation: 0,
+            }),
+            property_offset: (low >> PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT) as u32,
+            ..Default::default()
+        }
+    }
+
     fn has_same_cache_key_as(&self, other: &Self) -> bool {
         if self.entry_type == PropertyLookupCacheEntryType::Empty
             || other.entry_type == PropertyLookupCacheEntryType::Empty
@@ -397,6 +439,20 @@ impl PropertyLookupCache {
         self.data_pointer(0)
     }
 
+    fn inline_entry(&self) -> Option<PropertyLookupCacheEntryData> {
+        let data = self.data.get();
+        (data & PROPERTY_LOOKUP_CACHE_INLINE_TAG != 0).then(|| PropertyLookupCacheEntryData::unpack(data))
+    }
+
+    fn set_monomorphic(&self, entry: PropertyLookupCacheEntryData) {
+        self.set_data(
+            Box::new(MonomorphicData {
+                entry: PropertyLookupCacheEntry::from_data(entry),
+            }),
+            0,
+        );
+    }
+
     fn polymorphic_data(&self) -> Option<&PolymorphicData> {
         self.data_pointer(POLYMORPHIC_DATA_TAG)
     }
@@ -437,22 +493,22 @@ impl PropertyLookupCache {
     }
 
     pub fn first_entry(&self) -> Option<PropertyLookupCacheEntryData> {
-        self.first_entry_slot().map(PropertyLookupCacheEntry::get)
+        self.inline_entry()
+            .or_else(|| self.entry_slots().first().map(PropertyLookupCacheEntry::get))
     }
 
-    /// The entry the interpreter consults, for updating it in place. The reference must not be held across anything
+    /// An accessor needs a slot for its getter. The reference must not be held across anything
     /// that may update the cache.
     pub fn first_entry_slot(&self) -> Option<&PropertyLookupCacheEntry> {
-        if let Some(data) = self.monomorphic_data() {
-            return Some(&data.entry);
+        self.expand_inline_entry();
+        self.entry_slots().first()
+    }
+
+    /// Expand an inline lookup once if a caller needs to borrow or update its entry.
+    fn expand_inline_entry(&self) {
+        if let Some(entry) = self.inline_entry() {
+            self.set_monomorphic(entry);
         }
-        if let Some(data) = self.polymorphic_data() {
-            return Some(&data.entries[0]);
-        }
-        if let Some(data) = self.megamorphic_data() {
-            return Some(&data.entry);
-        }
-        None
     }
 
     pub fn tier(&self) -> PropertyLookupCacheTier {
@@ -472,7 +528,7 @@ impl PropertyLookupCache {
 
     /// The entries the interpreter looks through: every entry of a polymorphic cache, and the most recently used one
     /// of the others.
-    pub fn entries(&self) -> &[PropertyLookupCacheEntry] {
+    fn entry_slots(&self) -> &[PropertyLookupCacheEntry] {
         if let Some(data) = self.monomorphic_data() {
             return core::slice::from_ref(&data.entry);
         }
@@ -491,7 +547,8 @@ impl PropertyLookupCache {
     #[inline]
     pub fn entry_slots_for_shape(&self, shape: Gc<Shape>, key: u64) -> &[PropertyLookupCacheEntry] {
         let Some(data) = self.megamorphic_data() else {
-            return self.entries();
+            self.expand_inline_entry();
+            return self.entry_slots();
         };
         let Some(slot) = megamorphic_slot_for_shape(data, shape, key) else {
             return &[];
@@ -501,10 +558,18 @@ impl PropertyLookupCache {
         core::slice::from_ref(&data.entry)
     }
 
-    /// The entry a megamorphic cache has for `shape` and `key`, if it has one, without moving it to the front like
-    /// `entry_slots_for_shape()` does.
-    pub fn megamorphic_entry_for_shape(&self, shape: Gc<Shape>, key: u64) -> Option<&PropertyLookupCacheEntry> {
-        megamorphic_slot_for_shape(self.megamorphic_data()?, shape, key)
+    /// Read the entries for a JIT snapshot without expanding an inline lookup. For a known
+    /// shape prefer its entry in a megamorphic cache without moving it to the front.
+    #[cfg(feature = "jit")]
+    pub fn entries(
+        &self,
+        known_shape: Option<Gc<Shape>>,
+    ) -> impl DoubleEndedIterator<Item = PropertyLookupCacheEntryData> {
+        let known = known_shape.and_then(|shape| megamorphic_slot_for_shape(self.megamorphic_data()?, shape, 0));
+        let slots = known.map_or_else(|| self.entry_slots(), core::slice::from_ref);
+        self.inline_entry()
+            .into_iter()
+            .chain(slots.iter().map(PropertyLookupCacheEntry::get))
     }
 
     /// Records an entry of `entry_type`, filled in by `callback`, moving the cache to the next tier when it has no
@@ -553,16 +618,16 @@ impl PropertyLookupCache {
         }
 
         if self.data.get() == 0 {
-            self.set_data(
-                Box::new(MonomorphicData {
-                    entry: PropertyLookupCacheEntry::from_data(new_entry),
-                }),
-                0,
-            );
+            if let Some(packed) = new_entry.packed() {
+                self.data.set(packed);
+            } else {
+                self.set_monomorphic(new_entry);
+            }
             note_feedback_change(self);
             return;
         }
 
+        self.expand_inline_entry();
         if let Some(data) = self.monomorphic_data() {
             let old_entry = data.entry.get();
             if old_entry.entry_type == PropertyLookupCacheEntryType::Empty {
@@ -659,8 +724,7 @@ impl PropertyLookupCache {
             keyed_misses: Cell::new(0),
             vm_cache_lessons: Cell::new(0),
         });
-        for entry in self.entries().iter().rev() {
-            let entry = entry.get();
+        for entry in self.entries(None).rev() {
             if entry.shape.is_some() {
                 insert_megamorphic_entry(&new_data, &entry);
             }
@@ -679,6 +743,10 @@ impl PropertyLookupCache {
         if self.is_uncacheable() {
             return;
         }
+        if self.data.get() & PROPERTY_LOOKUP_CACHE_INLINE_TAG != 0 {
+            self.data.set(0);
+            return;
+        }
         if let Some(data) = self.monomorphic_data() {
             data.entry.set(PropertyLookupCacheEntryData::default());
             return;
@@ -694,7 +762,8 @@ impl PropertyLookupCache {
 
     fn free_data(&self) {
         let data = self.data.get();
-        if data == 0 || data == PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA {
+        if data == 0 || data == PROPERTY_LOOKUP_CACHE_KEYED_GENERIC_DATA || data & PROPERTY_LOOKUP_CACHE_INLINE_TAG != 0
+        {
             self.data.set(0);
             return;
         }
@@ -726,6 +795,12 @@ impl PropertyLookupCache {
         if self.is_uncacheable() {
             return;
         }
+        if let Some(entry) = self.inline_entry() {
+            if entry.has_dead_cell(sweep) {
+                self.data.set(0);
+            }
+            return;
+        }
         if let Some(data) = self.megamorphic_data() {
             for entry in data
                 .primary_entries
@@ -738,7 +813,7 @@ impl PropertyLookupCache {
             return;
         }
 
-        for entry in self.entries() {
+        for entry in self.entry_slots() {
             entry.clear_if_it_has_a_dead_cell(sweep);
         }
     }

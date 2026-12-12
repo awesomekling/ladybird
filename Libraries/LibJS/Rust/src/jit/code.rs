@@ -130,9 +130,8 @@ pub fn speculated_cache_size(cache: &PropertyLookupCache) -> u8 {
         return u8::MAX;
     }
     let entries = cache
-        .entries()
-        .iter()
-        .filter(|entry| entry.get().entry_type != PropertyLookupCacheEntryType::Empty)
+        .entries(None)
+        .filter(|entry| entry.entry_type != PropertyLookupCacheEntryType::Empty)
         .count();
     u8::try_from(entries).expect("caches that are not megamorphic have few entries")
 }
