@@ -4529,6 +4529,9 @@ impl LayoutNodeArena {
         if fixed {
             flags |= NodeFlag::EstablishesFixedPositionContainingBlock as u32;
         }
+        if flags == previous_flags {
+            return;
+        }
         self.write_shape(node).set_flags(flags);
 
         let previous = previous_flags & establishment_flags;
@@ -5204,6 +5207,9 @@ impl LayoutNodeArena {
         } else {
             updated &= !(flag as u32);
         }
+        if updated == previous {
+            return;
+        }
         if value
             && matches!(flag, NodeFlag::NeedsLayoutUpdate | NodeFlag::NeedsOwnGeometryUpdate)
             && previous & (NodeFlag::NeedsLayoutUpdate as u32 | NodeFlag::NeedsOwnGeometryUpdate as u32) == 0
@@ -5222,13 +5228,13 @@ impl LayoutNodeArena {
         // A box that becomes a flex or grid item can lay out to the fragment it committed before, but orders its
         // painting differently, so its committed geometry no longer lets its commit be skipped, nor that of the boxes
         // whose committed fragments hold it.
-        if matches!(flag, NodeFlag::IsFlexItem | NodeFlag::IsGridItem) && updated != previous {
+        if matches!(flag, NodeFlag::IsFlexItem | NodeFlag::IsGridItem) {
             self.paintable_rows.invalidate_committed_geometry(id.slot_index());
             self.invalidate_committed_geometry_of_ancestors(id);
         }
         // Retaining compositor-animated content decides whether a non-invertible transform
         // still records its stacking context.
-        if flag == NodeFlag::HasAnimatedOpacityOrTransform && updated != previous {
+        if flag == NodeFlag::HasAnimatedOpacityOrTransform {
             self.note_paint_change(id, RowPaintChange::ORDER);
         }
     }

@@ -299,20 +299,21 @@ impl LayoutNodeArena {
         let Some(style) = self.node_style_if_live(slot) else {
             return;
         };
-        let (transform_changed, overflow_changed) = self
+        let changes = self
             .paintable_side_data(slot)
             .overflow_style
             .as_ref()
-            .map_or((false, false), |previous| {
-                (!previous.transform_matches(style), !previous.overflow_matches(style))
-            });
+            .map(|previous| (!previous.transform_matches(style), !previous.overflow_matches(style)));
+        if changes == Some((false, false)) {
+            return;
+        }
         let overflow_style = OverflowStyle::new(style);
         self.paintable_side_data_mut(slot).overflow_style = Some(overflow_style);
+        let Some((transform_changed, overflow_changed)) = changes else {
+            return;
+        };
         if transform_changed {
             self.request_containing_block_ink_overflow_recalculation(slot);
-        }
-        if !transform_changed && !overflow_changed {
-            return;
         }
         if self.node_kind_if_live(slot).is_some_and(node_facts::kind_is_svg_box) {
             // SVG consumes transforms during layout, unlike CSS box overflow measurement.
