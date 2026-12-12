@@ -141,9 +141,15 @@ pub const KEY_STRING_MAX_LENGTH: usize = INLINE_STRING_CAPACITY;
 /// that a template literal with a few substitutions makes on the way to its string.
 const REMEMBERED_KEY_CONCATENATION_DEPTH: usize = 3;
 
+// Multiply by XXH64 prime 1 and take the high bits so that both the first and last bytes
+// of a short string contribute to the index. The JIT emits the same lookup.
+pub(crate) const FLY_STRING_HASH_MULTIPLIER: u64 = 0x9e37_79b1_85eb_ca87;
+pub(crate) const FLY_STRING_HASH_SHIFT: u8 = 64 - crate::interpreter::vm::FLY_STRING_CACHE_SIZE.ilog2() as u8;
+
 impl PrimitiveString {
-    fn fly_string_cache_hash(string: &Utf16FlyString) -> usize {
-        u64_hash(string.raw_identity() as u64) as usize
+    fn fly_string_cache_slot<'a>(vm: &'a Vm, string: &Utf16FlyString) -> &'a Cell<Option<Gc<Self>>> {
+        let hash = (string.raw_identity() as u64).wrapping_mul(FLY_STRING_HASH_MULTIPLIER);
+        &vm.fly_string_cache()[(hash >> FLY_STRING_HASH_SHIFT) as usize]
     }
 
     fn short_flat_string(&self) -> Option<&Utf16String> {
@@ -161,7 +167,11 @@ impl PrimitiveString {
         rhs: &PrimitiveString,
     ) -> Option<Gc<PrimitiveString>> {
         let string = concatenate_short_ascii_strings(lhs.short_flat_string()?, rhs.short_flat_string()?)?;
-        Some(Self::create(vm, string))
+        // Both operands are non-empty, so the result has at least two characters.
+        Some(Self::create_from_nontrivial_fly_string(
+            vm,
+            &to_utf16_fly_string(&string),
+        ))
     }
 
     pub fn create(vm: &Vm, string: Utf16String) -> Gc<PrimitiveString> {
@@ -178,7 +188,7 @@ impl PrimitiveString {
         }
 
         if has_short_ascii_storage(&string) {
-            return Self::create_from_fly_string(vm, &to_utf16_fly_string(&string));
+            return Self::create_from_nontrivial_fly_string(vm, &to_utf16_fly_string(&string));
         }
 
         vm.heap().allocate(|_| Self::new(string))
@@ -281,8 +291,12 @@ impl PrimitiveString {
             }
         }
 
-        let string_cache = vm.fly_string_cache();
-        let cache_slot = &string_cache[Self::fly_string_cache_hash(string) & (string_cache.len() - 1)];
+        Self::create_from_nontrivial_fly_string(vm, string)
+    }
+
+    /// The caller has already handled the empty string and single ASCII characters.
+    fn create_from_nontrivial_fly_string(vm: &Vm, string: &Utf16FlyString) -> Gc<PrimitiveString> {
+        let cache_slot = Self::fly_string_cache_slot(vm, string);
         if let Some(cached_string) = cache_slot.get()
             && cached_string
                 .resolved_utf16_string()
@@ -317,8 +331,7 @@ impl PrimitiveString {
             }
         }
 
-        let string_cache = vm.fly_string_cache();
-        let cache_slot = &string_cache[Self::fly_string_cache_hash(string) & (string_cache.len() - 1)];
+        let cache_slot = Self::fly_string_cache_slot(vm, string);
 
         let interned_string = vm.interned_strings().borrow().get(&string.raw_identity()).copied();
         if let Some(interned_string) = interned_string {
