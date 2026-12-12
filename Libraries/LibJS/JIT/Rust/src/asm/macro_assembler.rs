@@ -134,6 +134,10 @@ pub trait PortableMacroAssembler: Sized {
     /// A macro assembler that writes its code into `code`, in place of what it holds, and keeps its labels and
     /// constants in `work`.
     fn new<'a>(code: &'a mut Column<u8>, work: &'a Zone) -> Self::In<'a>;
+    /// Allow the assembler to shorten branches until relax_branches(). The intervening
+    /// code must not require alignment or keep offsets outside those remapped there.
+    fn begin_branch_relaxation(&mut self) {}
+    fn relax_branches(&mut self, _remap: impl FnOnce(&dyn Fn(u32) -> u32)) {}
     fn offset(&self) -> usize;
     fn new_label(&mut self) -> Label;
     fn bind(&mut self, label: Label);

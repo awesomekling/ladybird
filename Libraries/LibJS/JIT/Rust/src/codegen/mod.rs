@@ -502,6 +502,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
     let (_, pinned) = target_registers::<M>();
     let (gpr_dump_count, fpr_dump_count) = register_dump_counts::<M>();
     let mut masm = M::new(code, work);
+    masm.begin_branch_relaxation();
     let cell_encoding = embedded.encoding();
     masm.forbid_untyped_cells(embedded);
     let block_labels = work.alloc_slice_from_iter(graph.blocks.iter().map(|_| masm.new_label()));
@@ -579,7 +580,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
     codegen.emit_deferred_code()?;
     codegen.emit_tails();
     codegen.emit_frame_initialization_stub()?;
-    let osr_entries = codegen.emit_osr_entries();
+    let mut osr_entries = codegen.emit_osr_entries();
     if codegen.verify
         && let Err(errors) = codegen.verify_lowerings()
     {
@@ -590,7 +591,18 @@ pub fn generate<'a, M: PortableMacroAssembler>(
     for (node, kind) in &*codegen.sites {
         codegen.with_site_source(*node, *kind, |site| site.write(&mut sites, artifact))?;
     }
-    let annotations = codegen.annotations.take();
+    let mut annotations = codegen.annotations.take();
+    codegen.masm.relax_branches(|translate| {
+        for (offset, _) in &mut *annotations {
+            *offset = translate(*offset);
+        }
+        for (_, offset) in &mut *osr_entries {
+            *offset = translate(*offset);
+        }
+        for (offset, _) in &mut *codegen.invalidation_points {
+            *offset = translate(u32::try_from(*offset).expect("code fits in 4 GiB")) as usize;
+        }
+    });
     let mut invalidation_patches = ZoneVec::with_capacity_in(codegen.invalidation_points.len(), work);
     for (offset, exit) in &*codegen.invalidation_points {
         let target = codegen.masm.label_offset(*exit).expect("exit stubs are bound");
