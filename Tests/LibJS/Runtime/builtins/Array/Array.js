@@ -26,6 +26,30 @@ describe("normal behavior", () => {
         expect(a).toHaveLength(5);
     });
 
+    test("initial holes allow inherited indexed accessors", () => {
+        let received;
+        class Derived extends Array {
+            get 0() {
+                return 42;
+            }
+            set 0(value) {
+                received = value;
+            }
+        }
+
+        for (const length of [2, 16, 17]) {
+            const array = new Derived(length);
+            expect(Object.keys(array)).toHaveLength(0);
+            expect(array[0]).toBe(42);
+            array[0] = length;
+            expect(received).toBe(length);
+            expect(Object.hasOwn(array, 0)).toBeFalse();
+            array[length - 1] = length;
+            expect(array[length - 1]).toBe(length);
+            expect(array).toHaveLength(length);
+        }
+    });
+
     test("constructor with single non-numeric argument", () => {
         var a = new Array("5");
         expect(a instanceof Array).toBeTrue();

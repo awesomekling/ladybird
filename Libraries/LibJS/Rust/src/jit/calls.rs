@@ -1501,7 +1501,7 @@ pub extern "C" fn libjs_jit_array_create(vm: &Vm, length: u32, function: u64) ->
         return Value::EMPTY.0;
     }
     // NB: Lengths below 2^32 are valid.
-    Value::from_object(Array::create(vm, realm, u64::from(length), None).must()).0
+    Value::from_object(Array::create_for_length_constructor(vm, realm, length, None)).0
 }
 
 /// `u64 libjs_jit_slice_arguments(VM*, ExecutionContext* frame, i32 start)`: `Array.prototype.slice.call(arguments,

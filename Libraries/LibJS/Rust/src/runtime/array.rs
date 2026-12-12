@@ -149,6 +149,21 @@ impl Array {
         Ok(array)
     }
 
+    /// The Array constructor with a numeric length. Small arrays are often filled immediately,
+    /// so give their holes backing storage for direct indexed stores. Leave large arrays sparse.
+    pub(crate) fn create_for_length_constructor(
+        vm: &Vm,
+        realm: Gc<Realm>,
+        length: u32,
+        prototype: Option<Gc<Object>>,
+    ) -> Gc<Array> {
+        let array = Self::create(vm, realm, u64::from(length), prototype).must();
+        if (1..=16).contains(&length) {
+            array.reserve_indexed_elements(length);
+        }
+        array
+    }
+
     /// ArrayCreate(0) for an array that gets the named properties of `shape`, a shape of %Array.prototype% objects,
     /// right away, all of them undefined.
     /// OPTIMIZATION: The array has room for the properties in its cell, so they need no storage of their own.

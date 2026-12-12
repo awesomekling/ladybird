@@ -204,38 +204,30 @@ impl ArrayConstructor {
             let length = vm.argument(0);
 
             // b. Let array be ! ArrayCreate(0, proto).
-            let array = Array::create(vm, realm, 0, Some(prototype)).must();
-
-            let int_length;
-
             // c. If len is not a Number, then
             if !length.is_number() {
+                let array = Array::create(vm, realm, 0, Some(prototype)).must();
                 // i. Perform ! CreateDataPropertyOrThrow(array, "0", len).
                 array
                     .create_data_property_or_throw(vm, &PropertyKey::from(0u32), length)
                     .must();
-
                 // ii. Let intLen be 1𝔽.
-                int_length = 1;
+                // NB: Defining element zero already set the length to one.
+                return Ok(array.upcast());
             }
-            // d. Else,
-            else {
-                // i. Let intLen be ! ToUint32(len).
-                int_length = length.to_u32(vm).must();
 
-                // ii. If SameValueZero(intLen, len) is false, throw a RangeError exception.
-                if f64::from(int_length) != length.as_f64() {
-                    return vm.throw_completion(ErrorKind::RangeError, ErrorType::InvalidLength, &[&"array"]);
-                }
+            // d. Else,
+            // i. Let intLen be ! ToUint32(len).
+            let int_length = length.to_u32(vm).must();
+
+            // ii. If SameValueZero(intLen, len) is false, throw a RangeError exception.
+            if f64::from(int_length) != length.as_f64() {
+                return vm.throw_completion(ErrorKind::RangeError, ErrorType::InvalidLength, &[&"array"]);
             }
 
             // e. Perform ! Set(array, "length", intLen, true).
-            array.set(
-                vm,
-                &vm.names.length,
-                Value::from_f64(f64::from(int_length)),
-                ShouldThrowExceptions::Yes,
-            )?;
+            // NB: The new array has its own writable length, so we can create it at that length.
+            let array = Array::create_for_length_constructor(vm, realm, int_length, Some(prototype));
 
             // f. Return array.
             return Ok(array.upcast());
