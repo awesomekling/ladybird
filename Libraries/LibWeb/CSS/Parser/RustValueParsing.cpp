@@ -96,8 +96,11 @@ NonnullRefPtr<StyleValue const> Parser::parse_with_a_syntax(Utf16View source, Ru
     return StyleValue::adopt_rust_style_value_data(static_cast<StyleValueFFI::StyleValueData const*>(parsed));
 }
 
-Parser::ParseErrorOr<NonnullRefPtr<StyleValue const>> Parser::parse_css_value_from_source(PropertyID property_id, Utf16View source)
+RustStyleValueHandle Parser::parse_as_css_value(Utf16View source, PropertyID property_id)
 {
+    if (source.is_empty())
+        return {};
+
     ScopeGuard reset_random_index = [&] {
         if (!m_value_context.is_empty() && !m_value_context.find_first_index_if([](auto const& context) { return context.template has<PropertyID>(); }).has_value())
             m_random_function_index = 0;
@@ -110,11 +113,11 @@ Parser::ParseErrorOr<NonnullRefPtr<StyleValue const>> Parser::parse_css_value_fr
     if (status != ValueParserFFI::FfiParseStatus::Parsed) {
         if (status == ValueParserFFI::FfiParseStatus::NotHandled)
             warnln("Rust CSS value parser did not handle property {}", string_from_property_id(property_id));
-        return ParseError::SyntaxError;
+        return {};
     }
 
     VERIFY(parsed_value);
-    return StyleValue::adopt_rust_style_value_data(static_cast<StyleValueFFI::StyleValueData const*>(parsed_value));
+    return RustStyleValueHandle { static_cast<StyleValueFFI::StyleValueData const*>(parsed_value) };
 }
 
 RefPtr<StyleValue const> Parser::parse_primitive_value_from_source(ValueType value_type, Utf16View source, NumericRange const& accepted_range)

@@ -21,6 +21,7 @@
 #include <LibWeb/CSS/Parser/SubstitutionFunctionsPresence.h>
 #include <LibWeb/CSS/RustMediaList.h>
 #include <LibWeb/CSS/Selector.h>
+#include <LibWeb/CSS/StyleValues/RustStyleValueHandle.h>
 #include <LibWeb/CSS/Supports.h>
 #include <LibWeb/CSS/URL.h>
 #include <LibWeb/ComputedValuesRustFFI.h>
@@ -114,7 +115,7 @@ public:
 
     Optional<Selector::PseudoElementSelector> parse_as_pseudo_element_selector(Utf16View, PseudoElementParsingMode = PseudoElementParsingMode::Selector);
 
-    RefPtr<StyleValue const> parse_as_css_value(Utf16View, PropertyID);
+    RustStyleValueHandle parse_as_css_value(Utf16View, PropertyID);
     RefPtr<StyleValue const> parse_as_descriptor_value(Utf16View, AtRuleID, DescriptorNameAndID const&);
     RefPtr<StyleValue const> parse_primitive_value_from_source(ValueType, Utf16View, NumericRange const& = infinite_range);
 
@@ -152,7 +153,6 @@ private:
         ValueParserFFI::ParseContext context {};
     };
 
-    ParseErrorOr<NonnullRefPtr<StyleValue const>> parse_css_value_from_source(PropertyID, Utf16View);
     ParseContextStorage make_parse_context(ParseContextMode, Optional<PropertyID> direct_property_context = {});
 
     bool in_quirks_mode() const;

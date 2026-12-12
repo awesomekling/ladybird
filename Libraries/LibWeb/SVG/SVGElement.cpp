@@ -9,6 +9,7 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibGC/WeakHashSet.h>
+#include <LibWeb/CSS/Parser/Parser.h>
 #include <LibWeb/CSS/PropertyID.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleEngineInput.h>
@@ -256,31 +257,6 @@ bool SVGElement::is_presentational_hint(Utf16FlyString const& name) const
     return property_id_for_presentational_attribute(name, local_name()).has_value();
 }
 
-static CSS::RustStyleValueHandle presentation_attribute_value(SVGElement const& element, CSS::PropertyID property_id, Utf16View value)
-{
-    if (auto parsed = element.parse_presentation_attribute(property_id, value))
-        return CSS::RustStyleValueHandle::retained(parsed->rust_style_value_data());
-    return {};
-}
-
-Vector<CSS::PresentationalHint> const& SVGElement::presentation_attribute_style() const
-{
-    if (m_presentation_attribute_style.has_value())
-        return *m_presentation_attribute_style;
-
-    Vector<CSS::PresentationalHint> presentation_attribute_style;
-    for_each_attribute([&](DOM::QualifiedName const& name, Utf16View const& value) {
-        if (name.namespace_().has_value())
-            return;
-        if (auto property_id = property_id_for_presentational_attribute(name.as_string(), local_name()); property_id.has_value()) {
-            if (auto style_value = presentation_attribute_value(*this, *property_id, value))
-                presentation_attribute_style.append({ .property_id = *property_id, .value = move(style_value) });
-        }
-    });
-    m_presentation_attribute_style = move(presentation_attribute_style);
-    return *m_presentation_attribute_style;
-}
-
 namespace {
 
 struct PresentationAttributeValueKey {
@@ -305,14 +281,14 @@ struct PresentationAttributeValueKeyTraits : DefaultTraits<PresentationAttribute
 
 }
 
-static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::Document const& document, CSS::PropertyID property_id, Utf16View value)
+static CSS::RustStyleValueHandle parse_presentation_attribute_uncached(DOM::Document const& document, CSS::PropertyID property_id, Utf16View value)
 {
     // The d attribute is raw SVG path data. Avoid serializing and tokenizing it as a CSS path() function.
     if (property_id == CSS::PropertyID::D) {
         auto const* parsed = RustFFI::rust_parse_svg_path_presentation_attribute(ffi_utf16_view(value));
         if (!parsed)
             return {};
-        return CSS::StyleValue::adopt_rust_style_value_data(static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed));
+        return CSS::RustStyleValueHandle { static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed) };
     }
 
     // NB: The transform, gradientTransform, and patternTransform attributes use the SVG
@@ -332,41 +308,65 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
             CSS::NumberStyleValue::create(matrix.e),
             CSS::NumberStyleValue::create(matrix.f),
         };
-        return CSS::StyleValueList::create(
+        auto list = CSS::StyleValueList::create(
             CSS::StyleValueVector { CSS::TransformationStyleValue::create(CSS::PropertyID::Transform, CSS::TransformFunction::Matrix, move(matrix_parameters)) },
             CSS::StyleValueList::Separator::Space);
+        return CSS::RustStyleValueHandle::retained(list->rust_style_value_data());
     }
 
     CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
-    return parse_css_value(parsing_context, value, property_id);
+    return CSS::Parser::Parser { parsing_context }.parse_as_css_value(value, property_id);
 }
 
 // Every copy of an icon repeats its presentation attributes, and each copy that gets a style parses them. A value
 // without a function in it, like a path's data and a transform list, parses the same in any document of the same
 // mode, and a parsed value is immutable, so the copies share one.
-RefPtr<CSS::StyleValue const> SVGElement::parse_presentation_attribute(CSS::PropertyID property_id, Utf16View value) const
+static CSS::RustStyleValueHandle presentation_attribute_value(SVGElement const& element, CSS::PropertyID property_id, Utf16String const& value)
 {
     // OPTIMIZATION: Avoid hashing, copying, and thrashing the shared cache for large unique values (e.g. chart paths).
     if (value.length_in_code_units() > 256)
-        return parse_presentation_attribute_uncached(document(), property_id, value);
+        return parse_presentation_attribute_uncached(element.document(), property_id, value);
 
     if (property_id != CSS::PropertyID::D && property_id != CSS::PropertyID::Transform && value.contains(u'('))
-        return parse_presentation_attribute_uncached(document(), property_id, value);
+        return parse_presentation_attribute_uncached(element.document(), property_id, value);
 
-    static NeverDestroyed<HashMap<PresentationAttributeValueKey, RefPtr<CSS::StyleValue const>, PresentationAttributeValueKeyTraits>> s_values;
+    static NeverDestroyed<HashMap<PresentationAttributeValueKey, CSS::RustStyleValueHandle, PresentationAttributeValueKeyTraits>> s_values;
     auto& values = *s_values;
-    auto const in_quirks_mode = document().in_quirks_mode();
+    auto const in_quirks_mode = element.document().in_quirks_mode();
     auto const value_hash = value.hash();
     auto hash = PresentationAttributeValueKey::hash(property_id, in_quirks_mode, value_hash);
     if (auto it = values.find(hash, [&](auto const& entry) { return entry.key.property_id == property_id && entry.key.in_quirks_mode == in_quirks_mode && entry.key.value == value; }); it != values.end())
         return it->value;
 
-    auto parsed = parse_presentation_attribute_uncached(document(), property_id, value);
+    auto parsed = parse_presentation_attribute_uncached(element.document(), property_id, value);
     // A page that generates its attributes would grow this without bound.
     if (values.size() >= 4096)
         values.clear();
-    values.set({ property_id, in_quirks_mode, value_hash, Utf16String::from_utf16(value) }, parsed);
+    values.set({ property_id, in_quirks_mode, value_hash, value }, parsed);
     return parsed;
+}
+
+RefPtr<CSS::StyleValue const> SVGElement::parse_presentation_attribute(CSS::PropertyID property_id, Utf16String const& value) const
+{
+    return CSS::StyleValue::adopt_rust_style_value_data(presentation_attribute_value(*this, property_id, value));
+}
+
+Vector<CSS::PresentationalHint> const& SVGElement::presentation_attribute_style() const
+{
+    if (m_presentation_attribute_style.has_value())
+        return *m_presentation_attribute_style;
+
+    Vector<CSS::PresentationalHint> presentation_attribute_style;
+    for_each_attribute([&](DOM::QualifiedName const& name, Utf16String const& value) {
+        if (name.namespace_().has_value())
+            return;
+        if (auto property_id = property_id_for_presentational_attribute(name.as_string(), local_name()); property_id.has_value()) {
+            if (auto style_value = presentation_attribute_value(*this, *property_id, value))
+                presentation_attribute_style.append({ .property_id = *property_id, .value = move(style_value) });
+        }
+    });
+    m_presentation_attribute_style = move(presentation_attribute_style);
+    return *m_presentation_attribute_style;
 }
 
 void SVGElement::update_presentation_attribute_style(Utf16FlyString const& name, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_)

@@ -30,7 +30,7 @@ Vector<SVGKeyframe> SVGSetElement::keyframes(SVGElement const& target, CSS::Prop
     auto to = get_attribute(AttributeNames::to);
     if (!to.has_value())
         return {};
-    auto value = target.parse_presentation_attribute(property_id, to->utf16_view());
+    auto value = target.parse_presentation_attribute(property_id, *to);
     if (!value)
         return {};
 

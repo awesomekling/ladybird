@@ -88,14 +88,6 @@ Vector<DevToolsStyleDeclaration> parse_css_declaration_block_for_devtools(Parsin
     return parser.parse_as_devtools_property_declaration_block(declaration_block);
 }
 
-RefPtr<StyleValue const> Parser::parse_as_css_value(Utf16View source, PropertyID property_id)
-{
-    auto parsed_value = parse_css_value_from_source(property_id, source);
-    if (parsed_value.is_error())
-        return nullptr;
-    return parsed_value.release_value();
-}
-
 // https://html.spec.whatwg.org/multipage/images.html#parsing-a-sizes-attribute
 static Optional<double> sizes_attribute_auto_width(HTML::HTMLImageElement const* img)
 {
