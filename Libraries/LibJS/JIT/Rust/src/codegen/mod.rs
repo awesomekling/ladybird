@@ -2758,11 +2758,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     .branch64_imm(when(Condition::Equal), input, value::UNDEFINED as i64, target);
             }
             BranchCondition::Nullish => {
-                // Undefined and null only differ in the lowest tag bit.
-                self.masm.shr64_imm(scratch, input, 48);
-                self.masm.or32_imm(scratch, scratch, 1);
-                self.masm
-                    .branch32_imm(when(Condition::Equal), scratch, i32::from(value::NULL_TAG), target);
+                self.branch_on_nullish(when(Condition::Equal), input, scratch, target);
             }
             BranchCondition::Object => {
                 self.branch_on_tag(when(Condition::Equal), input, value::OBJECT_TAG, scratch, target);
@@ -2832,7 +2828,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             BranchCondition::Int32OrBoolean => {
                 // NB: The int32 tag follows the boolean tag.
                 const _: () = assert!(value::INT32_TAG == value::BOOLEAN_TAG + 1);
-                self.masm.shr64_imm(scratch, input, value::TAG_SHIFT);
+                self.extract_tag(scratch, input);
                 self.masm.sub32_imm(scratch, scratch, i32::from(value::BOOLEAN_TAG));
                 self.masm
                     .branch32_imm(when(Condition::BelowOrEqual), scratch, 1, target);
@@ -2890,8 +2886,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let boolean = self.masm.new_label();
         let other = self.masm.new_label();
         self.branch_on_tag(Condition::Equal, input, value::BOOLEAN_TAG, scratch, boolean);
-        self.masm
-            .branch32_imm(Condition::NotEqual, scratch, i32::from(value::INT32_TAG), other);
+        self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::INT32_TAG, other);
         self.masm.branch_test32(Condition::NonZero, input, u32::MAX, true_label);
         self.masm.jump(false_label);
         self.masm.bind(other);

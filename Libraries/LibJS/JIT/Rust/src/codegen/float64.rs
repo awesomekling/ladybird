@@ -41,11 +41,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (int32, double, done) = (self.masm.new_label(), self.masm.new_label(), self.masm.new_label());
         self.branch_on_tag(Condition::Equal, input, value::INT32_TAG, scratch, int32);
         // NB: The double test of emit_double_test(), on the tag branch_on_tag() left in the scratch register.
-        self.masm
-            .branch32_imm(Condition::Equal, scratch, i32::from(value::BASE_TAG), double);
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, double);
         self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-        self.masm
-            .branch32_imm(Condition::Equal, scratch, i32::from(value::BASE_TAG), exit);
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, exit);
         self.masm.bind(double);
         self.masm.move_gpr_to_double(output, input);
         self.masm.jump(done);
@@ -58,13 +56,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// otherwise.
     pub(in crate::codegen) fn emit_double_test(&mut self, value: Gpr, yes: Label, no: Label) {
         let scratch = self.pinned.scratch;
-        self.masm.shr64_imm(scratch, value, value::TAG_SHIFT);
+        self.extract_tag(scratch, value);
         // NB: Canonical NaN has the tag bits other values have set.
-        self.masm
-            .branch32_imm(Condition::Equal, scratch, i32::from(value::BASE_TAG), yes);
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, yes);
         self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-        self.masm
-            .branch32_imm(Condition::NotEqual, scratch, i32::from(value::BASE_TAG), yes);
+        self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::BASE_TAG, yes);
         self.masm.jump(no);
     }
 

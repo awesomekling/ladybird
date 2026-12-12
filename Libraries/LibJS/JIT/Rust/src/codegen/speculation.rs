@@ -59,17 +59,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (scratch, temp) = (self.pinned.scratch, self.temp(node, 0));
         for input in 0..2 {
             let value = self.input(node, input);
-            self.masm.shr64_imm(scratch, value, 48);
+            self.extract_tag(scratch, value);
             // Objects and symbols only differ in the second lowest tag bit,
             // undefined and null in the lowest.
             self.masm.or32_imm(temp, scratch, 2);
-            self.masm
-                .branch32_imm(Condition::Equal, temp, i32::from(value::OBJECT_TAG | 2), ok);
-            self.masm
-                .branch32_imm(Condition::Equal, scratch, i32::from(value::BOOLEAN_TAG), ok);
+            self.branch_on_extracted_tag(Condition::Equal, temp, value::OBJECT_TAG | 2, ok);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, value::BOOLEAN_TAG, ok);
             self.masm.or32_imm(temp, scratch, 1);
-            self.masm
-                .branch32_imm(Condition::Equal, temp, i32::from(value::NULL_TAG), ok);
+            self.branch_on_extracted_tag(Condition::Equal, temp, value::NULL_TAG, ok);
         }
         self.masm.jump(exit);
         self.masm.bind(ok);

@@ -674,10 +674,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             if !function.strict {
                 let bound = self.masm.new_label();
                 let not_nullish = self.masm.new_label();
-                self.masm.shr64_imm(temp, aux, 48);
-                self.masm.or32_imm(temp, temp, 1);
-                self.masm
-                    .branch32_imm(Condition::NotEqual, temp, i32::from(value::NULL_TAG), not_nullish);
+                self.branch_on_nullish(Condition::NotEqual, aux, temp, not_nullish);
                 self.move_value(aux, self.boxed_object(function.global_this));
                 self.masm.jump(bound);
                 self.masm.bind(not_nullish);

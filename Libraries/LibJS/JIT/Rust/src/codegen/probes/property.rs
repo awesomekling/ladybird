@@ -371,7 +371,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         });
 
         let base = self.input(node, 0);
-        self.masm.shr64_imm(scratch, base, value::TAG_SHIFT);
+        self.extract_tag(scratch, base);
         let snapshot = &self.snapshot.executables[executable as usize];
         let prototypes = [
             (value::STRING_TAG, snapshot.string_prototype),
@@ -380,17 +380,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         ]
         .map(|(tag, prototype)| Some((tag, prototype?, self.masm.new_label())));
         let (is_object, have_object) = (self.masm.new_label(), self.masm.new_label());
-        self.masm
-            .branch32_imm(Condition::Equal, scratch, i32::from(value::OBJECT_TAG), is_object);
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::OBJECT_TAG, is_object);
         for (tag, _, label) in prototypes.iter().flatten() {
-            self.masm
-                .branch32_imm(Condition::Equal, scratch, i32::from(*tag), *label);
+            self.branch_on_extracted_tag(Condition::Equal, scratch, *tag, *label);
         }
         // Doubles are numbers too.
         if let Some((_, _, number)) = prototypes.iter().flatten().find(|(tag, ..)| *tag == value::INT32_TAG) {
             self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-            self.masm
-                .branch32_imm(Condition::NotEqual, scratch, i32::from(value::BASE_TAG), *number);
+            self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::BASE_TAG, *number);
         }
         self.masm.jump(fail);
         for (_, prototype, label) in prototypes.into_iter().flatten() {
