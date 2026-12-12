@@ -29,12 +29,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(in crate::codegen) fn emit_strings_equal(&mut self, node: NodeId) {
         let (lhs, rhs, output) = (self.input(node, 0), self.input(node, 1), self.output(node));
         let temp = self.temp(node, 0);
-        let (equal, not_equal, slow, done) = (
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-        );
+        let failure = self.probe_failure_label();
+        let slow = failure.0;
+        let equal = self.masm.new_label();
+        let not_equal = self.masm.new_label();
+        let done = self.masm.new_label();
         self.masm.branch64(Condition::Equal, lhs, rhs, equal);
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
@@ -68,14 +67,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(scratch, &Address::new(output, storage));
         self.masm.branch_test32(Condition::Zero, scratch, short_flag, slow);
         self.masm.branch64(Condition::Equal, temp, scratch, equal);
-        self.masm.jump(not_equal);
-
-        for (label, result) in [(equal, value::TRUE), (not_equal, value::FALSE), (slow, value::EMPTY)] {
-            self.masm.bind(label);
-            self.masm.move_imm64(output, result);
-            self.masm.jump(done);
-        }
-        self.masm.bind(done);
+        self.masm.bind(not_equal);
+        self.masm.move_imm64(output, value::FALSE);
+        self.masm.jump(done);
+        self.masm.bind(equal);
+        self.masm.move_imm64(output, value::TRUE);
+        self.bind_probe_failure(output, value::EMPTY, failure, done);
     }
 
     /// Loads the code unit at `index` (an int32 in bounds) of the string at
