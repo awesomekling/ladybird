@@ -156,8 +156,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(done);
     }
 
-    /// Finds the entry for `key` and the shape of the object in
-    /// `base` in a VM-wide keyed cache with `entries` (laid out like the
+    /// Finds the entry for `key` and the shape in the shape register
+    /// in a VM-wide keyed cache with `entries` (laid out like the
     /// keyed property lookup cache's), with `entry_type` and the shape's
     /// dictionary generation, and returns the address of the named property
     /// at its offset in the object. Branches to `other_type`, with the entry
@@ -177,7 +177,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         miss: Label,
         other_type: Label,
     ) -> Option<Address> {
-        if !self.emit_vm_keyed_cache_entry(base, key, registers, entries, miss) {
+        if !self.emit_vm_keyed_cache_entry(key, registers, entries, miss) {
             return None;
         }
         let CacheRegisters { object, shape, .. } = *registers;
@@ -203,16 +203,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Some(Address::indexed(shape, scratch, Scale::Eight, 0))
     }
 
-    /// Finds the entry for `key` and the shape of the object in
-    /// `base` in a VM-wide keyed cache with `entries` (laid out like the
+    /// Finds the entry for `key` and the shape in the shape register
+    /// in a VM-wide keyed cache with `entries` (laid out like the
     /// keyed property lookup cache's), for the shape's dictionary
     /// generation, and puts its address in the object register and the
     /// shape in the shape register. Branches to `miss` otherwise, and
     /// returns false (having jumped to `miss`) if `entries` is 0. Clobbers
     /// the cache registers and the scratch register.
-    pub(in crate::codegen) fn emit_vm_keyed_cache_entry(
+    fn emit_vm_keyed_cache_entry(
         &mut self,
-        base: Gpr,
         key: KeyName,
         registers: &CacheRegisters,
         entries: u64,
@@ -237,8 +236,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
             KeyName::Identity(identity) => self.masm.move_imm64(name, identity),
         }
-        self.emit_unbox_cell(object, base);
-        self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         // The entry: the top bits of the Fibonacci hash of the shape and the name.
         let entry_size_log2 = layout.keyed_lookup_cache_entry_size.trailing_zeros();
         let bits = layout.keyed_lookup_cache_index_bits;
@@ -398,6 +395,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         cache: u32,
         key: Gpr,
     ) -> Result<Option<Label>, CompileFailure> {
+        let CacheRegisters { object, shape, .. } = *registers;
+        self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         if self.property_cache_kind(executable, cache) == PropertyCacheKind::KeyedGeneric {
             return Ok(None);
         }
@@ -627,8 +626,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if !own {
             self.emit_has_element(object, key, &registers, output, probe, done);
         }
+        self.emit_unbox_cell(registers.object, object);
+        self.emit_load_compressed_cell(
+            registers.shape,
+            &Address::new(registers.object, self.runtime.offsets.object_shape as i32),
+        );
         if self.emit_vm_keyed_cache_entry(
-            object,
             KeyName::Value(key),
             &registers,
             layout.keyed_lookup_cache_entries,

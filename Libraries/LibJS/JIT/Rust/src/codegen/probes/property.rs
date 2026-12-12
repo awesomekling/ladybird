@@ -150,7 +150,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
     }
 
-    /// Finds the cache entry for the object's shape and, for keyed accesses, the key.
+    /// Finds the cache entry for the shape in the shape register and, for keyed accesses, the key.
+    /// On a miss the VM cache probe reuses both the object and its shape.
     /// Keyed loads and stores handle only own or missing properties here.
     pub(super) fn probe_cache_entry(
         &mut self,
@@ -162,12 +163,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ) -> Result<(), CompileFailure> {
         let layout = self.runtime.layout;
         let scratch = self.pinned.scratch;
-        let CacheRegisters { object, shape, entry } = *registers;
+        let CacheRegisters { shape, entry, .. } = *registers;
         let found = self.masm.new_label();
         self.property_cache_address(entry, executable, cache_index)?;
         self.masm.load64(entry, &Address::new(entry, 0));
         let was_megamorphic = self.property_cache_kind(executable, cache_index) == PropertyCacheKind::Megamorphic;
-        self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         if was_megamorphic {
             // The tables already hold the most recent entry.
             self.untag_megamorphic_cache_or_branch(entry, miss);
@@ -219,13 +219,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     /// Branches to `miss` unless the dictionary generation of the shape in
-    /// `shape` is the cache entry's. Clobbers `shape`.
+    /// `shape` is the cache entry's. Clobbers the scratch register.
     fn branch_unless_dictionary_generation_matches(&mut self, shape: Gpr, entry: Gpr, miss: Label) {
         let expected = Address::new(
             entry,
             self.runtime.layout.property_lookup_cache_entry_dictionary_generation as i32,
         );
-        self.branch_unless_dictionary_generation_is(shape, expected, shape, miss);
+        self.branch_unless_dictionary_generation_is(shape, expected, self.pinned.scratch, miss);
     }
 
     /// The address of the named property of `holder` the cache entry is for.
@@ -381,6 +381,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::OBJECT_TAG, primitive);
         self.emit_unbox_cell(object, base);
         self.masm.bind(have_object);
+        self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         // NB: The runtime also fills the VM's keyed lookup cache for the names of megamorphic caches (see
         //     `get_with_property_lookup_cache()`).
         let vm_cache_name = self.megamorphic_cache_name(executable, cache_index, property);
@@ -485,7 +486,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.masm.jump(miss);
             return;
         }
-        self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
         // The entry: the top bits of the Fibonacci hash of the shape and the name.
         let entry_size_log2 = layout.keyed_lookup_cache_entry_size.trailing_zeros();
         let bits = layout.keyed_lookup_cache_index_bits;
