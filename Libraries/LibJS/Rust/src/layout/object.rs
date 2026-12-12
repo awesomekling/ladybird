@@ -28,6 +28,7 @@ pub mod object_flag {
     pub const HAS_UNIMPLEMENTED_PROPERTIES: u16 = 1 << 12;
     pub const IS_HTMLDDA: u16 = 1 << 13;
     pub const IS_GLOBAL_OBJECT_ACCESSOR: u16 = 1 << 14;
+    pub const HAS_EXOTIC_PROPERTY_ENUMERATION: u16 = 1 << 15;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
