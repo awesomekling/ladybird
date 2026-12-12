@@ -1212,6 +1212,14 @@ impl DocumentHost {
         self.shared.svg_paint_resources_enrolled.load(Ordering::Relaxed)
     }
 
+    /// An in-flight layout can enroll its first resource after the DOM change. Keep tracking
+    /// changes until painting that layout has finished reading the DOM as well.
+    pub(crate) fn may_observe_svg_paint_resource_changes(&self) -> bool {
+        self.svg_paint_resources_may_be_enrolled()
+            || self.layout_waits_for_no_frame().is_none()
+            || self.changes.sets_writes_aside()
+    }
+
     pub(crate) fn first_letter_styles_may_be_derived(&self) -> bool {
         self.shared.first_letter_styles_derived.load(Ordering::Relaxed)
     }

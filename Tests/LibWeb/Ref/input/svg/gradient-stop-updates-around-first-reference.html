@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html class="reftest-wait">
+<link rel="match" href="../../expected/svg/green-square-100-ref.html" />
+<svg width="100" height="100">
+    <linearGradient id="gradient" gradientUnits="userSpaceOnUse" x1="-100" x2="100">
+        <stop id="start" offset="1" stop-color="red" />
+        <stop id="end" offset="1" stop-color="green" />
+    </linearGradient>
+    <rect id="box" width="100" height="100" />
+</svg>
+<script>
+    requestAnimationFrame(() => {
+        // The first user must see edits made while no shape referenced the gradient.
+        document.getElementById("start").setAttribute("offset", "0");
+        document.getElementById("box").setAttribute("fill", "url(#gradient)");
+        requestAnimationFrame(() => {
+            // Once painted, the same user must follow further edits to the stops.
+            document.getElementById("end").setAttribute("offset", "0.5");
+            requestAnimationFrame(() => {
+                if (window.internals)
+                    internals.signalTestIsDone("PASS");
+                else
+                    document.documentElement.classList.remove("reftest-wait");
+            });
+        });
+    });
+</script>
+</html>
