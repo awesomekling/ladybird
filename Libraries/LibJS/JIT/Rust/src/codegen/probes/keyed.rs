@@ -354,16 +354,26 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             scratch,
             miss,
         );
+        let found = self.masm.new_label();
+        // NB: Int32 values only have their low 32 bits defined.
+        self.masm.move32(offset, index);
+        self.masm
+            .load8(scratch, &Address::new(cache, layout.property_iterator_fast_path as i32));
+        self.masm.branch32_imm(
+            Condition::Equal,
+            scratch,
+            i32::from(layout.property_iterator_fast_path_in_storage_order),
+            found,
+        );
         self.masm.load64(
             cache,
             &Address::new(cache, layout.property_iterator_property_offsets as i32),
         );
         self.masm.branch64_imm(Condition::Equal, cache, 0, miss);
-        // NB: Int32 values only have their low 32 bits defined.
-        self.masm.move32(offset, index);
         self.masm
             .load32(offset, &Address::indexed(cache, offset, Scale::Four, 0));
         self.masm.branch32_imm(Condition::Equal, offset, -1, miss);
+        self.masm.bind(found);
         if !load {
             self.masm.move_imm64(output, value::TRUE);
             self.masm.jump(hit);

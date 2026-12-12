@@ -7,9 +7,23 @@ function count(o) {
     for (const k in o) if (o.hasOwnProperty(k) && o[k] != null) n++;
     return n;
 }
+// The key index is the property offset for the first object. Hidden keys,
+// indexed properties and keys on the prototype need different handling.
+const ordered = { a: 1, b: null, c: 2 };
+const hidden = { a: 1, b: null, c: 2 };
+Object.defineProperty(hidden, "b", { enumerable: false });
+const indexed = { 0: null, a: 1 };
+const inherited = { __proto__: { b: 1 }, a: null };
 jit.prepare(count);
-for (let i = 0; i < 10; ++i) count({ a: 1, b: null, c: i });
+for (let i = 0; i < 10; ++i) {
+    count(ordered);
+    count(hidden);
+    count(indexed);
+    count(inherited);
+}
 jit.compile(count);
+if (count(ordered) !== 2 || count(hidden) !== 2 || count(indexed) !== 1 || count(inherited) !== 0)
+    throw new Error("Wrong property for enumerated key");
 
 // CHECK-FUNCTION: count
 // CHECK-PASS: enumerated keys
