@@ -3888,20 +3888,50 @@ pub(crate) struct GroupValueLayout {
 
 const GROUP_VALUE_LAYOUT: GroupValueLayout = GroupValueLayout::compute();
 
-/// Per group, the longhands whose values it holds, one bit per longhand from the first: all but those
-/// in the inherited bits and the logical aliases, which map elsewhere.
-const GROUP_LONGHANDS: [[u64; crate::css::property_metadata::LONGHAND_WORD_COUNT]; group_index::COUNT] = {
-    let mut groups = [[0; crate::css::property_metadata::LONGHAND_WORD_COUNT]; group_index::COUNT];
+type LonghandMask = [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT];
+
+/// The longhands to compare when a group changes. Include a logical alias in every group
+/// its physical longhand can belong to, so the table is independent of writing mode.
+struct GroupLonghands {
+    groups: [LonghandMask; group_index::COUNT],
+    bits: LonghandMask,
+    aliases: LonghandMask,
+}
+
+const GROUP_LONGHANDS: GroupLonghands = {
+    use crate::css::style_compute::{DIRECTION_COUNT, WRITING_MODE_COUNT};
+    let empty = [0; crate::css::property_metadata::LONGHAND_WORD_COUNT];
+    let mut masks = GroupLonghands {
+        groups: [empty; group_index::COUNT],
+        bits: empty,
+        aliases: empty,
+    };
     let mut longhand = 0;
     while longhand < LONGHAND_COUNT {
         let property = crate::css::property_metadata::FIRST_LONGHAND_PROPERTY_ID + longhand as u16;
-        let group = GROUP_VALUE_LAYOUT.places[longhand].group;
-        if !is_logical_alias(property) && group != LonghandPlace::NONE.group && group != LonghandPlace::BITS_GROUP {
-            groups[group as usize][longhand / 64] |= 1 << (longhand % 64);
+        let word = longhand / 64;
+        let bit = 1 << (longhand % 64);
+        let alias = is_logical_alias(property);
+        if alias {
+            masks.aliases[word] |= bit;
+        }
+        let mut flow = 0;
+        while flow < WRITING_MODE_COUNT * DIRECTION_COUNT {
+            let physical = physical_longhand(property, flow / DIRECTION_COUNT, flow % DIRECTION_COUNT);
+            let group = GROUP_VALUE_LAYOUT.places[longhand_index_of(physical)].group;
+            if group == LonghandPlace::BITS_GROUP {
+                masks.bits[word] |= bit;
+            } else {
+                masks.groups[group as usize][word] |= bit;
+            }
+            if !alias {
+                break;
+            }
+            flow += 1;
         }
         longhand += 1;
     }
-    groups
+    masks
 };
 
 impl GroupValueLayout {
@@ -3909,10 +3939,29 @@ impl GroupValueLayout {
         &GROUP_VALUE_LAYOUT
     }
 
-    /// The longhands whose values each group holds, one bit per longhand from the first.
-    pub(crate) fn group_longhands()
-    -> &'static [[u64; crate::css::property_metadata::LONGHAND_WORD_COUNT]; group_index::COUNT] {
-        &GROUP_LONGHANDS
+    /// The records have the same writing mode and direction. An animation can change the
+    /// physical value of an alias even when the underlying group is shared.
+    pub(crate) fn longhands_to_compare(shared_groups: u32, same_bits: bool, has_overlay: bool) -> LonghandMask {
+        let masks = &GROUP_LONGHANDS;
+        let mut result = if same_bits {
+            [0; crate::css::property_metadata::LONGHAND_WORD_COUNT]
+        } else {
+            masks.bits
+        };
+        let mut include = |mask: &LonghandMask| {
+            for (word, bits) in result.iter_mut().zip(mask) {
+                *word |= bits;
+            }
+        };
+        if has_overlay {
+            include(&masks.aliases);
+        }
+        let mut changed = !shared_groups & ((1 << group_index::COUNT) - 1);
+        while changed != 0 {
+            include(&masks.groups[changed.trailing_zeros() as usize]);
+            changed &= changed - 1;
+        }
+        result
     }
 
     const fn compute() -> Self {
@@ -7097,6 +7146,32 @@ mod tests {
             for descriptor in group_field_descriptors(group) {
                 let declared = crate::css::property_metadata::property_style_group_index(descriptor.property_id);
                 assert_eq!(declared.map(usize::from), Some(group));
+            }
+        }
+    }
+
+    #[test]
+    fn comparison_masks_cover_every_flow() {
+        use crate::css::property_metadata::{FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID};
+        use crate::css::style_compute::{DIRECTION_COUNT, WRITING_MODE_COUNT, map_logical_alias_to_physical};
+
+        let layout = GroupValueLayout::get();
+        let overlay = GroupValueLayout::longhands_to_compare(u32::MAX, true, true);
+        for property in FIRST_LONGHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID {
+            let index = longhand_index_of(property);
+            let includes = |mask: LonghandMask| mask[index / 64] & (1 << (index % 64)) != 0;
+            assert_eq!(includes(overlay), is_logical_alias(property));
+            for mode in 0..WRITING_MODE_COUNT {
+                for direction in 0..DIRECTION_COUNT {
+                    let physical = map_logical_alias_to_physical(property, mode as u8, direction as u8);
+                    let place = layout.place(LonghandID::new(physical));
+                    let mask = if place.bit_field().is_some() {
+                        GroupValueLayout::longhands_to_compare(u32::MAX, false, false)
+                    } else {
+                        GroupValueLayout::longhands_to_compare(!(1 << place.group()), true, false)
+                    };
+                    assert!(includes(mask), "missing property {property} in flow {mode}/{direction}");
+                }
             }
         }
     }
