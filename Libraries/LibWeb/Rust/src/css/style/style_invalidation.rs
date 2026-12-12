@@ -11,7 +11,8 @@ use crate::css::animated_overlay::{AnimatedOverlay, overlay_wins};
 use crate::css::computed_value_types::{ComputedFilter, SVG_PAINT_NONE};
 use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::property_metadata::{
-    self, FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID, NUMBER_OF_LONGHAND_PROPERTIES, property_id,
+    self, FIRST_LONGHAND_PROPERTY_ID, LAST_LONGHAND_PROPERTY_ID, NUMBER_OF_LONGHAND_PROPERTIES, longhand_indices,
+    property_id,
 };
 use crate::css::style_value::TransformationPayload;
 use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
@@ -807,23 +808,6 @@ fn effective_value<'a>(
     longhands.value(property)
 }
 
-/// The indices of the longhands whose bits are set in `words`, one bit per longhand from the first.
-fn longhand_indices(words: [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT]) -> impl Iterator<Item = usize> {
-    words
-        .into_iter()
-        .enumerate()
-        .flat_map(|(word_index, mut word)| {
-            std::iter::from_fn(move || {
-                let bit = word.trailing_zeros() as usize;
-                (word != 0).then(|| {
-                    word &= word - 1;
-                    word_index * 64 + bit
-                })
-            })
-        })
-        .take_while(|&index| index < NUMBER_OF_LONGHAND_PROPERTIES)
-}
-
 fn same_value(first: Option<&StyleValueData>, second: Option<&StyleValueData>) -> bool {
     match (first, second) {
         (Some(first), Some(second)) => std::ptr::eq(first, second) || first == second,
@@ -1225,20 +1209,25 @@ fn compare_record_views(
         element_propagates_overflow_to_viewport,
     )
     .pack();
-    // The damage takes the longhands of the groups both records share as unmoved: each of them
-    // must read the very same value from both records.
-    if verifies_reads
-        && let Some(shared) = old_longhands.shared_with(new_longhands)
-        && (crate::css::property_metadata::FIRST_LONGHAND_PROPERTY_ID
-            ..=crate::css::property_metadata::LAST_LONGHAND_PROPERTY_ID)
-            .any(|property| {
+    // Check that every physical longhand omitted from the comparison really does have
+    // the same value in both records. Logical aliases depend on the writing mode.
+    if verifies_reads && let Some(shared) = old_longhands.shared_with(new_longhands) {
+        let mask = shared.longhands_to_compare(false);
+        for property in FIRST_LONGHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID {
+            let index = usize::from(property - FIRST_LONGHAND_PROPERTY_ID);
+            let skipped = if property_metadata::longhand_is_logical_alias(property) {
                 shared.holds(property)
-                    && old_longhands.handle(property).map(RetainedStyleValueData::pointer)
-                        != new_longhands.handle(property).map(RetainedStyleValueData::pointer)
-            })
-    {
-        ak::warnln!("the engine records that share a group read different values of a longhand it holds");
-        std::process::abort();
+            } else {
+                mask[index / 64] & (1 << (index % 64)) == 0
+            };
+            if skipped
+                && old_longhands.handle(property).map(RetainedStyleValueData::pointer)
+                    != new_longhands.handle(property).map(RetainedStyleValueData::pointer)
+            {
+                ak::warnln!("style invalidation skipped a changed longhand: {property}");
+                std::process::abort();
+            }
+        }
     }
     packed
 }
