@@ -373,8 +373,7 @@ impl ElementDeclarationRow {
         start..ends[kind.index()] as usize
     }
 
-    /// Keep a private allocation when the replacement fits its existing arrays. A row in the
-    /// recent-rows cache has another owner too, so no change can invalidate a cached hash.
+    /// Keep a private allocation when the replacement fits its existing arrays.
     fn replace_if_unique(&mut self, kind: ElementDeclarationKind, declarations: &mut [ElementDeclaration]) -> bool {
         let range = self.range(kind);
         if range.len() != declarations.len() || self.header().references.load(std::sync::atomic::Ordering::Acquire) != 1
@@ -645,8 +644,9 @@ pub(super) struct ElementDeclarationStore {
     rows: CowVec<Option<ElementDeclarationRow>, ELEMENT_DECLARATION_ROWS_PER_CHUNK>,
     /// How many rows hold custom declarations: none means no inline style declares one.
     rows_with_custom_declarations: usize,
-    /// The rows put last, which a row declaring the same is shared with.
-    recent: RecentRows,
+    /// A candidate for sharing at each hash slot. Remember the element instead of holding
+    /// a reference that would keep its row alive and prevent in-place updates.
+    recent: [Option<StyleNodeID>; RECENT_ROWS],
 }
 
 /// How many element slots a chunk of the store's rows holds.
@@ -654,28 +654,8 @@ const ELEMENT_DECLARATION_ROWS_PER_CHUNK: usize = 128;
 
 const _: () = assert!(size_of::<Option<ElementDeclarationRow>>() == 8);
 
-/// How many rows the store keeps to share, each in the slot its content hashes to.
+/// How many recent candidates for row sharing the store remembers.
 const RECENT_ROWS: usize = 32;
-
-/// The rows an element's declarations were put in last, by the hash of what they declare: an
-/// element whose declarations are the same as one put recently holds that row, so elements
-/// declaring alike share one. A fork shares the slots, as it does the rows.
-#[derive(Clone, Default)]
-struct RecentRows([Option<ElementDeclarationRow>; RECENT_ROWS]);
-
-impl RecentRows {
-    /// The row declaring what `row` declares that was put recently, or `row`, kept to share.
-    fn share(&mut self, row: ElementDeclarationRow) -> ElementDeclarationRow {
-        let slot = &mut self.0[(row.content_hash() % RECENT_ROWS as u64) as usize];
-        if let Some(recent) = slot
-            && recent.declares_the_same_as(&row)
-        {
-            return recent.clone();
-        }
-        *slot = Some(row.clone());
-        row
-    }
-}
 
 impl ElementDeclarationStore {
     /// The bytes of the store's rows and the declarations they hold, with the values those were
@@ -816,10 +796,24 @@ impl ElementDeclarationStore {
         }
     }
 
-    /// Put `row` in the slot at `index`, or empty the slot where `row` holds nothing.
-    /// `had_custom` says whether the row it replaces held custom declarations.
-    fn put(&mut self, index: usize, row: Option<ElementDeclarationRow>, had_custom: bool) {
-        let row = row.filter(|row| !row.is_empty()).map(|row| self.recent.share(row));
+    /// Store the declarations of `node`, sharing an equal row if one was recently installed.
+    fn put(&mut self, node: StyleNodeID, row: ElementDeclarationRow, had_custom: bool) {
+        let index = node.element_slot();
+        let row = if row.is_empty() {
+            None
+        } else {
+            // The candidate may have changed, gone away, or had its slot reused. The hash
+            // only suggests where to look. Always compare the current declarations.
+            let slot = (row.content_hash() % RECENT_ROWS as u64) as usize;
+            let candidate = self.recent[slot].replace(node);
+            Some(
+                candidate
+                    .and_then(|id| self.row(id))
+                    .filter(|other| other.declares_the_same_as(&row))
+                    .cloned()
+                    .unwrap_or(row),
+            )
+        };
         let has_custom = row.as_ref().is_some_and(|row| row.custom().is_some());
         if index >= self.rows.len() {
             self.rows.resize_with_default(index + 1);
@@ -880,7 +874,7 @@ impl ElementDeclarationStore {
                 (ElementDeclarationRow::build(declarations, ends, Vec::new()), false)
             }
         };
-        self.put(index, Some(row), had_custom);
+        self.put(node, row, had_custom);
     }
 
     /// The custom properties the node's inline style declares, with the values they were written
@@ -910,8 +904,8 @@ impl ElementDeclarationStore {
             if !custom.is_empty() {
                 let ends = [0; ElementDeclarationKind::COUNT];
                 self.put(
-                    index,
-                    Some(ElementDeclarationRow::build(std::iter::empty(), ends, custom)),
+                    node,
+                    ElementDeclarationRow::build(std::iter::empty(), ends, custom),
                     false,
                 );
             }
@@ -1017,7 +1011,6 @@ mod tests {
             |property| DeclarationEntry::new(property, false, super::super::cascade::CascadeOperator::Declared);
         store.set(node, hints, unwritten_declarations(&[declared(1)]));
         store.set(node, svg, unwritten_declarations(&[declared(2)]));
-        store.recent = RecentRows::default();
         let allocation = store.row(node).unwrap().0;
         store.set(node, svg, unwritten_declarations(&[declared(3)]));
         assert_eq!(store.row(node).unwrap().0, allocation);
@@ -1041,6 +1034,24 @@ mod tests {
             ElementDeclarationRow::build(panicking, ends, Vec::new())
         }));
         assert!(built.is_err());
+    }
+
+    #[test]
+    fn a_changed_or_forgotten_sharing_candidate_does_not_supply_its_old_declarations() {
+        let mut store = ElementDeclarationStore::default();
+        let hints = ElementDeclarationKind::PresentationalHint;
+        let declared =
+            |property| DeclarationEntry::new(property, false, super::super::cascade::CascadeOperator::Declared);
+        let first = StyleNodeID::element(1);
+        let second = StyleNodeID::element(2);
+        store.set(first, hints, unwritten_declarations(&[declared(1)]));
+        store.set(first, hints, unwritten_declarations(&[declared(2)]));
+        store.set(second, hints, unwritten_declarations(&[declared(1)]));
+        assert_eq!(store.declared_properties(first, hints), &[declared(2)]);
+        assert_eq!(store.declared_properties(second, hints), &[declared(1)]);
+        store.forget(second);
+        store.set(second, hints, unwritten_declarations(&[declared(1)]));
+        assert_eq!(store.declared_properties(second, hints), &[declared(1)]);
     }
 
     #[test]
