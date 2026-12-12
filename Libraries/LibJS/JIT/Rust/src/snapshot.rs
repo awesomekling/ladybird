@@ -274,6 +274,8 @@ pub struct GlobalValueSnapshot {
     /// Immutable typed-array properties, if this object is a numeric
     /// typed array.
     pub typed_array: Option<TypedArraySnapshot>,
+    /// String property names of a small plain object, as fly string identities kept alive by its shape.
+    pub own_names: Option<(CellId, List<u64>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

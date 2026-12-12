@@ -23,6 +23,29 @@ test("Object.is compares values and checks the callee", () => {
 });
 
 describe("Object.prototype.hasOwnProperty", () => {
+    test("for-in keys tested against another object track named and indexed changes", () => {
+        const filter = { "": true, a: true, "long property π": true, [Symbol()]: true };
+        Object.defineProperty(filter, "a", { enumerable: false });
+        const source = { 0: true, "": true, a: true, "long property π": true, other: true };
+
+        function countMatches(object) {
+            let count = 0;
+            for (const key in object) {
+                if (filter.hasOwnProperty(key)) ++count;
+            }
+            return count;
+        }
+
+        for (let i = 0; i < iterations; ++i) expect(countMatches(source)).toBe(3);
+        filter[0] = true;
+        expect(countMatches(source)).toBe(4);
+        delete filter[0];
+        delete filter.a;
+        expect(countMatches(source)).toBe(2);
+        filter.other = true;
+        expect(countMatches(source)).toBe(3);
+    });
+
     test("own, inherited, deleted and index keys", () => {
         function has(object, key) {
             return object.hasOwnProperty(key);

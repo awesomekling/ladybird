@@ -1706,6 +1706,8 @@ pub struct Graph<'z> {
     /// The shapes from the snapshot that were stable, which check
     /// elimination may make the code depend on.
     pub stable_shapes: ZoneVec<'z, CellId>,
+    /// The own string keys of small constant objects, valid while the object keeps the given shape.
+    pub constant_object_names: ZoneVec<'z, (u64, CellId, crate::snapshot::List<u64>)>,
     /// Immutable properties of embedded typed arrays. Their fixed lengths
     /// require a valid cached storage offset before each access.
     pub typed_array_constants: ZoneVec<'z, (u64, crate::snapshot::TypedArraySnapshot)>,
@@ -1768,6 +1770,7 @@ impl<'z> Graph<'z> {
             embedded_cells: ZoneVec::new_in(zone),
             dependencies: ZoneVec::new_in(zone),
             stable_shapes: ZoneVec::new_in(zone),
+            constant_object_names: ZoneVec::new_in(zone),
             typed_array_constants: ZoneVec::new_in(zone),
             direct_call_targets: ZoneVec::new_in(zone),
             materialized_frame_bytes: 0,
@@ -1798,6 +1801,7 @@ impl<'z> Graph<'z> {
             embedded_cells,
             dependencies,
             stable_shapes,
+            constant_object_names,
             typed_array_constants,
             direct_call_targets,
             materialized_frame_bytes,
@@ -1857,6 +1861,7 @@ impl<'z> Graph<'z> {
             embedded_cells: ZoneVec::from_slice_in(embedded_cells, zone),
             dependencies: ZoneVec::from_slice_in(dependencies, zone),
             stable_shapes: ZoneVec::from_slice_in(stable_shapes, zone),
+            constant_object_names: ZoneVec::from_slice_in(constant_object_names, zone),
             typed_array_constants: ZoneVec::from_slice_in(typed_array_constants, zone),
             direct_call_targets: ZoneVec::from_slice_in(direct_call_targets, zone),
             materialized_frame_bytes: *materialized_frame_bytes,
@@ -2151,6 +2156,14 @@ impl<'z> Graph<'z> {
             Op::Constant(bits) => Some(bits),
             _ => None,
         }
+    }
+
+    /// The own string keys known for a constant object, and the shape the probe must check first.
+    pub fn own_names_of_constant(&self, object: NodeId) -> Option<(CellId, crate::snapshot::List<u64>)> {
+        let bits = self.constant_value(object)?;
+        self.constant_object_names
+            .iter()
+            .find_map(|&(base, shape, names)| (base == bits).then_some((shape, names)))
     }
 
     /// The value of `id`, if it is a `Repr::Int32` constant.

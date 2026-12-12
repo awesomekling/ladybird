@@ -2938,6 +2938,7 @@ fn captured_object_bindings_are_guarded_before_becoming_constants() {
             cell: Some(object),
             intrinsic: None,
             inline_executable: None,
+            own_names: None,
             typed_array: None,
             has_instance: None,
         },
@@ -2994,6 +2995,7 @@ fn captured_typed_arrays_use_guarded_fixed_lengths() {
             intrinsic: None,
             inline_executable: None,
             has_instance: None,
+            own_names: None,
             typed_array: Some(TypedArraySnapshot {
                 element: TypedArrayElement::Uint16,
                 fixed_length: Some(8),
@@ -3132,6 +3134,7 @@ mod globals {
                 cell: None,
                 intrinsic: None,
                 has_instance: None,
+                own_names: None,
                 typed_array: None,
             },
         };

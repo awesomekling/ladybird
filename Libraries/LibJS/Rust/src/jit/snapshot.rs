@@ -35,7 +35,7 @@ use super::code::{CapturedBindingAccesses, InlinedFunction, SnapshotExecutable, 
 use crate::bytecode::executable::{Executable, PropertyLookupCacheEntryData, PropertyLookupCacheTier};
 use crate::bytecode::feedback::{CallFeedback, CallFeedbackForwarding, call_feedback_flags};
 use crate::bytecode::instruction::instruction_length_from_bytes;
-use crate::gc::class::Extends;
+use crate::gc::class::{Extends, GcCell};
 use crate::gc::defer_gc::{DeferGc, Deferred};
 use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
@@ -721,6 +721,28 @@ impl SnapshotBuilder<'_> {
         })
     }
 
+    /// For a for-in loop that tests its keys against a constant object. Limit the number of comparisons
+    /// the JIT emits, and only use shapes whose own named properties cannot change in place.
+    fn small_object_names(&mut self, value: Value) -> Option<(CellId, List<u64>)> {
+        if !value.is_object() || !core::ptr::eq(value.as_object().class(), Object::CLASS) {
+            return None;
+        }
+        let shape = value.as_object().shape();
+        if shape.is_dictionary() || shape.property_count() > 4 {
+            return None;
+        }
+        let mut names = [0; 4];
+        let mut count = 0;
+        for index in 0..shape.property_count() {
+            let (key, _) = shape.property_at_enum_index(index);
+            if key.is_string() {
+                names[count] = key.as_string().raw_identity() as u64;
+                count += 1;
+            }
+        }
+        Some((self.cell(shape), self.snapshot.add(&names[..count])))
+    }
+
     /// The value of a global variable. Functions are inlining candidates of the call sites of `caller`, if given,
     /// since the code may call them after passing them on, which no call feedback of `caller` records.
     fn global_value(&mut self, value: Value, realm: Gc<Realm>, caller: Option<&Entry>) -> GlobalValueSnapshot {
@@ -731,6 +753,7 @@ impl SnapshotBuilder<'_> {
             cell: cell.map(|cell| self.cell(cell)),
             intrinsic: intrinsic_of(self.vm, cell),
             has_instance: self.ordinary_has_instance(value, realm),
+            own_names: self.small_object_names(value),
             typed_array: value
                 .is_object()
                 .then(|| value.as_object().downcast::<TypedArrayBase>())

@@ -2493,6 +2493,7 @@ fn global_variables_the_snapshot_knows() {
         cell: None,
         intrinsic: None,
         inline_executable: None,
+        own_names: None,
         typed_array: None,
         has_instance: None,
     };
@@ -2665,6 +2666,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
                     inline_executable: None,
                     cell: None,
                     intrinsic: None,
+                    own_names: None,
                     typed_array: None,
                     has_instance: Some(OrdinaryHasInstanceSnapshot {
                         shape: CellId::from_address(shape),

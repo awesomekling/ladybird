@@ -33,6 +33,12 @@ pub fn run(graph: &mut Graph, _work: &Zone) {
                 continue;
             }
             let (cache, key_index) = (key.inputs[0], key.inputs[1]);
+            if matches!(data.op, Op::ProbeHasProperty { own: true })
+                && let Some((shape, _)) = graph.own_names_of_constant(data.inputs[0])
+                && !graph.embedded_cells.contains(&shape)
+            {
+                graph.embedded_cells.push(shape);
+            }
             graph.nodes[node.index()].inputs.extend([cache, key_index]);
         }
     }

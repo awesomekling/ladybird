@@ -532,6 +532,45 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         });
         self.branch_on_tag(Condition::NotEqual, object, value::OBJECT_TAG, scratch, failure.0);
         if own && self.graph.node(node).inputs.len() == 4 {
+            if let Some((shape, names)) = self.graph.own_names_of_constant(self.graph.node(node).inputs[0]) {
+                // ObjectPropertyIteratorCacheData materializes named keys from fly strings, so comparing
+                // storage identities is exact. The embedded shape keeps its names alive. Indices are
+                // separate from the shape, so leave objects with indexed storage to the runtime.
+                self.emit_unbox_cell(registers.object, object);
+                self.masm.branch32_memory_cell(
+                    Condition::NotEqual,
+                    &Address::new(registers.object, self.runtime.offsets.object_shape as i32),
+                    shape.compressed(),
+                    probe,
+                );
+                self.masm.load8(
+                    scratch,
+                    &Address::new(registers.object, layout.object_indexed_storage_kind as i32),
+                );
+                self.masm.branch32_imm(
+                    Condition::NotEqual,
+                    scratch,
+                    i32::from(layout.indexed_storage_kind_none),
+                    probe,
+                );
+                self.emit_unbox_cell(registers.entry, key);
+                self.masm.load64(
+                    registers.entry,
+                    &Address::new(registers.entry, layout.primitive_string_storage as i32),
+                );
+                let found = self.masm.new_label();
+                for &name in &self.snapshot[names] {
+                    self.masm
+                        .branch64_imm(Condition::Equal, registers.entry, name as i64, found);
+                }
+                self.masm.move_imm64(output, value::FALSE);
+                self.masm.jump(done);
+                self.masm.bind(found);
+                self.masm.move_imm64(output, value::TRUE);
+                self.masm.jump(done);
+                self.bind_probe_failure(output, value::EMPTY, failure, done);
+                return;
+            }
             let probe_cache = self.masm.new_label();
             self.emit_unbox_cell(registers.object, object);
             self.emit_enumerated_property(

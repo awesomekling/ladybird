@@ -336,6 +336,15 @@ impl GraphBuilder<'_, '_> {
         if let Some(has_instance) = value.has_instance {
             self.has_instance.insert(value.bits, has_instance);
         }
+        if let Some((shape, names)) = value.own_names
+            && !self
+                .graph
+                .constant_object_names
+                .iter()
+                .any(|(bits, _, _)| *bits == value.bits)
+        {
+            self.graph.constant_object_names.push((value.bits, shape, names));
+        }
         if let Some(typed_array) = value.typed_array
             && !self
                 .graph
