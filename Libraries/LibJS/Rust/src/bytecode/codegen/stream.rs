@@ -666,7 +666,7 @@ pub(super) enum Control {
         first_temporary: u32,
     },
     Logical {
-        dst: Operand,
+        dst: Option<Operand>,
         end_label: Label,
         first_temporary: u32,
     },
@@ -3106,34 +3106,39 @@ impl Generator<'_> {
     }
 
     /// The value on top of the stack is the left side of `&&`, `||` or `??`.
-    pub(super) fn logical_after_left(&mut self, operator: LogicalOp, continuing: bool) {
+    pub(super) fn logical_after_left(&mut self, operator: LogicalOp, continuing: bool, test_only: bool) {
         let (left, first_temporary) = self.pop_operand();
         let (dst, end_label, first_temporary) = if continuing {
             self.pop_logical()
         } else {
             self.copy_locals_on_stack();
             self.release_temporaries_from(first_temporary);
-            (self.temporary(), self.new_label(), first_temporary)
+            (
+                (!test_only).then(|| self.temporary()),
+                self.new_label(),
+                first_temporary,
+            )
         };
-        self.move_value_to(dst, left);
-        self.release_temporaries_from(dst.index() + 1);
-        // NB: The value of a comparison is what the expression gives if it short-circuits.
-        self.context.stream.last_comparison = None;
+        let condition = if let Some(dst) = dst {
+            self.move_value_to(dst, left);
+            self.release_temporaries_from(dst.index() + 1);
+            // The comparison supplies the expression's value on a short circuit.
+            self.context.stream.last_comparison = None;
+            dst
+        } else {
+            // Only the branch reads the operand, so it may consume the comparison itself.
+            self.release_temporaries_from(first_temporary);
+            left
+        };
         match operator {
-            LogicalOp::And => self.jump_unless(dst, end_label),
-            LogicalOp::Or => {
-                self.reference_label(end_label);
-                self.put_conditional(op::JumpTrue {
-                    condition: dst,
-                    target: end_label,
-                });
-            }
+            LogicalOp::And => self.jump_unless(condition, end_label),
+            LogicalOp::Or => self.jump_if(condition, end_label),
             LogicalOp::NullishCoalescing => {
                 let next = self.new_label();
                 self.reference_label(end_label);
                 self.reference_label(next);
                 self.put(op::JumpNullish {
-                    condition: dst,
+                    condition,
                     true_target: next,
                     false_target: end_label,
                 });
@@ -3147,7 +3152,14 @@ impl Generator<'_> {
         });
     }
 
-    fn pop_logical(&mut self) -> (Operand, Label, u32) {
+    pub(super) fn logical_is_test(&self) -> bool {
+        matches!(
+            self.context.stream.controls.last(),
+            Some(Control::Logical { dst: None, .. })
+        )
+    }
+
+    fn pop_logical(&mut self) -> (Option<Operand>, Label, u32) {
         let Some(Control::Logical {
             dst,
             end_label,
@@ -3161,6 +3173,7 @@ impl Generator<'_> {
 
     pub(super) fn logical_end(&mut self) {
         let (dst, end_label, first_temporary) = self.pop_logical();
+        let dst = dst.expect("a logical expression used for its value has a destination");
         let (value, _) = self.pop_operand();
         self.move_value_to(dst, value);
         self.release_temporaries_from(dst.index() + 1);

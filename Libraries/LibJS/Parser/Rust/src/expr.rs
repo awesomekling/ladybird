@@ -193,6 +193,7 @@ impl<'a: 'k, 'k, U: Unit> Parser<'a, 'k, U> {
             } else {
                 precedence
             };
+            let logical_mark = self.ast.tag.len();
             if logical || coalesce {
                 self.mark(
                     tag::MARK_LOGICAL,
@@ -213,6 +214,10 @@ impl<'a: 'k, 'k, U: Unit> Parser<'a, 'k, U> {
                 left,
                 right,
             );
+            if self.marks && logical {
+                // Let the bytecode sweep see what consumes the expression before it emits the left branch.
+                self.ast.b[logical_mark] = left;
+            }
             if (logical && self.tok == T::Nullish) || (coalesce && (self.tok == T::LogOr || self.tok == T::LogAnd)) {
                 self.fail(
                     self.tok_start,
