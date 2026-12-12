@@ -227,7 +227,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             entry,
             self.runtime.layout.property_lookup_cache_entry_dictionary_generation as i32,
         );
-        self.branch_unless_dictionary_generation_is(shape, expected, [shape, self.pinned.scratch], miss);
+        self.branch_unless_dictionary_generation_is(shape, expected, shape, miss);
     }
 
     /// The address of the named property of `holder` the cache entry is for.
@@ -542,7 +542,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             miss,
         );
         let expected = Address::new(entry, layout.keyed_lookup_cache_dictionary_generation as i32);
-        self.branch_unless_dictionary_generation_is(shape, expected, [scratch, shape], miss);
+        self.branch_unless_dictionary_generation_is(shape, expected, scratch, miss);
 
         let (own, inherited) = (self.masm.new_label(), self.masm.new_label());
         self.masm.load32(
@@ -784,9 +784,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             grow,
         );
         self.masm.load64(scratch, &properties);
-        self.masm
-            .load32(scratch, &Address::new(scratch, layout.named_properties_capacity));
-        self.masm.branch32(Condition::Above, storage, scratch, grow);
+        self.masm.branch32_memory(
+            Condition::Below,
+            &Address::new(scratch, layout.named_properties_capacity),
+            storage,
+            grow,
+        );
 
         self.masm.bind(has_room);
         self.emit_store_compressed_cell(&Address::new(object, offsets.object_shape as i32), shape, shape);

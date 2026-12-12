@@ -2391,12 +2391,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// exiting for indices past the passed argument count.
     fn emit_load_argument(&mut self, node_id: NodeId, arguments_base: u32) -> Result<(), CompileFailure> {
         let exit = self.exit_site(node_id);
-        let (index, output, scratch) = (self.input(node_id, 0), self.output(node_id), self.pinned.scratch);
+        let (index, output) = (self.input(node_id, 0), self.output(node_id));
         let count = self.frame_field(self.runtime.offsets.execution_context_passed_argument_count);
-        self.masm.load32(scratch, &count);
         self.masm.move32(output, index);
         // Negative indices are above every count.
-        self.masm.branch32(Condition::AboveOrEqual, output, scratch, exit);
+        self.masm.branch32_memory(Condition::BelowOrEqual, &count, output, exit);
         let first =
             checked_i32(u64::from(self.runtime.offsets.execution_context_slots) + 8 * u64::from(arguments_base))?;
         let address = Address::indexed(self.pinned.frame, output, crate::asm::Scale::Eight, first);

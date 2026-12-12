@@ -18,6 +18,7 @@ use super::Gpr;
 use super::GprSet;
 use super::Label;
 use super::NegativeZero;
+use super::Width;
 use super::relocation::CellConstant;
 use super::relocation::CompressedCell;
 use super::relocation::EmbeddedCells;
@@ -284,8 +285,14 @@ pub trait PortableMacroAssembler: Sized {
     fn branch32_cell(&mut self, condition: Condition, lhs: Gpr, compressed: CompressedCell, target: Label);
     /// Compares the 16-bit value at `address`, zero-extended, with `imm`.
     fn branch16_memory_imm(&mut self, condition: Condition, address: &Address, imm: u16, target: Label);
-    /// Compares the 64-bit value at `address` with `rhs`.
-    fn branch64_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label);
+    /// Compares the value of the given width at `address` with `rhs`.
+    fn branch_memory(&mut self, width: Width, condition: Condition, address: &Address, rhs: Gpr, target: Label);
+    fn branch32_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label) {
+        self.branch_memory(Width::W32, condition, address, rhs, target);
+    }
+    fn branch64_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label) {
+        self.branch_memory(Width::W64, condition, address, rhs, target);
+    }
     /// Compares the 64-bit value at `address` with `imm`.
     fn branch64_memory_imm(&mut self, condition: Condition, address: &Address, imm: i64, target: Label);
     /// Branches if the masked bits in memory are zero or nonzero. May clobber `temp`.

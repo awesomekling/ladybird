@@ -52,9 +52,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // OPTIMIZATION: Both shapes are compressed, so they compare before the receiver's decodes.
         self.masm
             .load32(temp, &Address::new(object, self.runtime.offsets.object_shape as i32));
-        self.masm
-            .load32(scratch, &Address::new(cache, layout.property_iterator_shape as i32));
-        self.masm.branch32(Condition::NotEqual, temp, scratch, no);
+        self.masm.branch32_memory(
+            Condition::NotEqual,
+            &Address::new(cache, layout.property_iterator_shape as i32),
+            temp,
+            no,
+        );
         let not_dictionary = self.masm.new_label();
         self.masm.branch_test8_memory(
             Condition::Zero,
@@ -65,7 +68,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.emit_decompress_cell(temp);
         let expected = Address::new(cache, layout.property_iterator_shape_dictionary_generation as i32);
-        self.branch_unless_dictionary_generation_is(temp, expected, [temp, scratch], no);
+        self.branch_unless_dictionary_generation_is(temp, expected, temp, no);
         self.masm.bind(not_dictionary);
 
         // Packed indexed properties, as many as when the keys were taken.
@@ -92,11 +95,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             temp,
             &Address::new(object, layout.object_indexed_array_like_size as i32),
         );
-        self.masm.load32(
-            scratch,
+        self.masm.branch32_memory(
+            Condition::NotEqual,
             &Address::new(cache, layout.property_iterator_indexed_property_count as i32),
+            temp,
+            no,
         );
-        self.masm.branch32(Condition::NotEqual, temp, scratch, no);
         self.masm.bind(not_indexed);
 
         // The prototype chain, if the keys depend on it.

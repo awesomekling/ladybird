@@ -260,7 +260,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             environment_binding,
         );
         let expected = Address::new(cache, layout.global_variable_cache_dictionary_generation as i32);
-        self.branch_unless_dictionary_generation_is(scratch, expected, [temp, scratch], environment_binding);
+        self.branch_unless_dictionary_generation_is(scratch, expected, temp, environment_binding);
         Ok(registers)
     }
 
