@@ -15,6 +15,14 @@ use super::main_effects::InstalledElementEffects;
 use super::records::Record;
 use std::sync::Arc;
 
+/// An element moving from an installed record to the one computed for it.
+struct ElementMove<'a> {
+    node: StyleNodeID,
+    old: computed::FinalStyleRecordID,
+    new: &'a Arc<Record>,
+    damage: u32,
+}
+
 /// Which style of an element a swap installs: the element's own, or that of its synthetic pseudo-element of
 /// a kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,40 +244,37 @@ impl RetainedState {
         id
     }
 
-    /// What moving each of `elements` from the record assigned it to the one `live` holds for it damages, on the threads
-    /// of the pool where many move. Installing an element reads only its own records, which none of this changes.
-    fn element_move_damages(&self, live: &Live, elements: &[StyleNodeID]) -> Vec<u32> {
+    /// Compute damage in installation order, omitting elements receiving their first style.
+    /// Each move reads only its own records, so workers can fill in the damage independently.
+    fn element_moves<'a>(&self, live: &'a Live, elements: &[StyleNodeID]) -> Vec<ElementMove<'a>> {
         const ELEMENTS_PER_TASK: usize = 64;
-        let moves = |&(index, new): &(usize, &Arc<Record>)| {
-            let node = elements[index];
-            let old = self.computed_group_sets.assigned_style_record(node);
-            old.map_or(0, |old| self.element_record_damage_to(node, old.raw(), new))
-        };
-        // NB: An element's first style moves from nothing, which is every element of a page arriving.
-        let moving: Vec<(usize, &Arc<Record>)> = elements
+        let mut moves: Vec<_> = elements
             .iter()
-            .enumerate()
-            .filter(|&(_, &node)| self.computed_group_sets.assigned_style_record(node).is_some())
-            .filter_map(|(index, &node)| Some((index, live.demanded_record(node)?)))
-            .collect();
-        let pool = self.style_layout_pool.as_ref().and_then(|pool| pool.started());
-        let answers: Vec<u32> = match pool.as_deref() {
-            Some(pool) if moving.len() > ELEMENTS_PER_TASK => {
-                use rayon::prelude::*;
-                pool.install(|| {
-                    moving
-                        .par_chunks(ELEMENTS_PER_TASK)
-                        .flat_map_iter(|chunk| chunk.iter().map(moves))
-                        .collect()
+            .filter_map(|&node| {
+                Some(ElementMove {
+                    node,
+                    old: self.computed_group_sets.assigned_style_record(node)?,
+                    new: live.demanded_record(node)?,
+                    damage: 0,
                 })
-            }
-            _ => moving.iter().map(moves).collect(),
+            })
+            .collect();
+        let compute_damage = |item: &mut ElementMove<'_>| {
+            item.damage = self.element_record_damage_to(item.node, item.old.raw(), item.new);
         };
-        let mut damages = vec![0; elements.len()];
-        for (&(index, _), answer) in moving.iter().zip(answers) {
-            damages[index] = answer;
+        if moves.len() > ELEMENTS_PER_TASK
+            && let Some(pool) = self.style_layout_pool.as_ref().and_then(|pool| pool.started())
+        {
+            use rayon::prelude::*;
+            pool.install(|| {
+                moves.par_chunks_mut(ELEMENTS_PER_TASK).for_each(|chunk| {
+                    chunk.iter_mut().for_each(compute_damage);
+                })
+            });
+        } else {
+            moves.iter_mut().for_each(compute_damage);
         }
-        damages
+        moves
     }
 
     /// The rows installing the records `live` holds for the elements of `changed`, in tree order,
@@ -292,23 +297,25 @@ impl RetainedState {
         scratch.start(&self.projection);
         scratch.order(&self.projection, root, changed);
         let ordered = std::mem::take(&mut scratch.ordered);
-        let element_damages = self.element_move_damages(live, &ordered);
+        let mut moves = self.element_moves(live, &ordered).into_iter().peekable();
         let mut rows = Vec::with_capacity(ordered.len());
-        for (index, (&node, &element_damage)) in ordered.iter().zip(&element_damages).enumerate() {
+        for (index, &node) in ordered.iter().enumerate() {
             if let Some(ahead) = ordered
                 .get(index + super::records::RECORDS_AHEAD)
                 .and_then(|&ahead| live.demanded_record(ahead))
             {
                 ahead.prefetch();
             }
-            let Some(record) = live.demanded_record(node) else {
-                continue;
+            let (record, old_record, element_damage) = if let Some(item) = moves.next_if(|item| item.node == node) {
+                (item.new, item.old, item.damage)
+            } else {
+                let Some(record) = live.demanded_record(node) else {
+                    continue;
+                };
+                (record, computed::FinalStyleRecordID::NONE, 0)
             };
             let first_swap = installation.swaps.len();
             let records = &self.computed_group_sets;
-            let old_record = records
-                .assigned_style_record(node)
-                .unwrap_or(computed::FinalStyleRecordID::NONE);
             let old = old_record.raw();
             // The record of the parent an element inherits from is installed before its own.
             let parent = self.projection.inheritance_parent(node);
@@ -671,6 +678,7 @@ impl RetainedState {
             }
             installation.end_element(node, first_swap);
         }
+        debug_assert!(moves.next().is_none());
         scratch.ordered = ordered;
         installation.document_damage =
             super::super::style_invalidation::merged_damage(Some(0), scratch.document_damage.iter().copied());
