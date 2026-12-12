@@ -1157,7 +1157,7 @@ fn try_get_fast_property_name_iterator_data(
         }
     }
 
-    let make_result = |properties| FastPropertyNameIteratorData {
+    let make_result = |properties, fast_path| FastPropertyNameIteratorData {
         properties,
         fast_path,
         indexed_property_count,
@@ -1169,16 +1169,19 @@ fn try_get_fast_property_name_iterator_data(
     if !prototype_chain_has_enumerable_named_properties {
         // Common case: only the receiver contributes enumerable string keys, so
         // we can copy them straight from the shape without any shadowing work.
-        let properties = MarkedVec::with_capacity(vm, object.shape().property_count() as usize);
-        object
-            .shape()
-            .for_each_property_in_insertion_order(|property_key, metadata| {
-                if property_key.is_string() && metadata.attributes.is_enumerable() {
-                    properties.push(property_key.clone());
-                }
-                ControlFlow::Continue(())
-            });
-        return Ok(Some(make_result(properties)));
+        let properties = MarkedVec::with_capacity(vm, shape.property_count() as usize);
+        let mut in_storage_order = indexed_property_count == 0 && !shape.is_dictionary();
+        shape.for_each_property_in_insertion_order(|property_key, metadata| {
+            if property_key.is_string() && metadata.attributes.is_enumerable() {
+                in_storage_order &= metadata.offset as usize == properties.len();
+                properties.push(property_key.clone());
+            }
+            ControlFlow::Continue(())
+        });
+        if in_storage_order {
+            fast_path = ObjectPropertyIteratorFastPath::PlainNamedInStorageOrder;
+        }
+        return Ok(Some(make_result(properties, fast_path)));
     }
 
     let properties = MarkedVec::with_capacity(vm, estimated_properties_count);
@@ -1218,7 +1221,7 @@ fn try_get_fast_property_name_iterator_data(
         object_to_check = current.internal_get_prototype_of(vm)?;
     }
 
-    Ok(Some(make_result(properties)))
+    Ok(Some(make_result(properties, fast_path)))
 }
 
 pub(crate) fn cached_property_iterator_for_shape(object: Gc<Object>) -> Option<Gc<ObjectPropertyIteratorCacheData>> {

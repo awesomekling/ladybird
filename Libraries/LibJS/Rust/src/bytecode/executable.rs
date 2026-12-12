@@ -1250,7 +1250,11 @@ impl ObjectPropertyIteratorCacheData {
             shape: NullableMember::new(Some(shape)),
             prototype_chain_validity: NullableMember::new(prototype_chain_validity),
             property_values: InterpreterBuffer::new(),
-            property_offsets: Self::property_offsets(&shape, properties, indexed_property_count),
+            property_offsets: if fast_path == ObjectPropertyIteratorFastPath::PlainNamedInStorageOrder {
+                ThinSlice::empty()
+            } else {
+                Self::property_offsets(&shape, properties, indexed_property_count)
+            },
             storage: ObjectPropertyIteratorCacheDataStorage {
                 properties: properties.to_vec().into_boxed_slice(),
             },
