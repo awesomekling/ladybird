@@ -60,6 +60,7 @@ pub use verify::verify;
 
 use crate::CompileFailure;
 use crate::asm::Gpr;
+use crate::asm::GprSet;
 use crate::code::Repr;
 use crate::codegen::lowering_info::Clobbers;
 use crate::codegen::lowering_info::FixedRegister;
@@ -274,6 +275,8 @@ pub struct NodeAllocation<'a> {
     /// inputs that may be immediates.
     pub inputs: &'a [Location],
     pub temps: &'a [u8],
+    /// For nodes that save general registers around a helper call, the ones holding values live across the node.
+    pub live_across: GprSet,
     /// Where the node puts its value: a register, or a stack slot for phis.
     pub output: Option<Location>,
     /// If set and the output is a register, the value must be stored to this
@@ -295,6 +298,7 @@ struct NodeRow {
     spill_slot: Option<u32>,
     temps: [u8; MAX_TEMPS],
     temp_count: u8,
+    live_across: GprSet,
 }
 
 /// How large a graph is, in what the tables of the allocator have rows and elements for.
@@ -406,6 +410,7 @@ impl<'w> Allocation<'w> {
             moves_before: &self.moves[row.moves_before.range()],
             inputs: &self.locations[row.inputs.range()],
             temps: &row.temps[..usize::from(row.temp_count)],
+            live_across: row.live_across,
             output: row.output,
             spill_slot: row.spill_slot,
             exit_values: &self.exit_values[row.exit_values.range()],
@@ -1011,6 +1016,18 @@ impl<'w> Allocator<'_, 'w> {
             if let Some(register) = self.value_registers[value.index()] {
                 self.free_register(register);
             }
+        }
+
+        // A helper that saves registers needs neither the inputs that just died nor the output
+        // the node is about to define. Temps have already evicted any values they displaced.
+        if constraints.clobbers == Clobbers::Floats {
+            let mut live = GprSet::EMPTY;
+            for (index, value) in self.contents[..usize::from(FPR_BASE)].iter().enumerate() {
+                if value.is_some() {
+                    live = live.with(Gpr(index as u8));
+                }
+            }
+            self.allocation.nodes[node_id.index()].live_across = live;
         }
 
         if let Some(register) = output {

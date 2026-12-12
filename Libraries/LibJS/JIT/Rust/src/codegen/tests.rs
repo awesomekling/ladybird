@@ -2611,6 +2611,7 @@ fn slow_paths_save_no_more_registers_than_the_saves_area_holds() {
                 moves_before: &[],
                 inputs: &[Location::Register(register)],
                 temps: &[],
+                live_across: crate::asm::GprSet::EMPTY,
                 output: Some(Location::Register(register)),
                 spill_slot: None,
                 exit_values: &[],
