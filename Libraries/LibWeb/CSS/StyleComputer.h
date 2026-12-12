@@ -125,7 +125,7 @@ public:
     [[nodiscard]] InstalledStyle install_style(Layout::BegunRead const& read, StyleRecordID style_record) const;
     // A style installation swaps in the styles the render side noted the elements hold as it published them, so it
     // tells the render side only of the elements whose styles the installation cleared before swapping theirs in.
-    void begin_style_installation();
+    void begin_style_installation(size_t swap_count);
     void end_style_installation();
     // The generation an element and its ancestors take as a style below them moves: one per installation, so that a
     // walk up from an element stops at the first ancestor another element's walk reached, and a fresh one otherwise.
@@ -183,7 +183,7 @@ public:
     // transitions against, unless a pass already kept one.
     void record_transition_stabilization_baseline(DOM::AbstractElement, InstalledStyle const& before_change_style) const;
     // Keeps `before_change_style` that way for a later pass of the stabilization epoch, should one run.
-    void record_transition_baseline_for_later_passes(DOM::AbstractElement, InstalledStyle const& before_change_style) const;
+    void record_transition_baseline_for_later_passes(DOM::AbstractElement, InstalledStyle before_change_style) const;
     void record_first_pass_transition_baselines() const;
     // Runs the whole transition step for an installed record, against the record the element moved away from.
     // Returns what publishing a started transition's values invalidates, which the caller reacts to like to the rest
@@ -335,6 +335,12 @@ private:
 
     // Whether the engine keeps a before-change style the current stabilization epoch recorded.
     mutable bool m_transition_baselines_recorded { false };
+    struct PendingTransitionBaseline {
+        u64 key;
+        InstalledStyle style;
+    };
+    void index_pending_transition_baselines() const;
+    mutable Vector<PendingTransitionBaseline> m_pending_transition_baselines;
     mutable HashMap<u64, InstalledStyle> m_first_pass_transition_baselines;
 
     // What a sampled element's lengths resolve against, by when in the cascade they compute.

@@ -172,8 +172,10 @@ InstalledStyle StyleComputer::install_style(Layout::BegunRead const& read, Style
     return InstalledStyle { m_style_engine.host_record(read, style_record) };
 }
 
-void StyleComputer::begin_style_installation()
+void StyleComputer::begin_style_installation(size_t swap_count)
 {
+    if (document().is_in_style_stabilization_epoch() && !document().is_in_style_stabilization_feedback_epoch())
+        m_pending_transition_baselines.ensure_capacity(swap_count);
     if (m_style_installation_depth++ == 0)
         m_installation_subtree_style_generation = ++m_subtree_style_generation;
 }
@@ -405,6 +407,7 @@ void StyleComputer::record_transition_stabilization_baseline(DOM::AbstractElemen
     m_transition_baselines_recorded = true;
 
     // The first record named for a target is its baseline, so a record kept from the first pass takes precedence.
+    index_pending_transition_baselines();
     auto const kept = m_first_pass_transition_baselines.take(first_pass_transition_baseline_key(style_node_id, pseudo_kind));
     auto const& baseline = kept.has_value() ? *kept : before_change_style;
     StyleEngineFFI::style_engine_record_transition_baseline(m_style_engine.host(), style_node_id, pseudo_kind, baseline.record_pointer());
@@ -415,7 +418,7 @@ void StyleComputer::record_transition_stabilization_baseline(DOM::AbstractElemen
 // against the style the element moved away from in this one. Size container queries and style reactions run such
 // passes.
 // OPTIMIZATION: Most epochs run a single pass, so the host keeps the baselines of the first until a second begins.
-void StyleComputer::record_transition_baseline_for_later_passes(DOM::AbstractElement abstract_element, InstalledStyle const& before_change_style) const
+void StyleComputer::record_transition_baseline_for_later_passes(DOM::AbstractElement abstract_element, InstalledStyle before_change_style) const
 {
     if (document().is_in_style_stabilization_feedback_epoch()) {
         record_transition_stabilization_baseline(abstract_element, before_change_style);
@@ -424,11 +427,26 @@ void StyleComputer::record_transition_baseline_for_later_passes(DOM::AbstractEle
     auto const style_node = abstract_element.element().style_node_id();
     if (style_node == 0 || !document().is_in_style_stabilization_epoch())
         return;
-    m_first_pass_transition_baselines.ensure(first_pass_transition_baseline_key(style_node, pseudo_element_to_ffi(abstract_element.pseudo_element())), [&] { return before_change_style; });
+    auto key = first_pass_transition_baseline_key(style_node, pseudo_element_to_ffi(abstract_element.pseudo_element()));
+    m_pending_transition_baselines.append({ key, move(before_change_style) });
+}
+
+// Most epochs never consult a baseline. Only build the index when an animation needs a lookup
+// or a second pass needs the first style recorded for each target.
+void StyleComputer::index_pending_transition_baselines() const
+{
+    if (m_pending_transition_baselines.is_empty())
+        return;
+    if (m_first_pass_transition_baselines.is_empty())
+        m_first_pass_transition_baselines.ensure_capacity(m_pending_transition_baselines.size());
+    for (auto& [key, style] : m_pending_transition_baselines)
+        m_first_pass_transition_baselines.ensure(key, [&] { return move(style); });
+    m_pending_transition_baselines.clear_with_capacity();
 }
 
 void StyleComputer::record_first_pass_transition_baselines() const
 {
+    index_pending_transition_baselines();
     for (auto const& [key, before_change_style] : m_first_pass_transition_baselines)
         StyleEngineFFI::style_engine_record_transition_baseline(m_style_engine.host(), StyleNodeID { static_cast<u32>(key >> 8) }, static_cast<u8>(key), before_change_style.record_pointer());
     if (!m_first_pass_transition_baselines.is_empty())
@@ -438,6 +456,7 @@ void StyleComputer::record_first_pass_transition_baselines() const
 
 void StyleComputer::commit_transition_stabilization_epoch()
 {
+    m_pending_transition_baselines.clear();
     m_first_pass_transition_baselines.clear();
     Animations::RustFFI::animations_document_animations_commit_provisional_transitions(&document().document_animations(), Animations::in_execution_context_of_animation, nullptr, Animations::web_animation_perform_host_effect);
     if (exchange(m_transition_baselines_recorded, false))

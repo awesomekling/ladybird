@@ -283,7 +283,7 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
             return nullptr;
         return element.ptr();
     };
-    style_computer.begin_style_installation();
+    style_computer.begin_style_installation(swap_count);
     ScopeGuard end_style_installation = [&] { style_computer.end_style_installation(); };
 
     ReadonlySpan<StyleSwap> all_swaps { swaps, swap_count };
@@ -296,7 +296,7 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
         while (next_swap < end) {
             auto const style_node = all_swaps[next_swap].style_node;
             auto* element = element_for(style_node);
-            auto const held_before = may_have_later_passes && element ? element->installed_style() : InstalledStyle {};
+            auto held_before = may_have_later_passes && element ? element->installed_style() : InstalledStyle {};
             for (; next_swap < end && all_swaps[next_swap].style_node == style_node; ++next_swap) {
                 if (!element)
                     continue;
@@ -319,7 +319,7 @@ void StyleEngineFFI::web_css_install_styles(StyleReactionApplication* applicatio
             // A later pass of this style update may start the element's transitions, against the style the element held
             // before the update rather than this record, or from its starting style where it held none.
             if (may_have_later_passes && element && held_before != element->installed_style())
-                style_computer.record_transition_baseline_for_later_passes({ *element }, held_before);
+                style_computer.record_transition_baseline_for_later_passes({ *element }, move(held_before));
         }
     };
 
