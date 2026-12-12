@@ -137,10 +137,17 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         //     was found for in the shape register (see
         //     `emit_vm_keyed_cache_entry()`).
         self.masm.bind(addition);
+        // The VM probe only ruled out ChangeOwnProperty. Site probes already
+        // checked for AddOwnProperty before branching to the addition.
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
+            &Address::new(object, layout.keyed_lookup_cache_entry_type as i32),
+            layout.property_lookup_cache_entry_type_add_own_property as i32,
+            miss,
+        );
         self.masm.move64(entry, object);
         self.emit_unbox_cell(object, base);
         let fields = AdditionEntryFields {
-            entry_type: layout.keyed_lookup_cache_entry_type as i32,
             prototype_chain_validity: layout.keyed_lookup_cache_prototype_chain_validity as i32,
             new_shape: layout.keyed_lookup_cache_new_shape as i32,
             property_offset: layout.keyed_lookup_cache_property_offset as i32,

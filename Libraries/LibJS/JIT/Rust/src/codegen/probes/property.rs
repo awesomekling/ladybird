@@ -101,7 +101,6 @@ pub(in crate::codegen) struct CacheRegisters {
 /// `Codegen::emit_add_own_property()`).
 #[derive(Clone, Copy)]
 pub(super) struct AdditionEntryFields {
-    pub entry_type: i32,
     pub prototype_chain_validity: i32,
     pub new_shape: i32,
     pub property_offset: i32,
@@ -744,12 +743,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let offsets = self.runtime.offsets;
         let CacheRegisters { object, shape, entry } = *registers;
 
-        self.masm.branch32_memory_imm(
-            Condition::NotEqual,
-            &Address::new(entry, fields.entry_type),
-            layout.property_lookup_cache_entry_type_add_own_property as i32,
-            miss,
-        );
         // Objects that may cache property additions, without a magical length
         // (whose additions depend on the key).
         let flags = layout.object_flag_may_interfere
@@ -771,40 +764,37 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(shape, &Address::new(entry, fields.new_shape));
         self.masm.branch_test64(Condition::Zero, shape, u64::MAX, miss);
 
-        // The capacity of the inline or heap storage must hold every
-        // property of the new shape.
-        let heap_storage = self.masm.new_label();
-        let check_capacity = self.masm.new_label();
+        // Named storage never shrinks. Even after it moves to the heap the inline
+        // capacity is a lower bound, so most additions can skip locating the storage.
+        let has_room = self.masm.new_label();
+        let grow = self.storage_growth(node, registers, fields.new_shape, storage, has_room, miss);
         self.masm
-            .load64(storage, &Address::new(object, offsets.object_named_properties as i32));
-        // NB: Inline storage starts at one of two offsets, within the object. Heap storage is outside of it.
-        self.masm.sub64(scratch, storage, object);
-        self.masm.branch64_imm(
-            Condition::Above,
-            scratch,
-            i64::from(self.runtime.object_allocation.inline_storage_offset),
-            heap_storage,
-        );
+            .load32(storage, &Address::new(shape, layout.shape_property_count as i32));
         self.masm.load8(
             scratch,
             &Address::new(object, self.runtime.object_allocation.inline_capacity_offset as i32),
         );
-        self.masm.jump(check_capacity);
-        self.masm.bind(heap_storage);
+        self.masm.branch32(Condition::BelowOrEqual, storage, scratch, has_room);
+
+        // Only heap storage has a capacity word before its values.
+        let properties = Address::new(object, offsets.object_named_properties as i32);
+        self.masm.load64(scratch, &properties);
+        self.masm.sub64(scratch, scratch, object);
+        self.masm.branch64_imm(
+            Condition::BelowOrEqual,
+            scratch,
+            i64::from(self.runtime.object_allocation.inline_storage_offset),
+            grow,
+        );
+        self.masm.load64(scratch, &properties);
         self.masm
-            .load32(scratch, &Address::new(storage, layout.named_properties_capacity));
-        self.masm.bind(check_capacity);
-        self.masm
-            .load32(storage, &Address::new(shape, layout.shape_property_count as i32));
-        let has_room = self.masm.new_label();
-        let grow = self.storage_growth(node, registers, fields.new_shape, storage, has_room, miss);
+            .load32(scratch, &Address::new(scratch, layout.named_properties_capacity));
         self.masm.branch32(Condition::Above, storage, scratch, grow);
 
         self.masm.bind(has_room);
         self.emit_store_compressed_cell(&Address::new(object, offsets.object_shape as i32), shape, shape);
         self.masm.load32(scratch, &Address::new(entry, fields.property_offset));
-        self.masm
-            .load64(storage, &Address::new(object, offsets.object_named_properties as i32));
+        self.masm.load64(storage, &properties);
         self.masm
             .store64(&Address::indexed(storage, scratch, Scale::Eight, 0), source);
     }
@@ -814,7 +804,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(super) fn site_addition_entry_fields(&self) -> AdditionEntryFields {
         let layout = self.runtime.layout;
         AdditionEntryFields {
-            entry_type: layout.property_lookup_cache_entry_type as i32,
             prototype_chain_validity: layout.property_lookup_cache_entry_prototype_chain_validity as i32,
             new_shape: layout.property_lookup_cache_entry_new_shape as i32,
             property_offset: layout.property_lookup_cache_entry_property_offset as i32,
