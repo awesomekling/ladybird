@@ -204,6 +204,19 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_constant_fields(cell, other, &mut fields)?;
         self.spare_fields = fields;
         self.masm.store32(&string_length(cell), length);
+        // Merge the width bits while discarding the halves' kinds and interned flags.
+        let layout = self.runtime.layout;
+        let flags = |base| at(base, layout.primitive_string_is_interned);
+        self.emit_unbox_cell(other, lhs);
+        self.masm.load8(other, &flags(other));
+        self.emit_unbox_cell(length, rhs);
+        self.masm.load8(length, &flags(length));
+        self.masm.or32(other, other, length);
+        self.masm
+            .and32_imm(other, other, u32::from(layout.primitive_string_width_mask));
+        self.masm
+            .or32_imm(other, other, u32::from(layout.primitive_string_deferred_kind_rope));
+        self.masm.store8(&flags(cell), other);
         // NB: The halves are compressed from their string values, whose tag
         //     the 32-bit stores drop.
         self.emit_store_compressed_cell(&at(cell, rope.lhs_offset), lhs, other);

@@ -23,6 +23,14 @@ pub enum DeferredKind {
 /// The bits of PrimitiveString::deferred_kind_and_flags that hold its DeferredKind.
 pub const DEFERRED_KIND_MASK: u8 = 0b11;
 
+/// OR the flags of both children to get the storage required by a rope.
+/// ASCII needs no flags. A substring of a wider string can be narrower
+/// than its source, so its width may be unknown until we read it.
+pub const HAS_LATIN1: u8 = 1 << 2;
+pub const HAS_UTF16: u8 = 1 << 3;
+pub const UNKNOWN_WIDTH: u8 = 1 << 4;
+pub const WIDTH_MASK: u8 = HAS_LATIN1 | HAS_UTF16 | UNKNOWN_WIDTH;
+
 /// The flag of PrimitiveString::deferred_kind_and_flags that says the string is interned: it is the only interned
 /// string with its contents, so two interned strings are equal if and only if they are the same string.
 pub const INTERNED_FLAG: u8 = 1 << 7;
@@ -32,7 +40,7 @@ pub const INTERNED_FLAG: u8 = 1 << 7;
 #[repr(C)]
 pub struct PrimitiveString {
     pub header: CellHeader,
-    /// The DeferredKind in the bits of DEFERRED_KIND_MASK, and INTERNED_FLAG. They share a byte since the cell has
+    /// The DeferredKind, storage width flags and INTERNED_FLAG. They share a byte since the cell has
     /// no other room for the flag.
     pub deferred_kind_and_flags: Cell<u8>,
     pub length_in_utf16_code_units: Cell<u32>,

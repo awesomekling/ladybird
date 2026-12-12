@@ -228,6 +228,8 @@ fn runtime_layout() -> RuntimeLayout {
         primitive_string_is_interned: offset(offset_of!(PrimitiveString, deferred_kind_and_flags)),
         primitive_string_interned_mask: INTERNED_FLAG,
         primitive_string_deferred_kind_mask: DEFERRED_KIND_MASK,
+        primitive_string_width_mask: crate::layout::primitive_string::WIDTH_MASK,
+        primitive_string_deferred_kind_rope: DeferredKind::Rope as u8,
         primitive_string_deferred_kind_inline: DeferredKind::Inline as u8,
         primitive_string_inline_storage: offset(offset_of!(InlineString, characters)),
         utf16_short_string_flag: ak::SHORT_STRING_FLAG as u8,

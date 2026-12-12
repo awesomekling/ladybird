@@ -45,3 +45,16 @@ describe("resolving ropes", () => {
         expect(both).toBe("abab");
     });
 });
+
+test("ropes containing slices of wider strings preserve their code units", () => {
+    const ascii = "abcdefghijklmnop".repeat(4);
+    const wide = "🐞" + ascii + "é\u0100";
+    const slices = [wide.slice(2, -2), wide.slice(2, -1), wide.slice(2), wide.slice(1, -2)];
+    for (const slice of slices) {
+        for (const end of ["!", "ø", "🌍"]) {
+            const rope = ascii + slice + end;
+            expect(rope.charCodeAt(rope.length - 1)).toBe(end.charCodeAt(end.length - 1));
+            expect(rope).toBe([ascii, slice, end].join(""));
+        }
+    }
+});
