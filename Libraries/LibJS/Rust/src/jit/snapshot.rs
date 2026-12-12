@@ -69,7 +69,6 @@ use crate::runtime::realm_watchpoints;
 use crate::runtime::shape::{Shape, ShapeKey};
 use crate::runtime::shared_function_instance_data::ClosureCount;
 use crate::runtime::shared_function_instance_data::ConstructorKind;
-use crate::runtime::shared_function_instance_data::FunctionKind;
 use crate::runtime::shared_function_instance_data::ThisMode;
 use crate::runtime::string_constructor::StringConstructor;
 use crate::runtime::string_prototype;
@@ -174,10 +173,8 @@ fn builtin_inlining_candidate(
     caller_realm: Gc<Realm>,
 ) -> Option<Gc<NativeJavaScriptBackedFunction>> {
     let builtin = target?.downcast::<NativeJavaScriptBackedFunction>()?;
-    let shared_data = builtin.shared_data();
-    (shared_data.kind() == FunctionKind::Normal
-        && !builtin.function_environment_needed()
-        && shared_data.executable().is_some()
+    (builtin.can_run_in_inline_frame()
+        && builtin.shared_data().executable().is_some()
         && builtin.realm() == caller_realm)
         .then_some(builtin)
 }
@@ -1715,17 +1712,17 @@ fn captured_binding_accesses(executable: &Executable, zone: &mut Zone) -> Captur
     }
 }
 
-/// Captures the snapshot of a compile job for `executable`, whose frames run `function` in `realm`, or the top-level
-/// code of a script or of a module without one, in the running frame. `osr_pc` is the loop back edge whose tier-up
-/// budget ran out, if a loop triggered the compile.
-pub fn capture_snapshot<'d>(
+/// Captures the snapshot for a compile job. `osr_pc` is the loop back edge whose tier-up budget ran out,
+/// if a loop triggered the compile.
+pub(super) fn capture_snapshot<'d>(
     vm: &Vm,
     executable: Gc<Executable>,
-    function: Option<Gc<EcmascriptFunctionObject>>,
+    target: super::tier_up::CompileTarget,
     realm: Gc<Realm>,
     osr_pc: Option<u32>,
     defer_gc: &'d DeferGc<'_>,
 ) -> CapturedSnapshot<'d> {
+    let function = target.function();
     let compiled_function_fields = match function {
         Some(function) => function_frame_fields(function),
         None => FunctionFrameFields {
@@ -1861,7 +1858,7 @@ pub fn capture_snapshot<'d>(
             dump_asm: options.dump_asm,
             verify_ir: options.verify_ir,
             osr_pc,
-            runs_once: function.is_none(),
+            runs_once: matches!(target, super::tier_up::CompileTarget::TopLevel),
             inlining: InliningLimits {
                 always_inlined_instructions: ALWAYS_INLINED_INSTRUCTION_COUNT,
                 max_instructions: options.inline_max_size,

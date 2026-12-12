@@ -115,18 +115,20 @@ pub fn charge_call_from_compiled_code(vm: &Vm, executable: &Executable) {
 
 /// What the running frame's executable is compiled for.
 #[derive(Clone, Copy)]
-enum CompileTarget {
+pub(super) enum CompileTarget {
     /// The executable of a function, whose frames run it.
     Function(Gc<EcmascriptFunctionObject>),
+    /// A builtin written in JavaScript, called from code that did not inline it.
+    Builtin,
     /// The top-level code of a script or of a module, which runs once, in the running frame.
     TopLevel,
 }
 
 impl CompileTarget {
-    fn function(self) -> Option<Gc<EcmascriptFunctionObject>> {
+    pub(super) fn function(self) -> Option<Gc<EcmascriptFunctionObject>> {
         match self {
             CompileTarget::Function(function) => Some(function),
-            CompileTarget::TopLevel => None,
+            CompileTarget::TopLevel | CompileTarget::Builtin => None,
         }
     }
 }
@@ -153,18 +155,13 @@ fn code_to_compile(vm: &Vm) -> Option<CompileTarget> {
         };
         return (top_level_executable? == vm.current_executable()).then_some(CompileTarget::TopLevel);
     };
+    if let Some(builtin) = function.downcast::<NativeJavaScriptBackedFunction>() {
+        return builtin.can_run_in_inline_frame().then_some(CompileTarget::Builtin);
+    }
     // NB: The body of a module with top-level await runs once, as an async function. Generators, async functions and
     //     async generators resume in their code at the entries of their continuations.
     let function = as_ecmascript_function_object(function)?;
     (!function.shared_data().is_module_wrapper()).then_some(CompileTarget::Function(function))
-}
-
-/// Whether the running frame runs a builtin written in JavaScript.
-fn runs_builtin(vm: &Vm) -> bool {
-    vm.running_execution_context_ref()
-        .function
-        .get()
-        .is_some_and(|function| function.is::<NativeJavaScriptBackedFunction>())
 }
 
 /// Makes the executable's frames run in the interpreter for good.
@@ -241,14 +238,6 @@ pub fn on_budget_exhausted(vm: &Vm, pc: u32, is_loop: bool) {
     // never compile it.
     if executable.interpreter_tier() == InterpreterTier::WarmingUp {
         if options.enabled && code_to_compile(vm).is_none() {
-            if runs_builtin(vm) {
-                // NB: Builtins written in JavaScript are never compiled on their own, but code that calls them
-                //     inlines them, and needs their feedback.
-                executable.set_jit_compile_state(CompileState::Refused);
-                executable.head.tier_up_budget.set(i32::MAX);
-                executable.set_interpreter_tier(InterpreterTier::Profiling);
-                return;
-            }
             refuse_jit_compile(vm, &executable, RefusalReason::NeverCompiled);
             return;
         }
@@ -312,7 +301,7 @@ pub fn on_budget_exhausted(vm: &Vm, pc: u32, is_loop: bool) {
     if let Some(function) = code.function() {
         function.shared_data().note_jit_compile(vm);
     }
-    compile(vm, executable, code.function(), is_loop.then_some(pc), options.sync);
+    compile(vm, executable, code, is_loop.then_some(pc), options.sync);
     if executable.jit_compile_state() == CompileState::Queued {
         executable.head.tier_up_budget.set(QUEUED_BUDGET);
     }
@@ -471,24 +460,17 @@ fn finish_compile(
     }
 }
 
-/// Compiles `executable`, whose frames run `function`, or top-level code without one, in the running frame:
-/// right away if `sync`, otherwise on a compile thread, whose code a later tier-up check installs.
-fn compile(
-    vm: &Vm,
-    executable: Gc<Executable>,
-    function: Option<Gc<EcmascriptFunctionObject>>,
-    osr_pc: Option<u32>,
-    sync: bool,
-) {
+/// Compiles `executable` for `target` right away if `sync`, otherwise on a compile thread.
+fn compile(vm: &Vm, executable: Gc<Executable>, target: CompileTarget, osr_pc: Option<u32>, sync: bool) {
     assert_eq!(executable.jit_compile_state(), CompileState::None);
     super::hints::note_compile_started(&executable);
     executable.set_jit_compile_state(CompileState::Queued);
 
     // NB: Asking the realm watches its intrinsics anew with new sets where the old ones fired, which allocates, so it
     //     happens before the snapshot captures which valid sets the realm holds.
-    let realm = match function {
+    let realm = match target.function() {
         Some(function) => function.realm().expect("an ECMAScript function has a realm"),
-        None => vm.current_realm().expect("the frame of top-level code has a realm"),
+        None => vm.current_realm().expect("the running frame has a realm"),
     };
     realm_watchpoints::array_iterators_have_no_return(vm, realm);
     realm_watchpoints::array_iterators_have_builtin_next(vm, realm);
@@ -501,7 +483,7 @@ fn compile(
         cells,
         snapshot_executables,
         sample_slots,
-    } = capture_snapshot(vm, executable, function, realm, osr_pc, &defer_gc);
+    } = capture_snapshot(vm, executable, target, realm, osr_pc, &defer_gc);
     if sync {
         // NB: Nothing collects garbage while compiling on this thread, so the snapshot's cells stay alive.
         let result = super::compile_queue::compile(&snapshot);
@@ -560,7 +542,7 @@ pub fn compile_now(vm: &Vm, function: Gc<EcmascriptFunctionObject>) -> bool {
     if executable.jit_compile_state() == CompileState::None {
         executable.ensure_feedback().update_value_feedback();
         function.shared_data().note_jit_compile(vm);
-        compile(vm, executable, Some(function), None, true);
+        compile(vm, executable, CompileTarget::Function(function), None, true);
     }
     executable.jit_compile_state() == CompileState::Installed
 }
