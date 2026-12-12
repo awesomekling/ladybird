@@ -144,11 +144,11 @@ channel.onmessage = async event => {
             return;
         }
         case "fixed top": {
-            // NB: A fixed box placed below the content.
+            // NB: A fixed box placed below the content, or as the command says.
             const content = document.createElement("div");
             content.style.cssText = "width: 120px; height: 40px";
             const fixed = document.createElement("div");
-            fixed.style.cssText = "position: fixed; top: 100px; left: 0; width: 60px; height: 20px";
+            fixed.style.cssText = command.style ?? "position: fixed; top: 100px; left: 0; width: 60px; height: 20px";
             document.body.replaceChildren(content, fixed);
             return;
         }

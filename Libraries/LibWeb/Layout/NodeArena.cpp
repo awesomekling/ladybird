@@ -83,27 +83,31 @@ Optional<CSSPixelSize> NodeArena::size_of_content() const
             // NB: A fixed box that the viewport contains is placed in the viewport, whose size this is to give, so it
             //     counts by where it would be in a viewport of no size: by its own size, after an inset at the top or
             //     the left that does not depend on the size of the viewport. One held at the bottom or the right only
-            //     counts by its own size, and one held at both sides by nothing, as it grows with the viewport. Any
-            //     other place would feed the size of the viewport back into the size of the popup, which could then
-            //     never shrink, or grow with each resize.
+            //     counts by its own size, and one held at both sides by nothing, as it grows with the viewport, unless
+            //     it has a fixed size, by which it then counts. Any other place would feed the size of the viewport
+            //     back into the size of the popup, which could then never shrink, or grow with each resize.
             auto const* containing_block = box->containing_block();
             if (box->is_fixed_position() && containing_block && containing_block->is_viewport()) {
                 auto const& inset = box->style_group<CSS::ComputedValues::SurroundValues>().inset;
+                auto const& sizing = box->style_group<CSS::ComputedValues::SizingValues>();
                 auto const& margin = Painting::box_model(*box).margin;
                 auto border_box = Painting::absolute_border_box_rect(*box);
+                // NB: An inset or a size in viewport units is a length here, so the style as a whole tells whether
+                //     any of them depends on the viewport.
                 auto const* element = as_if<DOM::Element>(box->dom_node());
-                auto style_depends_on_viewport = !element || element->style_depends_on_viewport_metrics();
-                auto extent = [&](auto const& start, auto const& end, CSSPixels own_size, CSSPixels far_edge) -> CSSPixels {
+                auto style_depends_on_viewport = !element || element->style_depends_on_viewport_metrics()
+                    || has_flag(element->installed_style(box->generated_for_pseudo_element()).dependency_flags(), CSS::StyleRecordDependencyFlag::DependsOnViewportMetrics);
+                auto extent = [&](auto const& start, auto const& end, auto const& size, CSSPixels own_size, CSSPixels far_edge) -> CSSPixels {
                     if (start.is_auto)
                         return end.is_auto ? far_edge : own_size;
-                    if (!end.is_auto)
+                    if (!end.is_auto && size.kind != CSS::ComputedValuesFFI::ComputedSizeKind::Length)
                         return 0;
                     if (style_depends_on_viewport)
                         return own_size;
                     return max(CSSPixels(0), CSS::LengthPercentage::view(start.value).to_px(0)) + own_size;
                 };
-                edges.set_y(extent(inset.top, inset.bottom, margin.top + border_box.height() + margin.bottom, edges.y()));
-                edges.set_x(extent(inset.left, inset.right, margin.left + border_box.width() + margin.right, edges.x()));
+                edges.set_y(extent(inset.top, inset.bottom, sizing.height, margin.top + border_box.height() + margin.bottom, edges.y()));
+                edges.set_x(extent(inset.left, inset.right, sizing.width, margin.left + border_box.width() + margin.right, edges.x()));
             }
             width = max(width, edges.x());
             bottom = max(bottom, edges.y());

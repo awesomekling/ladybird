@@ -82,8 +82,18 @@
         // NB: A box placed by the size of the viewport counts by its own size, so that the popup does not grow with it.
         send({ type: "fixed centred" });
         println(`Around a centred fixed box: ${sizeOf(await popupState(state => sizeOf(state) === "120x100"))}`);
+        // NB: A fixed box held at both sides counts by its size if it has one, and one placed in viewport units by
+        //     its own size.
+        send({ type: "fixed top", style: "position: fixed; inset: 0; width: 300px; height: 100px" });
+        println(`Around a sized fixed box: ${sizeOf(await popupState(state => sizeOf(state) === "300x100"))}`);
+        send({ type: "fixed top", style: "position: fixed; top: 100vh; left: 0; width: 60px; height: 20px" });
+        println(
+            `Above a fixed box below the viewport: ${sizeOf(await popupState(state => sizeOf(state) === "120x40"))}`
+        );
         send({ type: "fixed in transform" });
-        println(`Clipped by the containing block of a fixed box: ${sizeOf(await popupState(state => sizeOf(state) === "100x100"))}`);
+        println(
+            `Clipped by the containing block of a fixed box: ${sizeOf(await popupState(state => sizeOf(state) === "100x100"))}`
+        );
 
         // A popup that shows an SVG document is as big as its svg element.
         send({ type: "svg" });
