@@ -507,8 +507,10 @@ impl ArenaChange {
             Self::Layout(change) => (false, change.may_move_facts()),
             Self::Style(change) => (change.may_move_facts(), change.may_move_facts()),
             Self::Engine(write) => (write.may_move_facts(), write.may_move_facts()),
-            Self::DetachForRemoval(_)
-            | Self::ReinheritAnonymousDescendants(_)
+            // Detaching boxes can pin their style records, but the removal from the style tree is
+            // a separate projection write. Box losses reach size queries at the layout commit.
+            Self::DetachForRemoval(_) => (false, true),
+            Self::ReinheritAnonymousDescendants(_)
             | Self::ReinheritDisplayContentsText(_)
             | Self::RefreshFirstLetterStyles
             | Self::Rule { .. } => (true, true),

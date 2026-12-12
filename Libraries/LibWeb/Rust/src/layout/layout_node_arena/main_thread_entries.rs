@@ -57,6 +57,11 @@ mod tests {
         // node of its ::before box.
         let style_nodes = [child_node.raw()];
         render_state_detach_remaining_rows_for_removal(host, ak::Span::new(&style_nodes));
+        assert!(
+            host.known_engine_facts().is_some(),
+            "detaching boxes leaves the style engine's answers known"
+        );
+        assert!(host.known_row_identities().is_none());
         // A recording can still name the ::before box. Resolving it must apply the detach before answering.
         let resolved = render_state_node_shell_if_live(host, read, before);
         let shell_was_destroyed = !host.host_tables().shells.borrow().contains_key(&before);

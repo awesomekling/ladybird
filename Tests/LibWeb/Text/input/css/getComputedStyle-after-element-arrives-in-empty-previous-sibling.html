@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <style>
-    #left:empty + #target { color: rgb(0, 128, 0); }
+    #left:empty + #target { color: rgb(0, 128, 0); border-left: 7px solid; }
 </style>
 <div id="left"></div><div id="target"></div>
 <script src="../include.js"></script>
@@ -11,8 +11,13 @@
         requestAnimationFrame(() => {
             requestAnimationFrame(() => {
                 println(`settled: ${getComputedStyle(target).color}`);
-                document.getElementById("left").appendChild(document.createElement("span"));
+                const child = document.createElement("span");
+                document.getElementById("left").appendChild(child);
                 println(`after: ${getComputedStyle(target).color}`);
+                document.body.offsetWidth;
+                child.remove();
+                println(`border after removal: ${target.clientLeft}`);
+                println(`color after removal: ${getComputedStyle(target).color}`);
                 done();
             });
         });

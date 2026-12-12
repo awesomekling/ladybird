@@ -1,3 +1,5 @@
 before: rgb(0, 128, 0)
 settled: rgb(0, 128, 0)
 after: rgb(0, 0, 0)
+border after removal: 7
+color after removal: rgb(0, 128, 0)
