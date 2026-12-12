@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div {
+        margin-left: var(--offset, 1px) !important;
+    }
+</style>
+<div style="margin-left: 2px; margin-top: 3px"></div>
+<div style="margin-left: 4px; margin-top: 5px"></div>
+<div style="margin-left: 6px !important; margin-top: 7px"></div>
+<div style="margin-top: 8px; margin-left: 9px !important"></div>
+<div style="margin-top: 10px; margin-left: 11px !important"></div>
+<div style="--offset: 12px; margin-top: 13px"></div>
+<div style="--offset: 14px; margin-top: 15px"></div>
+<script>
+    test(() => {
+        for (const element of document.querySelectorAll("div")) {
+            const style = getComputedStyle(element);
+            println(`${style.marginLeft} ${style.marginTop}`);
+        }
+    });
+</script>
