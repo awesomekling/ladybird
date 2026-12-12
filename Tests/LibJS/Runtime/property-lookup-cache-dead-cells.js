@@ -1,4 +1,23 @@
 describe("property lookup cache entries whose cells were collected", () => {
+    test("own property at a different offset after collection", () => {
+        function read(object) {
+            return object.value;
+        }
+
+        function prime() {
+            const object = { [Symbol()]: 0, value: 42 };
+            expect(read(object)).toBe(42);
+            expect(read(object)).toBe(42);
+        }
+        prime();
+        gc();
+
+        const other = { value: 7, tail: 8 };
+        expect(read(other)).toBe(7);
+        gc();
+        expect(read(other)).toBe(7);
+    });
+
     test("property found on a prototype that is no longer in the chain", () => {
         function makeMiddle() {
             return Object.create({ x: "inherited" });

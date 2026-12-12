@@ -497,13 +497,7 @@ impl SnapshotBuilder<'_> {
         .into_iter()
         .find_map(|(receiver, prototype)| self.primitive_method(cache, receiver, prototype));
         let entries = self.snapshot.begin();
-        let known_shape_slot = known_shape.and_then(|shape| cache.megamorphic_entry_for_shape(shape, 0));
-        let slots = match known_shape_slot {
-            Some(slot) => core::slice::from_ref(slot),
-            None => cache.entries(),
-        };
-        for slot in slots {
-            let entry = slot.get();
+        for entry in cache.entries(known_shape) {
             let shape = entry.shape.map(|key| key.shape);
             if shape.is_some_and(|shape| primitive_prototype_shapes.contains(&shape)) {
                 sees_primitives = true;
@@ -618,14 +612,7 @@ impl SnapshotBuilder<'_> {
             return None;
         }
         let shape = prototype.shape();
-        let mut entries = cache
-            .entries()
-            .iter()
-            .map(|slot| slot.get())
-            .filter(|entry| entry.entry_type != PropertyLookupCacheEntryType::Empty);
-        let (entry, None) = (entries.next()?, entries.next()) else {
-            return None;
-        };
+        let entry = cache.first_entry()?;
         if entry.entry_type != PropertyLookupCacheEntryType::GetOwnProperty
             || entry.shape != Some(ShapeKey::of(shape))
             || entry.prototype.is_some()

@@ -80,13 +80,17 @@ const _: () = assert!(size_of::<KeyedPropertyLookupCacheEntryLayout>() == 64);
 pub const KEYED_PROPERTY_LOOKUP_CACHE_INTERPRETER_INDEX_BITS: u32 = 11;
 pub const KEYED_PROPERTY_LOOKUP_CACHE_INTERPRETER_HASH_MULTIPLIER: u32 = 0x9e37_79b9;
 
-/// A tagged pointer to the entries of a property lookup cache; the interpreter only ever consults the first entry.
+/// A named own-property lookup packed into one word, or a tagged pointer to the cache entries.
 #[repr(C)]
 pub struct PropertyLookupCache {
     pub data: Cell<usize>,
 }
 
-pub const PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK: usize = 3;
+pub const PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK: usize = 7;
+/// A shape address above the property offset and the three tag bits. Only used when both fit.
+pub const PROPERTY_LOOKUP_CACHE_INLINE_TAG: usize = 4;
+pub const PROPERTY_LOOKUP_CACHE_SHAPE_SHIFT: u32 = 16;
+pub const PROPERTY_LOOKUP_CACHE_OFFSET_SHIFT: u32 = PROPERTY_LOOKUP_CACHE_DATA_TAG_MASK.count_ones();
 
 /// The tag of a polymorphic cache's data, whose entries are an array the interpreter probes.
 pub const PROPERTY_LOOKUP_CACHE_POLYMORPHIC_DATA_TAG: usize = 1;
