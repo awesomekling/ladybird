@@ -54,8 +54,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_unbox_cell(temp, lhs);
         self.masm.load32(temp, &Address::new(temp, length));
         self.emit_unbox_cell(scratch, rhs);
-        self.masm.load32(scratch, &Address::new(scratch, length));
-        self.masm.branch32(Condition::NotEqual, temp, scratch, not_equal);
+        self.masm
+            .branch32_memory(Condition::NotEqual, &Address::new(scratch, length), temp, not_equal);
         // NB: Strings without storage yet (deferred ones) have no short flag.
         let storage = layout.primitive_string_storage as i32;
         let short_flag = u32::from(layout.utf16_short_string_flag);

@@ -271,7 +271,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             miss,
         );
         let expected = Address::new(cache_entry, layout.keyed_lookup_cache_dictionary_generation as i32);
-        self.branch_unless_dictionary_generation_is(shape, expected, [scratch, name], miss);
+        self.branch_unless_dictionary_generation_is(shape, expected, scratch, miss);
         true
     }
 
@@ -348,9 +348,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: Both shapes are compressed.
         self.masm
             .load32(scratch, &Address::new(cell, self.runtime.offsets.object_shape as i32));
-        self.masm
-            .load32(offset, &Address::new(cache, layout.property_iterator_shape as i32));
-        self.masm.branch32(Condition::NotEqual, scratch, offset, miss);
+        self.masm.branch32_memory(
+            Condition::NotEqual,
+            &Address::new(cache, layout.property_iterator_shape as i32),
+            scratch,
+            miss,
+        );
         self.masm.load64(
             cache,
             &Address::new(cache, layout.property_iterator_property_offsets as i32),
@@ -693,17 +696,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             probe,
         );
         self.masm.bind(checked_kind);
-        self.masm.load32(
-            scratch,
+        self.masm.branch32_memory(
+            Condition::BelowOrEqual,
             &Address::new(address, layout.object_indexed_array_like_size as i32),
+            key,
+            probe,
         );
-        self.masm.branch32(Condition::AboveOrEqual, key, scratch, probe);
         self.masm
             .load64(elements, &Address::new(address, layout.object_indexed_elements as i32));
         self.masm.branch_test64(Condition::Zero, elements, u64::MAX, probe);
-        self.masm
-            .load32(scratch, &Address::new(elements, layout.indexed_elements_capacity));
-        self.masm.branch32(Condition::AboveOrEqual, key, scratch, probe);
+        self.masm.branch32_memory(
+            Condition::BelowOrEqual,
+            &Address::new(elements, layout.indexed_elements_capacity),
+            key,
+            probe,
+        );
         self.masm.move32(scratch, key);
         self.masm
             .load64(scratch, &Address::indexed(elements, scratch, Scale::Eight, 0));
