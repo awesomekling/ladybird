@@ -759,8 +759,7 @@ impl LayoutNodeArena {
             && !(node_is_box && self.node_is_partial_relayout_boundary(node))
         {
             // NB: A dirty node does not imply that its whole ancestor chain was bumped for the current epoch values or
-            //     had its intrinsic sizes reset: the walk that dirtied it may have stopped resetting below it. Doing
-            //     either again is free.
+            //     had its intrinsic sizes reset: the walk that dirtied it may have stopped resetting below it.
             if node_is_box {
                 self.reset_cached_intrinsic_sizes(node);
             }
@@ -801,40 +800,38 @@ impl LayoutNodeArena {
             child = next_sibling;
         }
 
-        let mut marks_ancestors_for_layout_update = propagate_through_ancestors;
         let mut ancestor_intrinsic_sizes = if propagate_through_ancestors {
             ancestor_intrinsic_sizes_after_change
         } else {
             AncestorIntrinsicSizes::Kept
         };
+        let mut below = node;
         let mut ancestor = parent;
-        while !ancestor.is_invalid() {
+        while propagate_through_ancestors && !ancestor.is_invalid() {
+            let data = self.data(ancestor);
+            if node_facts::has_flag(data, NodeFlag::NeedsLayoutUpdate) {
+                break;
+            }
+            let is_box = node_facts::kind_is_box(data.kind.get());
             ancestor_intrinsic_sizes = self.invalidate_ancestor_for_change_below(
                 ancestor,
                 AncestorInvalidation::ContentChange,
                 ancestor_intrinsic_sizes,
             );
-            let ancestor_data = self.data(ancestor);
-            let (ancestor_is_box, ancestor_is_dirty, ancestor_parent) = {
-                (
-                    node_facts::kind_is_box(ancestor_data.kind.get()),
-                    ancestor_data.flags.get() & NodeFlag::NeedsLayoutUpdate as u32 != 0,
-                    ancestor_data.parent.get(),
-                )
-            };
-            if marks_ancestors_for_layout_update {
-                if ancestor_is_dirty {
-                    marks_ancestors_for_layout_update = false;
-                } else {
-                    self.set_node_flag(ancestor, NodeFlag::NeedsLayoutUpdate, true);
-                    if ancestor_is_box && self.node_is_partial_relayout_boundary(ancestor) {
-                        self.register_partial_relayout_boundary_root(ancestor);
-                        marks_ancestors_for_layout_update = false;
-                    }
-                }
+            self.set_node_flag(ancestor, NodeFlag::NeedsLayoutUpdate, true);
+            below = ancestor;
+            if is_box && self.node_is_partial_relayout_boundary(ancestor) {
+                self.register_partial_relayout_boundary_root(ancestor);
+                break;
             }
-            ancestor = ancestor_parent;
+            ancestor = self.data(ancestor).parent.get();
         }
+        // Marking stops at a dirty ancestor or a boundary. Invalidation continues to the root.
+        self.invalidate_ancestors_for_change_below(
+            below,
+            AncestorInvalidation::ContentChange,
+            ancestor_intrinsic_sizes,
+        );
 
         if !propagate_through_ancestors {
             self.register_partial_relayout_boundary_root(node);
@@ -968,6 +965,43 @@ mod tests {
         assert!(!intrinsic_sizes_are_kept(&scratch, &child));
         assert!(!intrinsic_sizes_are_kept(&scratch, &parent));
         free_node(&mut arena, &parent);
+    }
+
+    #[test]
+    fn siblings_share_invalidation_only_until_layout_or_reparenting() {
+        let mut arena = LayoutNodeArena::new();
+        let mut scratch = LayoutScratch::default();
+        let root = allocate_box_with_a_dummy_shell(&mut arena);
+        let parent = allocate_box_with_a_dummy_shell(&mut arena);
+        let first = allocate_box_with_a_dummy_shell(&mut arena);
+        let second = allocate_box_with_a_dummy_shell(&mut arena);
+        arena.insert_child(parent.slot, first.slot, NodeSlotId::INVALID);
+        arena.insert_child(parent.slot, second.slot, NodeSlotId::INVALID);
+        scratch.apply_memo_invalidations(&mut arena);
+        store_intrinsic_sizes(&scratch, &[&root, &parent]);
+
+        arena.invalidate_fragments_of_self_and_ancestors_for_change_that_sizes_no_box(first.slot);
+        arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(second.slot);
+        scratch.apply_memo_invalidations(&mut arena);
+        assert!(!intrinsic_sizes_are_kept(&scratch, &parent));
+        assert!(intrinsic_sizes_are_kept(&scratch, &root));
+
+        arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(second.slot);
+        let epoch = arena.data(parent.slot).fragment_cache_epoch;
+        arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(first.slot);
+        assert_eq!(arena.data(parent.slot).fragment_cache_epoch, epoch);
+        arena.insert_child(root.slot, parent.slot, NodeSlotId::INVALID);
+        let root_epoch = arena.data(root.slot).fragment_cache_epoch;
+        arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(second.slot);
+        assert_ne!(arena.data(root.slot).fragment_cache_epoch, root_epoch);
+        scratch.apply_memo_invalidations(&mut arena);
+        assert!(!intrinsic_sizes_are_kept(&scratch, &root));
+
+        store_intrinsic_sizes(&scratch, &[&parent]);
+        arena.invalidate_fragments_and_intrinsic_sizes_of_self_and_ancestors(first.slot);
+        scratch.apply_memo_invalidations(&mut arena);
+        assert!(!intrinsic_sizes_are_kept(&scratch, &parent));
+        free_node(&mut arena, &root);
     }
 
     #[test]

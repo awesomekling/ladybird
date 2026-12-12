@@ -6467,10 +6467,37 @@ impl LayoutNodeArena {
         invalidation: AncestorInvalidation,
         mut intrinsic_sizes: AncestorIntrinsicSizes,
     ) {
-        let mut ancestor = self.data(node).parent.get();
+        let parent = self.data(node).parent.get();
+        if parent.is_invalid() {
+            return;
+        }
+        // Siblings invalidate the same ancestors. Until the layout stage takes the
+        // notes, a second content change cannot invalidate any more of their caches.
+        // Structural changes are counted individually by the inline layout cache.
+        let version = self.shape_writes.ancestry_version();
+        let content_change = invalidation == AncestorInvalidation::ContentChange;
+        if content_change
+            && let Some((previous, at_version, sizes)) = self.memo_invalidations.invalidated_chain
+            && previous == parent
+            && at_version == version
+            && (sizes == AncestorIntrinsicSizes::Reset || intrinsic_sizes == AncestorIntrinsicSizes::Kept)
+        {
+            return;
+        }
+        let mut covered = intrinsic_sizes;
+        let mut ancestor = parent;
         while !ancestor.is_invalid() {
-            intrinsic_sizes = self.invalidate_ancestor_for_change_below(ancestor, invalidation, intrinsic_sizes);
+            let next = self.invalidate_ancestor_for_change_below(ancestor, invalidation, intrinsic_sizes);
+            // An absolutely positioned box can move back into flow between writes.
+            // Only a boundary determined by the box kind survives a change of style.
+            if next != intrinsic_sizes && !self.content_never_sizes_box(ancestor) {
+                covered = AncestorIntrinsicSizes::Kept;
+            }
+            intrinsic_sizes = next;
             ancestor = self.data(ancestor).parent.get();
+        }
+        if content_change {
+            self.memo_invalidations.invalidated_chain = Some((parent, version, covered));
         }
     }
 
@@ -6487,18 +6514,18 @@ impl LayoutNodeArena {
             && super::node_facts::kind_is_box(self.data(ancestor).kind.get())
         {
             self.reset_cached_intrinsic_sizes(ancestor);
-            if self.content_does_not_size_box(ancestor) {
+            if self.content_never_sizes_box(ancestor) || self.box_contributes_to_no_ancestor_intrinsic_size(ancestor) {
                 return AncestorIntrinsicSizes::Kept;
             }
         }
         intrinsic_sizes
     }
 
-    /// Whether a change inside the box leaves the intrinsic sizes of its ancestors as they are.
+    /// Whether the box kind alone makes its intrinsic sizes independent of its contents.
     /// SVG root elements have intrinsic sizes determined solely by their own attributes (width,
     /// height, viewBox), not by their children.
-    fn content_does_not_size_box(&self, node: NodeSlotId) -> bool {
-        self.data(node).kind.get() == NodeKind::SVGSVGBox || self.box_contributes_to_no_ancestor_intrinsic_size(node)
+    fn content_never_sizes_box(&self, node: NodeSlotId) -> bool {
+        self.data(node).kind.get() == NodeKind::SVGSVGBox
     }
 
     /// Absolutely positioned elements don't contribute to ancestor intrinsic sizes.
