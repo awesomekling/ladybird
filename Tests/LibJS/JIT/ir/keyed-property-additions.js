@@ -13,6 +13,17 @@ jit.compile(copyProperties);
 const copy = copyProperties({ a: 1, b: 2, c: 3, d: 4, e: 5 });
 if (copy.a !== 1 || copy.e !== 5) throw new Error("failed to grow the copied object");
 
+// An indexed write can move the named storage out of line before the first
+// named addition. Keep adding through several changes in storage capacity.
+const source = { 0: 42, a: 1, b: 2, c: 3, d: 4 };
+for (let i = 0; i < 32; ++i) source["key" + i] = i;
+for (let i = 0; i < 10; ++i) {
+    const result = copyProperties(source);
+    for (const key in source) {
+        if (result[key] !== source[key]) throw new Error("wrong value for " + key);
+    }
+}
+
 // CHECK-FUNCTION: copyProperties
 // CHECK-PASS: graph building
 // CHECK: AllocateObject {{.*}} with 0 properties, room for 4
