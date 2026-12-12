@@ -60,28 +60,31 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let bits = layout.property_lookup_cache_megamorphic_index_bits;
         let entry_size = layout.property_lookup_cache_entry_size;
         assert!(entry_size.is_power_of_two(), "megamorphic entries are found by masking");
-        let entry_size_log2 = entry_size.trailing_zeros();
+        // Let the indexed address scale a word offset to bytes. Both tables then use a small mask.
+        let scale = Scale::Eight;
+        let words_log2 = entry_size.trailing_zeros() - u32::from(scale.log2());
         let tables = [
             (1, layout.property_lookup_cache_megamorphic_primary_entries),
             (2, layout.property_lookup_cache_megamorphic_secondary_entries),
         ];
         for (level, table) in tables {
-            // The byte offset of the entry in the table: the index (the
-            // level-th `bits` from the top of the hash) times the entry size.
-            match key {
-                MegamorphicKey::Named => self.masm.move32(scratch, shape),
-                MegamorphicKey::Keyed { key } => self.masm.xor32(scratch, shape, key),
-            }
+            let hash_input = match key {
+                MegamorphicKey::Named => shape,
+                MegamorphicKey::Keyed { key } => {
+                    self.masm.xor32(scratch, shape, key);
+                    scratch
+                }
+            };
             self.masm.mul32_imm(
                 scratch,
-                scratch,
+                hash_input,
                 layout.property_lookup_cache_megamorphic_hash_multiplier,
             );
-            let shift = 32 - level * bits - entry_size_log2;
+            let shift = 32 - level * bits - words_log2;
             self.masm.shr32_imm(scratch, scratch, shift as u8);
             self.masm
-                .and32_imm(scratch, scratch, ((1u32 << bits) - 1) << entry_size_log2);
-            let candidate = Address::indexed(entry, scratch, Scale::One, table as i32);
+                .and32_imm(scratch, scratch, ((1u32 << bits) - 1) << words_log2);
+            let candidate = Address::indexed(entry, scratch, scale, table as i32);
             let next = self.masm.new_label();
             if let MegamorphicKey::Keyed { key } = key {
                 let candidate_key = Address {

@@ -3516,6 +3516,14 @@ fn get_by_id_through_megamorphic_property_caches() {
         let secondary = 1 + 16 + secondary_index;
         data[3] = 8;
         fake.caches[1] = data.as_ptr() as u64 | 2;
+        if kind == crate::snapshot::PropertyCacheKind::Megamorphic {
+            let tagged = fake.caches[1];
+            for cleared_or_replaced in [0, 3, 4, fake.entry.as_ptr() as u64 | 1] {
+                fake.caches[1] = cleared_or_replaced;
+                assert_eq!(fake.get(fake.value()), MARKER);
+            }
+            fake.caches[1] = tagged;
+        }
         // Not in either table: the probe, then the slow path.
         assert_eq!(fake.get(fake.value()), MARKER);
         entry_at(&mut data, secondary, 0);

@@ -133,6 +133,20 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .map_or(PropertyCacheKind::Empty, |cache| cache.kind)
     }
 
+    /// Subtracting the expected tag gives the data pointer on a hit. Any other tag leaves
+    /// at least one of the low bits set, including when the cache was cleared.
+    fn untag_megamorphic_cache_or_branch(&mut self, entry: Gpr, miss: Label) {
+        let layout = self.runtime.layout;
+        self.masm
+            .sub64_imm(entry, entry, layout.property_lookup_cache_megamorphic_tag as i64);
+        self.masm.branch_test64(
+            Condition::NonZero,
+            entry,
+            !layout.property_lookup_cache_data_pointer_mask,
+            miss,
+        );
+    }
+
     /// Finds the cache entry for the object's shape and, for keyed accesses, the key.
     /// Keyed loads and stores handle only own or missing properties here.
     pub(super) fn probe_cache_entry(
@@ -151,24 +165,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(entry, &Address::new(entry, 0));
         let was_megamorphic = self.property_cache_kind(executable, cache_index) == PropertyCacheKind::Megamorphic;
         self.emit_load_compressed_cell(shape, &Address::new(object, self.runtime.offsets.object_shape as i32));
-        // An inline entry has no pointer to probe. The runtime expands it on the first miss.
-        if !was_megamorphic {
+        if was_megamorphic {
+            // The tables already hold the most recent entry.
+            self.untag_megamorphic_cache_or_branch(entry, miss);
+        } else {
+            // An inline entry has no pointer to probe. The runtime expands it on the first miss.
             self.masm
                 .branch_test64(Condition::NonZero, entry, layout.property_lookup_cache_inline_tag, miss);
-        }
-        self.masm.move64(scratch, entry);
-        self.masm
-            .and64_imm(entry, entry, layout.property_lookup_cache_data_pointer_mask);
-        // A megamorphic cache already holds the most recent entry in its tables. If the
-        // cache was cleared or stopped caching keys, the tag check takes the miss path.
-        if !was_megamorphic {
+            self.masm.move64(scratch, entry);
+            self.masm
+                .and64_imm(entry, entry, layout.property_lookup_cache_data_pointer_mask);
             // Empty and generic keyed caches both have a null data pointer.
             self.masm.branch_test64(Condition::Zero, entry, u64::MAX, miss);
             self.branch_if_entry_matches(entry, shape, key, found);
-        }
-        self.masm
-            .and64_imm(scratch, scratch, !layout.property_lookup_cache_data_pointer_mask);
-        if !was_megamorphic {
+            self.masm
+                .and64_imm(scratch, scratch, !layout.property_lookup_cache_data_pointer_mask);
             let not_polymorphic = self.masm.new_label();
             self.masm.branch64_imm(
                 Condition::NotEqual,
@@ -183,13 +194,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
             self.masm.jump(miss);
             self.masm.bind(not_polymorphic);
+            self.masm.branch64_imm(
+                Condition::NotEqual,
+                scratch,
+                layout.property_lookup_cache_megamorphic_tag as i64,
+                miss,
+            );
         }
-        self.masm.branch64_imm(
-            Condition::NotEqual,
-            scratch,
-            layout.property_lookup_cache_megamorphic_tag as i64,
-            miss,
-        );
         self.emit_megamorphic_cache_lookup(shape, entry, key, found, miss);
         self.masm.bind(found);
         self.branch_unless_dictionary_generation_matches(shape, entry, miss);
@@ -858,17 +869,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: The cache is megamorphic unless something cleared it since.
         self.property_cache_address(entry, executable, cache_index)?;
         self.masm.load64(entry, &Address::new(entry, 0));
-        self.masm.move64(shape, entry);
-        self.masm
-            .and64_imm(shape, shape, !layout.property_lookup_cache_data_pointer_mask);
-        self.masm.branch64_imm(
-            Condition::NotEqual,
-            shape,
-            layout.property_lookup_cache_megamorphic_tag as i64,
-            done,
-        );
-        self.masm
-            .and64_imm(entry, entry, layout.property_lookup_cache_data_pointer_mask);
+        self.untag_megamorphic_cache_or_branch(entry, done);
         self.masm.load32(
             shape,
             &Address::new(entry, layout.property_lookup_cache_megamorphic_vm_cache_lessons as i32),
