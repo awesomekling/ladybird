@@ -25,7 +25,6 @@ use crate::ir::NodeId;
 use crate::ir::Op;
 use ak::FastHasher;
 use ak::ZoneBitSet;
-use ak::ZoneMap;
 use core::hash::Hash;
 use core::hash::Hasher;
 use core::mem::discriminant;
@@ -69,10 +68,10 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
     let mut replacements = Replacements::new(graph, work);
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
     let mut changed = false;
-    // NB: Hash borrowed inputs instead of allocating keys. Candidates with
-    //     the same hash form a chain through `previous`; equality is checked
-    //     before reusing one, including when hashes collide.
-    let mut available: ZoneMap<u64, NodeId> = ZoneMap::new_in(work);
+    // Each bucket is a stack of dominating candidates. Leaving a block undoes
+    // its pushes in reverse order, so we only need to restore the bucket heads.
+    let bucket_count = graph.nodes.len().next_power_of_two();
+    let mut available = ZoneVec::from_elem_in(None::<NodeId>, bucket_count, work);
     let mut previous = ZoneVec::from_elem_in(None, graph.nodes.len(), work);
     let mut added = ZoneVec::new_in(work);
 
@@ -95,12 +94,8 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
             Step::Enter(block) => block,
             Step::Leave(checkpoint) => {
                 while added.len() > checkpoint {
-                    let (key, previous) = added.pop().expect("the scope added a node");
-                    if let Some(previous) = previous {
-                        available.insert(key, previous);
-                    } else {
-                        available.remove(&key);
-                    }
+                    let (bucket, old) = added.pop().expect("the scope added a node");
+                    available[bucket] = old;
                 }
                 continue;
             }
@@ -111,8 +106,8 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
             if !is_numbered(&node.op) {
                 continue;
             }
-            let key = hash(node, &replacements);
-            let mut candidate = available.get(&key).copied();
+            let bucket = hash(node, &replacements) as usize & (bucket_count - 1);
+            let mut candidate = available[bucket];
             let mut existing = None;
             while let Some(id) = candidate {
                 let other = graph.node(id);
@@ -137,9 +132,9 @@ fn run_with_hash(graph: &mut Graph, work: &Zone, hash: impl Fn(&Node, &Replaceme
                 changed = true;
                 continue;
             }
-            let old = available.insert(key, node_id);
+            let old = available[bucket].replace(node_id);
             previous[node_id.index()] = old;
-            added.push((key, old));
+            added.push((bucket, old));
         }
         steps.push(Step::Leave(checkpoint));
         for child in dominators.children(block).iter().rev() {
