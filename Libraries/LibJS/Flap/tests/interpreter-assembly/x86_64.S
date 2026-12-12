@@ -5388,7 +5388,7 @@ asm_handler_PutByValue:
     mov rcx, QWORD PTR [rcx + 32]
     test rcx, rcx
     jz .Lasm_PutByValue.assert_predicate_failure_72
-    mov edx, DWORD PTR [rcx - 8]
+    mov edx, DWORD PTR [rcx - 4]
     cmp rax, rdx
     jae .Lasm_PutByValue.ssa_block_1
     movzx edx, BYTE PTR [r14 + r13 + 5]
@@ -5406,7 +5406,7 @@ asm_handler_PutByValue:
     mov rcx, QWORD PTR [rcx + 32]
     test rcx, rcx
     jz .Lasm_PutByValue.ssa_block_5
-    mov edx, DWORD PTR [rcx - 8]
+    mov edx, DWORD PTR [rcx - 4]
     cmp rax, rdx
     jae .Lasm_PutByValue.ssa_block_5
     mov rdx, QWORD PTR [rcx + rax * 8]
@@ -5905,7 +5905,7 @@ asm_handler_GetByValue:
     mov rcx, QWORD PTR [rsi + 32]
     test rcx, rcx
     jz .Lasm_GetByValue.assert_predicate_failure_74
-    mov edx, DWORD PTR [rcx - 8]
+    mov edx, DWORD PTR [rcx - 4]
     cmp rax, rdx
     jae .Lasm_GetByValue.ssa_block_1
     mov rax, QWORD PTR [rcx + rax * 8]
@@ -5923,7 +5923,7 @@ asm_handler_GetByValue:
     mov rcx, QWORD PTR [rsi + 32]
     test rcx, rcx
     jz .Lasm_GetByValue.ssa_block_1
-    mov edx, DWORD PTR [rcx - 8]
+    mov edx, DWORD PTR [rcx - 4]
     cmp rax, rdx
     jae .Lasm_GetByValue.ssa_block_1
     mov rax, QWORD PTR [rcx + rax * 8]
@@ -7046,7 +7046,7 @@ asm_handler_IteratorNextUnpack:
     mov rcx, QWORD PTR [rcx + 32]
     test rcx, rcx
     jz .Lasm_IteratorNextUnpack.ssa_block_1
-    mov esi, DWORD PTR [rcx - 8]
+    mov esi, DWORD PTR [rcx - 4]
     cmp rax, rsi
     jae .Lasm_IteratorNextUnpack.ssa_block_1
     mov rcx, QWORD PTR [rcx + rax * 8]
@@ -7175,7 +7175,7 @@ asm_handler_CreateDataPropertyOrThrow:
     mov rax, QWORD PTR [rax + 32]
     test rax, rax
     jz .Lasm_CreateDataPropertyOrThrow.ssa_block_1
-    mov edx, DWORD PTR [rax - 8]
+    mov edx, DWORD PTR [rax - 4]
     cmp rcx, rdx
     jae .Lasm_CreateDataPropertyOrThrow.ssa_block_1
     movzx edx, BYTE PTR [r14 + r13 + 3]

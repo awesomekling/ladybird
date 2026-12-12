@@ -5417,7 +5417,7 @@ asm_handler_PutByValue:
     b.hs .Lasm_PutByValue.ssa_block_1
     ldr x1, [x3, #32]
     cbz x1, .Lasm_PutByValue.assert_predicate_failure_72
-    ldur w2, [x1, #-8]
+    ldur w2, [x1, #-4]
     cmp x0, x2
     b.hs .Lasm_PutByValue.ssa_block_1
     ldrb w2, [x21, #5]
@@ -5435,7 +5435,7 @@ asm_handler_PutByValue:
     b.hs .Lasm_PutByValue.ssa_block_1
     ldr x1, [x3, #32]
     cbz x1, .Lasm_PutByValue.ssa_block_5
-    ldur w2, [x1, #-8]
+    ldur w2, [x1, #-4]
     cmp x0, x2
     b.hs .Lasm_PutByValue.ssa_block_5
     ldr x2, [x1, x0, lsl #3]
@@ -5904,7 +5904,7 @@ asm_handler_GetByValue:
     b.hs .Lasm_GetByValue.ssa_block_1
     ldr x1, [x3, #32]
     cbz x1, .Lasm_GetByValue.assert_predicate_failure_74
-    ldur w2, [x1, #-8]
+    ldur w2, [x1, #-4]
     cmp x0, x2
     b.hs .Lasm_GetByValue.ssa_block_1
     ldr x0, [x1, x0, lsl #3]
@@ -5922,7 +5922,7 @@ asm_handler_GetByValue:
     b.hs .Lasm_GetByValue.ssa_block_1
     ldr x1, [x3, #32]
     cbz x1, .Lasm_GetByValue.ssa_block_1
-    ldur w2, [x1, #-8]
+    ldur w2, [x1, #-4]
     cmp x0, x2
     b.hs .Lasm_GetByValue.ssa_block_1
     ldr x0, [x1, x0, lsl #3]
@@ -6980,7 +6980,7 @@ asm_handler_IteratorNextUnpack:
     b.hs .Lasm_IteratorNextUnpack.ssa_block_1
     ldr x1, [x1, #32]
     cbz x1, .Lasm_IteratorNextUnpack.ssa_block_1
-    ldur w3, [x1, #-8]
+    ldur w3, [x1, #-4]
     cmp x0, x3
     b.hs .Lasm_IteratorNextUnpack.ssa_block_1
     ldr x1, [x1, x0, lsl #3]
@@ -7110,7 +7110,7 @@ asm_handler_CreateDataPropertyOrThrow:
     b.eq .Lasm_CreateDataPropertyOrThrow.ssa_block_1
     ldr x0, [x0, #32]
     cbz x0, .Lasm_CreateDataPropertyOrThrow.ssa_block_1
-    ldur w2, [x0, #-8]
+    ldur w2, [x0, #-4]
     cmp x1, x2
     b.hs .Lasm_CreateDataPropertyOrThrow.ssa_block_1
     ldrb w2, [x21, #3]
