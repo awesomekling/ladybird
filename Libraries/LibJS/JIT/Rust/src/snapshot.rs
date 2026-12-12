@@ -1372,6 +1372,14 @@ pub enum RawNativeResult {
 pub struct DynamicCallLayout {
     /// `Object::Flag::IsECMAScriptFunctionObject`.
     pub object_flag_is_ecmascript_function: u16,
+    /// The class of bound functions, or zero to leave them to the runtime.
+    pub bound_function_class: u64,
+    /// `BoundFunction::bound_target_function` (compressed cell pointer).
+    pub bound_target_function: u32,
+    /// `BoundFunction::bound_this` (tagged value).
+    pub bound_this: u32,
+    /// The bound argument storage pointer, null when no arguments were bound.
+    pub bound_argument_values: u32,
     /// `EcmascriptFunctionObject::shared_data` (pointer).
     pub ecmascript_function_shared_data: u32,
     /// `SharedFunctionInstanceData::executable` (pointer).
