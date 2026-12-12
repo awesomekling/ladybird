@@ -45,12 +45,7 @@ pub(super) struct DeferredStorageGrowth {
     resume: Label,
     miss: Label,
     object: Gpr,
-    /// Holds the property count of the new shape.
-    needed: Gpr,
-    /// The cache entry, whose new shape (at `new_shape`) the addition
-    /// reloads.
-    cache_entry: Gpr,
-    new_shape: i32,
+    /// The new shape, whose property count determines the minimum capacity.
     shape: Gpr,
 }
 
@@ -75,16 +70,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     /// The label that grows the named property storage of the object in
-    /// `registers.object` to hold `needed` properties and continues at
-    /// `resume`, with the new shape of `registers.entry` (at `new_shape` in
-    /// it) in `registers.shape`, or goes to `miss`. Or `miss` itself if JIT
+    /// `registers.object` to fit the properties of `registers.shape` and
+    /// continues at `resume`, or goes to `miss`. Or `miss` itself if JIT
     /// code cannot grow storage.
     pub(super) fn storage_growth(
         &mut self,
         node: NodeId,
         registers: &CacheRegisters,
-        new_shape: i32,
-        needed: Gpr,
         resume: Label,
         miss: Label,
     ) -> Label {
@@ -98,9 +90,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             resume,
             miss,
             object: registers.object,
-            needed,
-            cache_entry: registers.entry,
-            new_shape,
             shape: registers.shape,
         });
         entry
@@ -116,14 +105,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         for growth in growths {
             self.annotate(super::CodeAnnotation::Deferred(growth.node));
             self.masm.bind(growth.entry);
-            let (object_input, needed_input) = (self.growth_save_address(0, 0), self.growth_save_address(1, 0));
+            let (object_input, shape_input) = (self.growth_save_address(0, 0), self.growth_save_address(1, 0));
             self.masm.store64(&object_input, growth.object);
-            self.masm.store64(&needed_input, growth.needed);
+            self.masm.store64(&shape_input, growth.shape);
             self.masm.call(subroutine);
             self.masm
                 .branch_test32(Condition::Zero, self.pinned.scratch, u32::MAX, growth.miss);
-            self.masm
-                .load64(growth.shape, &Address::new(growth.cache_entry, growth.new_shape));
             self.masm.jump(growth.resume);
         }
         self.annotate(super::CodeAnnotation::Tail("grow named property storage"));
@@ -194,7 +181,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // The size class for half again the old capacity, or the new property
         // count if that is more.
         self.masm
-            .load32(capacity, &self.growth_save_address(1, return_address_bytes));
+            .load64(capacity, &self.growth_save_address(1, return_address_bytes));
+        self.masm
+            .load32(capacity, &at(capacity, self.runtime.layout.shape_property_count));
         self.masm.shr32_imm(scratch, old_capacity, 1);
         self.masm.add32(scratch, scratch, old_capacity);
         let at_least_needed = self.masm.new_label();

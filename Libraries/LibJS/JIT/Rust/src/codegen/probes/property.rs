@@ -700,7 +700,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `registers.object`, like `asm_try_put_by_id_cache()` does: the object
     /// takes the entry's new shape, and `source` goes in the new property's
     /// slot. Storage that must grow grows out of line (see
-    /// `named_storage`), or the addition is left to `miss`. Uses `storage`
+    /// `named_storage`), or the addition is left to `miss`. Uses `offset`
     /// and clobbers the shape register.
     pub(super) fn emit_add_own_property(
         &mut self,
@@ -708,7 +708,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         registers: &CacheRegisters,
         fields: AdditionEntryFields,
         source: Gpr,
-        storage: Gpr,
+        offset: Gpr,
         miss: Label,
     ) {
         let scratch = self.pinned.scratch;
@@ -737,17 +737,17 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(shape, &Address::new(entry, fields.new_shape));
         self.masm.branch_test64(Condition::Zero, shape, u64::MAX, miss);
 
-        // Named storage never shrinks. Even after it moves to the heap the inline
-        // capacity is a lower bound, so most additions can skip locating the storage.
+        // A cached addition only needs room for its one slot. Check the offset
+        // directly, leaving the new shape untouched until storage must grow.
+        // Named storage never shrinks, so inline capacity remains a lower bound.
         let has_room = self.masm.new_label();
-        let grow = self.storage_growth(node, registers, fields.new_shape, storage, has_room, miss);
-        self.masm
-            .load32(storage, &Address::new(shape, layout.shape_property_count as i32));
+        let grow = self.storage_growth(node, registers, has_room, miss);
+        self.masm.load32(offset, &Address::new(entry, fields.property_offset));
         self.masm.load8(
             scratch,
             &Address::new(object, self.runtime.object_allocation.inline_capacity_offset as i32),
         );
-        self.masm.branch32(Condition::BelowOrEqual, storage, scratch, has_room);
+        self.masm.branch32(Condition::Below, offset, scratch, has_room);
 
         // Only heap storage has a capacity word before its values.
         let properties = Address::new(object, offsets.object_named_properties as i32);
@@ -761,18 +761,17 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.load64(scratch, &properties);
         self.masm.branch32_memory(
-            Condition::Below,
+            Condition::BelowOrEqual,
             &Address::new(scratch, layout.named_properties_capacity),
-            storage,
+            offset,
             grow,
         );
 
         self.masm.bind(has_room);
         self.emit_store_compressed_cell(&Address::new(object, offsets.object_shape as i32), shape, shape);
-        self.masm.load32(scratch, &Address::new(entry, fields.property_offset));
-        self.masm.load64(storage, &properties);
+        self.masm.load64(shape, &properties);
         self.masm
-            .store64(&Address::indexed(storage, scratch, Scale::Eight, 0), source);
+            .store64(&Address::indexed(shape, offset, Scale::Eight, 0), source);
     }
 
     /// Where an entry of a property lookup cache keeps the parts of an
