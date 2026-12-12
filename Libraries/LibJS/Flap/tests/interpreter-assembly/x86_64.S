@@ -6477,7 +6477,7 @@ asm_handler_Call:
     jmp [r12 + rax * 8]
 .Lasm_Call.ssa_block_5:
     test eax, 2
-    jz .Lasm_Call.ssa_block_1
+    jz .Lasm_Call.ssa_block_6
     mov edi, DWORD PTR [rcx + 92]
     movzx esi, BYTE PTR [r14 + r13 + 6]
     mov rax, QWORD PTR [rbp - 48]

@@ -26,8 +26,8 @@ use crate::gc::root::MarkedVec;
 use crate::interpreter::runtime_functions::{Runtime, RuntimeFunctions, SlowPathControl, handle_asm_exception};
 use crate::interpreter::slow_paths;
 use crate::interpreter::slow_paths::calls::{
-    ArgumentStorage, CallType, call_with_spread_of_rest_parameter, execute_asm_call, record_callback, throw_error,
-    throw_if_needed_for_asm_call,
+    ArgumentStorage, CallType, call_with_spread_of_rest_parameter, execute_asm_call, forward_bound_call,
+    record_callback, throw_error, throw_if_needed_for_asm_call,
 };
 use crate::interpreter::slow_paths::feedback::record_forwarded_call;
 use crate::interpreter::slow_paths::property_access::{CachedAccessors, try_get_by_id_cache_with};
@@ -528,47 +528,11 @@ fn call_other_function_from_jit(
         }
     }
 
-    if let Some(bound_function) = callee_object.downcast::<BoundFunction>() {
-        // 10.4.1.1 [[Call]] ( thisArgument, argumentsList ), https://tc39.es/ecma262/#sec-bound-function-exotic-objects-call-thisargument-argumentslist
-        let target = Value::from_object(bound_function.bound_target_function());
-        let bound_argument_count = bound_function.bound_arguments_count();
-        if unwrap_depth == 0 {
-            record_forwarded_call(
-                vm,
-                frame_of(site.frame),
-                site.pc,
-                callee.as_cell(),
-                target.as_cell(),
-                CallFeedbackForwarding::Bound,
-                bound_argument_count + arguments.len(),
-            );
-        }
-        if bound_argument_count == 0 {
-            return call_from_jit(
-                vm,
-                site,
-                target,
-                bound_function.bound_this(),
-                arguments,
-                unwrap_depth + 1,
-            );
-        }
-        let mut argument_list = ArgumentStorage::empty();
-        argument_list.fill(vm, bound_argument_count + arguments.len(), |slots| {
-            let (bound_slots, argument_slots) = slots.split_at_mut(bound_argument_count);
-            for (index, slot) in bound_slots.iter_mut().enumerate() {
-                *slot = bound_function.bound_argument(index);
-            }
-            argument_slots.copy_from_slice(arguments);
+    if let Some(bound) = callee_object.downcast::<BoundFunction>() {
+        let feedback_site = (unwrap_depth == 0).then(|| (frame_of(site.frame), site.pc));
+        return forward_bound_call(vm, feedback_site, bound, arguments, |target, receiver, arguments| {
+            call_from_jit(vm, site, target, receiver, arguments, unwrap_depth + 1)
         });
-        return call_from_jit(
-            vm,
-            site,
-            target,
-            bound_function.bound_this(),
-            &argument_list.values(),
-            unwrap_depth + 1,
-        );
     }
 
     if let Some(function) = callee_object.downcast::<NativeFunction>() {

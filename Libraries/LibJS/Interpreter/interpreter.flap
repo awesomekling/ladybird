@@ -4356,7 +4356,7 @@ handler Call(
         enter_new_frame(inline_executable);
     };
     let invoke_try_native = |function: Object, flags: u16, call_site_flags: i32| {
-        guard flags has OBJECT_FLAG_IS_RAW_NATIVE_FUNCTION else slow;
+        guard flags has OBJECT_FLAG_IS_RAW_NATIVE_FUNCTION else invoke_interp_inline;
         let raw_native_function: RawNativeFunction = alias(function);
         let native_function_index = raw_native_function.native_function_index;
         let native_target: u64 = (alias(native_function_index) << CALL_CACHE_TARGET_INDEX_SHIFT) | CALL_CACHE_TARGET_NATIVE_FUNCTION;

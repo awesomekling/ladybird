@@ -6422,9 +6422,7 @@ asm_handler_Call:
     ldr x10, [x19, x9, lsl #3]
     br x10
 .Lasm_Call.ssa_block_5:
-    tbnz x0, #1, 1f
-    b .Lasm_Call.ssa_block_1
-1:
+    tbz x0, #1, .Lasm_Call.ssa_block_6
     ldr w4, [x1, #92]
     ldrb w3, [x21, #6]
     mov x0, x20
