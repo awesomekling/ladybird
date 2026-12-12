@@ -979,8 +979,8 @@ void Document::synchronize_dirty_style_attributes()
 
 bool Document::has_dirty_style_attributes_to_report() const
 {
-    if (!m_elements_with_dirty_svg_presentation_attribute_style.is_empty())
-        return true;
+    // SVG presentation changes already have a declaration delta. The targeted
+    // read checks those against the inheritance chain before reusing style.
     if (m_elements_with_dirty_style_attributes.is_empty())
         return false;
     auto& style_engine = const_cast<Document&>(*this).style_computer().style_engine();
