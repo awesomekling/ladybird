@@ -121,13 +121,13 @@ impl Utf16StringUnits<'_> {
 
 /// The storage of a long string: one byte per code unit, all of them ASCII or not, or two bytes per code unit.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum StorageKind {
+pub enum Utf16Storage {
     Ascii,
     Latin1,
     Utf16,
 }
 
-impl StorageKind {
+impl Utf16Storage {
     fn one_byte(is_ascii: bool) -> Self {
         if is_ascii { Self::Ascii } else { Self::Latin1 }
     }
@@ -394,7 +394,7 @@ impl Utf16String {
                 return Self::from_short_ascii(&bytes[..string.len()]);
             }
 
-            let result = Self::create_uninitialized(string.len(), StorageKind::one_byte(is_ascii));
+            let result = Self::create_uninitialized(string.len(), Utf16Storage::one_byte(is_ascii));
             let storage = result.long_storage();
             for (index, code_unit) in string.iter().enumerate() {
                 // SAFETY: The allocation has space for exactly `string.len()` Latin-1 bytes.
@@ -403,7 +403,7 @@ impl Utf16String {
             return result;
         }
 
-        let result = Self::create_uninitialized(string.len(), StorageKind::Utf16);
+        let result = Self::create_uninitialized(string.len(), Utf16Storage::Utf16);
         // SAFETY: The source and destination are non-overlapping and the allocation has space for
         // exactly `string.len()` UTF-16 code units.
         unsafe { std::ptr::copy_nonoverlapping(string.as_ptr(), result.long_storage().cast(), string.len()) };
@@ -434,7 +434,7 @@ impl Utf16String {
             return Self::from_ascii_without_validation(string);
         }
 
-        let result = Self::create_uninitialized(string.len(), StorageKind::Latin1);
+        let result = Self::create_uninitialized(string.len(), Utf16Storage::Latin1);
         // SAFETY: The source and destination are non-overlapping and the allocation has space for
         // exactly `string.len()` Latin-1 bytes.
         unsafe { std::ptr::copy_nonoverlapping(string.as_ptr(), result.long_storage(), string.len()) };
@@ -489,7 +489,7 @@ impl Utf16String {
             return Self::from_ascii(&bytes[..length]);
         }
 
-        let result = Self::create_uninitialized(length, StorageKind::one_byte(is_ascii));
+        let result = Self::create_uninitialized(length, Utf16Storage::one_byte(is_ascii));
         let storage = result.long_storage();
         let mut byte_count = 0;
         for piece in pieces {
@@ -521,11 +521,30 @@ impl Utf16String {
         I: IntoIterator<Item = Utf16StringUnits<'a>>,
         I::IntoIter: Clone,
     {
-        let iter = pieces.into_iter();
+        let pieces = pieces.into_iter();
+        let (length, storage) = Self::measure_units(pieces.clone());
+        Self::concatenate_units(pieces, length, storage, false)
+    }
+
+    /// Concatenate pieces supplied last to first, preserving the order of code
+    /// units within each piece. A caller that knows the storage required by
+    /// the result can skip measuring the pieces.
+    pub fn from_reversed_units_concatenation<'a>(
+        pieces: impl Iterator<Item = Utf16StringUnits<'a>> + Clone,
+        length: usize,
+        storage: Option<Utf16Storage>,
+    ) -> Self {
+        let storage = storage
+            .filter(|_| length != 0)
+            .unwrap_or_else(|| Self::measure_units(pieces.clone()).1);
+        Self::concatenate_units(pieces, length, storage, true)
+    }
+
+    fn measure_units<'a>(iter: impl Iterator<Item = Utf16StringUnits<'a>>) -> (usize, Utf16Storage) {
         let mut length = 0usize;
         let mut has_utf16 = false;
         let mut has_non_ascii = false;
-        for piece in iter.clone() {
+        for piece in iter {
             match piece {
                 Utf16StringUnits::Ascii(units) => {
                     length += units.len();
@@ -566,15 +585,39 @@ impl Utf16String {
             }
         }
 
-        if has_utf16 {
-            let result = Self::create_uninitialized(length, StorageKind::Utf16);
+        (
+            length,
+            if has_utf16 {
+                Utf16Storage::Utf16
+            } else {
+                Utf16Storage::one_byte(!has_non_ascii)
+            },
+        )
+    }
+
+    fn concatenate_units<'a>(
+        iter: impl Iterator<Item = Utf16StringUnits<'a>>,
+        length: usize,
+        kind: Utf16Storage,
+        reversed: bool,
+    ) -> Self {
+        // Position each piece in the output as we consume it. Check the bounds
+        // again since a cloned iterator can yield different pieces.
+        let mut written = 0;
+        let positioned = iter.map(|piece| {
+            assert!(
+                piece.len() <= length - written,
+                "the pieces add up to the length of the string"
+            );
+            let start = written;
+            written += piece.len();
+            (if reversed { length - written } else { start }, piece)
+        });
+
+        if kind == Utf16Storage::Utf16 {
+            let result = Self::create_uninitialized(length, Utf16Storage::Utf16);
             let storage = result.long_storage().cast::<u16>();
-            let mut offset = 0usize;
-            for piece in iter {
-                assert!(
-                    piece.len() <= length - offset,
-                    "the pieces add up to the length of the string"
-                );
+            for (mut offset, piece) in positioned {
                 match piece {
                     Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
                         let (chunks, remainder) = units.as_chunks::<16>();
@@ -588,80 +631,68 @@ impl Utf16String {
                             // SAFETY: `offset + remainder.len() <= length`, and `storage` holds `length` u16 units.
                             unsafe { storage.add(offset + index).write(u16::from(byte)) };
                         }
-                        offset += remainder.len();
                     }
                     Utf16StringUnits::Utf16(units) => {
                         // SAFETY: `offset + units.len() <= length`, and source/destination do not overlap.
                         unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), storage.add(offset), units.len()) };
-                        offset += units.len();
                     }
                 }
             }
-            assert_eq!(offset, length, "the pieces add up to the length of the string");
+            assert_eq!(written, length, "the pieces add up to the length of the string");
             return result;
         }
 
-        let is_ascii = !has_non_ascii;
+        let is_ascii = kind == Utf16Storage::Ascii;
         if is_ascii && length < size_of::<usize>() {
             let mut bytes = [0u8; size_of::<usize>() - 1];
-            let mut offset = 0usize;
             let mut widest_unit = 0u16;
-            for piece in iter {
+            for (offset, piece) in positioned {
                 match piece {
                     Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
                         bytes[offset..offset + units.len()].copy_from_slice(units);
-                        offset += units.len();
                     }
                     Utf16StringUnits::Utf16(units) => {
                         for (index, &code_unit) in units.iter().enumerate() {
                             bytes[offset + index] = code_unit as u8;
                             widest_unit |= code_unit;
                         }
-                        offset += units.len();
                     }
                 }
             }
-            assert_eq!(offset, length, "the pieces add up to the length of the string");
-            // NB: The pieces are read twice, and nothing makes an iterator yield the same ones both times.
+            assert_eq!(written, length, "the pieces add up to the length of the string");
+            // NB: Check the storage choice even when the caller supplied it.
             assert!(
                 widest_unit <= 0x7f && bytes.is_ascii(),
-                "the pieces are the ones that were measured"
+                "the pieces fit the chosen storage"
             );
             return Self::from_short_ascii(&bytes[..length]);
         }
 
-        let result = Self::create_uninitialized(length, StorageKind::one_byte(is_ascii));
+        let result = Self::create_uninitialized(length, Utf16Storage::one_byte(is_ascii));
         let storage = result.long_storage();
-        let mut offset = 0usize;
         let mut widest_unit = 0u16;
-        for piece in iter {
-            assert!(
-                piece.len() <= length - offset,
-                "the pieces add up to the length of the string"
-            );
+        for (offset, piece) in positioned {
             match piece {
                 Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) => {
                     // SAFETY: `offset + units.len() <= length`, and source/destination do not overlap.
                     unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), storage.add(offset), units.len()) };
-                    offset += units.len();
                 }
                 Utf16StringUnits::Utf16(units) => {
                     for (index, &code_unit) in units.iter().enumerate() {
-                        // SAFETY: `offset + units.len() <= length`, and every code unit was checked <= 0xff.
+                        // SAFETY: `offset + units.len() <= length`, and we check the width before returning.
                         unsafe { storage.add(offset + index).write(code_unit as u8) };
                         widest_unit |= code_unit;
                     }
-                    offset += units.len();
                 }
             }
         }
-        assert_eq!(offset, length, "the pieces add up to the length of the string");
-        // NB: The pieces are read twice, and nothing makes an iterator yield the same ones both times.
-        assert!(widest_unit <= 0xff, "the pieces are the ones that were measured");
+        assert_eq!(written, length, "the pieces add up to the length of the string");
+        // NB: Check the storage choice even when the caller supplied it.
+        assert!(widest_unit <= 0xff, "the pieces fit the chosen storage");
         if is_ascii {
             // SAFETY: Every byte of the allocation is written.
             let bytes = unsafe { crate::slice_from_raw_parts(storage.cast_const(), length) };
-            assert!(bytes.is_ascii(), "the pieces are the ones that were measured");
+            assert!(bytes.is_ascii(), "the pieces fit the chosen storage");
         }
         result
     }
@@ -675,7 +706,7 @@ impl Utf16String {
             return Self::from_ascii(&bytes[..length]);
         }
 
-        let result = Self::create_uninitialized(length, StorageKind::Ascii);
+        let result = Self::create_uninitialized(length, Utf16Storage::Ascii);
         // SAFETY: The allocation has space for exactly `length` ASCII bytes, which are zeroed before they are lent out.
         let storage = unsafe {
             std::ptr::write_bytes(result.long_storage(), 0, length);
@@ -692,7 +723,7 @@ impl Utf16String {
             return Self::from_short_ascii(string);
         }
 
-        let result = Self::create_uninitialized(string.len(), StorageKind::Ascii);
+        let result = Self::create_uninitialized(string.len(), Utf16Storage::Ascii);
         // SAFETY: The source and destination are non-overlapping and the allocation has space for
         // exactly `string.len()` ASCII bytes.
         unsafe { std::ptr::copy_nonoverlapping(string.as_ptr(), result.long_storage(), string.len()) };
@@ -718,9 +749,9 @@ impl Utf16String {
         unsafe { Self::from_raw_owned(usize::from_ne_bytes(bytes)) }
     }
 
-    fn create_uninitialized(length: usize, kind: StorageKind) -> Self {
+    fn create_uninitialized(length: usize, kind: Utf16Storage) -> Self {
         assert!(length < UNKNOWN_CODE_POINT_LENGTH as usize);
-        let has_latin1_storage = kind != StorageKind::Utf16;
+        let has_latin1_storage = kind != Utf16Storage::Utf16;
         let unit_size = if has_latin1_storage { 1 } else { size_of::<u16>() };
         assert!(
             size_of::<Utf16StringDataHeader>()
@@ -734,7 +765,7 @@ impl Utf16String {
         // SAFETY: C++ returns a fully initialized native string owner with trailing storage sized
         // for `length` units. The caller initializes that storage before publishing the owner.
         let raw = unsafe { ladybird_utf16_string_create_uninitialized(length, has_latin1_storage) };
-        if kind == StorageKind::Latin1 {
+        if kind == Utf16Storage::Latin1 {
             // SAFETY: The new string is the address of its data, which starts with this header and is not shared yet.
             let header = unsafe { &*std::ptr::with_exposed_provenance::<Utf16StringDataHeader>(raw) };
             header.flags.fetch_or(CONTAINS_NON_ASCII, Ordering::Relaxed);

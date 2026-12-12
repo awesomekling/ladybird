@@ -2275,6 +2275,9 @@ pub struct RuntimeLayout {
     /// (a rope, a substring or an inline string), which has no storage yet:
     /// 0 once resolved.
     pub primitive_string_deferred_kind_mask: u8,
+    /// A rope combines the storage width bits of its two halves in the same byte.
+    pub primitive_string_width_mask: u8,
+    pub primitive_string_deferred_kind_rope: u8,
     /// The deferred kind of inline strings, which keep their ASCII bytes in
     /// the cell, at `primitive_string_inline_storage`.
     pub primitive_string_deferred_kind_inline: u8,

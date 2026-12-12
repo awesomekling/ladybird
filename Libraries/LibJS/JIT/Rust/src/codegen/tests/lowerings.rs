@@ -1330,6 +1330,8 @@ fn fake_object_layout() -> RuntimeLayout {
         primitive_string_is_interned: 9,
         primitive_string_interned_mask: 1,
         primitive_string_deferred_kind_mask: 0b110,
+        primitive_string_width_mask: 0b111000,
+        primitive_string_deferred_kind_rope: 0b010,
         primitive_string_deferred_kind_inline: 0b110,
         primitive_string_inline_storage: 32,
         utf16_short_string_flag: 1,
@@ -4037,7 +4039,14 @@ fn with_length(string: u64, length: u32) -> u64 {
 /// A fake string of `length` code units with the storage word `storage`
 /// (at `primitive_string_storage`), not interned.
 fn fake_string_of_length(length: u32, storage: u64) -> u64 {
-    let memory: &'static mut [u64; 4] = Box::leak(Box::new([0, 0, u64::from(length), storage]));
+    fake_string_with_flags(length, storage, 0)
+}
+
+fn fake_string_with_flags(length: u32, storage: u64, flags: u8) -> u64 {
+    let mut header = [0; 8];
+    header[FAKE_STRING_IS_INTERNED_OFFSET - 8] = flags;
+    let memory: &'static mut [u64; 4] =
+        Box::leak(Box::new([0, u64::from_ne_bytes(header), u64::from(length), storage]));
     u64::from(STRING_TAG) << 48 | memory.as_ptr() as u64
 }
 
@@ -4735,7 +4744,9 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
     };
     let pointer = |string: u64| string & ((1 << 48) - 1);
     let string = |pointer: u64| u64::from(STRING_TAG) << 48 | pointer;
-    let (lhs, rhs) = (fake_string_of_length(5, 0), fake_string_of_length(4, 0));
+    // Distinct width bits and unrelated interned and deferred-kind bits.
+    let lhs = fake_string_with_flags(5, 0, 0b001001);
+    let rhs = fake_string_with_flags(4, 0, 0b010110);
 
     // A local free cell becomes the rope string.
     let (result, strings, cell, address) = concatenate(lhs, rhs, 10_000, true);
@@ -4746,7 +4757,7 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
         cell,
         [
             0x1234,
-            0x1234,
+            0x1a34, // Only the two width bits and the rope kind survive at byte 9.
             9,
             0x1234,
             compressed(lhs) | compressed(rhs) << 32,

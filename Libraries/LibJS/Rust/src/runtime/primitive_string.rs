@@ -7,7 +7,7 @@
 use core::cell::{Cell, UnsafeCell};
 use core::hash::BuildHasher;
 
-use ak::{Utf16FlyString, Utf16String, Utf16StringUnits};
+use ak::{Utf16FlyString, Utf16Storage, Utf16String, Utf16StringUnits};
 use libgc_api::Trace;
 use smallvec::SmallVec;
 
@@ -16,7 +16,9 @@ use crate::gc::visitor::Visitor;
 use crate::interpreter::vm::{CHARACTERS_TO_ATOM_CACHE_SIZE, StringToAtomCacheEntry, Vm};
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::member::NullableMember;
-use crate::layout::primitive_string::{DEFERRED_KIND_MASK, INTERNED_FLAG};
+use crate::layout::primitive_string::{
+    DEFERRED_KIND_MASK, HAS_LATIN1, HAS_UTF16, INTERNED_FLAG, UNKNOWN_WIDTH, WIDTH_MASK,
+};
 pub use crate::layout::primitive_string::{DeferredKind, INLINE_STRING_CAPACITY, InlineString, PrimitiveString};
 use crate::layout::value::Value;
 use crate::layout_forward::Utf16StringSlot;
@@ -483,21 +485,32 @@ impl PrimitiveString {
             .upcast()
     }
 
-    fn new_deferred(class: &'static Class, deferred_kind: DeferredKind, length_in_utf16_code_units: usize) -> Self {
+    fn new_deferred(
+        class: &'static Class,
+        deferred_kind: DeferredKind,
+        width: u8,
+        length_in_utf16_code_units: usize,
+    ) -> Self {
         assert!(length_in_utf16_code_units < u32::MAX as usize);
         Self {
             header: CellHeader::for_class(class),
-            deferred_kind_and_flags: Cell::new(deferred_kind as u8),
+            deferred_kind_and_flags: Cell::new(deferred_kind as u8 | width),
             length_in_utf16_code_units: Cell::new(length_in_utf16_code_units as u32),
             utf16_string: Utf16StringSlot(UnsafeCell::new(None)),
         }
     }
 
     pub(crate) fn new(string: Utf16String) -> Self {
-        let length_in_utf16_code_units = Utf16View::of_string(&string).length_in_code_units() as u32;
+        let units = string.as_units();
+        let length_in_utf16_code_units = units.len() as u32;
+        let width = match units {
+            Utf16StringUnits::Ascii(_) => 0,
+            Utf16StringUnits::Latin1(_) => HAS_LATIN1,
+            Utf16StringUnits::Utf16(_) => HAS_UTF16,
+        };
         Self {
             header: CellHeader::for_class(Self::CLASS),
-            deferred_kind_and_flags: Cell::new(DeferredKind::None as u8),
+            deferred_kind_and_flags: Cell::new(DeferredKind::None as u8 | width),
             length_in_utf16_code_units: Cell::new(length_in_utf16_code_units),
             utf16_string: Utf16StringSlot(UnsafeCell::new(Some(string))),
         }
@@ -786,6 +799,10 @@ impl PrimitiveString {
         self.header.class()
     }
 
+    fn width_flags(&self) -> u8 {
+        self.deferred_kind_and_flags.get() & WIDTH_MASK
+    }
+
     pub fn deferred_kind(&self) -> DeferredKind {
         match self.deferred_kind_and_flags.get() & DEFERRED_KIND_MASK {
             0 => DeferredKind::None,
@@ -847,6 +864,7 @@ impl RopeString {
             base: PrimitiveString::new_deferred(
                 Self::CLASS,
                 DeferredKind::Rope,
+                lhs.width_flags() | rhs.width_flags(),
                 lhs.length_in_utf16_code_units() + rhs.length_in_utf16_code_units(),
             ),
             lhs: NullableMember::new(Some(lhs)),
@@ -864,20 +882,6 @@ impl RopeString {
 
     fn resolve(&self) {
         self.set_resolved_utf16_string(self.concatenation());
-    }
-
-    fn concatenation(&self) -> Utf16String {
-        let string =
-            if self.lhs().deferred_kind() != DeferredKind::Rope && self.rhs().deferred_kind() != DeferredKind::Rope {
-                concatenate(&[self.lhs().utf16_string_view(), self.rhs().utf16_string_view()])
-            } else {
-                self.concatenate_pieces()
-            };
-        debug_assert_eq!(
-            Utf16View::of_string(&string).length_in_code_units(),
-            self.base.length_in_utf16_code_units()
-        );
-        string
     }
 
     fn set_resolved_utf16_string(&self, string: Utf16String) {
@@ -914,36 +918,56 @@ impl RopeString {
             reason = "nothing here allocates a cell, and this rope keeps its pieces alive"
         )
     )]
-    fn concatenate_pieces(&self) -> Utf16String {
+    fn concatenation(&self) -> Utf16String {
         // Visit the right side first so that a left-associated chain like a + b + c
-        // needs only one pending subtree. Keep short chains entirely on the stack.
+        // needs only one pending subtree. Keep it in `next` so that only a
+        // nested right side needs to push anything onto the stack.
+        let mut next = Some(Gc::from_ref(&self.base));
         let mut pending = SmallVec::<[Gc<PrimitiveString>; 8]>::new();
-        let mut pieces = SmallVec::<[Utf16StringUnits<'_>; 16]>::new();
-        pending.push(self.lhs());
-        let mut current = self.rhs();
-        loop {
-            while current.deferred_kind() == DeferredKind::Rope {
-                let rope = current.as_rope_string();
-                pending.push(rope.lhs());
-                current = rope.rhs();
-            }
-            // SAFETY: This rope keeps its pieces alive until we finish concatenating.
-            // Taking their views and copying the characters cannot trigger a collection.
-            let piece = unsafe { current.as_non_null().as_ref() };
-            pieces.push(piece.utf16_string_view().as_units());
-            let Some(next) = pending.pop() else {
-                break;
-            };
-            current = next;
-        }
-        Utf16String::from_units_concatenation(pieces.iter().rev().copied())
+        let flags = self.base.width_flags();
+        let storage = if flags & HAS_UTF16 != 0 {
+            Some(Utf16Storage::Utf16)
+        } else if flags & UNKNOWN_WIDTH != 0 {
+            None
+        } else if flags & HAS_LATIN1 != 0 {
+            Some(Utf16Storage::Latin1)
+        } else {
+            Some(Utf16Storage::Ascii)
+        };
+        Utf16String::from_reversed_units_concatenation(
+            std::iter::from_fn(move || {
+                let mut current = next.take().or_else(|| pending.pop())?;
+                while current.deferred_kind() == DeferredKind::Rope {
+                    let rope = current.as_rope_string();
+                    if let Some(left) = next.replace(rope.lhs()) {
+                        pending.push(left);
+                    }
+                    current = rope.rhs();
+                }
+                // SAFETY: This rope keeps its pieces alive until we finish concatenating.
+                // Taking their views and copying the characters cannot trigger a collection.
+                let piece = unsafe { current.as_non_null().as_ref() };
+                Some(piece.utf16_string_view().as_units())
+            }),
+            self.base.length_in_utf16_code_units(),
+            storage,
+        )
     }
 }
 
 impl Substring {
     fn new(source_string: Gc<PrimitiveString>, code_unit_offset: usize, code_unit_length: usize) -> Self {
         Self {
-            base: PrimitiveString::new_deferred(Self::CLASS, DeferredKind::Substring, code_unit_length),
+            base: PrimitiveString::new_deferred(
+                Self::CLASS,
+                DeferredKind::Substring,
+                if source_string.width_flags() == 0 {
+                    0
+                } else {
+                    UNKNOWN_WIDTH
+                },
+                code_unit_length,
+            ),
             source_string: NullableMember::new(Some(source_string)),
             code_unit_offset: u32::try_from(code_unit_offset).expect("strings are shorter than 2^32 code units"),
         }
@@ -978,7 +1002,7 @@ impl Substring {
 impl InlineString {
     fn new(characters: [u8; INLINE_STRING_CAPACITY], length: usize) -> Self {
         Self {
-            base: PrimitiveString::new_deferred(Self::CLASS, DeferredKind::Inline, length),
+            base: PrimitiveString::new_deferred(Self::CLASS, DeferredKind::Inline, 0, length),
             characters,
         }
     }
