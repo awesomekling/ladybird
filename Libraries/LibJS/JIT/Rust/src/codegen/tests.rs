@@ -2603,24 +2603,26 @@ fn slow_paths_share_initialization_of_large_frames() {
 }
 
 #[test]
-fn slow_paths_save_no_more_registers_than_the_saves_area_holds() {
+fn slow_paths_save_only_needed_caller_saved_registers() {
     fn check<M: PortableMacroAssembler>() {
-        let words = slow_path_calls::slow_path_saved_registers::<M>().len();
-        for register in target_registers::<M>().0.allocatable_gprs.iter() {
-            let allocation = crate::regalloc::NodeAllocation {
-                moves_before: &[],
-                inputs: &[Location::Register(register)],
-                temps: &[],
-                live_across: crate::asm::GprSet::EMPTY,
-                output: Some(Location::Register(register)),
-                spill_slot: None,
-                exit_values: &[],
-            };
-            assert!(
-                slow_path_calls::slow_path_saved_registers_of::<M>(allocation).len() <= words,
-                "an output in register {register} that an input is in too"
-            );
-        }
+        let clobbered = slow_path_calls::slow_path_saved_registers::<M>();
+        let mut callers = clobbered.iter();
+        let live = callers.next().unwrap();
+        let exit = callers.next().unwrap();
+        let input = callers.next().unwrap();
+        let allocation = crate::regalloc::NodeAllocation {
+            moves_before: &[],
+            inputs: &[Location::Register(input.0), Location::Register(input.0)],
+            temps: &[],
+            live_across: crate::asm::GprSet::EMPTY.with(live),
+            output: Some(Location::Register(input.0)),
+            spill_slot: None,
+            exit_values: &[(0, Location::Register(exit.0)), (1, Location::Register(live.0))],
+        };
+        assert_eq!(
+            &*slow_path_calls::slow_path_saved_registers_of::<M>(allocation),
+            &[live, exit, input]
+        );
     }
     check::<crate::asm::x86_64::MacroAssembler>();
     check::<crate::asm::aarch64::MacroAssembler>();
@@ -2655,7 +2657,10 @@ fn x86_64_shifts_find_their_amount_in_cl() {
     let text = crate::asm::disassembler::x86_64(&compiled.code[..compiled.data_offset as usize]).join("\n");
     // NB: The macro assembler shifts amounts in other registers in a scratch register, saving RCX in another.
     assert!(text.contains(", cl"), "{text}");
-    assert!(!text.contains("r11d, cl") && !text.contains("movq xmm15, rcx"), "{text}");
+    assert!(
+        !text.contains("r11d, cl") && !text.contains("movq xmm15, rcx"),
+        "{text}"
+    );
 }
 
 #[test]

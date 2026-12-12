@@ -3152,26 +3152,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         Ok(())
     }
 
-    /// Stores the registers of the inputs of the slow path or call `node`
-    /// that calls clobber in the saves area, and returns them: marshalling
-    /// operands into argument registers and publishing frames clobbers them,
-    /// so the call reads those inputs from there.
-    fn save_input_registers(&mut self, node: NodeId) -> RegisterList<Gpr> {
-        let clobbered = slow_path_calls::slow_path_saved_registers::<M>();
-        let mut saved = RegisterList::new();
-        for location in self.allocation.node(node).inputs {
-            if let Location::Register(register) = *location
-                && let Register::General(register) = register_of(register)
-                && clobbered.contains(register)
-                && !saved.contains(&register)
-            {
-                saved.push(register);
-            }
-        }
-        self.emit_save_registers(&saved);
-        saved
-    }
-
     /// Before the slow path call or call `node`: publishes the frames of the
     /// inlined calls it is in, if it runs in them (see
     /// `emit_publish_frames()`), and otherwise saves the registers of its
@@ -3182,19 +3162,17 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         node: NodeId,
         save_inputs: bool,
     ) -> Result<(InputRegisters, usize), CompileFailure> {
-        if !self.publishes_frames(node) {
-            let saved = if save_inputs {
-                self.save_input_registers(node)
-            } else {
-                RegisterList::new()
-            };
-            return Ok((InputRegisters::Saved(saved), 0));
-        }
-        // NB: Publishing uses the registers a call clobbers, which the call
-        //     clobbers anyway.
-        let saved = slow_path_calls::slow_path_saved_registers::<M>()
-            .iter()
-            .collect::<RegisterList<_>>();
+        let allocation = self.allocation.node(node);
+        let saved = if self.publishes_frames(node) {
+            slow_path_calls::slow_path_saved_registers_of::<M>(allocation)
+        } else if save_inputs {
+            slow_path_calls::general_registers(allocation.inputs.iter().copied())
+                .intersection(slow_path_calls::slow_path_saved_registers::<M>())
+                .iter()
+                .collect()
+        } else {
+            RegisterList::new()
+        };
         self.emit_save_registers(&saved);
         let (published, registers) = self.emit_publish_frames(node, &saved)?;
         Ok((registers, published))

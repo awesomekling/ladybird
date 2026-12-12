@@ -38,27 +38,30 @@ pub(super) fn slow_path_saved_registers<M: PortableMacroAssembler>() -> GprSet {
     M::CALLER_SAVED_GPRS.intersection(M::ALLOCATABLE_GPRS)
 }
 
-/// The registers a slow path call of the node `allocation` is of saves, in
-/// the order of their words in the saves area: those that may hold values,
-/// except its output register, which is last if an input is there too, since
-/// passing the other inputs to the slow path may clobber it.
+/// The general registers holding values at the given locations.
+pub(super) fn general_registers(locations: impl Iterator<Item = Location>) -> GprSet {
+    let mut registers = GprSet::EMPTY;
+    for location in locations {
+        if let Location::Register(register) = location
+            && let super::Register::General(register) = super::register_of(register)
+        {
+            registers = registers.with(register);
+        }
+    }
+    registers
+}
+
+/// The registers the slow path needs, in saves area order. Even values whose last use is this
+/// call can be read while passing inputs, publishing inlined frames or taking a lazy exit.
 pub(super) fn slow_path_saved_registers_of<M: PortableMacroAssembler>(allocation: NodeAllocation) -> RegisterList<Gpr> {
-    let output = match allocation.output {
-        Some(Location::Register(register)) => Some(Gpr(register)),
-        _ => None,
-    };
-    let mut saved = slow_path_saved_registers::<M>();
-    if let Some(output) = output {
-        saved = saved.without(output);
-    }
-    let mut saved = saved.iter().collect::<RegisterList<_>>();
-    if let Some(output) = output
-        && slow_path_saved_registers::<M>().contains(output)
-        && allocation.inputs.contains(&Location::Register(output.0))
-    {
-        saved.push(output);
-    }
-    saved
+    let inputs = allocation.inputs.iter().copied();
+    let exits = allocation.exit_values.iter().map(|&(_, location)| location);
+    allocation
+        .live_across
+        .union(general_registers(inputs.chain(exits)))
+        .intersection(slow_path_saved_registers::<M>())
+        .iter()
+        .collect()
 }
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
@@ -102,7 +105,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let pushed = self.graph.frame_state_chain(frame_state).count() - 1;
         // NB: Compiled code writes the headers itself, unless a value they
         //     need is one it cannot write (a virtual object).
-        let compiled_code_writes_headers = saved.len() >= 5
+        let compiled_code_writes_headers = slow_path_saved_registers::<M>().len() >= 5
             && self.graph.frame_state_chain(frame_state).take(pushed).all(|id| {
                 let frame_state = self.graph.frame_state(id);
                 let arguments_base = self.snapshot.executables[frame_state.executable as usize]
@@ -271,10 +274,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Pushes the frame of each inlined call the frame state of `node` is
     /// in, from the outside in, uninitialized, with its headers: the `this`
     /// value and the arguments (Header translation, see `SiteKind::Publish`).
-    /// The `saved` registers, stored in the saves area, are free to clobber;
-    /// the first five serve as temps.
+    /// The first five caller-saved allocatable registers serve as temps. Any
+    /// values needed from them are already in the saves area.
     fn emit_published_frames(&mut self, node: NodeId, saved: &[Gpr]) -> Result<(), CompileFailure> {
         let scratch = self.pinned.scratch;
+        let temps = slow_path_saved_registers::<M>()
+            .iter()
+            .take(5)
+            .collect::<RegisterList<_>>();
 
         let frame_state = self
             .graph
@@ -355,15 +362,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 let crate::code::ResumeMode::ResumeAfter { dst } = caller.mode else {
                     unreachable!("callers of inlined calls resume after them");
                 };
-                let this = saved[3];
-                // NB: Writing `closure` and `this` clobbers saved registers,
+                let this = temps[3];
+                // NB: Writing `closure` and `this` clobbers caller-saved registers,
                 //     which frame state values may live in, so these two read
                 //     from the saves area, which holds all of them.
                 // NB: A frame of an inlined closure runs the closure that was
                 //     called.
                 let closure = match values.clone().find(|(slot, _, _)| *slot == crate::ir::CALLEE_SLOT) {
                     Some((_, location, repr)) => {
-                        let closure = saved[4];
+                        let closure = temps[4];
                         self.emit_frame_value(closure, location, repr, saved, true);
                         self.emit_unbox_cell(closure, closure);
                         Some(closure)
@@ -383,7 +390,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     construct.then_some(new_target).flatten(),
                     this,
                     closure,
-                    [saved[0], saved[1], saved[2]],
+                    [temps[0], temps[1], temps[2]],
                 )?;
                 clobbered = true;
             }
