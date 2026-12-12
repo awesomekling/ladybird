@@ -23,19 +23,15 @@ use ak::ZoneBitSet;
 pub struct Dominators<'w> {
     /// The immediate dominator of each block, if it has one.
     idom: ZoneVec<'w, Option<BlockId>>,
-    /// Whether each block is reachable from an entry.
-    reachable: ZoneVec<'w, bool>,
     /// When a depth first walk of the dominator tree enters and leaves each reachable block. A block dominates those
     /// it enters and leaves while it is entered.
     tree_intervals: ZoneVec<'w, (u32, u32)>,
     /// The children of each block in the dominator tree, in linear order.
     children: Lists<'w, BlockId>,
-    /// The reachable blocks in reverse postorder.
+    /// The reachable blocks in postorder.
     order: ZoneVec<'w, BlockId>,
-    /// The place of each reachable block in `order`, plus one.
+    /// Reverse postorder rank, starting at one. Unreachable blocks have rank zero.
     ranks: ZoneVec<'w, u32>,
-    /// Whether each block has an immediate dominator or the virtual root above every entry as its dominator so far.
-    processed: ZoneVec<'w, bool>,
     /// The blocks that a walk still has to enter or leave, and whether it is to leave them.
     pending: ZoneVec<'w, (BlockId, bool)>,
 }
@@ -49,12 +45,10 @@ impl<'w> Dominators<'w> {
     pub fn new_in(work: &'w Zone) -> Self {
         Self {
             idom: ZoneVec::new_in(work),
-            reachable: ZoneVec::new_in(work),
             tree_intervals: ZoneVec::new_in(work),
             children: Lists::new_in(work),
             order: ZoneVec::new_in(work),
             ranks: ZoneVec::new_in(work),
-            processed: ZoneVec::new_in(work),
             pending: ZoneVec::new_in(work),
         }
     }
@@ -67,12 +61,14 @@ impl<'w> Dominators<'w> {
     }
 
     /// Computes the dominators of `graph` with the iterative algorithm of Cooper,
-    /// Harvey and Kennedy, visiting blocks in reverse postorder. The lists then hold the dominators of `graph` as
+    /// Harvey and Kennedy, visiting blocks in postorder. The lists then hold the dominators of `graph` as
     /// it is now, and nothing of an earlier graph.
     pub fn compute(&mut self, graph: &Graph) {
         let count = graph.blocks.len();
-        self.reachable.clear();
-        self.reachable.resize(count, false);
+        // A reachable block gets its rank once we have visited its forward predecessors.
+        const UNRANKED: u32 = u32::MAX;
+        self.ranks.clear();
+        self.ranks.resize(count, 0);
         self.order.clear();
         self.order.reserve(count);
         self.pending.clear();
@@ -88,57 +84,58 @@ impl<'w> Dominators<'w> {
                 self.order.push(block);
                 continue;
             }
-            if self.reachable[block.index()] {
+            if self.ranks[block.index()] != 0 {
                 continue;
             }
-            self.reachable[block.index()] = true;
+            self.ranks[block.index()] = UNRANKED;
             self.pending.push((block, true));
             graph.control(block).op.for_each_successor(|successor| {
-                if !self.reachable[successor.index()] {
+                if self.ranks[successor.index()] == 0 {
                     self.pending.push((successor, false));
                 }
             });
         }
-        self.order.reverse();
-        // NB: Rank zero is the virtual root. Walking to an immediate
-        //     dominator decreases the rank, avoiding ancestor-depth scans.
-        self.ranks.clear();
-        self.ranks.resize(count, 0);
-        for (index, block) in self.order.iter().enumerate() {
-            self.ranks[block.index()] = index as u32 + 1;
-        }
 
-        // NB: `None` with `processed` set means "dominated by the virtual root".
+        // In reverse postorder only back edges can have unranked sources. Without
+        // those edges the first pass already gives the final dominator tree.
         self.idom.clear();
         self.idom.resize(count, None);
-        self.processed.clear();
-        self.processed.resize(count, false);
-        let mut changed = true;
-        while changed {
-            changed = false;
-            for block in self.order.iter().map(|block| block.index()) {
+        let mut first_pass = true;
+        loop {
+            let mut revisit = false;
+            for (index, block) in self.order.iter().rev().enumerate() {
+                let block = block.index();
                 let predecessors = &graph.blocks[block].predecessors;
-                let new_idom = if predecessors.is_empty() {
-                    None
-                } else {
-                    let mut candidates = predecessors
-                        .iter()
-                        .filter(|predecessor| self.processed[predecessor.index()]);
-                    let Some(first) = candidates.next() else {
-                        continue;
-                    };
-                    let mut new_idom = Some(*first);
-                    for predecessor in candidates {
-                        new_idom = intersect(&self.idom, &self.ranks, new_idom, Some(*predecessor));
-                    }
-                    new_idom
-                };
-                if !self.processed[block] || self.idom[block] != new_idom {
-                    self.processed[block] = true;
-                    self.idom[block] = new_idom;
-                    changed = true;
+                if !first_pass && predecessors.len() < 2 {
+                    continue;
                 }
+                let mut candidates =
+                    predecessors
+                        .iter()
+                        .copied()
+                        .filter(|predecessor| match self.ranks[predecessor.index()] {
+                            0 => false,
+                            UNRANKED => {
+                                revisit = true;
+                                false
+                            }
+                            _ => true,
+                        });
+                let mut new_idom = candidates.next();
+                for predecessor in candidates {
+                    new_idom = intersect(&self.idom, &self.ranks, new_idom, Some(predecessor));
+                }
+                if first_pass {
+                    self.ranks[block] = index as u32 + 1;
+                } else if self.idom[block] != new_idom {
+                    revisit = true;
+                }
+                self.idom[block] = new_idom;
             }
+            if !revisit {
+                break;
+            }
+            first_pass = false;
         }
         self.compute_children();
         self.compute_tree_intervals();
@@ -148,17 +145,13 @@ impl<'w> Dominators<'w> {
         let count = self.idom.len();
         self.children.begin_counts(count);
         for block in 0..count {
-            if let Some(idom) = self.idom[block]
-                && self.reachable[block]
-            {
+            if let Some(idom) = self.idom[block] {
                 self.children.count(idom.index());
             }
         }
         self.children.end_counts(BlockId(0));
         for block in 0..count {
-            if let Some(idom) = self.idom[block]
-                && self.reachable[block]
-            {
+            if let Some(idom) = self.idom[block] {
                 self.children.fill(idom.index(), BlockId::from_index(block));
             }
         }
@@ -172,7 +165,7 @@ impl<'w> Dominators<'w> {
         let mut time = 0;
         self.pending.clear();
         for block in 0..count {
-            if self.reachable[block] && self.idom[block].is_none() {
+            if self.ranks[block] != 0 && self.idom[block].is_none() {
                 self.pending.push((BlockId::from_index(block), false));
             }
         }
@@ -195,7 +188,7 @@ impl<'w> Dominators<'w> {
     }
 
     pub fn is_reachable(&self, block: BlockId) -> bool {
-        self.reachable[block.index()]
+        self.ranks[block.index()] != 0
     }
 
     /// The predecessors of `header` that it dominates: the sources of the
@@ -246,7 +239,7 @@ impl<'w> Dominators<'w> {
     pub fn dominates(&self, dominator: BlockId, block: BlockId) -> bool {
         // OPTIMIZATION: Walking up from the block would take time proportional to the depth of the dominator tree,
         //               which is large in long straight-line code with many branches, like inlined assertions.
-        if self.reachable[dominator.index()] && self.reachable[block.index()] {
+        if self.is_reachable(dominator) && self.is_reachable(block) {
             let (enter, leave) = self.tree_intervals[dominator.index()];
             let (block_enter, block_leave) = self.tree_intervals[block.index()];
             return enter <= block_enter && block_leave <= leave;
