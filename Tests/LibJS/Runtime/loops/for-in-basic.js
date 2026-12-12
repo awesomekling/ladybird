@@ -38,6 +38,19 @@ test("iterate through typed array", () => {
     expect(a).toEqual(["0", "1"]);
 });
 
+test("lazy function properties shadow enumerable properties of the prototype", () => {
+    const prototype = { name: 1, length: 2, prototype: 3, inherited: 4 };
+    function collect(fn) {
+        Object.setPrototypeOf(fn, prototype);
+        const keys = [];
+        for (const key in fn) keys.push(key);
+        return keys;
+    }
+
+    expect(collect(function () {})).toEqual(["inherited"]);
+    expect(collect(() => {})).toEqual(["prototype", "inherited"]);
+});
+
 test("array magical length shadows enumerable length higher in prototype chain", () => {
     const tail = { length: 1 };
     const array_prototype = [];
