@@ -226,6 +226,32 @@ impl GraphBuilder<'_, '_> {
         Ok((storage, index))
     }
 
+    /// For `if (index in object) ... object[index]`, use the load's feedback
+    /// to speculate at the membership test. An in-bounds packed element
+    /// always exists. The load can then reuse both checks.
+    pub(super) fn try_check_packed_element(
+        &mut self,
+        dst: Operand,
+        index: Operand,
+        object: Operand,
+    ) -> Result<bool, CompileFailure> {
+        let next = self.function.instruction_index + 1;
+        let instructions = self.function.instructions;
+        if let Some(branch) = instructions.get(next)
+            && let Instruction::JumpFalse { condition, .. } = branch.instruction
+            && condition == dst
+            && let Some(load) = instructions.get(next + 1)
+            && let Instruction::GetByValue { base, property, .. } = load.instruction
+            && base == object
+            && property == index
+            && self.speculated_elements_kind(&load.instruction) == Some(ElementsKind::Packed)
+        {
+            self.element_access(ElementsKind::Packed, object, index)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Builds `dst = base[property]` as an element load, if the keyed
     /// feedback speculates on one elements kind. Returns false, having built
     /// nothing, otherwise.

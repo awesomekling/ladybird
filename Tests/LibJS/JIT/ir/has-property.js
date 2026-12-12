@@ -43,3 +43,19 @@ jit.compile(choose);
 // CHECK: [[RESULT:v[0-9]+]] = ProbeHasOwnProperty
 // CHECK-NEXT: BranchTaggedEquals ([[RESULT]], #empty)
 // CHECK: BranchTaggedEquals ([[RESULT]], #true)
+
+// An in-bounds packed load already checks that the element is present.
+function readIfPresent(o, k) {
+    if (k in o) return o[k];
+    return -1;
+}
+jit.prepare(readIfPresent);
+for (let i = 0; i < 10; ++i) readIfPresent([1, 2], i % 2);
+jit.compile(readIfPresent);
+
+// CHECK-FUNCTION: readIfPresent
+// CHECK-PASS: frame initialization
+// CHECK-NOT: ProbeHasProperty
+// CHECK-COUNT-1: CheckElements Packed
+// CHECK-COUNT-1: CheckBounds
+// CHECK: LoadElementAt Packed

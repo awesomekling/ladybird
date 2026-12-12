@@ -564,6 +564,11 @@ impl<'a> GraphBuilder<'a, '_> {
         if self.holds_virtual_arguments(lhs) || self.holds_virtual_arguments(rhs) {
             return Ok(None);
         }
+        if self.try_check_packed_element(dst, lhs, rhs)? {
+            let present = self.constant(value::TRUE);
+            self.write(dst, present)?;
+            return Ok(Some(Flow::Continue));
+        }
         let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
         let has = self.probe_has_property(false, rhs, lhs)?;
         let has = self.branch_if_empty(&mut slow_paths, has);
