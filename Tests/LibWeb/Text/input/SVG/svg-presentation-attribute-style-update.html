@@ -20,6 +20,16 @@ test(() => {
     target.removeAttribute("transform");
     println(getComputedStyle(target).transform);
 
+    const sibling = document.createElementNS(target.namespaceURI, "rect");
+    target.parentNode.appendChild(sibling);
+    document.body.offsetWidth;
+    target.setAttribute("fill", "blue");
+    sibling.clientLeft;
+    println(getComputedStyle(target).fill);
+    target.parentNode.setAttribute("fill", "green");
+    println(getComputedStyle(sibling).fill);
+    target.parentNode.removeAttribute("fill");
+
     const namespacedTarget = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     namespacedTarget.setAttribute("fill", "red");
     document.body.appendChild(namespacedTarget);
