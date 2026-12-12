@@ -4297,7 +4297,9 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
-    let mut cache = vec![0u64; ENTRY_WORDS << 11];
+    let mut storage = vec![0u64; (ENTRY_WORDS << 11) + 16];
+    let start = storage.as_ptr().align_offset(128);
+    let cache = &mut storage[start..];
     fake.keyed_lookup_cache.set(cache.as_ptr() as u64);
     let shape = fake.shape.as_ptr() as u64;
     let index = keyed_cache_index(shape, NAME);
@@ -4330,6 +4332,15 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     fake.cache_kind.set(crate::snapshot::PropertyCacheKind::Megamorphic);
     fake.property_key_name = NAME;
     assert_eq!(fake.get(fake.value()), value::int32(11));
+    // A colliding lookup displaced the entry to the other slot.
+    let other = (index ^ 1) * ENTRY_WORDS;
+    let primary = index * ENTRY_WORDS;
+    for word in 0..ENTRY_WORDS {
+        cache.swap(primary + word, other + word);
+    }
+    assert_eq!(fake.get(fake.value()), value::int32(11));
+    assert_eq!(get(&fake, key.value()), value::int32(11));
+    let index = index ^ 1;
     fake.caches[1] = 0;
     fake.cache_kind.set(crate::snapshot::PropertyCacheKind::KeyedGeneric);
     assert_eq!(get(&fake, key.value()), value::int32(11));
@@ -4352,7 +4363,9 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
-    let mut cache = vec![0u64; ENTRY_WORDS << 11];
+    let mut storage = vec![0u64; (ENTRY_WORDS << 11) + 16];
+    let start = storage.as_ptr().align_offset(128);
+    let cache = &mut storage[start..];
     fake.keyed_store_cache.set(cache.as_ptr() as u64);
     let shape = fake.shape.as_ptr() as u64;
     let index = keyed_cache_index(shape, NAME);
@@ -4377,6 +4390,9 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     assert_eq!(fake.properties[2], value::int32(11));
     // A writable own data property of the shape, with the shape's
     // dictionary generation.
+    // Put the matching entry in the second slot with the same name on a different shape in the first.
+    cache[index * ENTRY_WORDS + 5] = NAME;
+    let index = index ^ 1;
     let entry = &mut cache[index * ENTRY_WORDS..(index + 1) * ENTRY_WORDS];
     entry[0] = 2 | 1 << 32;
     entry[1] = 5;
