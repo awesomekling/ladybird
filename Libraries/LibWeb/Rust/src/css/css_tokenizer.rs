@@ -808,21 +808,21 @@ pub(crate) enum Comments {
     Separating,
 }
 
-pub(crate) type SmallParserTokenList = SmallVec<[ParserToken; 8]>;
-
-pub(crate) fn tokenize_for_parser_without_source<'a>(input: impl Into<TokenizerInput<'a>>) -> SmallParserTokenList {
-    let mut tokens = SmallParserTokenList::new();
-    tokenize(input.into(), |token, _| {
-        if matches!(token.token_type, TokenType::EndOfFile) {
-            return;
-        }
-        // NB: These tokens are parsed to a value and dropped. No list of them is kept that a later comparison of
-        //     identifiers by identity would be for, so the identifiers are not interned.
-        tokens.push(parser_token(token, ParserSource::Empty, |value| {
-            ParserString::Inline(value.clone())
-        }));
-    });
-    tokens
+impl FilteredTokenizerInput<'_> {
+    /// Stream tokens straight into the component value parser when the caller needs no source text.
+    pub(crate) fn tokens_without_source(&self) -> impl Iterator<Item = ParserToken> {
+        let mut tokenizer = Tokenizer::new(self.as_input());
+        std::iter::from_fn(move || {
+            let token = tokenizer.next_token();
+            if matches!(token.token_type, TokenType::EndOfFile) {
+                return None;
+            }
+            // These tokens only live for the parse, so their identifiers need no interning.
+            Some(parser_token(&token, ParserSource::Empty, |value| {
+                ParserString::Inline(value.clone())
+            }))
+        })
+    }
 }
 
 fn parser_token(
