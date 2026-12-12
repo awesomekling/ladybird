@@ -930,8 +930,14 @@ void Document::mark_style_attribute_dirty(Element& element)
 
 void Document::mark_svg_presentation_attribute_style_dirty(SVG::SVGElement& element)
 {
-    if (element.is_connected())
-        m_elements_with_dirty_svg_presentation_attribute_style.set(element);
+    if (!element.is_connected() || m_elements_with_dirty_svg_presentation_attribute_style.contains(element))
+        return;
+
+    // The style engine will take all the changed attributes together when
+    // we publish the element's hints. One declaration change covers them.
+    m_elements_with_dirty_svg_presentation_attribute_style.set(element);
+    if (!suppresses_attribute_style_invalidation())
+        CSS::record_element_declarations_changed(element, CSS::ElementDeclarationKind::SvgPresentationAttribute, true, true);
 }
 
 void Document::flush_dirty_svg_presentation_attribute_styles()
