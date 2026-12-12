@@ -54,9 +54,7 @@ RefPtr<CSS::StyleValue const> parse_css_value(CSS::Parser::ParsingParams const& 
 
 RefPtr<CSS::StyleValue const> parse_css_value(CSS::Parser::ParsingParams const& context, Utf16View string, CSS::PropertyID property_id)
 {
-    if (string.is_empty())
-        return nullptr;
-    return CSS::Parser::Parser { context }.parse_as_css_value(string, property_id);
+    return CSS::StyleValue::adopt_rust_style_value_data(CSS::Parser::Parser { context }.parse_as_css_value(string, property_id));
 }
 
 RefPtr<CSS::StyleValue const> parse_css_type(CSS::Parser::ParsingParams const& context, Utf16View string, CSS::ValueType value_type)

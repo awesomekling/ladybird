@@ -62,7 +62,7 @@ public:
     void update_boxes_clipped_by_enclosing_clip_path_after_style_change(Layout::BegunRead const&, CSS::InstalledStyle const& old_style, CSS::InstalledStyle const& new_style);
     void note_svg_paint_resource_description_may_have_changed();
 
-    RefPtr<CSS::StyleValue const> parse_presentation_attribute(CSS::PropertyID, Utf16View) const;
+    RefPtr<CSS::StyleValue const> parse_presentation_attribute(CSS::PropertyID, Utf16String const&) const;
 
 protected:
     explicit SVGElement(DOM::RustMadePrefix);

@@ -140,7 +140,7 @@ Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::
         // ‘attributeName’ attributes.
         // NB: If any values are not legal, the document fragment is in error, so the animation does not apply.
         for (auto item : split_semicolon_separated_list(*values_attribute)) {
-            auto value = target.parse_presentation_attribute(property_id, item);
+            auto value = target.parse_presentation_attribute(property_id, Utf16String::from_utf16(item));
             if (!value)
                 return {};
             values.append(move(value));
@@ -148,14 +148,14 @@ Vector<SVGKeyframe> SVGAnimateElement::keyframes(SVGElement const& target, CSS::
     } else {
         // FIXME: Support by animations.
         auto to = get_attribute(AttributeNames::to);
-        auto to_value = to.has_value() ? target.parse_presentation_attribute(property_id, to->utf16_view()) : nullptr;
+        auto to_value = to.has_value() ? target.parse_presentation_attribute(property_id, *to) : nullptr;
         if (!to_value)
             return {};
 
         // NB: Without a from value, this is a to animation, which animates from the underlying value.
         RefPtr<CSS::StyleValue const> from_value;
         if (auto from = get_attribute(AttributeNames::from); from.has_value()) {
-            from_value = target.parse_presentation_attribute(property_id, from->utf16_view());
+            from_value = target.parse_presentation_attribute(property_id, *from);
             if (!from_value)
                 return {};
         }

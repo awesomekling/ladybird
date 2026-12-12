@@ -67,6 +67,8 @@ public:
     explicit operator bool() const { return m_value; }
     StyleValueFFI::StyleValueData const* data() const { return m_value; }
 
+    [[nodiscard]] StyleValueFFI::StyleValueData const* leak_ptr() { return exchange(m_value, nullptr); }
+
     // Two handles are the same value when they name the same allocation or hold equal values. A
     // defaulted comparison would only ever see the addresses, and a recomputed style builds a fresh
     // allocation for a declaration that has not changed.

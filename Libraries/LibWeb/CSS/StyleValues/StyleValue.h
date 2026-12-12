@@ -200,6 +200,12 @@ public:
 
     // Wrap a transferred strong Rust reference in its corresponding typed C++ facade.
     static ValueComparingNonnullRefPtr<StyleValue const> adopt_rust_style_value_data(StyleValueFFI::StyleValueData const*);
+    static RefPtr<StyleValue const> adopt_rust_style_value_data(RustStyleValueHandle handle)
+    {
+        if (!handle)
+            return nullptr;
+        return adopt_rust_style_value_data(handle.leak_ptr());
+    }
     static ValueComparingNonnullRefPtr<StyleValue const> create_guaranteed_invalid();
 
     // Mint a fresh typed facade for a Rust payload child, taking a new strong reference.
