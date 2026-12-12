@@ -288,6 +288,23 @@ pub trait PortableMacroAssembler: Sized {
     fn branch64_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label);
     /// Compares the 64-bit value at `address` with `imm`.
     fn branch64_memory_imm(&mut self, condition: Condition, address: &Address, imm: i64, target: Label);
+    /// Branches if the masked bits in memory are zero or nonzero. May clobber `temp`.
+    fn branch_test8_memory(&mut self, condition: Condition, address: &Address, mask: u8, temp: Gpr, target: Label) {
+        self.load8(temp, address);
+        self.branch_test32(condition, temp, u32::from(mask), target);
+    }
+
+    fn branch_test16_memory(&mut self, condition: Condition, address: &Address, mask: u16, temp: Gpr, target: Label) {
+        if cfg!(target_endian = "little")
+            && let Ok(byte) = u8::try_from(mask)
+        {
+            self.branch_test8_memory(condition, address, byte, temp, target);
+        } else {
+            self.load16(temp, address);
+            self.branch_test32(condition, temp, u32::from(mask), target);
+        }
+    }
+
     /// Branches on `value & mask`; `condition` is one of Zero, NonZero,
     /// Negative or PositiveOrZero.
     fn branch_test32(&mut self, condition: Condition, value: Gpr, mask: u32, target: Label);

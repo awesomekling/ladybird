@@ -318,21 +318,26 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let flags =
             self.runtime.dynamic_calls.object_flag_is_ecmascript_function | layout.object_flag_has_magical_length;
         if flags != 0 {
-            self.masm
-                .load16(scratch, &Address::new(object, offsets.object_flags as i32));
-            self.masm
-                .branch_test32(Condition::NonZero, scratch, u32::from(flags), cacheable);
+            self.masm.branch_test16_memory(
+                Condition::NonZero,
+                &Address::new(object, offsets.object_flags as i32),
+                flags,
+                scratch,
+                cacheable,
+            );
         }
         if layout.object_methods_is_cacheable_for_property_absence == 0 || layout.class_object_methods == 0 {
             self.masm.jump(miss);
         } else {
             self.masm
                 .load64(shape, &Address::new(shape, layout.class_object_methods as i32));
-            self.masm.load8(
-                scratch,
+            self.masm.branch_test8_memory(
+                Condition::Zero,
                 &Address::new(shape, layout.object_methods_is_cacheable_for_property_absence as i32),
+                u8::MAX,
+                scratch,
+                miss,
             );
-            self.masm.branch_test32(Condition::Zero, scratch, 0xff, miss);
         }
         self.masm.bind(cacheable);
     }
@@ -655,11 +660,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             0,
             probe,
         );
-        self.masm.load8(
-            scratch,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(entry, layout.property_lookup_cache_entry_writes_data_property as i32),
+            u8::MAX,
+            scratch,
+            no_data_write,
         );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, no_data_write);
         // NB: The address uses the scratch register, so the tag check must not.
         let property = self.cached_property_address(&registers, object);
         self.masm.load64(entry, &property);
@@ -748,10 +755,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let flags = layout.object_flag_may_interfere
             | layout.object_flag_requires_slow_add_own_property
             | layout.object_flag_has_magical_length;
-        self.masm
-            .load16(scratch, &Address::new(object, offsets.object_flags as i32));
-        self.masm
-            .branch_test32(Condition::NonZero, scratch, u32::from(flags), miss);
+        self.masm.branch_test16_memory(
+            Condition::NonZero,
+            &Address::new(object, offsets.object_flags as i32),
+            flags,
+            scratch,
+            miss,
+        );
         let valid_chain = self.masm.new_label();
         self.masm
             .load64(shape, &Address::new(entry, fields.prototype_chain_validity));

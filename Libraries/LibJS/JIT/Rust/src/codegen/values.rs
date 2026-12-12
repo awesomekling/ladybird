@@ -52,14 +52,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .branch32_imm(Condition::NotEqual, scratch, i32::from(value::OBJECT_TAG), not_object);
         if self.htmldda_objects_may_exist() {
             self.emit_unbox_cell(scratch, value);
-            self.masm.load16(
-                scratch,
-                &Address::new(scratch, self.runtime.offsets.object_flags as i32),
-            );
-            self.masm.branch_test32(
+            self.masm.branch_test16_memory(
                 Condition::Zero,
+                &Address::new(scratch, self.runtime.offsets.object_flags as i32),
+                self.runtime.layout.object_flag_is_htmldda,
                 scratch,
-                u32::from(self.runtime.layout.object_flag_is_htmldda),
                 if_true,
             );
             self.masm.jump(if_false);

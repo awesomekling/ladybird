@@ -470,11 +470,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 layout.property_lookup_cache_entry_type_add_own_property as i32,
                 add,
             );
-            self.masm.load8(
-                scratch,
+            self.masm.branch_test8_memory(
+                Condition::Zero,
                 &Address::new(entry, layout.property_lookup_cache_entry_writes_data_property as i32),
+                u8::MAX,
+                scratch,
+                fail,
             );
-            self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
             // NB: The address uses the scratch register, so the tag check must not.
             let property = self.keyed_cache_property_address(object, entry, shape);
             self.masm.load64(entry, &property);
@@ -659,14 +661,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.branch_on_tag(Condition::NotEqual, key, value::INT32_TAG, scratch, not_index);
         self.masm.branch_test32(Condition::NonZero, key, 0x8000_0000, probe);
         self.emit_unbox_cell(address, object);
-        self.masm.load16(
-            scratch,
-            &Address::new(address, self.runtime.offsets.object_flags as i32),
-        );
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::NonZero,
+            &Address::new(address, self.runtime.offsets.object_flags as i32),
+            layout.object_flag_is_typed_array | layout.object_flag_may_interfere,
             scratch,
-            u32::from(layout.object_flag_is_typed_array | layout.object_flag_may_interfere),
             probe,
         );
         self.masm.load8(

@@ -990,6 +990,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         });
     }
 
+    fn branch_test8_memory(&mut self, condition: Condition, address: &Address, mask: u8, _temp: Gpr, target: Label) {
+        debug_assert!(matches!(condition, Condition::Zero | Condition::NonZero));
+        self.branch_group(|m| {
+            m.assembler.test8_mi(address, mask);
+            m.assembler.jcc(condition_code(condition), target);
+        });
+    }
+
     fn branch_test32(&mut self, condition: Condition, value: Gpr, mask: u32, target: Label) {
         self.branch_group(|m| {
             m.test_mask(W32, value, u64::from(mask));

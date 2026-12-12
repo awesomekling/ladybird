@@ -2610,8 +2610,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     fn branch_if_frame_initialized(&mut self, target: Label) {
         let scratch = self.pinned.scratch;
         let flag = self.frame_field(self.runtime.offsets.execution_context_frame_initialized);
-        self.masm.load8(scratch, &flag);
-        self.masm.branch_test32(Condition::NonZero, scratch, 0xFF, target);
+        self.masm
+            .branch_test8_memory(Condition::NonZero, &flag, u8::MAX, scratch, target);
     }
 
     /// `PublishFrame`: makes the frame the running execution context, which
@@ -2699,14 +2699,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let done = self.masm.new_label();
         self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, not_callable);
         self.emit_unbox_cell(scratch, value);
-        self.masm.load16(
-            scratch,
-            &Address::new(scratch, self.runtime.offsets.object_flags as i32),
-        );
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(scratch, self.runtime.offsets.object_flags as i32),
+            self.runtime.object_flag_is_function,
             scratch,
-            u32::from(self.runtime.object_flag_is_function),
             not_callable,
         );
         self.masm.move_imm64(output, value::TRUE);
@@ -2811,10 +2808,13 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     BranchCondition::MagicalLength => self.runtime.layout.object_flag_has_magical_length,
                     _ => self.runtime.layout.object_flag_is_extensible,
                 };
-                self.masm
-                    .load16(scratch, &Address::new(input, self.runtime.offsets.object_flags as i32));
-                self.masm
-                    .branch_test32(when(Condition::NonZero), scratch, u32::from(flag), target);
+                self.masm.branch_test16_memory(
+                    when(Condition::NonZero),
+                    &Address::new(input, self.runtime.offsets.object_flags as i32),
+                    flag,
+                    scratch,
+                    target,
+                );
             }
             BranchCondition::NonNegativeInt32 => {
                 // NB: The int32 tag, then zeros down to the sign bit.

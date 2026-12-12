@@ -53,12 +53,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let scratch = self.pinned.scratch;
         self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, fail);
         self.emit_unbox_cell(object, value);
-        self.masm
-            .load16(scratch, &Address::new(object, self.runtime.offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(object, self.runtime.offsets.object_flags as i32),
+            self.runtime.layout.object_flag_is_typed_array,
             scratch,
-            u32::from(self.runtime.layout.object_flag_is_typed_array),
             fail,
         );
     }
@@ -79,12 +78,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
         self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, fail);
         self.emit_unbox_cell(object, value);
-        self.masm
-            .load16(scratch, &Address::new(object, self.runtime.offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::NonZero,
+            &Address::new(object, self.runtime.offsets.object_flags as i32),
+            layout.object_flag_is_typed_array | layout.object_flag_may_interfere,
             scratch,
-            u32::from(layout.object_flag_is_typed_array | layout.object_flag_may_interfere),
             fail,
         );
         self.masm.load8(
@@ -128,12 +126,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let scratch = self.pinned.scratch;
         self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, exit);
         self.emit_unbox_cell(object, value);
-        self.masm
-            .load16(scratch, &Address::new(object, self.runtime.offsets.object_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test16_memory(
             Condition::Zero,
+            &Address::new(object, self.runtime.offsets.object_flags as i32),
+            self.runtime.layout.object_flag_has_magical_length,
             scratch,
-            u32::from(self.runtime.layout.object_flag_has_magical_length),
             exit,
         );
     }
