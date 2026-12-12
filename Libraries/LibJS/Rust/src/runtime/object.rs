@@ -4424,11 +4424,16 @@ impl Object {
     }
 
     fn grow_indexed_elements(&self, needed_capacity: u32) {
-        // Grow by at least 50% to reduce copying during dense fills.
+        // Keep the first allocation small. Once an array outgrows it, skip the three- and four-slot
+        // size classes so a sequence of appends doesn't copy the entire array on each store.
         let old_capacity = self.indexed_elements_capacity();
-        let new_capacity = needed_capacity
-            .max(old_capacity.saturating_add(old_capacity / 2))
-            .max(2);
+        let new_capacity = if old_capacity == 0 {
+            needed_capacity.max(2)
+        } else {
+            needed_capacity
+                .max(old_capacity.saturating_add(old_capacity / 2))
+                .max(6)
+        };
 
         let new_elements = self.allocate_indexed_elements(new_capacity);
 
@@ -4604,11 +4609,6 @@ impl Object {
     pub fn indexed_put(&self, index: u32, value: Value, attributes: PropertyAttributes) {
         let storing_hole = value.is_empty();
         let kind = self.indexed_storage_kind();
-        let mut materialized_elements = 0;
-        if kind == IndexedStorageKind::Packed || kind == IndexedStorageKind::Holey {
-            materialized_elements = self.indexed_packed_element_count();
-        }
-
         if kind == IndexedStorageKind::Dictionary {
             self.indexed_put_into_dictionary(index, value, attributes);
             return;
@@ -4621,13 +4621,15 @@ impl Object {
             return;
         }
 
+        let capacity = self.indexed_elements_capacity();
+        let materialized_elements = self.indexed_array_like_size().min(capacity);
         // Check for sparse threshold
         let makes_dictionary =
             if u64::from(index) > u64::from(materialized_elements) + u64::from(SPARSE_ARRAY_HOLE_THRESHOLD) {
                 !self.keeps_dense_storage_for(index, materialized_elements)
             } else {
                 kind == IndexedStorageKind::Holey
-                    && index >= self.indexed_elements_capacity()
+                    && index >= capacity
                     && !self.keeps_holey_storage_growing_for(index, materialized_elements)
             };
         if makes_dictionary {
@@ -4650,7 +4652,7 @@ impl Object {
         }
 
         // Packed or Holey
-        if index >= materialized_elements {
+        if index >= capacity {
             self.ensure_indexed_elements(index + 1);
         }
 
