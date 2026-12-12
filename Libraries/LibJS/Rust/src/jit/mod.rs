@@ -88,12 +88,6 @@ fn frames_above(vm: &Vm, frame: NonNull<ExecutionContext>) -> Option<Vec<NonNull
     None
 }
 
-/// What calls of an executable without JIT code enter through its slot in the JIT entry table.
-pub fn not_compiled_call_entry() -> *const core::ffi::c_void {
-    libjs_runtime_macros::jit_function_address!(entry_exit::libjs_jit_not_compiled_call_entry)
-        as *const core::ffi::c_void
-}
-
 /// Which interpreter handlers an executable's frames run with. Each tier's value is the index of its dispatch table
 /// in the VM's dispatch tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +229,7 @@ impl JitState {
             .then(dispatch_tables::unprofiled_dispatch_table);
         let entry_table = options
             .enabled
-            .then(|| entry_table::JitEntryTable::new(not_compiled_call_entry()));
+            .then(|| entry_table::JitEntryTable::new(entry_exit::libjs_jit_not_compiled_call_entry));
         let stress_random = StressRandom::new(options.seed);
         let stress_invalidation_countdown = Cell::new(options.stress_invalidate);
         let stress_exit_countdown = Box::new(Cell::new(0));
