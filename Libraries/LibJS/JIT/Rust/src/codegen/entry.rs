@@ -26,15 +26,29 @@ use crate::asm::GprSet;
 use crate::asm::PortableMacroAssembler;
 
 /// Generates the entry trampoline.
-pub fn generate_entry_trampoline<M: PortableMacroAssembler>() -> Result<Column<u8>, CompileFailure> {
+pub fn generate_entry_trampoline<M: PortableMacroAssembler>(
+    heap_base: u64,
+    offset_mask: u64,
+) -> Result<Column<u8>, CompileFailure> {
     let (_, pinned) = target_registers::<M>();
     let arguments = M::ARGUMENT_GPRS;
-    let frame = M::frame(GprSet::EMPTY.with(pinned.vm).with(pinned.scratch), FprSet::EMPTY, 0);
+    let mut saved = GprSet::EMPTY.with(pinned.vm).with(pinned.scratch);
+    if let Some(base) = pinned.heap_base {
+        saved = saved.with(base);
+    }
+    let frame = M::frame(saved, FprSet::EMPTY, 0);
     let work = Zone::new(STUB_ZONE_LIMIT, c"JIT entry trampoline");
     let mut code = Column::new(STUB_CODE_LIMIT, c"JIT entry trampoline code");
     let mut masm = M::new(&mut code, &work);
     masm.emit_prologue(&frame);
     masm.move64(pinned.vm, arguments[0]);
+    if let Some(base) = pinned.heap_base {
+        // The aligned base has a free low byte. BZHI reads just that byte for the number of bits
+        // to keep, and the addressing mode subtracts it again when adding the base to the offset.
+        assert_eq!(heap_base & 0xff, 0);
+        assert!(offset_mask.wrapping_add(1).is_power_of_two());
+        masm.move_imm64(base, heap_base | u64::from(offset_mask.trailing_ones()));
+    }
     masm.call_register(arguments[2]);
     masm.emit_epilogue(&frame);
     masm.ret();

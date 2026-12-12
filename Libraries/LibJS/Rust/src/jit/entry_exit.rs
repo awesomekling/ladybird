@@ -58,7 +58,7 @@ fn enter_from_native_code(vm: &Vm, frame: NonNull<ExecutionContext>, entry: JitE
     // NB: The frame runs in the interpreter once the code returns other than with EntryStatus::Returned, and is
     //     popped otherwise.
     frame_ref.runs_jit_code.set(true);
-    let trampoline = vm.jit.entry_trampoline();
+    let trampoline = vm.jit.entry_trampoline(vm);
     // SAFETY: The entry is for the frame's executable, whose frame is fully built and running.
     let result = unsafe { trampoline(core::ptr::from_ref(vm), frame.as_ptr(), entry) };
     frame_ref.runs_jit_code.set(false);

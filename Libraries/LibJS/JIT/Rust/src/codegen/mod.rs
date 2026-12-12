@@ -141,6 +141,8 @@ const CONTINUATION_BIT: u64 = 1 << 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PinnedRegisters {
     pub vm: Gpr,
+    /// The heap region base with the offset width in its low byte (see `entry`).
+    pub heap_base: Option<Gpr>,
     pub frame: Gpr,
     /// The register allocator's scratch register: moves between stack slots
     /// go through it, and node lowerings may clobber it.
@@ -148,23 +150,27 @@ pub struct PinnedRegisters {
 }
 
 /// The register allocator's view of the target, and the registers codegen
-/// pins: the first three callee-saved allocatable registers.
+/// pins out of the callee-saved allocatable registers.
 pub fn target_registers<M: PortableMacroAssembler>() -> (RegisterSet, PinnedRegisters) {
     let mut callee_saved = M::CALLEE_SAVED_GPRS.intersection(M::ALLOCATABLE_GPRS).iter();
     let mut next = || {
         callee_saved
             .next()
-            .expect("the target has three callee-saved registers")
+            .expect("the target has enough callee-saved registers")
     };
     let pinned = PinnedRegisters {
         vm: next(),
         frame: next(),
         scratch: next(),
+        heap_base: M::has_zero_high_bits().then(next),
     };
-    let allocatable = M::ALLOCATABLE_GPRS
+    let mut allocatable = M::ALLOCATABLE_GPRS
         .without(pinned.vm)
         .without(pinned.frame)
         .without(pinned.scratch);
+    if let Some(base) = pinned.heap_base {
+        allocatable = allocatable.without(base);
+    }
     // NB: Lowerings compute with the first floating point registers (see
     //     `Codegen::lowering_fpr()`), which hold no values.
     let allocatable_fprs = M::ALLOCATABLE_FPRS
@@ -2525,8 +2531,25 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// `dst = heap_region_base + (value & offset_mask)`, the cell pointer of
     /// a cell value, which is in the heap region whatever the value is.
     fn emit_unbox_cell(&mut self, dst: Gpr, value: Gpr) {
-        self.masm.and64_imm(dst, value, self.runtime.heap_region_offset_mask);
-        self.masm.add64_imm(dst, dst, self.runtime.heap_region_base as i64);
+        if let Some(base) = self.pinned.heap_base {
+            self.masm.zero_high_bits(dst, value, base);
+        } else {
+            self.masm.and64_imm(dst, value, self.runtime.heap_region_offset_mask);
+        }
+        self.add_heap_base(dst, crate::asm::Scale::One);
+    }
+
+    fn add_heap_base(&mut self, dst: Gpr, scale: crate::asm::Scale) {
+        if let Some(base) = self.pinned.heap_base {
+            let bias = self.runtime.heap_region_offset_mask.trailing_ones() as i32;
+            self.masm
+                .load_effective_address(dst, &Address::indexed(base, dst, scale, -bias));
+        } else {
+            if scale != crate::asm::Scale::One {
+                self.masm.shl64_imm(dst, dst, scale.log2());
+            }
+            self.masm.add64_imm(dst, dst, self.runtime.heap_region_base as i64);
+        }
     }
 
     /// `dst = the class of the cell at cell`, which the cell's block holds,
@@ -2551,8 +2574,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// compressed cell pointer in `dst` (zero-extended, not null) names,
     /// which is in the heap region whatever its 32 bits are.
     fn emit_decompress_cell(&mut self, dst: Gpr) {
-        self.masm.shl64_imm(dst, dst, COMPRESSED_POINTER_SHIFT);
-        self.masm.add64_imm(dst, dst, self.runtime.heap_region_base as i64);
+        const _: () = assert!(crate::asm::Scale::Eight.log2() == COMPRESSED_POINTER_SHIFT);
+        self.add_heap_base(dst, crate::asm::Scale::Eight);
     }
 
     /// Loads the compressed cell pointer field at `address`, which is not

@@ -983,7 +983,11 @@ impl Machine {
         let code = crate::asm::executable_code::ExecutableCode::new(&compiled.code);
         // NB: Native code enters JIT code through the entry trampoline.
         let trampoline = crate::asm::executable_code::ExecutableCode::new(
-            &generate_entry_trampoline::<crate::asm::MacroAssembler>().expect("the trampoline assembles"),
+            &generate_entry_trampoline::<crate::asm::MacroAssembler>(
+                snapshot.runtime.heap_region_base,
+                snapshot.runtime.heap_region_offset_mask,
+            )
+            .expect("the trampoline assembles"),
         );
         type Trampoline = extern "sysv64" fn(*mut u64, *mut u64, u64) -> JitResult;
         // SAFETY: The trampoline implements `Trampoline`, and compiled code

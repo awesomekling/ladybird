@@ -223,6 +223,14 @@ pub trait PortableMacroAssembler: Sized {
     fn and32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32);
     fn and64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn and64_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u64);
+    /// Whether a single instruction can extract a low bit field of a register-specified width.
+    fn has_zero_high_bits() -> bool {
+        false
+    }
+    /// Keeps the low bits of `src`, with the count in the low byte of `width`.
+    fn zero_high_bits(&mut self, _dst: Gpr, _src: Gpr, _width: Gpr) {
+        unreachable!("the target does not have a variable-width bit extract")
+    }
     fn or32(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn or32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32);
     fn or64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
