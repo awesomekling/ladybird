@@ -4226,17 +4226,22 @@ fn typeof_of_every_kind_of_value() {
     assert_eq!(type_of(fake_function(None)), strings.function);
 }
 
+fn keyed_cache_index(shape: u64, name: u64) -> usize {
+    let mixed = (shape ^ name ^ (name >> 32)) as u32;
+    (mixed.wrapping_mul(0x9e37_79b9) >> 21) as usize
+}
+
 #[test]
 fn get_by_value_through_the_vm_keyed_lookup_cache() {
     const ENTRY_WORDS: usize = 8;
-    const NAME: u64 = 0x5001;
+    const NAME: u64 = 0x1234_5678_0000_5001;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
     let mut cache = vec![0u64; ENTRY_WORDS << 11];
     fake.keyed_lookup_cache.set(cache.as_ptr() as u64);
     let shape = fake.shape.as_ptr() as u64;
-    let index = ((shape as u32 ^ NAME as u32).wrapping_mul(0x9e37_79b9) >> 21) as usize;
+    let index = keyed_cache_index(shape, NAME);
     let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
     let get = |fake: &FakeCachedObject, key: u64| {
         let (result, _) = fake.run(
@@ -4277,14 +4282,14 @@ fn get_by_value_through_the_vm_keyed_lookup_cache() {
 #[test]
 fn put_by_value_through_the_vm_keyed_store_cache() {
     const ENTRY_WORDS: usize = 8;
-    const NAME: u64 = 0x5001;
+    const NAME: u64 = 0x1234_5678_0000_5001;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
     let mut cache = vec![0u64; ENTRY_WORDS << 11];
     fake.keyed_store_cache.set(cache.as_ptr() as u64);
     let shape = fake.shape.as_ptr() as u64;
-    let index = ((shape as u32 ^ NAME as u32).wrapping_mul(0x9e37_79b9) >> 21) as usize;
+    let index = keyed_cache_index(shape, NAME);
     let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
     // Returns how often the slow path ran.
     let put = |fake: &FakeCachedObject, key: u64, value: u64| {
