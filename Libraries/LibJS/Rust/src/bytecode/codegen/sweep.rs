@@ -125,6 +125,9 @@ impl Generator<'_> {
         let mut declared_ident = None;
         let mut declared_resource = None;
 
+        let continues_chain = |row: usize| {
+            row + 1 < end_row && tags[row + 1] == tag::MARK_LOGICAL && a_column[row + 1] == u32::from(tags[row])
+        };
         let mut pending_logical = None;
         let mut row = first_row;
         while row < end_row {
@@ -361,7 +364,24 @@ impl Generator<'_> {
                 tag::MARK_CONDITIONAL_TEST => self.conditional_after_test(pending_logical.take()),
                 tag::MARK_CONDITIONAL_ELSE => self.conditional_after_consequent(),
                 tag::MARK_LOGICAL => {
-                    self.logical_after_left(logical_operator_of_mark(a), pending_logical.take().is_some())
+                    let operator = logical_operator_of_mark(a);
+                    let continuing = pending_logical.take().is_some();
+                    // Only the first mark looks ahead. The rest of the chain shares its destination, if any.
+                    let test_only = if continuing || matches!(operator, LogicalOp::NullishCoalescing) {
+                        false
+                    } else {
+                        let mut last = b as usize;
+                        while continues_chain(last) {
+                            last = b_column[last + 1] as usize;
+                        }
+                        last + 1 < end_row
+                            && match tags[last + 1] {
+                                tag::MARK_CONDITIONAL_TEST => true,
+                                tag::MARK_IF_TEST => !self.tracks_completion(),
+                                _ => false,
+                            }
+                    };
+                    self.logical_after_left(operator, continuing, test_only);
                 }
                 tag::SEQUENCE => self.sequence(tree.node_list(a).len()),
                 tag::ARRAY => self.array(tree.node_list(a).len()),
@@ -517,19 +537,7 @@ impl Generator<'_> {
                             self.private_name_in(Name(tree.node_a(NodeId(a))));
                         }
                         BinaryOrLogical::Binary(operator) => self.binary(operator),
-                        // A chain of the same operator can share one short-circuit target. A test
-                        // can consume that branch too, unless it has to reset statement completion.
-                        BinaryOrLogical::Logical(operator)
-                            if row + 1 < end_row
-                                && match tags[row + 1] {
-                                    tag::MARK_LOGICAL => a_column[row + 1] == u32::from(other),
-                                    tag::MARK_CONDITIONAL_TEST => !matches!(operator, LogicalOp::NullishCoalescing),
-                                    tag::MARK_IF_TEST => {
-                                        !self.tracks_completion() && !matches!(operator, LogicalOp::NullishCoalescing)
-                                    }
-                                    _ => false,
-                                } =>
-                        {
+                        BinaryOrLogical::Logical(operator) if continues_chain(row) || self.logical_is_test() => {
                             pending_logical = Some(operator);
                         }
                         BinaryOrLogical::Logical(_) => self.logical_end(),

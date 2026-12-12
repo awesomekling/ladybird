@@ -1,0 +1,65 @@
+$9d189b84 logical-comparison-branches.js:8:1
+  Registers: 7
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+    [1] = Int32(3)
+    [2] = Int32(2)
+    [3] = Int32(1)
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] GetGlobal value_feedback:0, dst:reg6, `decide`
+  [   c] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined, arguments:[Int32(3), Int32(2), Int32(1)]
+  [  16] End value:reg5
+
+
+decide$1560942a logical-comparison-branches.js:4:11
+  Registers: 7
+  Blocks:    13
+  Constants:
+    [0] = Int32(1)
+    [1] = Int32(2)
+
+block0:
+  [   0] Enter
+  [   1] JumpStrictlyEqualsRhsInt32 arith_feedback:0, lhs:arg0, rhs:0, true_target:block3, false_target:block1
+
+block1:
+  [  11] JumpStrictlyEqualsRhsInt32 arith_feedback:1, lhs:arg1, rhs:1, true_target:block3, false_target:block2
+
+block2:
+  [  21] JumpStrictlyEqualsRhsInt32 arith_feedback:2, lhs:arg2, rhs:2, true_target:block3, false_target:block4
+
+block3:
+  [  31] Return value:Int32(1)
+
+block4:
+  [  33] JumpGreaterThan arith_feedback:3, lhs:arg0, rhs:arg1, true_target:block5, false_target:block7
+
+block5:
+  [  40] JumpGreaterThan arith_feedback:4, lhs:arg1, rhs:arg2, true_target:block6, false_target:block7
+
+block6:
+  [  4d] Mov dst:reg5, src:Int32(2)
+  [  50] Jump target:block12
+
+block7:
+  [  55] LessThan arith_feedback:5, dst:reg6, lhs:arg0, rhs:arg1
+  [  5b] JumpFalse condition:reg6, target:block9
+
+block8:
+  [  61] Mov dst:reg6, src:arg1
+
+block9:
+  [  64] JumpTrue condition:reg6, target:block11
+
+block10:
+  [  6a] Mov dst:reg6, src:arg2
+
+block11:
+  [  6d] Mov dst:reg5, src:reg6
+
+block12:
+  [  70] Return value:reg5
