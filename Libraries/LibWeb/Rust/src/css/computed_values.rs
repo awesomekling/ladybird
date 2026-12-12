@@ -4531,29 +4531,31 @@ pub(crate) struct GroupValues<'a> {
     /// The values written over those of `seeds`, in place order, each differing from the value it
     /// is written over.
     writes: smallvec::SmallVec<[ValueWrite; WRITES_INLINE]>,
-    /// The groups `writes` writes into, one bit per group.
-    written_groups: u32,
+    /// Each group's start and end in the sorted writes. An unchanged group has an empty range.
+    write_ranges: [(u16, u16); group_index::COUNT],
     /// The values of the longhands held as bits.
     bits: StyleBits,
     facts: GroupValueFacts,
 }
 
 impl GroupValues<'_> {
+    /// Only groups with writes have a nonzero end offset.
+    #[inline]
+    fn has_writes(&self, group: usize) -> bool {
+        self.write_ranges[group].1 != 0
+    }
+
     /// Whether the values of `group` are those of `payload` itself, a seed the element holds as it
     /// is, which taking the values into it leaves.
     #[inline]
     pub(crate) fn hold_the_seed(&self, group: usize, payload: *const c_void) -> bool {
-        self.written_groups & (1 << group) == 0 && self.seeds.pointers[group] == payload
+        !self.has_writes(group) && self.seeds.pointers[group] == payload
     }
 
     /// The writes into `group`, in place order.
     fn writes_of(&self, group: usize) -> &[ValueWrite] {
-        if self.written_groups & (1 << group) == 0 {
-            return &[];
-        }
-        let start = self.writes.partition_point(|write| write.place.group() < group);
-        let end = self.writes.partition_point(|write| write.place.group() <= group);
-        &self.writes[start..end]
+        let (start, end) = self.write_ranges[group];
+        &self.writes[usize::from(start)..usize::from(end)]
     }
 
     /// Reuse the initial SVG paint and baseline fields when the only changes are geometry
@@ -4604,9 +4606,9 @@ impl GroupValues<'_> {
             _ => false,
         };
         same_recorded
-            && INHERITED_SET_GROUPS.iter().all(|&group| {
-                self.written_groups & (1 << group) == 0 && self.seeds.pointers[group] == seed.group(group).as_ptr()
-            })
+            && INHERITED_SET_GROUPS
+                .iter()
+                .all(|&group| !self.has_writes(group) && self.seeds.pointers[group] == seed.group(group).as_ptr())
     }
 
     /// The groups holding colors resolved against `currentcolor`, read from the values.
@@ -4633,7 +4635,7 @@ impl GroupValues<'_> {
         let group = GROUP_VALUE_LAYOUT
             .place_of(crate::css::property_metadata::property_id::COLOR)
             .group();
-        self.written_groups & (1 << group) == 0
+        !self.has_writes(group)
             && self.seeds.pointers[group] == parent.group(group).as_ptr()
             && self.facts.effective_color_scheme == parent.facts.effective_color_scheme
     }
@@ -4645,9 +4647,7 @@ impl GroupValues<'_> {
         if let Some(field) = place.bit_field() {
             return self.bits.value(field);
         }
-        if self.written_groups & (1 << place.group()) != 0
-            && let Some(write) = self.writes.iter().find(|write| write.place == place)
-        {
+        if let Some(write) = self.writes_of(place.group()).iter().find(|write| write.place == place) {
             return &write.value;
         }
         self.seeds.value(place)
@@ -4760,7 +4760,7 @@ impl GroupValues<'_> {
     pub(crate) unsafe fn put_into(&self, groups: &mut [*const c_void; group_index::COUNT], holding: u32) {
         for (group, payload) in groups.iter_mut().enumerate() {
             let seed = self.seeds.pointers[group];
-            if holding & (1 << group) != 0 || (*payload == seed && self.written_groups & (1 << group) == 0) {
+            if holding & (1 << group) != 0 || (*payload == seed && !self.has_writes(group)) {
                 continue;
             }
             let writes = self.writes_of(group);
@@ -4854,8 +4854,6 @@ pub(crate) struct GroupValuesWriter<'a> {
     /// The values written over the seeded ones, one per longhand whose value differs from the
     /// seeded one where it was written.
     writes: smallvec::SmallVec<[ValueWrite; WRITES_INLINE]>,
-    /// The groups `writes` writes into, one bit per group.
-    written_groups: u32,
     /// The longhands `writes` writes, one bit per longhand.
     written_longhands: [u64; crate::css::property_metadata::LONGHAND_WORD_COUNT],
     /// The values of the longhands held as bits, as written so far. The zoom beside them is
@@ -4932,7 +4930,6 @@ impl<'a> GroupValuesWriter<'a> {
         Self {
             seeded,
             writes: smallvec::SmallVec::new(),
-            written_groups: 0,
             written_longhands: [0; crate::css::property_metadata::LONGHAND_WORD_COUNT],
             // NB: A child inherits its parent's inherited bits, and starts from the initial reset ones.
             bits: StyleBits {
@@ -5110,7 +5107,6 @@ impl<'a> GroupValuesWriter<'a> {
             return;
         }
         self.written_longhands[word] |= bit;
-        self.written_groups |= 1 << place.group();
         self.writes.push(ValueWrite {
             place,
             value: value.into_owned(),
@@ -5340,24 +5336,20 @@ impl<'a> GroupValuesWriter<'a> {
         self.writes
             .retain(|write| seeded.value(write.place).pointer() != write.value.pointer());
         self.writes.sort_unstable_by_key(|write| write.place.order());
-        let written_groups = self
-            .writes
-            .iter()
-            .fold(0_u32, |groups, write| groups | (1 << write.place.group()));
-        // The first of `seeds` holding the very values the element's group does holds them for it.
-        let mut remaining = written_groups;
+        // A longhand has at most one write. Record the ranges after removing the groups
+        // shared with a seed so that hashing, comparing and building use the same slices.
+        const { assert!(LONGHAND_COUNT <= u16::MAX as usize) };
+        let mut write_ranges = [(0, 0); group_index::COUNT];
+        let mut kept = 0_u16;
         let mut shared_groups = 0_u32;
-        while remaining != 0 {
-            let group = remaining.trailing_zeros() as usize;
-            remaining &= remaining - 1;
-            let start = self.writes.partition_point(|write| write.place.group() < group);
-            let end = self.writes.partition_point(|write| write.place.group() <= group);
-            let group_writes = &self.writes[start..end];
+        for group_writes in self.writes.chunk_by(|a, b| a.place.group == b.place.group) {
+            let group = group_writes[0].place.group();
             // NB: A write to a payload handle leaves the element's group its own.
-            if group_writes.iter().any(|write| write.place.handle_offset().is_some()) {
-                continue;
-            }
+            let has_handle = group_writes.iter().any(|write| write.place.handle_offset().is_some());
             let shared = seeds.iter().find(|seed| {
+                if has_handle {
+                    return false;
+                }
                 let seed_group = seed.group(group);
                 group_writes
                     .iter()
@@ -5371,6 +5363,10 @@ impl<'a> GroupValuesWriter<'a> {
             if let Some(seed) = shared {
                 self.seeded.replace(group, seed.group(group));
                 shared_groups |= 1 << group;
+            } else {
+                let end = kept + group_writes.len() as u16;
+                write_ranges[group] = (kept, end);
+                kept = end;
             }
         }
         if shared_groups != 0 {
@@ -5383,7 +5379,7 @@ impl<'a> GroupValuesWriter<'a> {
             GroupValues {
                 seeds: self.seeded,
                 writes: self.writes,
-                written_groups: written_groups & !shared_groups,
+                write_ranges,
                 bits: self.bits,
                 facts: GroupValueFacts {
                     inheritance_dependent_values,
@@ -7179,6 +7175,26 @@ mod tests {
             assert_eq!(values.writes_of(group).is_empty(), group != sizing);
         }
         assert_eq!(values.value(property_id::WIDTH).pointer(), width.pointer());
+
+        // The color group can share a seed after sorting. The later groups must still find
+        // their own writes at the offsets they have after the shared writes are removed.
+        with_default_seed(&defaults, |empty| {
+            let mut writer = GroupValuesWriter::seeded(empty, empty, LonghandTableFlags::empty(), 0);
+            let height = number(4.0);
+            let zoom = number(5.0);
+            writer.set(property_id::ZOOM, zoom.clone());
+            writer.set(property_id::HEIGHT, height.clone());
+            writer.set(property_id::COLOR, color.clone());
+            writer.set(property_id::WIDTH, width.clone());
+            let (values, ..) = writer.finish(&[seed]);
+            assert_eq!(values.writes.len(), 3);
+            assert_eq!(values.writes_of(sizing).len(), 2);
+            assert_eq!(values.writes_of(group_index::BOX).len(), 1);
+            assert_eq!(values.value(property_id::COLOR).pointer(), color.pointer());
+            assert_eq!(values.value(property_id::WIDTH).pointer(), width.pointer());
+            assert_eq!(values.value(property_id::HEIGHT).pointer(), height.pointer());
+            assert_eq!(values.value(property_id::ZOOM).pointer(), zoom.pointer());
+        });
 
         // A writer writing the same value holds the same values, and one writing the seed's value
         // back shares the seed's group again.
