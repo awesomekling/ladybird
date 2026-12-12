@@ -1524,7 +1524,11 @@ fn declaration_changes_reuse_matches_and_still_follow_selector_changes() {
     add_rules(&mut engine, sheet, "div { width: 3px; } .dim { opacity: 0.1; }");
     let set_opacity = |engine: &mut StyleEngine, value, old_block| {
         let rules = super::test_support::parse_rules(&format!("div {{ opacity: {value}; }}"));
-        let declarations = rules[0].declarations.properties().iter();
+        let declarations = rules[0]
+            .declarations
+            .properties()
+            .iter()
+            .map(|property| property.to_declared());
         engine.set_element_declared_properties(
             node,
             ElementDeclarationKind::SvgPresentationAttribute,
