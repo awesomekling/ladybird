@@ -33,11 +33,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .expect("the target has enough floating point registers")
     }
 
-    /// Branches on the truthiness of `value`, which is neither a boolean nor
-    /// an int32, whose tag is in the scratch register: to `if_true` or
-    /// `if_false` for objects (falsy only if they are `[[IsHTMLDDA]]`),
-    /// strings (falsy only if empty), undefined, null and doubles other than
-    /// NaN, and to `fallback` for everything else.
+    /// The remaining values are cells and doubles other than NaN. Their sign-extended tag is in
+    /// the scratch register. Objects and strings have inline tests, other cells take the fallback.
     pub(super) fn emit_truthiness_of_other_values(
         &mut self,
         value: Gpr,
@@ -73,14 +70,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.jump(if_false);
         self.masm.bind(not_string);
-        self.masm.or32_imm(scratch, scratch, 1);
-        self.branch_on_extracted_tag(Condition::Equal, scratch, value::NULL_TAG, if_false);
-        // NB: Doubles are falsy only as +0, -0 and NaN, which goes to the
-        //     fallback with the values that are not doubles.
-        // The nullish check only changed the low bit, which the mask drops.
-        const _: () = assert!(value::BASE_TAG & 1 == 0);
-        self.masm.and32_imm(scratch, scratch, u32::from(value::BASE_TAG));
-        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, fallback);
+        // As unsigned words, the sign-extended cell tags sort above every double tag.
+        // Among the remaining doubles only +0 and -0 are falsy.
+        self.branch_on_extracted_tag(Condition::AboveOrEqual, scratch, value::OBJECT_TAG, fallback);
         self.masm.shl64_imm(scratch, value, 1);
         self.masm.branch_test64(Condition::NonZero, scratch, u64::MAX, if_true);
         self.masm.jump(if_false);
@@ -106,7 +98,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     /// Branches to `target` where the tag of `value` compares to `tag` by
-    /// `condition` (`Equal` or `NotEqual`). Leaves the signed tag in `temp`, which
+    /// `condition`. Leaves the signed tag in `temp`, which
     /// may be `value`.
     pub(super) fn branch_on_tag(&mut self, condition: Condition, value: Gpr, tag: u16, temp: Gpr, target: Label) {
         self.extract_tag(temp, value);

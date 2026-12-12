@@ -1478,6 +1478,10 @@ mod execution {
             (value::UNDEFINED, 0),
             (value::NULL, 0),
             (0x4000_0000_0000_0000, 10),
+            (f64::INFINITY.to_bits(), 10),
+            (f64::NEG_INFINITY.to_bits(), 10),
+            (1, 10),
+            (value::EMPTY, 10), // The fake runtime returns true for the internal sentinel.
             (0.5f64.to_bits(), 10),
             ((-1.5f64).to_bits(), 10),
             (0.0f64.to_bits(), 0),

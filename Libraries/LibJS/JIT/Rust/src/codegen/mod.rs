@@ -2908,16 +2908,17 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let scratch = self.pinned.scratch;
         let (true_label, false_label, fallback_label) =
             (self.label(if_true), self.label(if_false), self.label(fallback));
-        let boolean = self.masm.new_label();
+        // With the tag sign-extended, only non-cell tags and canonical NaN are at or above BASE_TAG.
+        // For all such JS values the low word alone decides truthiness: it holds the int32 or boolean
+        // payload and is zero for null, undefined and NaN.
         let other = self.masm.new_label();
-        self.branch_on_tag(Condition::Equal, input, value::BOOLEAN_TAG, scratch, boolean);
-        self.branch_on_extracted_tag(Condition::NotEqual, scratch, value::INT32_TAG, other);
+        self.branch_on_tag(Condition::LessThan, input, value::BASE_TAG, scratch, other);
+        // Empty is an internal sentinel. Leave its handling to the runtime.
+        self.branch_on_extracted_tag(Condition::Equal, scratch, value::EMPTY_TAG, fallback_label);
         self.masm.branch_test32(Condition::NonZero, input, u32::MAX, true_label);
         self.masm.jump(false_label);
         self.masm.bind(other);
         self.emit_truthiness_of_other_values(input, true_label, false_label, fallback_label);
-        self.masm.bind(boolean);
-        self.emit_branch(node, BranchCondition::Bool, if_true, if_false);
     }
 
     // Generic nodes.
