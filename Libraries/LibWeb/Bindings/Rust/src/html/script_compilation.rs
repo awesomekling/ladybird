@@ -14,7 +14,8 @@
 //! A ScriptCompilation holds no source code until it finishes, so that the steps before may run on any thread.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::hash::BuildHasher;
 use std::rc::{Rc, Weak};
 
 use ak::{Utf16String, Utf16StringUnits};
@@ -22,10 +23,14 @@ use libjs_rust::api::{EmbedderCompiledProgram, EmbedderProgram, ProgramType, Sou
 
 use crate::bindings::lent_string::LentUtf16String;
 
-const COMPILED_SCRIPT_CACHE_SIZE_LIMIT: usize = 8 * 1024 * 1024;
+// Only scripts loaded more than once can use the additional space. A visit to a page
+// with many unrelated bundles gets the same budget as a single large bundle.
+const FIRST_LOAD_LIMIT: usize = 8 * 1024 * 1024;
+const COMPILED_SCRIPT_CACHE_SIZE_LIMIT: usize = 4 * FIRST_LOAD_LIMIT;
+const RECENT_EVICTIONS: usize = 256;
 
 /// What tells the source text of an entry apart from other text, without keeping the text.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Fingerprint {
     sha256_digest: [u8; 32],
     length_in_code_units: usize,
@@ -83,6 +88,7 @@ struct Entry {
     fingerprint: Fingerprint,
     program: EmbedderCompiledProgram,
     priority: u64,
+    reused: bool,
     /// The source code of the records that the program was linked into.
     linked_source_codes: Vec<Weak<SourceCode>>,
 }
@@ -111,6 +117,9 @@ struct Hit {
 struct CompiledScriptCache {
     entries: HashMap<CacheKey, Entry>,
     eviction_priority: u64,
+    // Recognize a reload even if the script was evicted between visits. A collision
+    // can affect the budget only. A hit still requires the full key and fingerprint.
+    recent_evictions: VecDeque<u64>,
 }
 
 thread_local! {
@@ -134,6 +143,7 @@ impl CompiledScriptCache {
         if entry.fingerprint != *fingerprint {
             return None;
         }
+        entry.reused = true;
         entry.priority = Self::priority(self.eviction_priority, entry.program.memory_size());
         // NB: Loads of one script share one text, which LibJS parks for all of them at once.
         let hit = Hit {
@@ -160,16 +170,19 @@ impl CompiledScriptCache {
         // NB: Do not pin multi-megabyte bundles in the cache; their top-level code and precompiled IIFE bytecode would
         //     otherwise stay alive even after the page finishes executing them and code flushing runs.
         let size = program.memory_size();
-        if size > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
+        if size > FIRST_LOAD_LIMIT {
             return;
         }
 
+        let tag = self.entries.hasher().hash_one((&key, fingerprint));
+        let reused = self.recent_evictions.contains(&tag);
         program.set_retains_compiled_functions(true);
         self.entries.insert(
             key.clone(),
             Entry {
                 fingerprint,
                 program: program.clone(),
+                reused,
                 priority: Self::priority(self.eviction_priority, size),
                 linked_source_codes: Vec::new(),
             },
@@ -193,6 +206,7 @@ impl CompiledScriptCache {
             entry.release();
         }
         self.entries.clear();
+        self.recent_evictions.clear();
         self.eviction_priority = 0;
     }
 
@@ -200,26 +214,40 @@ impl CompiledScriptCache {
     fn evict_until_within_limit(&mut self, about_to_be_linked: Option<&CacheKey>) {
         let can_evict = |key: &CacheKey| about_to_be_linked.is_none_or(|about_to_be_linked| key != about_to_be_linked);
 
-        let mut size: usize = self
-            .entries
-            .iter()
-            .filter(|(key, _)| can_evict(key))
-            .map(|(_, entry)| entry.program.memory_size())
-            .sum();
+        let mut size = 0;
+        let mut first_load_size = 0;
+        for (key, entry) in &self.entries {
+            if can_evict(key) {
+                let bytes = entry.program.memory_size();
+                size += bytes;
+                if !entry.reused {
+                    first_load_size += bytes;
+                }
+            }
+        }
 
-        while size > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
+        while first_load_size > FIRST_LOAD_LIMIT || size > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
             let Some((key, _)) = self
                 .entries
                 .iter()
-                .filter(|(key, _)| can_evict(key))
+                .filter(|(key, entry)| can_evict(key) && (!entry.reused || first_load_size <= FIRST_LOAD_LIMIT))
                 .min_by_key(|(_, entry)| entry.priority)
             else {
                 break;
             };
 
-            let entry = self.entries.remove(&key.clone()).expect("the victim is an entry");
+            let (key, entry) = self.entries.remove_entry(&key.clone()).expect("the victim is an entry");
+            if self.recent_evictions.len() == RECENT_EVICTIONS {
+                self.recent_evictions.pop_front();
+            }
+            self.recent_evictions
+                .push_back(self.entries.hasher().hash_one((&key, entry.fingerprint)));
             self.eviction_priority = self.eviction_priority.max(entry.priority);
-            size -= entry.program.memory_size();
+            let bytes = entry.program.memory_size();
+            size -= bytes;
+            if !entry.reused {
+                first_load_size -= bytes;
+            }
             entry.release();
         }
     }
