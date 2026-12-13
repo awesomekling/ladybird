@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style>
+    div {
+        color: black;
+        letter-spacing: 3px;
+        word-spacing: 7px;
+        text-indent: 10px;
+    }
+</style>
+<div id="target">Some text</div>
+<script>
+    test(() => {
+        const target = document.getElementById("target");
+        const style = getComputedStyle(target);
+        function check() {
+            println([style.color, style.webkitTextFillColor, style.webkitTextStrokeColor, style.textShadow].join(" / "));
+            println([style.letterSpacing, style.wordSpacing, style.textIndent].join(" / "));
+        }
+
+        const fade = target.animate({ color: ["red", "blue"] }, { duration: 1000, fill: "both" });
+        fade.pause();
+        fade.currentTime = 0;
+        check();
+        target.style.wordSpacing = "5px";
+        fade.currentTime = 1000;
+        check();
+        target.style.textShadow = "currentcolor 2px 3px";
+        target.style.webkitTextFillColor = "green";
+        target.style.webkitTextStrokeColor = "yellow";
+        check();
+        target.removeAttribute("style");
+        const spacing = target.animate({ letterSpacing: ["8px", "10px"] }, 1000);
+        spacing.pause();
+        spacing.currentTime = 0;
+        check();
+        spacing.cancel();
+        check();
+        fade.cancel();
+        check();
+    });
+</script>

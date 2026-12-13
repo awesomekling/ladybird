@@ -3655,6 +3655,39 @@ pub(crate) unsafe fn assemble_group_from_source(
     })
 }
 
+/// Patch a change of color alone when the text fill follows it, the stroke holds currentcolor for
+/// its reader and there are no shadows. More complex colors and shadows need the full group builder.
+///
+/// # Safety
+/// `source` must be a live inherited text payload for the values before the color change.
+pub(crate) unsafe fn patch_inherited_text_color(
+    values: &LonghandSource<'_>,
+    source: *const c_void,
+    parent: GroupShares<'_>,
+    color: Rgba,
+) -> Option<*const c_void> {
+    if keyword_of(values.value(property_id::_WEBKIT_TEXT_FILL_COLOR)?) != Some(keyword::CURRENTCOLOR)
+        || keyword_of(values.value(property_id::_WEBKIT_TEXT_STROKE_COLOR)?) != Some(keyword::CURRENTCOLOR)
+        || keyword_of(values.value(property_id::TEXT_SHADOW)?) != Some(keyword::NONE)
+    {
+        return None;
+    }
+    let color = packed_color(color);
+    // SAFETY: The caller passes a live inherited text group payload.
+    Some(unsafe {
+        crate::css::computed_values::patch_group_payload(
+            group_index::INHERITED_TEXT,
+            source,
+            |payload: &mut InheritedTextValues| {
+                payload.color = color;
+                payload.color_style_value = ComputedStyleValueHandle::from_retained(values.handle(property_id::COLOR));
+                payload.webkit_text_fill_color = color;
+            },
+            parent,
+        )
+    })
+}
+
 /// The engine: the background group `source` holds, but with the background color `values` holds,
 /// which is all an element whose other background longhands hold the values of `source`'s needs.
 /// The payload carries one reference for the caller.

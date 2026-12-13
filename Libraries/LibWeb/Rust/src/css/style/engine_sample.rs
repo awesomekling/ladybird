@@ -326,8 +326,30 @@ impl RetainedState {
             longhands,
             animated_overlay: Some(overlay),
         };
+        // A color fade leaves the base text metrics, spacing and line breaking alone.
+        let text = group_index::INHERITED_TEXT;
+        let patched_text = match overlay.entries() {
+            // SAFETY: The view keeps the base payload live and only color changed.
+            [entry] if entry.property == prop::COLOR => unsafe {
+                crate::css::table_group_builder::patch_inherited_text_color(
+                    &source,
+                    payloads[text],
+                    GroupShares::new(build_inputs.defaults, text, None),
+                    color,
+                )
+            },
+            _ => None,
+        };
+        let build_groups = if patched_text.is_some() {
+            groups & !(1 << text)
+        } else {
+            groups
+        };
         unsafe {
-            crate::css::table_group_builder::build_group_payloads(&source, groups, &build_inputs, &mut rebuilt);
+            crate::css::table_group_builder::build_group_payloads(&source, build_groups, &build_inputs, &mut rebuilt);
+        }
+        if let Some(payload) = patched_text {
+            rebuilt[text] = payload;
         }
         // A sample may add a will-change hint without changing any interaction longhand.
         // In that case keep the base group's scrolling, snapping and selection values.
