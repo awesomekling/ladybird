@@ -925,6 +925,7 @@ struct FastPropertyNameIteratorData<'vm> {
     fast_path: ObjectPropertyIteratorFastPath,
     indexed_property_count: u32,
     receiver_has_magical_length_property: bool,
+    prototype_chain_needs_enumeration_check: bool,
     shape: Gc<Shape>,
     prototype_chain_validity: Option<Gc<WatchpointSet>>,
 }
@@ -943,15 +944,14 @@ fn shape_has_enumerable_string_property(shape: &Shape) -> bool {
 
 fn property_name_iterator_fast_path_is_still_eligible(
     object: Gc<Object>,
-    fast_path: ObjectPropertyIteratorFastPath,
-    indexed_property_count: u32,
+    cache: &ObjectPropertyIteratorCacheData,
 ) -> bool {
     if !object.eligible_for_own_property_enumeration_fast_path() {
         return false;
     }
-    if fast_path == ObjectPropertyIteratorFastPath::PackedIndexed {
+    if cache.fast_path() == ObjectPropertyIteratorFastPath::PackedIndexed {
         if object.indexed_storage_kind() != IndexedStorageKind::Packed
-            || object.indexed_array_like_size() != indexed_property_count
+            || object.indexed_array_like_size() != cache.indexed_property_count()
         {
             return false;
         }
@@ -959,9 +959,15 @@ fn property_name_iterator_fast_path_is_still_eligible(
         return false;
     }
 
+    // A valid chain still has the same prototype objects, so their classes
+    // still have the same enumeration hooks. Indexed properties can change
+    // independently of the shape, even on objects without hooks.
     let mut prototype = object.prototype();
     while let Some(current) = prototype {
-        if current.indexed_array_like_size() != 0 || !current.eligible_for_own_property_enumeration_fast_path() {
+        if current.indexed_array_like_size() != 0
+            || (cache.prototype_chain_needs_enumeration_check
+                && !current.eligible_for_own_property_enumeration_fast_path())
+        {
             return false;
         }
         prototype = current.prototype();
@@ -990,7 +996,7 @@ fn object_property_iterator_cache_matches(object: Gc<Object>, cache: &ObjectProp
         return false;
     }
 
-    property_name_iterator_fast_path_is_still_eligible(object, cache.fast_path(), cache.indexed_property_count())
+    property_name_iterator_fast_path_is_still_eligible(object, cache)
 }
 
 /// The objects a walk up a prototype chain has visited, kept alive so that their addresses stay theirs.
@@ -1097,13 +1103,17 @@ fn try_get_fast_property_name_iterator_data(
     let mut seen_objects = SeenObjects::new(vm);
     let mut estimated_properties_count = 0usize;
     let mut prototype_chain_has_enumerable_named_properties = false;
+    let mut prototype_chain_needs_enumeration_check = false;
     let mut object_to_check = Some(object);
     while let Some(current) = object_to_check
         && !seen_objects.contains(current)
     {
         seen_objects.set(current);
-        if !current.eligible_for_own_property_enumeration_fast_path() {
-            return Ok(None);
+        if let Some(check) = current.own_property_enumeration_check() {
+            if !check(&current) {
+                return Ok(None);
+            }
+            prototype_chain_needs_enumeration_check |= current != object;
         }
         if current == object {
             if current.indexed_array_like_size() != 0 {
@@ -1141,6 +1151,7 @@ fn try_get_fast_property_name_iterator_data(
         fast_path,
         indexed_property_count,
         receiver_has_magical_length_property,
+        prototype_chain_needs_enumeration_check,
         shape,
         prototype_chain_validity,
     };
@@ -1255,6 +1266,7 @@ fn get_object_property_iterator_impl(
             fast_iterator_data.fast_path,
             fast_iterator_data.indexed_property_count,
             fast_iterator_data.receiver_has_magical_length_property,
+            fast_iterator_data.prototype_chain_needs_enumeration_check,
             fast_iterator_data.shape,
             fast_iterator_data.prototype_chain_validity,
         );
