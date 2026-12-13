@@ -217,6 +217,28 @@ pub fn finish_top_level_code(vm: &Vm, executable: &Executable) {
     }
 }
 
+/// A loop that repeatedly calls out can spend more time setting up interpreter frames than
+/// executing its own bytecode. Estimate its cost once at warmup so that a back edge still
+/// needs only a constant decrement. Charge at most as much as a full invocation.
+fn loop_profiling_budget(bytecode: &[u8], pc: u32, budget: i32) -> i32 {
+    use crate::bytecode::instruction::{OpCode, instruction_length_from_bytes, visit_labels_from_bytes};
+
+    let end = pc as usize;
+    let mut at = end;
+    visit_labels_from_bytes(bytecode[end], bytecode, end, &mut |target| {
+        at = at.min(target as usize);
+    });
+    let mut calls = 0;
+    while at < end && calls < tier_up_costs::FUNCTION_ENTRY {
+        let opcode = bytecode[at];
+        if opcode == OpCode::Call as u8 {
+            calls += 1;
+        }
+        at += instruction_length_from_bytes(opcode, bytecode, at).expect("a valid instruction");
+    }
+    (budget / calls.max(1)).max(1)
+}
+
 /// Called by the interpreter once the running frame's executable has used up its tier-up budget. `pc` is the entry pc
 /// for function entries and the pc of the loop back edge instruction for loops.
 pub fn on_budget_exhausted(vm: &Vm, pc: u32, is_loop: bool) {
@@ -261,7 +283,11 @@ pub fn on_budget_exhausted(vm: &Vm, pc: u32, is_loop: bool) {
             return;
         }
         executable.set_interpreter_tier(InterpreterTier::Profiling);
-        executable.head.tier_up_budget.set(initial_tier_up_budget(&vm.jit));
+        let mut budget = initial_tier_up_budget(&vm.jit);
+        if is_loop {
+            budget = loop_profiling_budget(executable.bytecode(), pc, budget);
+        }
+        executable.head.tier_up_budget.set(budget);
         super::hints::note_warmed_up(vm, &executable);
         return;
     }
