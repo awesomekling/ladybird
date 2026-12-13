@@ -86,10 +86,6 @@ impl<'w, T: Copy> Part<'w, T> {
         }
     }
 
-    fn take(&mut self) -> Self {
-        core::mem::replace(self, Part::new())
-    }
-
     fn clear(&mut self) {
         match self {
             Part::Owned(values) => values.clear(),
@@ -310,10 +306,6 @@ impl<'w, K: Ord + Copy> FactSet<'w, K> {
 
     fn clear(&mut self) {
         self.0.clear();
-    }
-
-    fn take(&mut self) -> Self {
-        Self(self.0.take())
     }
 
     fn share(&mut self) -> Self {
@@ -842,20 +834,13 @@ impl<'w> Facts<'w> {
         self.unvalidated.contains(&value)
     }
 
-    /// The code is known to be valid: what is known about shapes holds.
-    /// Adds the shapes from `stable_shapes` that relies on to `relied`, those
-    /// it does not hold yet. (A merge with a path that ran no other code
-    /// since it checked them can bring other shapes, which need nothing.)
-    pub fn validate(&mut self, stable_shapes: &[CellId], relied: &mut ZoneVec<'_, CellId>) {
-        if self.unvalidated.is_empty() {
-            return;
-        }
-        let unvalidated = self.unvalidated.take();
-        for value in unvalidated.iter() {
-            for check in self.shapes(*value).into_iter().flatten() {
-                if stable_shapes.contains(&check.shape) && !relied.contains(&check.shape) {
-                    relied.push(check.shape);
-                }
+    /// Rely on the shape of this value across a call. A merge can also bring
+    /// shapes from paths that ran no other code since checking them.
+    pub fn validate_shape(&mut self, value: NodeId, stable_shapes: &[CellId], relied: &mut ZoneVec<'_, CellId>) {
+        self.unvalidated.remove(self.zone, &value);
+        for check in self.shapes(value).into_iter().flatten() {
+            if stable_shapes.contains(&check.shape) && !relied.contains(&check.shape) {
+                relied.push(check.shape);
             }
         }
     }

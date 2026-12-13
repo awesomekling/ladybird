@@ -32,7 +32,7 @@
 //! Objects keep stable shapes (see `Dependency::StableShape`) while other
 //! code runs, as long as the compiled code stays valid. The first shape
 //! check that relies on that after other code ran becomes an `AssumeValid`,
-//! and the code depends on the stable shapes known from then on.
+//! and the code depends only on shapes it uses to eliminate checks.
 
 use super::edit;
 use super::edit::Constants;
@@ -567,7 +567,9 @@ fn visit_block<'f>(
     };
     let object = decisions.value(graph, graph.node(control).inputs[0]);
     // NB: Shapes known only while the code is valid would need a check.
-    let known = facts.shapes(object).filter(|_| !facts.is_unvalidated(object));
+    let known = facts
+        .shapes(object)
+        .filter(|_| facts.is_code_valid() || !facts.is_unvalidated(object));
     let mut possible = decisions.possible.take();
     possible.clear();
     possible.extend(
@@ -579,13 +581,19 @@ fn visit_block<'f>(
     );
     let covers_known =
         known.is_some_and(|known| known.iter().all(|shape| possible.iter().any(|(case, _)| case == shape)));
-    match possible.as_slice() {
-        [(_, target)] if covers_known => decisions.controls.push((control, NewControl::Jump { target: *target })),
+    let replacement = match possible.as_slice() {
+        [(_, target)] if covers_known => Some(NewControl::Jump { target: *target }),
         _ if possible.len() < shapes.len() && !possible.is_empty() => {
             let cases = possible.zone().alloc_slice_copy(&possible);
-            decisions.controls.push((control, NewControl::ShapeSwitch { cases }));
+            Some(NewControl::ShapeSwitch { cases })
         }
-        _ => {}
+        _ => None,
+    };
+    if let Some(replacement) = replacement {
+        if facts.is_unvalidated(object) {
+            facts.validate_shape(object, &graph.stable_shapes, &mut decisions.stable_shapes);
+        }
+        decisions.controls.push((control, replacement));
     }
     for (shape, target) in &possible {
         let mut case_facts = facts.share();
@@ -738,7 +746,7 @@ fn visit_node_with_inputs(
                     .is_some_and(|known| known.iter().all(|shape| shapes.contains(shape)));
             if remove && facts.is_unvalidated(object) {
                 // The object still has its stable shape if the code is still
-                // valid, and so do all objects with known shapes after this.
+                // valid. Other objects need dependencies only if their shapes are used too.
                 if !facts.is_code_valid() {
                     remove = false;
                     becomes_assumption = true;
@@ -748,7 +756,7 @@ fn visit_node_with_inputs(
                     }
                     facts.assume_code_valid();
                 }
-                validate(facts, &graph.stable_shapes, decisions);
+                facts.validate_shape(object, &graph.stable_shapes, &mut decisions.stable_shapes);
             } else if !remove {
                 facts.set_shapes(object, shapes);
             }
@@ -799,7 +807,6 @@ fn visit_node_with_inputs(
         Op::AssumeValid => {
             remove = facts.is_code_valid();
             facts.assume_code_valid();
-            validate(facts, &graph.stable_shapes, decisions);
         }
         Op::StoreGlobalBinding { environment, index } => {
             facts.forget_bindings_at(index);
@@ -981,12 +988,6 @@ fn storage_object(graph: &Graph, decisions: &Decisions, address: NodeId) -> Node
 fn new_object(facts: &mut Facts, object: NodeId) {
     facts.set_object(object);
     facts.set_refinement(object, object);
-}
-
-/// The code is known to be valid from here on, which what is known about
-/// shapes relies on.
-fn validate(facts: &mut Facts, stable_shapes: &[CellId], decisions: &mut Decisions) {
-    facts.validate(stable_shapes, &mut decisions.stable_shapes);
 }
 
 /// A load of `location` by `node`: replaced by what the location is known
