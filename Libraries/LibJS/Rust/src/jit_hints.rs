@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use crate::bytecode::instruction::instruction_length_from_bytes;
 use crate::parser::FunctionRow;
 
-/// Each function keeps its latest exits. One function per set can keep a longer history.
+/// Each function keeps its latest exits. Functions in a set share room for longer histories.
 const INLINE_EXIT_SITES: usize = 2;
 const EXTRA_EXIT_SITES: usize = 12;
 const MAX_EXIT_SITES: usize = INLINE_EXIT_SITES + EXTRA_EXIT_SITES;
@@ -448,24 +448,65 @@ pub const JIT_HINT_TABLE_ENTRIES: usize = 8192;
 const WAYS: usize = 8;
 const SET_COUNT: usize = JIT_HINT_TABLE_ENTRIES / WAYS;
 
-/// Many functions never exit, but one handler can exit at a different site for each kind of event.
-/// Share the space for older exits within a set. When a different way needs that space, the previous
-/// owner still has its two most recent sites. The table needs no per-function allocations.
+/// Keep the older exits of all eight ways in one cache line. Two functions in the same set can
+/// both need more than two exits, even when the remaining ways need none. The lists are packed
+/// in way order with the newest site of each list first.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Default)]
 struct HintSet {
     ways: [StoredHint; WAYS],
-    owner: Option<usize>,
-    older: [u32; EXTRA_EXIT_SITES],
+    lengths: [u8; WAYS],
+    older: [u32; SHARED_SITES],
 }
 
+const SHARED_SITES: usize = (64 - WAYS) / size_of::<u32>();
+
 impl HintSet {
+    fn start(&self, way: usize) -> usize {
+        self.lengths[..way].iter().copied().sum::<u8>() as usize
+    }
+
     fn read(&self, way: usize) -> JitHint {
         let mut hint: JitHint = self.ways[way].with_site_capacity();
-        if self.owner == Some(way) {
-            hint.exit_sites[INLINE_EXIT_SITES..].copy_from_slice(&self.older);
+        let count = self.lengths[way] as usize;
+        if count != 0 {
+            let start = self.start(way);
+            hint.exit_sites[INLINE_EXIT_SITES..][..count].copy_from_slice(&self.older[start..][..count]);
         }
         hint
+    }
+
+    fn store_older(&mut self, way: usize, sites: &[u32]) {
+        let count = sites.iter().take_while(|&&site| site != 0).count();
+        if self.lengths[way] as usize != count {
+            self.resize(way, count as u8);
+        }
+        let kept = self.lengths[way] as usize;
+        if kept != 0 {
+            let start = self.start(way);
+            self.older[start..][..kept].copy_from_slice(&sites[..kept]);
+        }
+    }
+
+    fn resize(&mut self, way: usize, count: u8) {
+        let previous = self.lengths;
+        self.lengths[way] = count;
+        // Drop the oldest site of the longest history first. A large function cannot evict
+        // every other function's history by repeatedly exiting at new sites.
+        while self.lengths.iter().copied().sum::<u8>() as usize > SHARED_SITES {
+            *self.lengths.iter_mut().max().unwrap() -= 1;
+        }
+        let old = self.older;
+        let mut source = 0;
+        let mut dest = 0;
+        for (i, length) in previous.into_iter().enumerate() {
+            let kept = self.lengths[i] as usize;
+            if i != way && kept != 0 {
+                self.older[dest..][..kept].copy_from_slice(&old[source..][..kept]);
+            }
+            source += length as usize;
+            dest += kept;
+        }
     }
 }
 
@@ -525,12 +566,7 @@ impl JitHintTable {
 
     /// Puts `hint` at `way` of `set`, in place of the hint there or in an empty way, as the hint used last.
     fn place(bucket: &mut HintSet, way: usize, mut hint: JitHint) {
-        if hint.exit_sites[INLINE_EXIT_SITES] != 0 {
-            bucket.older.copy_from_slice(&hint.exit_sites[INLINE_EXIT_SITES..]);
-            bucket.owner = Some(way);
-        } else if bucket.owner == Some(way) {
-            bucket.owner = None;
-        }
+        bucket.store_older(way, &hint.exit_sites[INLINE_EXIT_SITES..]);
         let set = &mut bucket.ways;
         // NB: The hint takes the age of the one it replaces, so that touch() keeps the order of the others.
         hint.set_age(set[way].age());
@@ -540,9 +576,7 @@ impl JitHintTable {
 
     /// Empties `way` of `set`. The hints used before it age by one, so that the ages stay without gaps.
     fn remove(bucket: &mut HintSet, way: usize) {
-        if bucket.owner == Some(way) {
-            bucket.owner = None;
-        }
+        bucket.store_older(way, &[]);
         let set = &mut bucket.ways;
         let age = set[way].age();
         set[way] = StoredHint::default();
@@ -838,7 +872,8 @@ mod tests {
             hint.add_exit_site(7, 2);
         });
         let first = table.find(a).unwrap();
-        assert_eq!(first.exit_sites().collect::<Vec<_>>(), [(3, 1), (4, 1)]);
+        assert_eq!(first.exit_sites().collect::<Vec<_>>(), [(1, 1), (2, 1), (3, 1), (4, 1)]);
+        assert_eq!(first.seen(1, 1), 42);
         assert_eq!(first.seen(4, 1), 7);
         assert_eq!(
             table.find(b).unwrap().exit_sites().collect::<Vec<_>>(),
@@ -847,6 +882,33 @@ mod tests {
         table.update(b, THRESHOLD, JitHint::forget);
         table.update(b, THRESHOLD, compiled);
         assert_eq!(table.find(b).unwrap().exit_sites().count(), 0);
+    }
+
+    #[test]
+    fn sharing_a_full_set_preserves_each_functions_most_recent_exits() {
+        let mut table = JitHintTable::new();
+        for i in 0..WAYS {
+            table.update(key_in_set(i as u64), THRESHOLD, |hint| {
+                for pc in 0..MAX_EXIT_SITES as u32 {
+                    hint.add_exit_site(pc, i as u8);
+                    hint.set_seen(pc, i as u8, (pc + 1) as u8);
+                }
+            });
+        }
+        table.update(key_in_set(2), THRESHOLD, JitHint::forget);
+        for i in 0..WAYS {
+            if i == 2 {
+                continue;
+            }
+            let hint = table.find(key_in_set(i as u64)).unwrap();
+            let count = hint.exit_sites().count();
+            assert!(count > INLINE_EXIT_SITES);
+            for (j, (pc, kind)) in hint.exit_sites().enumerate() {
+                assert_eq!(pc as usize, MAX_EXIT_SITES - count + j);
+                assert_eq!(kind, i as u8);
+                assert_eq!(hint.seen(pc, kind), (pc + 1) as u8);
+            }
+        }
     }
 
     #[test]
