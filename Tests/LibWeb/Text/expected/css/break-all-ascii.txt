@@ -1,0 +1,4 @@
+mixed: 0 0 1 1 2 2
+longer: 0 0 0 1 1 1
+spaced: 0 0 1 1 2 2
+nowrap: 0 0 0 0 0 0

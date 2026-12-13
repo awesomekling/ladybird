@@ -1517,6 +1517,24 @@ impl<'text> TextChunker<'text> {
                 grapheme_end_at_start: self.grapheme_end,
             };
 
+            // With break-all, adjacent ASCII letters and digits (AL and NU) are treated as ideographs.
+            // Each is a separate grapheme, and the break between them ends the chunk even if the font,
+            // bidi level or orientation also changes. Leave the last character to the regular loop since
+            // a combining mark or variation selector may follow it.
+            if self.should_wrap_lines
+                && self.line_breaker.word_break == word_break::BREAK_ALL
+                && self.current_index >= self.grapheme_end
+                && let &[unit, next, ..] = &self.text[self.current_index..]
+                && unit < 128
+                && (unit as u8).is_ascii_alphanumeric()
+                && next < 128
+                && (next as u8).is_ascii_alphanumeric()
+            {
+                self.current_index += 1;
+                self.grapheme_end = self.current_index;
+                return self.try_commit_chunk_at_cursor(&pending, true);
+            }
+
             self.skip_ascii_word_prefix(&pending);
             let mut can_break_at_current_position = self.is_at_line_break_opportunity();
             while self.current_index < self.text.len() {

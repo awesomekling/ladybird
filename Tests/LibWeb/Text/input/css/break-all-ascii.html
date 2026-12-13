@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 40px; word-break: break-all; }
+</style>
+<div id="mixed">a12Bc3</div>
+<div id="longer" style="width: 60px">a12Bc3</div>
+<div id="spaced">a1 2Bc3</div>
+<div id="nowrap" style="white-space: nowrap">a12Bc3</div>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const range = document.createRange();
+            const top = div.getBoundingClientRect().top;
+            const lines = [];
+            for (let i = 0; i < div.textContent.length; ++i) {
+                if (div.textContent[i] === " ")
+                    continue;
+                range.setStart(div.firstChild, i);
+                range.setEnd(div.firstChild, i + 1);
+                lines.push((range.getBoundingClientRect().top - top) / 20);
+            }
+            println(`${div.id}: ${lines.join(" ")}`);
+        }
+    });
+</script>
