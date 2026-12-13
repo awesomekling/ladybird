@@ -4677,9 +4677,35 @@ handler InstanceOf(
 
 handler In(
     dst: out Operand,
-    lhs: Operand,
-    rhs: Operand
-) @cold = call_slow_path(in);
+    lhs: in Operand,
+    rhs: in Operand
+) {
+    let slow = || @cold {
+        call_slow_path(in);
+    };
+
+    let key = load(lhs);
+    guard extract_tag(key) == INT32_TAG else slow;
+    let signed_index = unbox_i32(key);
+    guard signed_index >= 0 else slow;
+    let index = assume_u32(signed_index);
+    guard let Value<Object>(object) = load(rhs) else slow;
+    guard object.flags lacks OBJECT_FLAG_MAY_INTERFERE else slow;
+    let kind = object.indexed_storage_kind;
+    if kind != INDEXED_STORAGE_KIND_PACKED {
+        guard kind == INDEXED_STORAGE_KIND_HOLEY else slow;
+    }
+
+    # Only answer for present own elements. Holes and out-of-bounds indices
+    # can still be found on the prototype chain.
+    guard index < object.indexed_array_like_size else slow;
+    let indexed_elements = object.indexed_elements;
+    guard indexed_elements != 0 else slow;
+    guard index < indexed_elements.capacity else slow;
+    guard indexed_elements[index] is not Value<Empty> else slow;
+    store(dst, Value<True>);
+    dispatch_next;
+}
 
 handler IsCallable(
     dst: out Operand,
