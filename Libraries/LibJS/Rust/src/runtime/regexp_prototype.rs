@@ -15,6 +15,7 @@ use libjs_abi::Builtin;
 
 use crate::bytecode::executable::StaticPropertyLookupCacheSite as CacheSite;
 use crate::gc::class::{GcCell, define_cell};
+use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
@@ -235,14 +236,29 @@ impl Hash for RegexCacheKey {
 
 /// The compiled regexes of the VM by pattern and flags, so that RegExp objects of one pattern share one. Compiled
 /// regexes hold no cells. A regex stays for as long as a RegExp object holds it, and one collection longer.
-#[derive(Default)]
+#[derive(Default, Trace)]
 pub struct RegexCache {
+    split: GcRefCell<Option<SplitResult>>,
+    #[gc(untraced)]
     regexes: RefCell<HashMap<RegexCacheKey, Rc<EcmaScriptRegex>, foldhash::fast::RandomState>>,
+}
+
+/// Keep the strings of one large split, never the caller's mutable array or its realm.
+#[derive(Trace)]
+struct SplitResult {
+    #[gc(untraced)]
+    subject: Utf16String,
+    #[gc(untraced)]
+    separator: RegexCacheKey,
+    #[gc(untraced)]
+    last_match: MatchPair,
+    elements: Vec<Value>,
 }
 
 impl RegexCache {
     /// Lets go of every regex, for a process that is short of memory.
     pub(crate) fn clear(&self) {
+        self.split.replace(None);
         let mut regexes = self.regexes.borrow_mut();
         regexes.clear();
         regexes.shrink_to_fit();
@@ -2199,6 +2215,36 @@ impl RegExpPrototype {
 
         let need_legacy = typed_regexp.legacy_features_enabled() && realm == typed_regexp.realm();
 
+        // A repeated split of the same string storage can reuse the immutable parts. Only complete
+        // splits without captures qualify, so replaying the final match restores all legacy properties.
+        // Bound both the retained source text and the number of strings kept alive in the VM.
+        let cacheable = limit == u32::MAX && n_capture_groups == 0 && (1024..=2 * 1024 * 1024).contains(&size);
+        let mut last_match = None;
+        if cacheable {
+            // Allocating the array storage must not let a collection clear the entry during the copy.
+            let entry = vm.regex_cache().split.borrow_mut(vm);
+            if let Some(result) = entry.as_ref()
+                && result.subject.raw_identity() == string_data.raw_identity()
+                && result.separator.flags == flag_bits
+                && result.separator.pattern == typed_regexp.pattern()
+            {
+                array.set_indexed_property_elements(&result.elements);
+                let matched = result.last_match;
+                drop(entry);
+                if need_legacy {
+                    update_legacy_regexp_static_properties_lazy(
+                        vm,
+                        realm.intrinsics().regexp_constructor(vm),
+                        string,
+                        matched.start,
+                        matched.end,
+                        &legacy_capture_slots(&compiled_regex, 0),
+                    );
+                }
+                return Ok(Some(Value::from_object(array)));
+            }
+        }
+
         while next_search_from < size {
             // The spec's split algorithm uses sticky semantics: match must
             // start at exactly next_search_from. We do a forward search and
@@ -2224,6 +2270,11 @@ impl RegExpPrototype {
             if match_start >= size {
                 break;
             }
+
+            last_match = Some(MatchPair {
+                start: match_start,
+                end: match_end,
+            });
 
             // Update legacy properties before split decides whether to
             // ignore this successful match.
@@ -2287,6 +2338,26 @@ impl RegExpPrototype {
             DEFAULT_ATTRIBUTES,
         );
 
+        if cacheable
+            && let Some(last_match) = last_match
+            && (16..=65536).contains(&array_length)
+            && array.indexed_packed_elements_span_size() == array_length + 1
+        {
+            let pattern = typed_regexp.pattern();
+            if Utf16View::of_string(&pattern).length_in_code_units() <= 1024 {
+                let mut elements = vec![Value::EMPTY; array_length as usize + 1];
+                array.copy_indexed_packed_elements(&mut elements);
+                vm.regex_cache().split.replace(Some(SplitResult {
+                    subject: string_data,
+                    separator: RegexCacheKey {
+                        pattern,
+                        flags: flag_bits,
+                    },
+                    last_match,
+                    elements,
+                }));
+            }
+        }
         Ok(Some(Value::from_object(array)))
     }
 
