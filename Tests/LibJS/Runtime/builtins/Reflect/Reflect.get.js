@@ -66,3 +66,34 @@ describe("normal behavior", () => {
         expect(Reflect.get(Uint8Array.prototype, "length", typedArray)).toBe(3);
     });
 });
+
+test("Reflect.get caches the target slot and preserves the receiver", () => {
+    const prototype = {};
+    const target = Object.create(prototype);
+    const receiver = { value: 42 };
+    const proxy = new Proxy(target, { get: Reflect.get });
+    for (let i = 0; i < 10; ++i) expect(proxy.missing).toBeUndefined();
+
+    let calls = 0;
+    Object.defineProperty(prototype, "missing", {
+        configurable: true,
+        get() {
+            "use strict";
+            ++calls;
+            return this;
+        },
+    });
+    for (let i = 0; i < 10; ++i) {
+        expect(proxy.missing).toBe(proxy);
+        expect(Reflect.get(target, "missing", receiver)).toBe(receiver);
+        expect(Reflect.get(target, "missing", undefined)).toBeUndefined();
+        expect(Reflect.get(target, "missing")).toBe(target);
+    }
+    expect(calls).toBe(40);
+    Object.defineProperty(target, "missing", { value: 1, configurable: true });
+    expect(proxy.missing).toBe(1);
+    delete target.missing;
+    expect(proxy.missing).toBe(proxy);
+    delete prototype.missing;
+    expect(proxy.missing).toBeUndefined();
+});
