@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    div { font: 20px/20px Ahem; width: 80px; }
+</style>
+<!-- The first four characters exactly fit. The space after yy collapses or hangs
+     unless break-spaces makes the whole sequence "yy " move to the next line. -->
+<div id="normal">x yy zz</div>
+<div id="pre-wrap" style="white-space: pre-wrap">x yy zz</div>
+<div id="break-spaces" style="white-space: break-spaces">x yy zz</div>
+<div id="nowrap" style="white-space: nowrap">x yy zz</div>
+<script>
+    test(() => {
+        for (const div of document.querySelectorAll("div")) {
+            const range = document.createRange();
+            range.setStart(div.firstChild, 2);
+            range.setEnd(div.firstChild, 4);
+            const box = div.getBoundingClientRect();
+            println(`${div.id}: yy at y=${range.getBoundingClientRect().top - box.top}, height=${box.height}`);
+        }
+    });
+</script>

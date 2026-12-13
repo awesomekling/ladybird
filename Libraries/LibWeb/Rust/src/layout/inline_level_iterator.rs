@@ -3193,19 +3193,41 @@ impl InlineLevelIterator {
         if item.type_ == ItemType::Text
             && !item.is_collapsible_whitespace
             && item.trailing_whitespace.length_in_code_units == 0
-            && self.items().first().is_none_or(|next| next.can_break_before)
             && !item.has_soft_wraps(&self.prepared)
             && (!stop_at_overflow_breakable_text || !item.allows_overflow_break(context))
         {
-            let hyphen = hyphen_ending_sequence(
-                context,
-                &self.prepared,
-                SequenceEnd::Other,
-                None,
-                Some(item),
-                starts_line_content(self.items().iter()),
-            );
-            return inline_extent([item]) + hyphen;
+            if self.items().first().is_none_or(|next| next.can_break_before) {
+                let hyphen = hyphen_ending_sequence(
+                    context,
+                    &self.prepared,
+                    SequenceEnd::Other,
+                    None,
+                    Some(item),
+                    starts_line_content(self.items().iter()),
+                );
+                return inline_extent([item]) + hyphen;
+            }
+            // A word and the following space in the same text node share their wrapping rules.
+            // When the space ends the sequence, the line breaks after it, without a hyphen.
+            if let Some(next) = self.items().first()
+                && next.type_ == ItemType::Text
+                && next.node == item.node
+                && (next.is_collapsible_whitespace || next.is_ascii_whitespace(context))
+                && !item.is_ascii_whitespace(context)
+                && !item.collapses_into_preceding_space(&self.prepared)
+            {
+                let style = context.style(context.style_source(item.node));
+                if style.text_wrap_mode() == text_wrap_mode::WRAP {
+                    if !next.is_collapsible_whitespace
+                        && style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+                    {
+                        return inline_extent([item, next]);
+                    }
+                    if !next.carries_inline_box_edges() {
+                        return inline_extent([item]);
+                    }
+                }
+            }
         }
         let items = std::iter::once(item).chain(self.items());
         let (length, end) = sequence_length(
