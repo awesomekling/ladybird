@@ -59,6 +59,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             base,
             KeyName::Value(key),
             &registers,
+            registers.object,
             layout.keyed_lookup_cache_entries,
             entry_type,
             miss,
@@ -113,11 +114,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ) {
         let layout = self.runtime.layout;
         let entry_type = layout.property_lookup_cache_entry_type_change_own_property;
+        // The register used for storage on a property addition is free during
+        // the probe. Keep the decoded object and use that register for the
+        // cache entry, then reuse the name register for storage.
         let addition = (layout.keyed_lookup_cache_new_shape != 0).then(|| self.masm.new_label());
         let Some(property) = self.emit_vm_keyed_cache_probe(
             base,
             key,
             &registers,
+            storage,
             layout.keyed_store_cache_entries,
             entry_type,
             miss,
@@ -125,7 +130,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         ) else {
             return;
         };
-        let CacheRegisters { object, entry, .. } = registers;
+        let entry = registers.entry;
         self.masm.load64(entry, &property);
         self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, miss);
         self.masm.store64(&property, source);
@@ -133,19 +138,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let Some(addition) = addition else {
             return;
         };
-        // NB: The cache entry is in the object register, and the shape it
-        //     was found for in the shape register (see
-        //     `emit_vm_keyed_cache_entry()`).
         self.masm.bind(addition);
-        self.masm.move64(entry, object);
-        self.emit_unbox_cell(object, base);
         let fields = AdditionEntryFields {
             entry_type: layout.keyed_lookup_cache_entry_type as i32,
             prototype_chain_validity: layout.keyed_lookup_cache_prototype_chain_validity as i32,
             new_shape: layout.keyed_lookup_cache_new_shape as i32,
             property_offset: layout.keyed_lookup_cache_property_offset as i32,
         };
-        self.emit_add_own_property(node, &registers, fields, source, storage, miss);
+        let registers = CacheRegisters {
+            entry: storage,
+            ..registers
+        };
+        self.emit_add_own_property(node, &registers, fields, source, entry, miss);
         self.masm.jump(done);
     }
 
@@ -154,7 +158,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// keyed property lookup cache's), with `entry_type` and the shape's
     /// dictionary generation, and returns the address of the named property
     /// at its offset in the object. Branches to `other_type`, with the entry
-    /// in the object register, where the entry has another type, and to
+    /// in `cache_entry`, where the entry has another type, and to
     /// `miss` where there is none, and returns nothing (having jumped to
     /// `miss`) if `entries` is 0. Clobbers the cache registers and the
     /// scratch register; the address uses the shape register and the scratch
@@ -165,18 +169,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         base: Gpr,
         key: KeyName,
         registers: &CacheRegisters,
+        cache_entry: Gpr,
         entries: u64,
         entry_type: u32,
         miss: Label,
         other_type: Label,
     ) -> Option<Address> {
-        if !self.emit_vm_keyed_cache_entry(base, key, registers, entries, miss) {
+        if !self.emit_vm_keyed_cache_entry(base, key, registers, cache_entry, entries, miss) {
             return None;
         }
         let CacheRegisters { object, shape, .. } = *registers;
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
-        let cache_entry = object;
         self.masm.branch32_memory_imm(
             Condition::NotEqual,
             &Address::new(cache_entry, layout.keyed_lookup_cache_entry_type as i32),
@@ -188,7 +192,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             scratch,
             &Address::new(cache_entry, layout.keyed_lookup_cache_property_offset as i32),
         );
-        self.emit_unbox_cell(object, base);
+        if cache_entry == object {
+            self.emit_unbox_cell(object, base);
+        }
         self.masm.load64(
             shape,
             &Address::new(object, self.runtime.offsets.object_named_properties as i32),
@@ -199,8 +205,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Finds the entry for `key` and the shape of the object in
     /// `base` in a VM-wide keyed cache with `entries` (laid out like the
     /// keyed property lookup cache's), for the shape's dictionary
-    /// generation, and puts its address in the object register and the
-    /// shape in the shape register. Branches to `miss` otherwise, and
+    /// generation. Leaves its address in `cache_entry`, the shape in the shape
+    /// register and the decoded object in the object register unless that
+    /// doubles as `cache_entry`. Branches to `miss` otherwise, and
     /// returns false (having jumped to `miss`) if `entries` is 0. Clobbers
     /// the cache registers and the scratch register.
     pub(in crate::codegen) fn emit_vm_keyed_cache_entry(
@@ -208,6 +215,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         base: Gpr,
         key: KeyName,
         registers: &CacheRegisters,
+        cache_entry: Gpr,
         entries: u64,
         miss: Label,
     ) -> bool {
@@ -248,7 +256,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .shr32_imm(scratch, scratch, (32 - bits - entry_size_log2) as u8);
         self.masm
             .and32_imm(scratch, scratch, ((1u32 << bits) - 1) << entry_size_log2);
-        let cache_entry = object;
         self.masm.move_imm64(cache_entry, entries);
         self.masm.add64(cache_entry, cache_entry, scratch);
         self.emit_match_keyed_cache_entry(cache_entry, name, shape, miss);
@@ -610,6 +617,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             object,
             KeyName::Value(key),
             &registers,
+            registers.object,
             layout.keyed_lookup_cache_entries,
             probe,
         ) {
