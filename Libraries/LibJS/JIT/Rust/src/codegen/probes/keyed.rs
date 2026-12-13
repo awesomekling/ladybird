@@ -24,6 +24,7 @@ use crate::asm::PortableMacroAssembler;
 use crate::asm::Scale;
 use crate::ir::NodeId;
 use crate::ir::value;
+use crate::snapshot::PropertyCacheKind;
 
 /// The name a lookup in a VM-wide keyed cache is for: the string in a
 /// register, or a name whose identity (the storage word of its fly string)
@@ -453,8 +454,33 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         let (failure, stored, done) = (self.probe_failure_label(), self.masm.new_label(), self.masm.new_label());
         let fail = failure.0;
-        self.unbox_object_or_branch(object, base, fail);
-        let store_cache = self.masm.new_label();
+        let megamorphic = self.snapshot[self.snapshot.executables[executable as usize].property_caches]
+            .get(cache as usize)
+            .is_some_and(|cache| cache.kind == PropertyCacheKind::Megamorphic);
+        let probe_vm = |codegen: &mut Self, miss| {
+            codegen.emit_keyed_store_cache_put(
+                node,
+                base,
+                KeyName::Value(key),
+                source,
+                CacheRegisters { object, shape, entry },
+                storage,
+                miss,
+                stored,
+            );
+        };
+        // A megamorphic site's small tables may keep missing or have stopped caching keys.
+        // Try the VM's store cache first, then the site for symbols and collisions in the VM cache.
+        self.branch_on_tag(Condition::NotEqual, base, value::OBJECT_TAG, scratch, fail);
+        let store_cache = if megamorphic {
+            let site = self.masm.new_label();
+            probe_vm(self, site);
+            self.masm.bind(site);
+            fail
+        } else {
+            self.masm.new_label()
+        };
+        self.emit_unbox_cell(object, base);
         let registers = CacheRegisters { object, shape, entry };
         self.probe_cache_entry(
             &registers,
@@ -487,17 +513,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_add_own_property(node, &registers, fields, source, storage, fail);
         self.masm.jump(stored);
 
-        self.masm.bind(store_cache);
-        self.emit_keyed_store_cache_put(
-            node,
-            base,
-            KeyName::Value(key),
-            source,
-            registers,
-            storage,
-            fail,
-            stored,
-        );
+        if !megamorphic {
+            self.masm.bind(store_cache);
+            probe_vm(self, fail);
+        }
         self.masm.bind(stored);
         self.masm.move_imm32(output, 1);
         self.bind_probe_failure(output, 0, failure, done);

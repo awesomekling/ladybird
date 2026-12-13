@@ -482,26 +482,11 @@ pub fn put_by_value(
     };
     let executable = vm.current_executable();
     let cache = executable.property_lookup_cache(instruction.cache as usize);
-    if cache_key != 0 && !cache.is_keyed_generic() {
-        asm_try!(
-            vm,
-            pc,
-            put_by_property_key(
-                vm,
-                base,
-                base,
-                value,
-                || base_text(vm),
-                &property_key,
-                put_kind_from_operand(instruction.kind),
-                strict_at(vm, pc),
-                Some(cache),
-                cache_key,
-            )
-        );
-        return SlowPathControl::continue_at(pc + op::PutByValue::LENGTH);
-    }
-    if base.is_object()
+    let site_cache = (cache_key != 0 && !cache.is_keyed_generic()).then_some(cache);
+    // NB: As for PutById, once the site's small tables fill up, let the VM's larger store cache
+    //     handle misses. The site still learns the result for fast hits on the same key and shape.
+    if (site_cache.is_none() || cache.is_megamorphic())
+        && base.is_object()
         && base.as_object().is_cacheable_across_realms()
         && property_key.is_string()
         && put_kind_from_operand(instruction.kind) == PutKind::Normal
@@ -509,7 +494,7 @@ pub fn put_by_value(
         asm_try!(
             vm,
             pc,
-            put_by_value_with_keyed_store_cache(vm, pc, base, property.0, value, &property_key, None)
+            put_by_value_with_keyed_store_cache(vm, pc, base, property.0, value, &property_key, site_cache)
         );
         return SlowPathControl::continue_at(pc + op::PutByValue::LENGTH);
     }
@@ -525,8 +510,8 @@ pub fn put_by_value(
             &property_key,
             put_kind_from_operand(instruction.kind),
             strict_at(vm, pc),
-            None,
-            0,
+            site_cache,
+            cache_key,
         )
     );
     SlowPathControl::continue_at(pc + op::PutByValue::LENGTH)
@@ -573,6 +558,7 @@ fn put_by_value_with_keyed_store_cache(
     let remember = |entry: &KeyedPropertyLookup| {
         if let Some(site_cache) = site_cache {
             site_cache.update(entry.entry_type, |site_entry| {
+                site_entry.key = cache_key;
                 site_entry.shape = Some(shape_key);
                 site_entry.property_offset = entry.property_offset;
                 site_entry.writes_data_property = entry.entry_type == PropertyLookupCacheEntryType::ChangeOwnProperty;

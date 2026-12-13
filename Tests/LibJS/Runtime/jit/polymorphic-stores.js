@@ -61,6 +61,34 @@ describe("Polymorphic and megamorphic stores in JIT code", () => {
         }
     });
 
+    test("computed stores distinguish keys and respect a new inherited setter", () => {
+        function put(object, key, value) {
+            object[key] = value;
+        }
+
+        const prototype = {};
+        const keys = Array.from({ length: 24 }, (_, i) => "field" + i);
+        const symbol = Symbol("field0");
+        for (let i = 0; i < iterations; ++i) {
+            const object = Object.create(prototype);
+            for (const key of keys) put(object, key, i);
+            for (const key of keys) put(object, key, key);
+            put(object, symbol, i);
+            expect(object[symbol]).toBe(i);
+            for (const key of keys) expect(object[key]).toBe(key);
+        }
+
+        Object.defineProperty(prototype, "field0", {
+            set(value) {
+                put(this, "received", value);
+            },
+        });
+        const object = Object.create(prototype);
+        put(object, "field0", 42);
+        expect(Object.hasOwn(object, "field0")).toBeFalse();
+        expect(object.received).toBe(42);
+    });
+
     test("stores that must not go through the cache", () => {
         const objects = objectsOfManyShapes(40);
         for (let i = 0; i < iterations; ++i) {
