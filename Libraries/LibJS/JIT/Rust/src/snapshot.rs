@@ -284,12 +284,12 @@ pub struct TypedArraySnapshot {
     pub fixed_length: Option<u32>,
 }
 
-/// A function whose `@@hasInstance` is `%Function.prototype%`'s, for as long
-/// as it has `shape` (which has no `@@hasInstance` property, and has
-/// `%Function.prototype%` as its prototype), with its `prototype` data
-/// property at `prototype_offset`.
+/// A function that inherits `%Function.prototype%`'s `@@hasInstance` while
+/// its shape and any intervening prototypes stay valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrdinaryHasInstanceSnapshot {
+    /// Watches the intervening prototypes for changes to @@hasInstance or the chain itself.
+    pub prototype_chain_validity: Option<CellId>,
     pub shape: CellId,
     /// For dictionary shapes, the generation the shape must still have.
     pub dictionary_generation: Option<u32>,

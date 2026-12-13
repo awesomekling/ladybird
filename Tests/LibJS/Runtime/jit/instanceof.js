@@ -8,7 +8,12 @@ const iterations = 100;
 function GlobalFunction() {}
 class GlobalClass {}
 class DerivedClass extends GlobalClass {}
+class LeafClass extends DerivedClass {}
 var boundFunction = GlobalFunction.bind(null);
+
+function isLeaf(value) {
+    return value instanceof LeafClass;
+}
 
 function isGlobalFunction(value) {
     return value instanceof GlobalFunction;
@@ -85,6 +90,37 @@ describe("instanceof in JIT code", () => {
         expect(isGlobalFunction(1)).toBeFalse();
         GlobalFunction.prototype = originalPrototype;
         expect(isGlobalFunction(instance)).toBeTrue();
+    });
+
+    test("a base class gains an inherited @@hasInstance", () => {
+        const leaf = new LeafClass();
+        for (let i = 0; i < iterations; ++i) expect(isLeaf(leaf)).toBeTrue();
+        let reads = 0;
+        Object.defineProperty(GlobalClass, Symbol.hasInstance, {
+            get() {
+                ++reads;
+                expect(this).toBe(LeafClass);
+                return value => value === 42;
+            },
+            configurable: true,
+        });
+        expect(isLeaf(leaf)).toBeFalse();
+        expect(isLeaf(42)).toBeTrue();
+        expect(reads).toBe(2);
+        delete GlobalClass[Symbol.hasInstance];
+        expect(isLeaf(leaf)).toBeTrue();
+    });
+
+    test("a base class changes its prototype", () => {
+        function checkLeaf(value) {
+            return value instanceof LeafClass;
+        }
+        const leaf = new LeafClass();
+        for (let i = 0; i < iterations; ++i) expect(checkLeaf(leaf)).toBeTrue();
+        Object.setPrototypeOf(DerivedClass, { [Symbol.hasInstance]: () => false });
+        expect(checkLeaf(leaf)).toBeFalse();
+        Object.setPrototypeOf(DerivedClass, GlobalClass);
+        expect(checkLeaf(leaf)).toBeTrue();
     });
 
     test("functions that get their own @@hasInstance", () => {

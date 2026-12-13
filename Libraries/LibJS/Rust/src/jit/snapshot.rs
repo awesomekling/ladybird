@@ -752,8 +752,7 @@ impl SnapshotBuilder<'_> {
     }
 
     /// How `instanceof` with `value` on its right-hand side runs, if `value` is a function that inherits the
-    /// `@@hasInstance` of `%Function.prototype%` of `realm`, which is neither writable nor configurable: its shape, which
-    /// tells that while the function keeps it, and where its `prototype` property is.
+    /// `@@hasInstance` of `%Function.prototype%` of `realm`, which is neither writable nor configurable.
     fn ordinary_has_instance(&mut self, value: Value, realm: Gc<Realm>) -> Option<OrdinaryHasInstanceSnapshot> {
         if !value.is_function() || value.as_function().downcast::<BoundFunction>().is_some() {
             return None;
@@ -761,18 +760,36 @@ impl SnapshotBuilder<'_> {
         let function = value.as_object();
         let shape = function.shape();
         let has_instance = PropertyKey::from(self.vm.well_known_symbols().has_instance);
-        if !function.has_ordinary_get_own_property_for(self.vm, &has_instance)
-            || shape.prototype() != Some(realm.function_prototype())
-            || shape.lookup(&has_instance).is_some()
+        if !function.has_ordinary_get_own_property_for(self.vm, &has_instance) || shape.lookup(&has_instance).is_some()
         {
             return None;
         }
+        // A derived class inherits @@hasInstance through its base classes. Its own shape
+        // guards the first link, and the base's validity covers the rest of the chain.
+        let mut parent = shape.prototype()?;
+        let prototype_chain_validity = if parent == realm.function_prototype() {
+            None
+        } else {
+            let validity = parent.shape().prototype_chain_validity()?;
+            if !validity.is_valid() {
+                return None;
+            }
+            while parent != realm.function_prototype() {
+                parent.downcast::<EcmascriptFunctionObject>()?;
+                if parent.shape().lookup(&has_instance).is_some() {
+                    return None;
+                }
+                parent = parent.shape().prototype()?;
+            }
+            Some(self.cell(validity))
+        };
         // NB: ECMAScript functions create their prototype property lazily, but one in their shape is the one they have.
         let prototype = shape.lookup(&self.vm.names.prototype)?;
         if function.get_direct(prototype.offset).is_accessor() {
             return None;
         }
         Some(OrdinaryHasInstanceSnapshot {
+            prototype_chain_validity,
             shape: self.cell(shape),
             dictionary_generation: shape.is_dictionary().then(|| shape.dictionary_generation()),
             prototype_offset: prototype.offset,

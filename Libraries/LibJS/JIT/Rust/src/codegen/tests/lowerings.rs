@@ -2681,6 +2681,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
                     intrinsic: None,
                     typed_array: None,
                     has_instance: Some(OrdinaryHasInstanceSnapshot {
+                        prototype_chain_validity: None,
                         shape: CellId::from_address(shape),
                         dictionary_generation: None,
                         prototype_offset: 1,
