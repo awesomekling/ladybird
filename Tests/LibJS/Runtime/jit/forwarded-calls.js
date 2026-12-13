@@ -140,3 +140,39 @@ describe("calls forwarded to inlined functions", () => {
         expect(run(elements, make(5), false)).toBe(8);
     });
 });
+
+test("dynamic calls of functions bound to different receivers", () => {
+    function invoke(fn, x) {
+        return fn(x, 2);
+    }
+    function add(x, y) {
+        return this.base + x + y;
+    }
+    function strict(x, y) {
+        "use strict";
+        return this + x * y;
+    }
+    function capture(x) {
+        return () => this.base + x;
+    }
+    for (let i = 0; i < iterations; ++i) {
+        const receiver = { base: i };
+        expect(invoke(add.bind(receiver), 3)).toBe(i + 5);
+        expect(invoke(strict.bind(i), 3)).toBe(i + 6);
+        expect(invoke(capture.bind(receiver), 3)()).toBe(i + 3);
+    }
+    const bound = add.bind({ base: 10 });
+    expect(invoke(bound.bind({ base: 20 }), 3)).toBe(15);
+    expect(invoke(bound.bind(null, 4), 3)).toBe(17);
+    expect(invoke(Math.max.bind(null), 3)).toBe(3);
+    const throwing = function () {
+        throw this;
+    }.bind(bound);
+    let thrown;
+    try {
+        invoke(throwing, 3);
+    } catch (error) {
+        thrown = error;
+    }
+    expect(thrown).toBe(bound);
+});
