@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<style>
+    @font-face { font-family: AhemLetters; src: url(../wpt-import/fonts/Ahem.ttf); unicode-range: U+41-5A; }
+    div { width: 41px; font: 20px/20px AhemLetters, serif; }
+</style>
+<div><span id="mixed">ABC1DEF</span></div>
+<div><span id="digit">1</span></div>
+<div id="normal">ABCD</div>
+<div id="all" style="word-break: break-all">ABCD</div>
+<div id="anywhere" style="line-break: anywhere">ABCD</div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await document.fonts.load("20px AhemLetters", "A");
+        const rect = id => document.getElementById(id).getBoundingClientRect();
+        println(`Digit uses fallback inside word: ${rect("digit").width < 20 && Math.abs(rect("mixed").width - rect("digit").width - 120) < 0.1}`);
+        for (const id of ["normal", "all", "anywhere"])
+            println(`${id}: ${rect(id).height / 20} lines`);
+        done();
+    });
+</script>

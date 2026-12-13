@@ -1,0 +1,4 @@
+Digit uses fallback inside word: true
+normal: 1 lines
+all: 2 lines
+anywhere: 2 lines

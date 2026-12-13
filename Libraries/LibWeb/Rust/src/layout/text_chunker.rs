@@ -1468,6 +1468,38 @@ impl<'text> TextChunker<'text> {
         })
     }
 
+    // Two adjacent ASCII letters or digits have a grapheme boundary but no normal
+    // line break between them. Skip the interior of a word while every character
+    // resolves to the same first font and bidi level. Leave the last character to
+    // the regular loop, since a variation selector or combining mark may follow it.
+    fn skip_ascii_word_prefix(&mut self, pending: &PendingChunk) {
+        if self.splits_at_orientation_changes
+            || self.current_index < self.grapheme_end
+            || self.line_breaker.line_break == line_break::ANYWHERE
+            || !matches!(
+                self.line_breaker.word_break,
+                word_break::NORMAL | word_break::BREAK_WORD
+            )
+        {
+            return;
+        }
+        let Some((_, coverage)) = self.first_font_and_ascii_code_points_it_resolves else {
+            return;
+        };
+        let is_word_character = |unit: u16| unit < 128 && (unit as u8).is_ascii_alphanumeric();
+        while let &[unit, next, ..] = &self.text[self.current_index..] {
+            if !is_word_character(unit)
+                || !is_word_character(next)
+                || coverage & (1 << unit) == 0
+                || self.current_bidi_level() != pending.bidi_level
+            {
+                break;
+            }
+            self.current_index += 1;
+            self.grapheme_end = self.current_index;
+        }
+    }
+
     fn next_chunk(&mut self) -> Option<TextChunk> {
         'restart: loop {
             if self.current_index >= self.text.len() {
@@ -1475,7 +1507,6 @@ impl<'text> TextChunker<'text> {
             }
 
             let mut code_point = self.current_code_point();
-            let mut can_break_at_current_position = self.is_at_line_break_opportunity();
             let expected_font = self.expected_font_for(code_point);
             let mut pending = PendingChunk {
                 start: self.current_index,
@@ -1486,6 +1517,8 @@ impl<'text> TextChunker<'text> {
                 grapheme_end_at_start: self.grapheme_end,
             };
 
+            self.skip_ascii_word_prefix(&pending);
+            let mut can_break_at_current_position = self.is_at_line_break_opportunity();
             while self.current_index < self.text.len() {
                 code_point = self.current_code_point();
 
