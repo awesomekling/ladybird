@@ -82,17 +82,12 @@ impl CacheKey {
 struct Entry {
     fingerprint: Fingerprint,
     program: EmbedderCompiledProgram,
-    touch_serial: u64,
+    priority: u64,
     /// The source code of the records that the program was linked into.
     linked_source_codes: Vec<Weak<SourceCode>>,
 }
 
 impl Entry {
-    fn is_linked(&mut self) -> bool {
-        self.linked_source_codes.retain(|linked| linked.strong_count() > 0);
-        !self.linked_source_codes.is_empty()
-    }
-
     fn release(&self) {
         // NB: Realms that still run the program have no use for keeping the functions they compile from here on.
         self.program.set_retains_compiled_functions(false);
@@ -110,13 +105,12 @@ struct Hit {
 /// with, so they answer nothing that the checks of a fetch decide, and can not stand in for different source text.
 /// Entries hold a SHA-256 digest of the text and not the text itself, so that the text goes once LibJS parks it.
 ///
-/// The size limit is for the programs that only the cache keeps alive. A program that a live document runs stays in
-/// memory with or without its entry, so it counts for nothing until no document runs it anymore, and an entry that the
-/// limit evicts is the one that no document runs and that was used the longest time ago.
+/// Entries grow as functions compile. Keep the programs other than the one about to be linked within the byte
+/// budget. A program that a document still runs also holds code just for a future load.
 #[derive(Default)]
 struct CompiledScriptCache {
     entries: HashMap<CacheKey, Entry>,
-    next_touch_serial: u64,
+    eviction_priority: u64,
 }
 
 thread_local! {
@@ -128,18 +122,19 @@ impl CompiledScriptCache {
         COMPILED_SCRIPT_CACHE.with(|cache| f(&mut cache.borrow_mut()))
     }
 
-    fn next_touch_serial(&mut self) -> u64 {
-        self.next_touch_serial += 1;
-        self.next_touch_serial
+    // GreedyDual-Size with a unit cost per miss. Give a smaller program more time to be reused, so a large
+    // bundle fetched once does not displace a whole set of smaller scripts. Each eviction advances the base
+    // priority, so even small programs eventually age out. Use fixed point to distinguish sizes up to the budget.
+    fn priority(base: u64, size: usize) -> u64 {
+        base.saturating_add((1 << 32) / size.max(1) as u64)
     }
 
     fn find(&mut self, key: &CacheKey, fingerprint: &Fingerprint) -> Option<Hit> {
-        let touch_serial = self.next_touch_serial();
         let entry = self.entries.get_mut(key)?;
         if entry.fingerprint != *fingerprint {
             return None;
         }
-        entry.touch_serial = touch_serial;
+        entry.priority = Self::priority(self.eviction_priority, entry.program.memory_size());
         // NB: Loads of one script share one text, which LibJS parks for all of them at once.
         let hit = Hit {
             program: entry.program.clone(),
@@ -164,18 +159,18 @@ impl CompiledScriptCache {
 
         // NB: Do not pin multi-megabyte bundles in the cache; their top-level code and precompiled IIFE bytecode would
         //     otherwise stay alive even after the page finishes executing them and code flushing runs.
-        if program.memory_size() > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
+        let size = program.memory_size();
+        if size > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
             return;
         }
 
         program.set_retains_compiled_functions(true);
-        let touch_serial = self.next_touch_serial();
         self.entries.insert(
             key.clone(),
             Entry {
                 fingerprint,
                 program: program.clone(),
-                touch_serial,
+                priority: Self::priority(self.eviction_priority, size),
                 linked_source_codes: Vec::new(),
             },
         );
@@ -198,9 +193,10 @@ impl CompiledScriptCache {
             entry.release();
         }
         self.entries.clear();
+        self.eviction_priority = 0;
     }
 
-    /// An entry that is about to be linked, which no record holds the source code of yet, counts as linked.
+    /// Leave the program about to be linked out of the budget until the next lookup or store.
     fn evict_until_within_limit(&mut self, about_to_be_linked: Option<&CacheKey>) {
         let can_evict = |key: &CacheKey| about_to_be_linked.is_none_or(|about_to_be_linked| key != about_to_be_linked);
 
@@ -212,30 +208,17 @@ impl CompiledScriptCache {
             .sum();
 
         while size > COMPILED_SCRIPT_CACHE_SIZE_LIMIT {
-            let mut victim: Option<(CacheKey, bool, u64)> = None;
-            for (key, entry) in &mut self.entries {
-                if !can_evict(key) {
-                    continue;
-                }
-                let linked = entry.is_linked();
-                // NB: Prefer evicting unlinked entries first, then oldest linked entries so total retained bytecode
-                //     stays bounded.
-                if let Some((_, victim_is_linked, victim_serial)) = &victim {
-                    if linked != *victim_is_linked {
-                        if linked {
-                            continue;
-                        }
-                    } else if entry.touch_serial >= *victim_serial {
-                        continue;
-                    }
-                }
-                victim = Some((key.clone(), linked, entry.touch_serial));
-            }
-            let Some((victim_key, _, _)) = victim else {
+            let Some((key, _)) = self
+                .entries
+                .iter()
+                .filter(|(key, _)| can_evict(key))
+                .min_by_key(|(_, entry)| entry.priority)
+            else {
                 break;
             };
 
-            let entry = self.entries.remove(&victim_key).expect("the victim is an entry");
+            let entry = self.entries.remove(&key.clone()).expect("the victim is an entry");
+            self.eviction_priority = self.eviction_priority.max(entry.priority);
             size -= entry.program.memory_size();
             entry.release();
         }
