@@ -29,12 +29,15 @@ use crate::bytecode::constant_fold::try_constant_fold_unary;
 use crate::bytecode::executable_data::ConstantValue;
 use crate::bytecode::executable_data::ExceptionHandler;
 use crate::bytecode::executable_data::StrictRange;
+use crate::bytecode::instruction::BASE_OPCODE;
 use crate::bytecode::instruction::Instruction;
 use crate::bytecode::instruction::OpCode;
+use crate::bytecode::instruction::instruction_is_terminator_from_opcode;
 use crate::bytecode::instruction::instruction_length_from_bytes;
 use crate::bytecode::instruction::specialize_instruction;
 use crate::bytecode::instruction::typed as op;
 use crate::bytecode::instruction::typed::TypedInstruction;
+use crate::bytecode::instruction::visit_labels_from_bytes;
 use crate::bytecode::instruction::visit_operands_from_bytes;
 use crate::bytecode::operand::*;
 use crate::bytecode::source_map::SourceOffset;
@@ -502,6 +505,99 @@ const _: () = {
 };
 
 impl Segment {
+    /// In an acyclic body without handlers, each successor has already been processed when
+    /// walking backwards. A path that can never observe the environment imposes no constraint.
+    /// If two successors need different insertion points, allocate before the branch. If they
+    /// rejoin at the same point, keep that point so either path can still bypass it.
+    fn environment_insertion_point(&self, labels: &[u32]) -> Option<u32> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Placement {
+            Unused,
+            Required(u32),
+            Conditional(u32),
+        }
+        use Placement::*;
+
+        // Only record control flow and potential environment users. Treat unknown instructions
+        // conservatively, including any that could capture the current scope in a new function.
+        let mut points = Vec::new();
+        let mut at = 0;
+        while at < self.bytes.len() {
+            let opcode = self.bytes[at];
+            if !matches!(
+                BASE_OPCODE[opcode as usize],
+                OpCode::Mov
+                    | OpCode::MovWide
+                    | OpCode::GetById
+                    | OpCode::GetByValue
+                    | OpCode::GetLength
+                    | OpCode::StrictlyEquals
+                    | OpCode::StrictlyInequals
+                    | OpCode::LooselyEquals
+                    | OpCode::LooselyInequals
+                    | OpCode::LessThan
+                    | OpCode::LessThanEquals
+                    | OpCode::GreaterThan
+                    | OpCode::GreaterThanEquals
+                    | OpCode::Not
+                    | OpCode::ToBoolean
+                    | OpCode::Typeof
+                    | OpCode::Add
+                    | OpCode::Sub
+                    | OpCode::Mul
+                    | OpCode::Div
+                    | OpCode::Mod
+                    | OpCode::Call
+                    | OpCode::CallConstruct
+            ) {
+                points.push((u32_from_usize(at), Unused));
+            }
+            at += instruction_length_from_bytes(opcode, &self.bytes, at).expect("a valid instruction");
+        }
+
+        let mut next = Unused;
+        for i in (0..points.len()).rev() {
+            let offset = points[i].0;
+            let opcode = self.bytes[offset as usize];
+            if instruction_is_terminator_from_opcode(opcode) {
+                // Single-target conditional jumps also fall through to the next instruction.
+                let mut placement = if opcode == OpCode::JumpTrue as u8 || opcode == OpCode::JumpFalse as u8 {
+                    next
+                } else {
+                    Unused
+                };
+                let mut valid = true;
+                visit_labels_from_bytes(opcode, &self.bytes, offset as usize, &mut |label| {
+                    let target = labels[label as usize];
+                    let index = points.partition_point(|&(at, _)| at < target);
+                    if target <= offset || index == points.len() {
+                        valid = false;
+                        return;
+                    }
+                    let successor = points[index].1;
+                    placement = match (placement, successor) {
+                        (a, b) if a == b => a,
+                        (Unused, Required(at)) | (Required(at), Unused) => Conditional(at),
+                        (Unused, other) | (other, Unused) => other,
+                        _ => Required(offset),
+                    };
+                });
+                if !valid {
+                    return None;
+                }
+                next = placement;
+            } else {
+                next = Required(offset);
+            }
+            points[i].1 = next;
+        }
+        // Moving the allocation only pays off when some paths can skip it entirely.
+        match next {
+            Conditional(offset) => Some(offset),
+            _ => None,
+        }
+    }
+
     /// The end of the segment was cut off, and what comes next must not count as part of a strict range.
     fn clamp_last_strict_range(&mut self) {
         let end_offset = u32_from_usize(self.bytes.len());
@@ -627,7 +723,8 @@ struct BodyStart {
     label_positions: usize,
     strict_ranges: usize,
     source_entries: usize,
-    labels: usize,
+    // When inserting into a completed body, labels at the insertion point must enter the new code.
+    labels: Option<usize>,
     handler_changes: usize,
 }
 
@@ -891,12 +988,85 @@ impl Generator<'_> {
             label_positions: stream.current.label_positions.len(),
             strict_ranges: stream.current.strict_ranges.len(),
             source_entries: stream.current.source_entries.len(),
-            labels: stream.labels.len(),
+            labels: Some(stream.labels.len()),
             handler_changes: stream.handler_changes.len(),
         });
         stream.last_jump = None;
         stream.last_comparison = None;
         stream.last_destination = None;
+    }
+
+    /// Sink the initialization of captured var bindings to a single point that dominates all uses.
+    pub(super) fn defer_var_environment(&mut self, capacity: u32) -> bool {
+        let context = &mut *self.context;
+        let stream = &mut context.stream;
+        let head = &mut stream.head;
+        let body = &stream.current;
+        if stream.has_backward_jump
+            || !stream.handler_changes.is_empty()
+            || body.label_positions.is_empty()
+            || !head.strict_ranges.is_empty()
+            || !body.strict_ranges.is_empty()
+            || head.bytes.first() != Some(&(OpCode::Enter as u8))
+        {
+            return false;
+        }
+        // Only move the creation of bindings initialized to undefined. In particular, parameters must
+        // keep their original values even if the test assigns to them.
+        let mut at = 1;
+        for _ in 0..capacity {
+            for opcode in [OpCode::CreateVariable, OpCode::InitializeVariableBinding] {
+                if head.bytes.get(at) != Some(&(opcode as u8)) {
+                    return false;
+                }
+                at += instruction_length_from_bytes(opcode as u8, &head.bytes, at).expect("a valid instruction");
+            }
+        }
+        if at != head.bytes.len()
+            || !head.operand_positions.iter().all(|position| {
+                position.operand.is_constant()
+                    && matches!(
+                        context.constants.values[position.operand.index() as usize],
+                        ConstantValue::Undefined
+                    )
+            })
+        {
+            return false;
+        }
+
+        let Some(offset) = body.environment_insertion_point(&stream.labels) else {
+            return false;
+        };
+        stream.body_start = Some(BodyStart {
+            offset,
+            operand_positions: body.operand_positions.partition_point(|p| p.offset < offset),
+            label_positions: body.label_positions.partition_point(|&p| p < offset),
+            strict_ranges: 0,
+            source_entries: body.source_entries.partition_point(|entry| entry.0 < offset),
+            labels: None,
+            handler_changes: 0,
+        });
+        let bindings = &mut stream.body_head;
+        bindings.clear();
+        op::CreateVariableEnvironment { capacity }.encode(&mut BlockEncoder::for_stream(
+            &mut bindings.bytes,
+            &mut bindings.operand_positions,
+            &mut bindings.label_positions,
+            &mut stream.number_of_arguments,
+            Operand::invalid(),
+        ));
+        let shift = u32_from_usize(bindings.bytes.len()) - 1;
+        bindings.bytes.extend_from_slice(&head.bytes[1..]);
+        bindings
+            .operand_positions
+            .extend(head.operand_positions.drain(..).map(|p| OperandPosition {
+                offset: p.offset + shift,
+                ..p
+            }));
+        head.bytes.truncate(1);
+        head.source_entries.retain(|entry| entry.0 == 0);
+        self.insert_body_head();
+        true
     }
 
     /// Everything from the start of the body on moves over for what comes at the start of the body.
@@ -945,8 +1115,8 @@ impl Generator<'_> {
                 .iter()
                 .map(|&(offset, source)| (offset + start.offset, source)),
         );
-        for label in &mut stream.labels[start.labels..] {
-            if *label != UNBOUND {
+        for label in &mut stream.labels[start.labels.unwrap_or(0)..] {
+            if *label != UNBOUND && (start.labels.is_some() || *label > start.offset) {
                 *label += size;
             }
         }

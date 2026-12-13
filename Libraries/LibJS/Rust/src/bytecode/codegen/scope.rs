@@ -2097,6 +2097,27 @@ impl Generator<'_> {
         };
         self.seal_stream();
         let scope = &self.context.scope;
+        // A function that only captures var bindings can create their environment in its body.
+        // Keep the coordinates computed above: the body still sees the same environment chain.
+        if !is_program
+            && scope.has_function_environment
+            && scope.environment_binding_count != 0
+            && scope.function_environment_binding_count.is_none()
+            && scope.flags & function_flag::SIMPLE_PARAMETERS != 0
+            && scope.flags
+                & (function_flag::CONTAINS_EVAL | function_flag::USES_ARGUMENTS | function_flag::CAPTURES_ARGUMENTS)
+                == 0
+            && !self.this_value_needs_resolution
+            && !self.is_in_generator_or_async_function()
+            && !self.creates_environment
+            && !self.keeps_own_environments
+            && self.defer_var_environment(scope.environment_binding_count)
+        {
+            self.keeps_own_environments = true;
+            self.context.scope.has_function_environment = false;
+            self.context.scope.function_environment_binding_count = Some(0);
+        }
+        let scope = &self.context.scope;
         let variable_name_count = scope.locals.len() + scope.parameters.len();
         let other_tables_size = self.context.names.room_for_tables()
             + SliceBlock::room_for::<ak::Utf16FlyString>(variable_name_count)
@@ -2201,7 +2222,7 @@ impl Generator<'_> {
         let function_environment_binding_count = scope
             .function_environment_binding_count
             .unwrap_or(environment_binding_count);
-        assert!(scope.has_function_environment || environment_binding_count == 0);
+        assert!(scope.has_function_environment || function_environment_binding_count == 0);
         let parameter_names: Box<[ak::Utf16FlyString]> = if scope.has_mapped_parameters {
             scope
                 .simple_parameters

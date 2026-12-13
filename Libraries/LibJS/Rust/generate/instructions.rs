@@ -53,6 +53,17 @@ fn generate_rust_code(
 
     generate_opcode_enum(&mut w, ops)?;
     generate_num_opcodes_const(&mut w, ops)?;
+    // Analyses of instruction effects can treat specializations like the original operation.
+    writeln!(w, "pub const BASE_OPCODE: [OpCode; NUM_OPCODES as usize] = [")?;
+    for op in ops {
+        let base = specialized_ops
+            .iter()
+            .zip(specializations)
+            .find(|(specialized, _)| specialized.definition.name == op.name)
+            .map_or(&op.name, |(_, specialization)| &specialization.bytecode);
+        writeln!(w, "    OpCode::{base},")?;
+    }
+    writeln!(w, "];")?;
     generate_instruction_enum(&mut w, ops, "Debug, Clone", ArrayFields::Owned)?;
     generate_instruction_impl(&mut w, ops)?;
     generate_instruction_length_from_bytes(&mut w, ops, "super::operand::InstructionLengthError")?;
