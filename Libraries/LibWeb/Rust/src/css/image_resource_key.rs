@@ -12,7 +12,32 @@ use core::ptr::NonNull;
 
 use liburl_rust::{BasicParseOptions, Url, basic_parse};
 
-use crate::css::style_value::{ImagePayload, StyleValueData};
+use crate::css::style_value::{ImagePayload, RetainedString, StyleValueData};
+
+/// Inputs to a resource lookup that does not depend on the document URL or base URL.
+pub struct ImageResourceSource {
+    url: RetainedString,
+    base_url: RetainedString,
+}
+
+impl ImageResourceSource {
+    /// An unmodified URL with a stylesheet base can reuse a previous resolution of the same pair.
+    /// The first lookup must have successfully parsed the stylesheet base.
+    ///
+    /// # Safety
+    ///
+    /// `image` must point at a live style value.
+    pub unsafe fn matches(&self, image: NonNull<c_void>) -> bool {
+        // SAFETY: Guaranteed by the caller.
+        let StyleValueData::Image(image) = (unsafe { image.cast::<StyleValueData>().as_ref() }) else {
+            return false;
+        };
+        image.resource_context.has_base_url
+            && image.url_modifiers.as_slice().is_empty()
+            && self.url == image.url
+            && self.base_url == image.resource_context.base_url
+    }
+}
 
 // The kinds of a request URL modifier, as CSS::RequestURLModifier::Type numbers them.
 const CROSS_ORIGIN_MODIFIER: u8 = 0;
@@ -24,6 +49,7 @@ const REFERRER_POLICY_MODIFIER: u8 = 2;
 pub struct ImageResourceKey {
     /// The serialization of the URL.
     pub url: String,
+    pub source: Option<ImageResourceSource>,
     /// The CSS::CrossOriginModifierValue plus one, or 0 for none.
     pub cross_origin: u8,
     pub integrity: Option<Vec<u16>>,
@@ -58,19 +84,27 @@ pub unsafe fn image_resource_key(
     }
     // https://drafts.csswg.org/css-values-4/#local-urls
     // NB: A fragment-only image reference follows the document URL rather than a stylesheet or base element.
+    let mut source = None;
     let base_url = if url.is_fragment() {
         document_url()
+    } else if resource_context.has_base_url
+        && let Some(base) = basic_parse(resource_context.base_url.url_input(), BasicParseOptions::new())
+    {
+        if url_modifiers.as_slice().is_empty() {
+            source = Some(ImageResourceSource {
+                url: url.clone(),
+                base_url: resource_context.base_url.clone(),
+            });
+        }
+        base
     } else {
-        resource_context
-            .has_base_url
-            .then(|| basic_parse(resource_context.base_url.url_input(), BasicParseOptions::new()))
-            .flatten()
-            .unwrap_or_else(document_base_url)
+        document_base_url()
     };
     let url = basic_parse(url.url_input(), BasicParseOptions::new().base_url(&base_url))?;
     // NB: The modifier steps run in sequence, so a later modifier of a kind overrides an earlier one.
     let mut key = ImageResourceKey {
         url: url.into(),
+        source,
         cross_origin: 0,
         integrity: None,
         referrer_policy: 0,
