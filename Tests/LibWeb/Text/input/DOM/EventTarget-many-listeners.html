@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const target = new EventTarget();
+        const calls = [];
+        const removed = () => calls.push("removed");
+        const added = () => calls.push("added");
+        const first = () => {
+            calls.push("first");
+            target.removeEventListener("run", removed);
+            target.addEventListener("run", added);
+        };
+        target.addEventListener("run", first, { once: true });
+        const unrelated = () => calls.push("unrelated");
+        for (let i = 0; i < 50; ++i) {
+            target.addEventListener("other-" + i, unrelated);
+            if (i % 2 === 0)
+                target.addEventListener("run", () => calls.push(i));
+        }
+        target.addEventListener("run", removed);
+        target.dispatchEvent(new Event("run"));
+        println(calls.join(" "));
+        calls.length = 0;
+        for (let i = 0; i < 50; ++i)
+            target.removeEventListener("other-" + i, unrelated);
+        target.dispatchEvent(new Event("run"));
+        println(calls.join(" "));
+
+        // Shrink a long list and grow it again. The original listeners must remain visible.
+        const changing = new EventTarget();
+        let count = 0;
+        const increment = () => ++count;
+        changing.addEventListener("run", increment);
+        for (let round = 0; round < 2; ++round) {
+            for (let i = 0; i < 32; ++i)
+                changing.addEventListener("other-" + i, unrelated);
+            changing.addEventListener("run", increment);
+            changing.dispatchEvent(new Event("run"));
+            for (let i = 0; i < 32; ++i)
+                changing.removeEventListener("other-" + i, unrelated);
+            changing.dispatchEvent(new Event("run"));
+        }
+        println(count);
+    });
+</script>

@@ -9,8 +9,7 @@
 //!
 //! An event listener is a DOM::DOMEventListener, a cell C++ allocates and fills, whose fields Rust reads in place
 //! through [`EventListenerFields`], which mirrors their layout. A target that ever had a listener keeps its list in an
-//! [`EventListenerList`]: the listeners as compressed pointers in a buffer Rust allocates, grows and frees, which is the
-//! first field of the target's DOM::EventTarget::Data, which C++ allocates the first time the target needs it. Rust
+//! [`EventListenerList`] in the target's opaque EventTargetData. Rust allocates and frees the data, and
 //! visits every listener of the list as the target's edges are visited, see EventTargetDataField.
 //!
 //! The listeners a dispatch runs for a target are a clone of the list, taken before any of them runs. The clone lives
@@ -43,7 +42,6 @@ use super::node::heap_region_base;
 use super::node_class::NodeClassId;
 use super::node_core::NodePointer;
 use super::node_ref::NodeRef;
-use super::raw_buffer::RawBuffer;
 use super::strings::BorrowedString;
 use crate::stage::MainThread;
 
@@ -253,12 +251,54 @@ impl EventListenerRef {
     }
 }
 
-/// The event listener list of an event target, laid out as C++ reads it: the listeners as
-/// GC::Member<DOM::DOMEventListener>s in a buffer Rust allocates, as many as the size, with room for the capacity. Only
-/// Rust writes it, and traces every listener of it as the target's edges are visited. C++ has Rust free the buffer as
-/// it destroys the target's data.
-#[repr(transparent)]
-pub struct EventListenerList(RawBuffer<EventListenerMember>);
+/// Keep small lists in the target's data. Larger lists also summarize the event types in each group of
+/// listeners, so a target with many different event types need not load every listener on each dispatch.
+pub struct EventListenerList(UnsafeCell<ListenerStorage>);
+
+enum ListenerStorage {
+    Inline {
+        len: u8,
+        listeners: [EventListenerMember; 3],
+    },
+    Indexed(Box<IndexedListeners>),
+}
+
+const _: () = assert!(size_of::<EventListenerList>() == 16);
+
+const GROUP_SIZE: usize = 8;
+// Scanning a couple of groups directly costs less than consulting an index.
+const LINEAR_LIMIT: usize = GROUP_SIZE * 2;
+
+struct IndexedListeners {
+    listeners: Vec<EventListenerMember>,
+    types: Vec<u64>,
+}
+
+#[inline(always)]
+fn group_bit(type_raw: usize) -> u64 {
+    1 << ((type_raw as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58)
+}
+
+impl IndexedListeners {
+    fn push(&mut self, listener: EventListenerRef) {
+        let index = self.listeners.len();
+        if index == LINEAR_LIMIT {
+            self.types.extend(self.listeners.chunks(GROUP_SIZE).map(|group| {
+                group.iter().fold(0, |bits, member| {
+                    bits | group_bit(member.get().unwrap().fields().type_raw())
+                })
+            }));
+        }
+        if index >= LINEAR_LIMIT {
+            if index.is_multiple_of(GROUP_SIZE) {
+                self.types.push(0);
+            }
+            self.types[index / GROUP_SIZE] |= group_bit(listener.fields().type_raw());
+        }
+        self.listeners.push(EventListenerMember::null());
+        self.listeners[index].set(Some(listener));
+    }
+}
 
 /// A field that holds a listener, laid out as C++'s GC::Member<DOM::DOMEventListener>.
 #[repr(transparent)]
@@ -302,27 +342,95 @@ unsafe impl libgc_api::Trace for EventListenerList {
 }
 
 impl EventListenerList {
-    /// A list that never had a listener.
     pub(super) const fn new() -> Self {
-        Self(RawBuffer::new())
+        Self(UnsafeCell::new(ListenerStorage::Inline {
+            len: 0,
+            listeners: [const { EventListenerMember::null() }; 3],
+        }))
     }
 
-    /// The size of the buffer of the list.
+    fn storage(&self) -> &ListenerStorage {
+        // SAFETY: Only push and remove change storage. Neither runs while a borrow is held, and
+        //         tracing only reads the list while the main thread is stopped.
+        unsafe { &*self.0.get() }
+    }
+
     pub(super) fn external_memory_size(&self) -> usize {
-        self.0.capacity() * size_of::<EventListenerMember>()
+        match self.storage() {
+            ListenerStorage::Inline { .. } => 0,
+            ListenerStorage::Indexed(list) => {
+                size_of::<IndexedListeners>()
+                    + list.listeners.capacity() * size_of::<EventListenerMember>()
+                    + list.types.capacity() * size_of::<u64>()
+            }
+        }
     }
 
-    #[inline(always)]
     fn len(&self) -> usize {
-        self.0.len()
+        self.pointers().len()
     }
 
-    /// The compressed pointers of the listeners, read for as long as the list is borrowed, during which nothing may
-    /// call into C++.
-    #[inline(always)]
     fn pointers(&self) -> &[EventListenerMember] {
-        // SAFETY: Nothing grows or frees the buffer while the list is borrowed.
-        unsafe { self.0.as_slice() }
+        match self.storage() {
+            ListenerStorage::Inline { len, listeners } => &listeners[..*len as usize],
+            ListenerStorage::Indexed(list) => &list.listeners,
+        }
+    }
+
+    /// Looks for the first listener of either type for which `matches` returns true. The predicate
+    /// must not run script or change the list.
+    fn find_listener(
+        &self,
+        type_raw: usize,
+        legacy_type_raw: usize,
+        start: usize,
+        mut matches: impl FnMut(EventListenerRef) -> bool,
+    ) -> Option<usize> {
+        #[inline(always)]
+        fn scan(
+            members: &[EventListenerMember],
+            base: usize,
+            start: usize,
+            type_raw: usize,
+            legacy_type_raw: usize,
+            matches: &mut impl FnMut(EventListenerRef) -> bool,
+        ) -> Option<usize> {
+            for (i, member) in members.iter().enumerate().skip(start.saturating_sub(base)) {
+                let listener = member.get().expect("a listener list holds no null");
+                let raw = listener.fields().type_raw();
+                if (raw == type_raw || (legacy_type_raw != 0 && raw == legacy_type_raw)) && matches(listener) {
+                    return Some(base + i);
+                }
+            }
+            None
+        }
+        if let ListenerStorage::Indexed(list) = self.storage()
+            && !list.types.is_empty()
+        {
+            let mut bits = group_bit(type_raw);
+            if legacy_type_raw != 0 {
+                bits |= group_bit(legacy_type_raw);
+            }
+            // A summary may have collisions. Always check the actual type in each candidate group.
+            for (i, mask) in list.types.iter().enumerate().skip(start / GROUP_SIZE) {
+                if mask & bits != 0 {
+                    let base = i * GROUP_SIZE;
+                    let end = (base + GROUP_SIZE).min(list.listeners.len());
+                    if let Some(index) = scan(
+                        &list.listeners[base..end],
+                        base,
+                        start,
+                        type_raw,
+                        legacy_type_raw,
+                        &mut matches,
+                    ) {
+                        return Some(index);
+                    }
+                }
+            }
+            return None;
+        }
+        scan(self.pointers(), 0, start, type_raw, legacy_type_raw, &mut matches)
     }
 
     #[inline(always)]
@@ -333,10 +441,9 @@ impl EventListenerList {
 
     /// The index of the listener whose type is `type_raw`, callback is `callback` and capture is `capture`, if any.
     fn position_of_match(&self, type_raw: usize, callback: Option<NonZeroU32>, capture: bool) -> Option<usize> {
-        (0..self.len()).find(|&index| {
-            let entry = self.get(index);
-            let entry = entry.fields();
-            entry.type_raw() == type_raw && entry.capture() == capture && entry.callback_identity() == callback
+        self.find_listener(type_raw, 0, 0, |listener| {
+            let entry = listener.fields();
+            entry.capture() == capture && entry.callback_identity() == callback
         })
     }
 
@@ -346,34 +453,69 @@ impl EventListenerList {
     }
 
     fn push(&self, listener: EventListenerRef) {
-        let size = self.len();
-        self.0.reserve(size + 1, 4);
-        let compressed = listener.compressed().get();
-        // SAFETY: The buffer has room for one more listener past the `size` it holds.
-        unsafe {
-            let slot = self.0.as_ptr().add(size);
-            slot.write(EventListenerMember(Cell::new(0)));
-            write_barrier((*slot).0.as_ptr(), compressed);
-            (*slot).0.set(compressed);
-            // NB: The listener counts, and so the target traces it, only once it is written.
-            self.0.set_len(size + 1);
+        // SAFETY: See storage(). No borrow of the list survives appending a listener.
+        let storage = unsafe { &mut *self.0.get() };
+        match storage {
+            ListenerStorage::Inline { len, listeners } => {
+                if let Some(slot) = listeners.get(*len as usize) {
+                    slot.set(Some(listener));
+                    *len += 1;
+                    return;
+                }
+                let mut list = Box::new(IndexedListeners {
+                    listeners: Vec::with_capacity(GROUP_SIZE),
+                    types: Vec::new(),
+                });
+                for entry in listeners {
+                    list.push(entry.get().expect("the inline list is full"));
+                }
+                list.push(listener);
+                *storage = ListenerStorage::Indexed(list);
+            }
+            ListenerStorage::Indexed(list) => list.push(listener),
         }
     }
 
-    fn remove(&self, index: usize) {
-        let size = self.len();
-        assert!(index < size);
-        // SAFETY: The buffer holds `size` listeners, which move down by one onto `index`.
-        unsafe {
-            let items = self.0.as_ptr();
-            core::ptr::copy(items.add(index + 1), items.add(index), size - index - 1);
-            self.0.set_len(size - 1);
-        }
-    }
+    fn remove(&self, target: EventTargetRef, index: usize) {
+        // SAFETY: See storage(). No borrow of the list survives removing a listener.
+        let (members, mut types) = match unsafe { &mut *self.0.get() } {
+            ListenerStorage::Inline { len, listeners } => {
+                listeners[index..*len as usize].rotate_left(1);
+                *len -= 1;
+                listeners[*len as usize].set(None);
+                (&listeners[..*len as usize], None)
+            }
+            ListenerStorage::Indexed(list) => {
+                list.listeners.remove(index);
+                if list.listeners.len() <= LINEAR_LIMIT {
+                    list.types.clear();
+                    (list.listeners.as_slice(), None)
+                } else {
+                    list.types.truncate(list.listeners.len().div_ceil(GROUP_SIZE));
+                    list.types.fill(0);
+                    (list.listeners.as_slice(), Some(&mut list.types))
+                }
+            }
+        };
 
-    /// Frees the buffer, which leaves the list empty.
-    pub(super) fn free(&self) {
-        self.0.free();
+        // Removal shifts listeners across group boundaries. Rebuild the group summaries on the same
+        // pass that updates the target's capture and bubble summaries.
+        let mut capture = 0;
+        let mut bubble = 0;
+        for (i, member) in members.iter().enumerate() {
+            let listener = member.get().expect("a listener list holds no null");
+            let fields = listener.fields();
+            let raw = fields.type_raw();
+            if let Some(types) = &mut types {
+                types[i / GROUP_SIZE] |= group_bit(raw);
+            }
+            if fields.capture() {
+                capture |= event_type_summary_bit(raw);
+            } else {
+                bubble |= event_type_summary_bit(raw);
+            }
+        }
+        target.core().set_listener_types(capture, bubble);
     }
 }
 
@@ -396,24 +538,6 @@ fn listener_list(target: &EventTargetRef) -> Option<&EventListenerList> {
 fn ensure_listener_list(target: &EventTargetRef) -> &EventListenerList {
     // SAFETY: The target is alive for as long as the reference is held, and keeps its data until it dies.
     unsafe { &target.prefix().data.ensure().listener_list }
-}
-
-/// Works the listener type summaries of `target`'s core out again from its listeners.
-fn update_listener_type_summaries(target: EventTargetRef, list: &EventListenerList) {
-    let mut capture_listener_types = 0;
-    let mut bubble_listener_types = 0;
-    for index in 0..list.len() {
-        let listener = list.get(index);
-        let fields = listener.fields();
-        let bit = event_type_summary_bit(fields.type_raw());
-        match fields.capture() {
-            true => capture_listener_types |= bit,
-            false => bubble_listener_types |= bit,
-        }
-    }
-    target
-        .core()
-        .set_listener_types(capture_listener_types, bubble_listener_types);
 }
 
 /// The first child of `parent` for which `predicate` holds.
@@ -652,7 +776,7 @@ pub(super) fn remove_matching_event_listener(
     // https://dom.spec.whatwg.org/#remove-an-event-listener
     // 2. Set listener's removed to true and remove listener from eventTarget's event listener list.
     listener.fields().set_removed();
-    remove_at(target, list, index);
+    list.remove(target, index);
     event_listener_list_changed(main_thread, target, listener, false);
 }
 
@@ -668,15 +792,8 @@ pub(super) fn remove_an_event_listener(target: EventTargetRef, listener: EventLi
     let Some(index) = list.position(listener) else {
         return false;
     };
-    remove_at(target, list, index);
+    list.remove(target, index);
     true
-}
-
-/// Removes the listener at `index` from `target`'s event listener list `list`, and works the target's listener type
-/// summaries out again.
-fn remove_at(target: EventTargetRef, list: &EventListenerList, index: usize) {
-    list.remove(index);
-    update_listener_type_summaries(target, list);
 }
 
 /// How many listeners a chunk of a clone of a listener list holds.
@@ -719,25 +836,16 @@ pub(super) fn with_cloned_listeners(
         listeners: [None; CLONED_LISTENERS_CHUNK],
         len: 0,
     };
-    let mut next_start = None;
-    if let Some(list) = listener_list(&target) {
-        for (index, member) in list.pointers().iter().enumerate().skip(start) {
-            let Some(compressed) = NonZeroU32::new(member.0.get()) else {
-                continue;
-            };
-            let listener = EventListenerRef::from_compressed(compressed);
-            let listener_type = listener.fields().type_raw();
-            if listener_type != type_raw && (legacy_type_raw == 0 || listener_type != legacy_type_raw) {
-                continue;
-            }
+    let next_start = listener_list(&target).and_then(|list| {
+        list.find_listener(type_raw, legacy_type_raw, start, |listener| {
             if chunk.len == CLONED_LISTENERS_CHUNK {
-                next_start = Some(index);
-                break;
+                return true;
             }
             chunk.listeners[chunk.len] = Some(listener);
             chunk.len += 1;
-        }
-    }
+            false
+        })
+    });
     // NB: `f` runs script, so the list is no longer borrowed here.
     match next_start {
         Some(index) => with_cloned_listeners(target, type_raw, legacy_type_raw, Some(&chunk), index, f),

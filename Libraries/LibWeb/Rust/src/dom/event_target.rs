@@ -113,8 +113,7 @@ pub unsafe extern "C" fn rust_dom_event_target_data_destroy(data: *mut EventTarg
         return;
     }
     // SAFETY: Guaranteed by the caller; Rust allocated the data as a Box.
-    let data = unsafe { Box::from_raw(data) };
-    data.listener_list.free();
+    unsafe { drop(Box::from_raw(data)) };
 }
 
 /// The size of the memory outside the heap that the data of an event target holds, or 0 for null.
