@@ -28,7 +28,7 @@ use crate::runtime::abstract_operations::{
 };
 use crate::runtime::array::Array;
 use crate::runtime::completion::{Must, ThrowCompletionOr};
-use crate::runtime::ecmascript_regex::{EcmaScriptRegex, MatchPair, MatchResult};
+use crate::runtime::ecmascript_regex::{CompactMatchPair, EcmaScriptRegex, MatchPair, MatchResult};
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::native_function::raw_native;
@@ -237,12 +237,21 @@ impl Hash for RegexCacheKey {
 /// regexes hold no cells. A regex stays for as long as a RegExp object holds it, and one collection longer.
 #[derive(Default)]
 pub struct RegexCache {
+    split: RefCell<Option<SplitOffsets>>,
     regexes: RefCell<HashMap<RegexCacheKey, Rc<EcmaScriptRegex>, foldhash::fast::RandomState>>,
+}
+
+/// Only keep offsets, so repeated splits do not keep the resulting JS strings alive.
+struct SplitOffsets {
+    subject: Utf16String,
+    separator: RegexCacheKey,
+    matches: Rc<[CompactMatchPair]>,
 }
 
 impl RegexCache {
     /// Lets go of every regex, for a process that is short of memory.
     pub(crate) fn clear(&self) {
+        self.split.replace(None);
         let mut regexes = self.regexes.borrow_mut();
         regexes.clear();
         regexes.shrink_to_fit();
@@ -2202,47 +2211,72 @@ impl RegExpPrototype {
         // A complete split without captures can search once and reuse the regex VM across matches.
         // find_all advances one code unit after an empty match, so Unicode patterns still use the loop
         // below. Keep the scratch buffer bounded even when the separator matches at every position.
-        if limit == u32::MAX
-            && n_capture_groups == 0
-            && !unicode_matching
-            && size <= 2 * 1024 * 1024
-            && let Some(matches) = compiled_regex.find_all(utf16_view, 0)
-        {
-            let mut last_match = None;
-            for matched in matches.iter() {
-                // Split never searches at the end of the string. Other empty matches still affect
-                // legacy RegExp properties, even if they do not produce a field.
-                if matched.start() >= size {
-                    break;
+        if limit == u32::MAX && n_capture_groups == 0 && !unicode_matching && size <= 2 * 1024 * 1024 {
+            let cache = &vm.regex_cache().split;
+            let cached = cache
+                .borrow()
+                .as_ref()
+                .filter(|entry| {
+                    entry.separator.flags == flag_bits
+                        && entry.separator.pattern == typed_regexp.pattern()
+                        && entry.subject == string_data
+                })
+                .map(|entry| entry.matches.clone());
+            let fresh = if cached.is_none() {
+                compiled_regex.find_all(utf16_view, 0)
+            } else {
+                None
+            };
+            if let Some(matches) = cached.as_deref().or(fresh.as_deref()) {
+                if fresh.is_some() && size >= 1024 && (16..=65536).contains(&matches.len()) {
+                    let pattern = typed_regexp.pattern();
+                    if Utf16View::of_string(&pattern).length_in_code_units() <= 1024 {
+                        cache.replace(Some(SplitOffsets {
+                            subject: string_data.clone(),
+                            separator: RegexCacheKey {
+                                pattern,
+                                flags: flag_bits,
+                            },
+                            matches: Rc::from(matches),
+                        }));
+                    }
                 }
-                last_match = Some(matched);
-                if matched.end() == last_match_end {
-                    continue;
+                let mut last_match = None;
+                for matched in matches.iter() {
+                    // Split never searches at the end of the string. Other empty matches still affect
+                    // legacy RegExp properties, even if they do not produce a field.
+                    if matched.start() >= size {
+                        break;
+                    }
+                    last_match = Some(matched);
+                    if matched.end() == last_match_end {
+                        continue;
+                    }
+                    array.indexed_put(
+                        array_length,
+                        substring(vm, string, last_match_end, matched.start() - last_match_end),
+                        DEFAULT_ATTRIBUTES,
+                    );
+                    array_length += 1;
+                    last_match_end = matched.end();
+                }
+                if need_legacy && let Some(matched) = last_match {
+                    update_legacy_regexp_static_properties_lazy(
+                        vm,
+                        realm.intrinsics().regexp_constructor(vm),
+                        string,
+                        matched.start(),
+                        matched.end(),
+                        &legacy_capture_slots(&compiled_regex, 0),
+                    );
                 }
                 array.indexed_put(
                     array_length,
-                    substring(vm, string, last_match_end, matched.start() - last_match_end),
+                    substring(vm, string, last_match_end, size - last_match_end),
                     DEFAULT_ATTRIBUTES,
                 );
-                array_length += 1;
-                last_match_end = matched.end();
+                return Ok(Some(Value::from_object(array)));
             }
-            if need_legacy && let Some(matched) = last_match {
-                update_legacy_regexp_static_properties_lazy(
-                    vm,
-                    realm.intrinsics().regexp_constructor(vm),
-                    string,
-                    matched.start(),
-                    matched.end(),
-                    &legacy_capture_slots(&compiled_regex, 0),
-                );
-            }
-            array.indexed_put(
-                array_length,
-                substring(vm, string, last_match_end, size - last_match_end),
-                DEFAULT_ATTRIBUTES,
-            );
-            return Ok(Some(Value::from_object(array)));
         }
 
         while next_search_from < size {

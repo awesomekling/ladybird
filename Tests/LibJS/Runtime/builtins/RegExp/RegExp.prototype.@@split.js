@@ -107,6 +107,16 @@ describe("repeated splits of a large string", () => {
         expect(second[64]).toBe("end");
     });
 
+    test("equal strings and a changed separator near the end", () => {
+        const original = input.split(/[,;]/);
+        const copy = input.slice(0, -3) + "end";
+        expect(copy.split(/[,;]/)).toEqual(original);
+        const changed = input.slice(0, -4) + ":end";
+        const result = changed.split(/[,;]/);
+        expect(result).toHaveLength(64);
+        expect(result.at(-1)).toBe("another value:end");
+    });
+
     test("the end of the string is not searched", () => {
         /other/.exec("other");
         expect(input.split(/$/)).toEqual([input]);
