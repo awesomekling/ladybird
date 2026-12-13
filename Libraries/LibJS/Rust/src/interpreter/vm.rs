@@ -1506,7 +1506,6 @@ impl Vm {
         self.empty_realm.trace(visitor);
         self.error_data_cell_without_frames.trace(visitor);
         self.single_ascii_character_strings.trace(visitor);
-        self.regex_cache.trace(visitor);
         self.json_parse_cache.trace(visitor);
         self.json_stringify_cache.trace(visitor);
         self.cached_strings.trace(visitor);

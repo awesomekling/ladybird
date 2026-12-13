@@ -107,6 +107,22 @@ describe("repeated splits of a large string", () => {
         expect(second[64]).toBe("end");
     });
 
+    test("the end of the string is not searched", () => {
+        /other/.exec("other");
+        expect(input.split(/$/)).toEqual([input]);
+        expect(RegExp.lastMatch).toBe("other");
+        expect("a,b".split(/,|$/)).toEqual(["a", "b"]);
+        expect(RegExp.lastMatch).toBe(",");
+        expect(RegExp.rightContext).toBe("b");
+    });
+
+    test("a zero-width match after a separator contributes no field", () => {
+        expect("a,b".split(/,|(?=b)/)).toEqual(["a", "b"]);
+        expect(RegExp.lastMatch).toBe("");
+        expect(RegExp.rightContext).toBe("b");
+        expect("a😀b".split(/(?:)/u)).toEqual(["a", "😀", "b"]);
+    });
+
     test("the separator, flags, captures, and limit matter", () => {
         expect(input.split(/a/)).toHaveLength(161);
         expect(input.split(/A/i)).toHaveLength(161);
