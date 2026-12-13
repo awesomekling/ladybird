@@ -496,11 +496,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             layout.property_lookup_cache_entry_type_add_own_property as i32,
             add,
         );
-        self.masm.load8(
-            scratch,
+        self.masm.branch_test8_memory(
+            Condition::Zero,
             &Address::new(entry, layout.property_lookup_cache_entry_writes_data_property as i32),
+            fail,
         );
-        self.masm.branch_test32(Condition::Zero, scratch, 0xFF, fail);
         // NB: The address uses the scratch register, so the tag check must not.
         let property = self.keyed_cache_property_address(object, entry, shape);
         self.masm.load64(entry, &property);
