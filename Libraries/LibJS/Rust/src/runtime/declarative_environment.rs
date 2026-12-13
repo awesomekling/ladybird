@@ -1175,6 +1175,7 @@ impl DeclarativeEnvironment {
     /// `flags` and has no other binding of that name, and returns whether it did. The binding is then the one
     /// CreateMutableBinding or CreateImmutableBinding would create, and HasBinding(name) would have returned false
     /// before. This is how the bindings of an environment that has its final shape from the start get created.
+    #[inline]
     pub fn create_next_binding_of_shape(&self, name: &Utf16FlyString, flags: u8) -> bool {
         let Some(shape) = self.shape.get() else {
             return false;

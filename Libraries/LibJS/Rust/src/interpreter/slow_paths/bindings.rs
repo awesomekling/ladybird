@@ -160,8 +160,8 @@ pub fn create_variable_binding_flags(is_immutable: bool, is_strict: bool) -> u8 
     }
 }
 
-/// What CreateVariable does.
-pub fn create_variable(
+/// Creates a binding that the environment's shape did not already provide.
+fn create_variable(
     vm: &Vm,
     name: &Utf16FlyString,
     mode: EnvironmentMode,
@@ -169,15 +169,6 @@ pub fn create_variable(
     is_immutable: bool,
     is_strict: bool,
 ) -> ThrowCompletionOr<()> {
-    // OPTIMIZATION: An environment that has its final shape from the start gets the bindings its shape has, in order,
-    //               whose names it has no other bindings of.
-    if !is_global
-        && let Some(environment) = running_execution_context_environment(vm, mode).as_declarative_environment()
-        && environment.create_next_binding_of_shape(name, create_variable_binding_flags(is_immutable, is_strict))
-    {
-        return Ok(());
-    }
-
     if mode == EnvironmentMode::Lexical {
         assert!(!is_global);
 
@@ -1431,20 +1422,36 @@ pub fn create_variable_slow_path(
     instruction: &op::CreateVariable,
     _values: &mut op::CreateVariableValues,
 ) -> SlowPathControl {
-    let name = get_identifier(vm, &instruction.identifier);
+    let executable = current_executable(vm);
+    let name = executable.get_identifier(&instruction.identifier);
+    let mode = environment_mode_of(instruction.mode);
+    let next = SlowPathControl::continue_at(pc + op::CreateVariable::LENGTH);
+
+    // OPTIMIZATION: Bindings of an environment with its final shape are created in order. Check the next
+    //               binding directly against the executable's identifier without copying its fly string.
+    if !instruction.is_global
+        && let Some(environment) = running_execution_context_environment(vm, mode).as_declarative_environment()
+        && environment.create_next_binding_of_shape(
+            name,
+            create_variable_binding_flags(instruction.is_immutable, instruction.is_strict),
+        )
+    {
+        return next;
+    }
+
     asm_try!(
         vm,
         pc,
         create_variable(
             vm,
-            &name,
-            environment_mode_of(instruction.mode),
+            name,
+            mode,
             instruction.is_global,
             instruction.is_immutable,
             instruction.is_strict,
         )
     );
-    SlowPathControl::continue_at(pc + op::CreateVariable::LENGTH)
+    next
 }
 
 pub fn enter_object_environment(
