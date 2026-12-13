@@ -1,6 +1,5 @@
-// JIT code turns keyed accesses whose key is known at compile time, or the
-// one key their cache saw, into named accesses. These tests run every
-// function many times, so that with a low JIT threshold they are compiled.
+// The JIT can use named accesses for a known key and named loads for several
+// keys on one shape. Repeat the calls to exercise compiled code at low thresholds.
 
 const iterations = 100;
 
@@ -37,6 +36,32 @@ describe("keyed accesses by known keys in JIT code", () => {
         expect(store.sum()).toBe(30);
         Object.defineProperty(store.attributes, "a", { get: () => 40 });
         expect(store.sum()).toBe(50);
+    });
+
+    test("switching between fields of a record and encountering a new key", () => {
+        function read(record, field) {
+            return record[field];
+        }
+        const first = Symbol("id");
+        const second = Symbol("id");
+        const record = { [first]: 11, [second]: 22, name: "example" };
+        for (let i = 0; i < iterations; ++i) {
+            expect(read(record, first)).toBe(11);
+            expect(read(record, second)).toBe(22);
+            expect(read(record, "name")).toBe("example");
+        }
+        let conversions = 0;
+        const field = {
+            [Symbol.toPrimitive]() {
+                ++conversions;
+                record[first] = 33;
+                return first;
+            },
+        };
+        expect(read(record, field)).toBe(33);
+        expect(conversions).toBe(1);
+        expect(read(record, Symbol("id"))).toBeUndefined();
+        expect(read(record, second)).toBe(22);
     });
 
     test("keyed accesses with symbol keys", () => {

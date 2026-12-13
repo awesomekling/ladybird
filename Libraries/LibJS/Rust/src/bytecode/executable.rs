@@ -486,6 +486,31 @@ impl PropertyLookupCache {
         &[]
     }
 
+    /// A keyed load can fill the polymorphic cache with just a few fields of a few shapes.
+    /// Give the compiler the tables for such loads while the working set is still small.
+    #[cfg(feature = "jit")]
+    pub(crate) fn keyed_load_slots(&self) -> Option<impl Iterator<Item = &PropertyLookupCacheEntry>> {
+        let data = self.megamorphic_data()?;
+        if data.entry.key.get() == 0
+            || data.entry.entry_type.get() != PropertyLookupCacheEntryType::GetOwnProperty
+            || data.keyed_misses.get() > MEGAMORPHIC_PRIMARY_CACHE_SIZE as u32
+        {
+            return None;
+        }
+        // A secondary entry can be shadowed by a newer primary entry for the same key.
+        Some(
+            data.primary_entries
+                .iter()
+                .chain(&data.secondary_entries)
+                .filter(|slot| {
+                    slot.shape.get().is_some_and(|shape| {
+                        megamorphic_slot_for_shape(data, shape, slot.key.get())
+                            .is_some_and(|hit| core::ptr::eq(hit, *slot))
+                    })
+                }),
+        )
+    }
+
     /// The entries that may be for `shape` and `key` (see PropertyLookupCacheEntry::key; 0 for named accesses).
     /// Callers check each entry's shape and key. A megamorphic cache finds the one for the shape and key and moves it
     /// first, where the interpreter looks. The entries must not be held across anything that may update the cache.

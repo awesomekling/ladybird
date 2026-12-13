@@ -504,7 +504,9 @@ impl SnapshotBuilder<'_> {
             Some(slot) => core::slice::from_ref(slot),
             None => cache.entries(),
         };
-        for slot in slots {
+        let keyed = cache.keyed_load_slots();
+        let slots = if keyed.is_some() { &[][..] } else { slots };
+        for slot in slots.iter().chain(keyed.into_iter().flatten()) {
             let entry = slot.get();
             let shape = entry.shape.map(|key| key.shape);
             if shape.is_some_and(|shape| primitive_prototype_shapes.contains(&shape)) {

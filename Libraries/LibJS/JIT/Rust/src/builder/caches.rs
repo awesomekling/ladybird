@@ -245,7 +245,21 @@ impl<'a> GraphBuilder<'a, '_> {
         {
             return None;
         }
-        let snapshots = &self.snapshot[cache.entries];
+        self.decode_entries(cache.entries)
+    }
+
+    /// A keyed cache can overflow on a small number of shapes. Bound the total
+    /// size of the dispatch to twice the number of cases of a polymorphic cache.
+    pub(super) fn megamorphic_keyed_load_entries(&self, cache: u32) -> Option<&'a [CacheEntry]> {
+        let cache = self.snapshot[self.function.executable.property_caches].get(cache as usize)?;
+        if cache.kind != PropertyCacheKind::Megamorphic || cache.entries.len() < 2 || cache.entries.len() > 8 {
+            return None;
+        }
+        self.decode_entries(cache.entries)
+    }
+
+    fn decode_entries(&self, entries: crate::snapshot::List<PropertyCacheEntrySnapshot>) -> Option<&'a [CacheEntry]> {
+        let snapshots = &self.snapshot[entries];
         let mut entries = ZoneVec::with_capacity_in(snapshots.len(), self.work);
         for entry in snapshots {
             entries.push(CacheEntry::of(entry)?);

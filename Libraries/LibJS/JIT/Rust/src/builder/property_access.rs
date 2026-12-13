@@ -27,6 +27,7 @@
 //! The caches of keyed accesses (`GetByValue`, `PutByValue`) have one entry
 //! per (shape, key) pair. With a key known at compile time, or a single key
 //! the cache saw (checked at run time), they are built like named accesses.
+//! Loads of several own data properties can switch on shape and then key.
 
 use super::Flow;
 use super::GraphBuilder;
@@ -42,6 +43,7 @@ use crate::code::ExitKind;
 use crate::code::Repr;
 use crate::ir::AccessorPart;
 use crate::ir::Block;
+use crate::ir::BlockId;
 use crate::ir::BranchCondition;
 use crate::ir::Comparison;
 use crate::ir::NodeId;
@@ -942,10 +944,121 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         property: Operand,
         cache: u32,
     ) -> Result<bool, CompileFailure> {
-        let Some((entries, key_check)) = self.keyed_cache_entries(cache, property)? else {
+        if let Some(entries) = self.cache_entries(cache) {
+            if let Some((entries, key_check)) = self.keyed_cache_entries(entries, property)? {
+                return self.build_get(dst, base, entries, key_check);
+            }
+            return self.try_build_multi_key_load(dst, base, property, entries, cache);
+        }
+        if let Some(entries) = self.megamorphic_keyed_load_entries(cache) {
+            return self.try_build_multi_key_load(dst, base, property, entries, cache);
+        }
+        Ok(false)
+    }
+
+    /// When a loop reads several fields of objects with the same shape, check the shape once
+    /// and dispatch on key identity to the corresponding slot. The cache may have lost
+    /// entries to collisions, so keep a shared probe for the keys the snapshot missed.
+    fn try_build_multi_key_load(
+        &mut self,
+        dst: Operand,
+        base: Operand,
+        property: Operand,
+        entries: &[CacheEntry],
+        cache: u32,
+    ) -> Result<bool, CompileFailure> {
+        if entries.len() < 2
+            || !self.may_speculate(ExitKind::UnexpectedValue)
+            || !self.may_speculate(ExitKind::NotObject)
+            || !self.may_speculate(ExitKind::BadShape)
+            || !entries.iter().all(|entry| {
+                entry.key.is_some()
+                    && matches!(
+                        entry.action,
+                        Action::Get {
+                            holder: Holder::Receiver,
+                            ..
+                        }
+                    )
+                    && entry.is_data_access()
+            })
+        {
             return Ok(false);
+        }
+
+        let key = self.read(property)?;
+        if self.graph.constant_value(key).is_some() {
+            return Ok(false);
+        }
+        let mut shapes = ZoneVec::new_in(self.work);
+        for entry in entries {
+            if !shapes.contains(&entry.shape) {
+                shapes.push(self.shape_guard(entry));
+            }
+        }
+        // Keep shape dispatch as small as a polymorphic cache. When each shape has
+        // a different single key the ordinary cache probe already checks those pairs.
+        if shapes.len() == entries.len() || shapes.len() > 4 {
+            return Ok(false);
+        }
+        let object = self.read(base)?;
+        let object = self.check_object(object);
+        let mut misses = ZoneVec::new_in(self.work);
+        let value = if shapes.len() == 1 {
+            let object = self.check_shapes(object, &shapes);
+            self.load_by_key(object, key, entries, &mut misses)
+        } else {
+            self.shape_switch_on(object, &shapes, |builder, index, object| {
+                let group = ZoneVec::from_iter_in(
+                    entries.iter().copied().filter(|e| e.shape == shapes[index]),
+                    builder.work,
+                );
+                Some(builder.load_by_key(object, key, &group, &mut misses))
+            })
+            .expect("each key loads a value")
         };
-        self.build_get(dst, base, entries, key_check)
+        let hit = self.block;
+        self.join_blocks(&misses);
+        self.graph.blocks[self.block.index()].is_cold = true;
+        let executable = self.function.index;
+        let probe = self.emit(
+            Op::ProbeKeyedCache { executable, cache },
+            &[object, key],
+            Some(Repr::Tagged),
+        );
+        let other = self.exit_if_empty(probe, ExitKind::UnexpectedValue);
+        self.join_blocks(&[hit, self.block]);
+        let result = self.add_phi(&[value, other]);
+        self.write(dst, result)?;
+        Ok(true)
+    }
+
+    fn load_by_key(
+        &mut self,
+        object: NodeId,
+        key: NodeId,
+        entries: &[CacheEntry],
+        misses: &mut ZoneVec<'a, BlockId>,
+    ) -> NodeId {
+        let mut blocks = ZoneVec::with_capacity_in(entries.len(), self.work);
+        let mut values = ZoneVec::with_capacity_in(entries.len(), self.work);
+        for entry in entries {
+            let (expected, cell) = entry.key.expect("each entry has a key");
+            self.embed(cell);
+            let name = self.constant(expected);
+            let (hit, next) = self.branch_both_ways(BranchCondition::TaggedEquals { equal: true }, &[key, name]);
+            self.block = hit;
+            values.push(self.load_entry(object, entry));
+            blocks.push(self.block);
+            self.block = next;
+        }
+        misses.push(self.block);
+        self.join_blocks(&blocks);
+        if values.len() == 1 {
+            values[0]
+        } else {
+            self.add_phi(&values)
+        }
     }
 
     /// Builds `base[property] = src` for a string or symbol key from the
@@ -957,7 +1070,10 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         src: Operand,
         cache: u32,
     ) -> Result<bool, CompileFailure> {
-        let Some((entries, key_check)) = self.keyed_cache_entries(cache, property)? else {
+        let Some(entries) = self.cache_entries(cache) else {
+            return Ok(false);
+        };
+        let Some((entries, key_check)) = self.keyed_cache_entries(entries, property)? else {
             return Ok(false);
         };
         self.build_put(base, src, entries, key_check)
@@ -967,10 +1083,11 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// own if it is a constant, or those of the only key the cache saw, with
     /// the key check to make (see `check_key()`). Returns nothing for other
     /// keys.
-    fn keyed_cache_entries(&mut self, cache: u32, key: Operand) -> Result<Option<KeyedEntries<'a>>, CompileFailure> {
-        let Some(entries) = self.cache_entries(cache) else {
-            return Ok(None);
-        };
+    fn keyed_cache_entries(
+        &mut self,
+        entries: &[CacheEntry],
+        key: Operand,
+    ) -> Result<Option<KeyedEntries<'a>>, CompileFailure> {
         if entries.iter().any(|entry| entry.key.is_none()) {
             return Ok(None);
         }

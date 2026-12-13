@@ -41,6 +41,28 @@ jit.compile(get);
 // CHECK-FUNCTION: get
 // CHECK-PASS: frame initialization
 // CHECK-NOT: BranchElementsKind
+// CHECK: CheckShape
+// CHECK: BranchTaggedEquals
+// CHECK: LoadNamed
+// CHECK: BranchTaggedEquals
+// CHECK: LoadNamed
+// CHECK: BranchTaggedEquals
+// CHECK: LoadNamed
+// CHECK: Phi
+// CHECK: ProbeKeyedCache
+
+function getMany(o, k) {
+    return o[k];
+}
+jit.prepare(getMany);
+const wide = {};
+for (const k of "abcdefghijklmnop") wide[k] = 1;
+for (let i = 0; i < 64; ++i) getMany(wide, "abcdefghijklmnop"[i % 16]);
+jit.compile(getMany);
+
+// CHECK-FUNCTION: getMany
+// CHECK-PASS: frame initialization
+// CHECK-NOT: BranchElementsKind
 // CHECK: ProbeKeyedCache cache
 // CHECK: cold:
 // CHECK-NEXT: CallSlowPath GetByValue

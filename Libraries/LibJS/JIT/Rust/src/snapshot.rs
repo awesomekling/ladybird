@@ -764,8 +764,9 @@ pub enum PropertyCacheKind {
     Monomorphic,
     /// Up to four shapes, most recently used first.
     Polymorphic,
-    /// Too many shapes. `entries` holds only the most recently used one, or
-    /// none for a keyed access that saw too many keys to cache at all.
+    /// Too many (shape, key) pairs. A keyed load with few misses may keep its table
+    /// entries. Other caches keep at most one entry, the most recent one or the
+    /// one for a known shape.
     Megamorphic,
 }
 

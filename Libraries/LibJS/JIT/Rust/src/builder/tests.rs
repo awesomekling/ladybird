@@ -1529,6 +1529,29 @@ pub(crate) mod property_access {
     }
 
     #[test]
+    fn keyed_loads_dispatch_on_shape_before_key() {
+        let program = assemble(|_| vec![get_by_value(r(5), a(0), r(6)), Instruction::Return { value: r(5) }]);
+        let mut entries = Vec::new();
+        for (shape, count) in [(0x100, 2), (0x200, 3)] {
+            for offset in 0..count {
+                let mut entry = keyed(GetOwnProperty, offset);
+                entry.shape = Some(CellId::from_address(shape));
+                entry.key_value += 8 * u64::from(offset);
+                entry.key = Some(CellId::from_address(0x4000 + 8 * u64::from(offset)));
+                entries.push(entry);
+            }
+        }
+        let cache = PropertyCache {
+            kind: PropertyCacheKind::Megamorphic,
+            entries,
+        };
+        let text = dump_with_caches(&program, vec![cache], Vec::new());
+        assert_eq!(text.matches("ShapeSwitch").count(), 1, "{text}");
+        assert_eq!(text.matches("LoadNamed").count(), 5, "{text}");
+        assert_eq!(text.matches("ProbeKeyedCache").count(), 1, "{text}");
+    }
+
+    #[test]
     fn keyed_accesses_with_known_keys_are_named_accesses() {
         // A constant key picks its entries.
         let program = assemble(|_| vec![get_by_value(r(5), a(0), c(1)), Instruction::Return { value: r(5) }]);
@@ -1557,8 +1580,24 @@ pub(crate) mod property_access {
         let text = dump_keyed(&program, vec![keyed(GetOwnProperty, 2)], Vec::new());
         assert!(text.contains(&format!("CheckValue {KEY:#x}")), "{text}");
         assert!(text.contains("LoadNamed +2"), "{text}");
-        let text = dump_keyed(&program, vec![other_key, keyed(GetOwnProperty, 2)], Vec::new());
+
+        // Multiple keys on the same shape share one shape check. A previous exit
+        // or a single key per shape leaves the general probe alone.
+        let entries = vec![other_key, keyed(GetOwnProperty, 2)];
+        let text = dump_keyed(&program, entries.clone(), Vec::new());
+        assert_eq!(text.matches("CheckShape").count(), 1, "{text}");
+        assert!(text.contains("BranchTaggedEquals"), "{text}");
+        assert!(text.contains("LoadNamed +3") && text.contains("LoadNamed +2"), "{text}");
+        assert_eq!(text.matches("ProbeKeyedCache").count(), 1, "{text}");
+        let text = dump_keyed(&program, entries.clone(), vec![(0, ExitKind::UnexpectedValue)]);
+        assert!(!text.contains("LoadNamed"), "{text}");
         assert!(text.contains("ProbeKeyedCache"), "{text}");
+        let mut mixed = entries;
+        mixed[0].shape = Some(CellId::from_address(0x200));
+        let text = dump_keyed(&program, mixed, Vec::new());
+        assert!(!text.contains("LoadNamed"), "{text}");
+        assert!(text.contains("ProbeKeyedCache"), "{text}");
+
         let text = dump_keyed(
             &program,
             vec![keyed(GetOwnProperty, 2)],

@@ -8,7 +8,10 @@ function count(o) {
     return n;
 }
 jit.prepare(count);
-for (let i = 0; i < 10; ++i) count({ a: 1, b: null, c: i });
+// Use enough fields to exercise the general cache probe with the iterator.
+const record = { a: 1, b: null };
+for (const key of "cdefghijklmnop") record[key] = 1;
+for (let i = 0; i < 10; ++i) count(record);
 jit.compile(count);
 
 // CHECK-FUNCTION: count
