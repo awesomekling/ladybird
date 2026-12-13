@@ -1,0 +1,2 @@
+Detached observer callbacks: 0
+Pending entries: 0

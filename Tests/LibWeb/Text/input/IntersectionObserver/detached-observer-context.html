@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<body>
+<script src="../include.js"></script>
+<script>
+    asyncTest(done => {
+        const iframe = document.createElement("iframe");
+        document.body.append(iframe);
+        const target = document.createElement("div");
+        document.body.prepend(target);
+        let deliveries = 0;
+        const observer = new iframe.contentWindow.IntersectionObserver(() => ++deliveries);
+        observer.observe(target);
+        iframe.remove();
+        const live = new IntersectionObserver(() => {
+            live.disconnect();
+            requestAnimationFrame(() => {
+                println(`Detached observer callbacks: ${deliveries}`);
+                println(`Pending entries: ${observer.takeRecords().length}`);
+                done();
+            });
+        });
+        live.observe(target);
+    });
+</script>

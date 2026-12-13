@@ -13,7 +13,7 @@ use core::ptr::NonNull;
 use libweb_rust::dom::bindings::OnMainThread;
 
 use ak::Utf16String;
-use libjs_rust::api::{GcRefCell, MarkedVec, Trace, Vm};
+use libjs_rust::api::{GcRefCell, GcWeak, MarkedVec, Object, Trace, Vm};
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_class::NodeClassId;
 
@@ -24,7 +24,7 @@ use crate::bindings::callback::CallbackFunction;
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::cpp_cell::{CppCell, WeakCppCell};
 use crate::bindings::dom_node::{DomNode, wrap_wrappable};
-use crate::bindings::global_object::window_from_global_object;
+use crate::bindings::global_object::{CppWindow, window_from_global_object};
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::on_main_thread;
@@ -131,6 +131,10 @@ pub(crate) struct IntersectionObserver {
     // AD-HOC: This is the document where we've registered the IntersectionObserver.
     #[gc(untraced = "a weak reference holds no cell")]
     document: WeakCppDocument,
+    // The root document may outlive the window that created the observer, e.g. an iframe
+    // observing the implicit root. The callback itself can belong to yet another window.
+    #[gc(untraced = "a weak reference holds no cell")]
+    creating_window: Option<GcWeak<Object>>,
 }
 
 impl Wrappable for IntersectionObserver {}
@@ -156,6 +160,7 @@ impl IntersectionObserver {
         callback: CallbackFunction,
         options: IntersectionObserverInit,
         implicit_root_document: CppDocument,
+        window: Option<&CppWindow>,
     ) -> WebIdlResult<Ref<Self>> {
         // 1. Let this be a new IntersectionObserver object
         // 2. Set this’s internal [[callback]] slot to callback.
@@ -218,6 +223,9 @@ impl IntersectionObserver {
             Some(root) => unsafe { CppDocument::from_raw(node_document(root, on_main_thread(vm))) },
             None => implicit_root_document,
         };
+        let creating_window = window
+            .filter(|window| window.associated_document().as_ptr() != document.as_ptr())
+            .map(|window| GcWeak::new(vm.heap(), window.realm().global_object()));
         let observer = allocate(vm, |_| Self {
             callback,
             root,
@@ -229,6 +237,7 @@ impl IntersectionObserver {
             queued_entries: GcRefCell::default(),
             observation_targets: RefCell::default(),
             document: document.downgrade(vm),
+            creating_window,
         });
         register_intersection_observer(vm, &document, observer);
         Ok(observer)
@@ -247,7 +256,7 @@ impl IntersectionObserver {
         // A window whose browsing context is gone (a removed iframe's) has no top-level browsing context either, so its own
         // document stands in. Nothing updates its observations.
         let implicit_root_document = implicit_root_document(&window.associated_document());
-        Self::create_with_implicit_root_document(cx.vm(), callback, options, implicit_root_document)
+        Self::create_with_implicit_root_document(cx.vm(), callback, options, implicit_root_document, Some(&window))
     }
 
     /// An observer of the document with an implicit root, which the document creates for itself.
@@ -266,10 +275,19 @@ impl IntersectionObserver {
             delay: 0,
             track_visibility: false,
         };
-        let Ok(observer) = Self::create_with_implicit_root_document(vm, callback, options, document) else {
+        let Ok(observer) = Self::create_with_implicit_root_document(vm, callback, options, document, None) else {
             unreachable!("the margins of an internal observer parse");
         };
         observer
+    }
+
+    pub(crate) fn has_active_context(&self) -> bool {
+        self.creating_window.as_ref().is_none_or(|global| {
+            global
+                .get()
+                .and_then(window_from_global_object)
+                .is_some_and(|window| window.associated_document().is_fully_active())
+        })
     }
 
     pub(crate) fn document(&self) -> Option<CppDocument> {

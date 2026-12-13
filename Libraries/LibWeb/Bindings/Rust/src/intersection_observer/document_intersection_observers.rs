@@ -149,16 +149,21 @@ fn dom_rect(vm: &Vm, rect: Rect) -> Ref<DOMRectReadOnly> {
     allocate(vm, |_| DOMRectReadOnly::new(rect.x, rect.y, rect.width, rect.height))
 }
 
+fn active_observer(observer: &WeakIntersectionObserver) -> Option<Ref<IntersectionObserver>> {
+    observer.get().filter(|observer| observer.has_active_context())
+}
+
 impl DocumentIntersectionObservers {
     fn has_observers(&self) -> bool {
-        self.observers.borrow().iter().any(|observer| observer.get().is_some())
+        self.observers
+            .borrow()
+            .iter()
+            .any(|observer| active_observer(observer).is_some())
     }
 
     fn has_observation_targets(&self) -> bool {
         self.observers.borrow().iter().any(|observer| {
-            observer
-                .get()
-                .is_some_and(|observer| !observer.observation_targets().borrow().is_empty())
+            active_observer(observer).is_some_and(|observer| !observer.observation_targets().borrow().is_empty())
         })
     }
 
@@ -250,7 +255,9 @@ impl DocumentIntersectionObservers {
                 let Some(observer) = observer.get() else {
                     return false;
                 };
-                scratch_observers.push(observer);
+                if observer.has_active_context() {
+                    scratch_observers.push(observer);
+                }
                 true
             });
         }
@@ -431,6 +438,11 @@ fn notify_intersection_observers(vm: &Vm, document: CppDocument) {
     for index in 0..notify_list.len() {
         let observer = notify_list.get(index).expect("the index is in bounds");
 
+        // An earlier callback in this delivery may have removed the observer's frame.
+        if !observer.has_active_context() {
+            continue;
+        }
+
         // 2. Let queue be a copy of observer’s internal [[QueuedEntries]] slot.
         // 3. Clear observer’s internal [[QueuedEntries]] slot.
         let queue = observer.take_queued_entries(vm);
@@ -492,7 +504,7 @@ pub extern "C" fn web_rust_document_intersection_observers_visit(
     // SAFETY: The document lends its live intersection observers.
     let intersection_observers = unsafe { observers_from_abi(observers) };
     for observer in intersection_observers.observers.borrow().iter() {
-        let Some(observer) = observer.get() else {
+        let Some(observer) = active_observer(observer) else {
             continue;
         };
         let observation_targets = observer.observation_targets().borrow();
