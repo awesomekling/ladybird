@@ -27,8 +27,10 @@ jit.compile(sum);
 // CHECK-NEXT: Uint32Min
 // CHECK-NEXT: BranchIndexInBounds
 // CHECK: LoadElementAt Packed
+// CHECK: BranchPlainArrayPrototypeChain
+// CHECK: Phi (#undefined,
 // CHECK: cold:
-// CHECK: CallSlowPath
+// CHECK-NEXT: Exit SlowPath
 
 function get(o, k) {
     return o[k];
