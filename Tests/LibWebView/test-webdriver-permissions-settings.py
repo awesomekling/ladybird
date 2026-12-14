@@ -162,7 +162,7 @@ def check_policies(webdriver_binary, site_url):
                     saved = wait_for_saved(
                         settings_file,
                         lambda saved, policies=policies: all(
-                            saved.get(name) == {"policy": value} for name, value in policies.items()
+                            saved.get(name, {"policy": "ask"}) == {"policy": value} for name, value in policies.items()
                         ),
                     )
                     assert "geolocationEnabled" not in saved, saved
@@ -329,7 +329,7 @@ def check_site_settings(webdriver_binary):
         wait_for_rows([["https://media.example", "block-audio-and-video"]], "Autoplay")
         script("document.querySelector('#site-settings-remove-all').click();")
         wait_for_rows([], "Autoplay")
-        wait_for_saved(settings_file, lambda saved: saved["autoplay"]["siteFilters"] == [])
+        wait_for_saved(settings_file, lambda saved: saved.get("autoplay", {}).get("siteFilters", []) == [])
 
         # Changing hashes can switch the contents of an already open shared dialog.
         script("location.hash = 'microphone';")

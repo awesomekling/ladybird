@@ -98,7 +98,8 @@ def run_test(webdriver_binary):
             changes = change("setGlobalPrivacyControl", False)
             assert changes == {"globalPrivacyControl": False, "saveFailed": False}, changes
             assert not note_shown(), "The warning stayed after the settings were saved"
-            assert json.loads(settings_path.read_text())["globalPrivacyControl"] is False
+            # The file holds only what differs from the defaults.
+            assert json.loads(settings_path.read_text()).get("globalPrivacyControl", False) is False
 
             settings_path.unlink()
             settings_path.mkdir()

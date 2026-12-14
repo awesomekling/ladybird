@@ -27,6 +27,10 @@
 
 namespace WebView {
 
+// Settings files that hold only what differs from the defaults say so. Older ones hold every setting.
+static constexpr auto SETTINGS_FILE_VERSION_KEY = "version"sv;
+static constexpr auto SETTINGS_FILE_VERSION = 2;
+
 static constexpr auto FIRST_RUN_COMPLETE_KEY = "firstRunComplete"sv;
 static constexpr auto NEW_TAB_PAGE_URL_KEY = "newTabPageURL"sv;
 static constexpr auto RESTORE_PREVIOUS_SESSION_KEY = "restorePreviousSession"sv;
@@ -810,13 +814,16 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
         settings.m_languages = move(languages);
     }
 
+    // NB: The platform's languages are among the defaults.
+    settings.m_default_settings = settings.serialize_json().as_object();
+
     auto settings_json = read_json_file(settings.m_settings_path);
     if (settings_json.is_error()) {
         warnln("Unable to read Ladybird settings: {}", settings_json.error());
         return settings;
     }
 
-    settings.load_from_json(settings_json.value());
+    settings.load_over_defaults(settings_json.value());
 
     return settings;
 }
@@ -825,6 +832,18 @@ Settings::Settings(ByteString settings_path)
     : m_settings_path(move(settings_path))
 {
     reset_to_defaults();
+    m_default_settings = serialize_json().as_object();
+}
+
+// What a JSON object leaves out keeps its default, and a null in it removes a default, such as one of the zoom levels of
+// a host.
+void Settings::load_over_defaults(JsonObject const& settings)
+{
+    auto json = m_default_settings;
+    apply_changes(json, settings);
+
+    reset_to_defaults();
+    load_from_json(json);
 }
 
 void Settings::reset_to_defaults()
@@ -1991,7 +2010,18 @@ void Settings::persist_settings()
 
 ErrorOr<void> Settings::write_settings_file(JsonValue const& settings)
 {
-    auto result = write_json_file(m_settings_path, settings);
+    // NB: Only what differs from the defaults is written, so that what the profile never set follows the defaults when
+    //     they change. A null in it stands for a default that the profile removed.
+    auto settings_file = changes_between(m_default_settings, settings.as_object());
+    // NB: The members of the DNS settings make one server together. Once the profile has its own, all of it is written,
+    //     so that no later change of the default puts a member of another server into it.
+    if (auto dns_settings = settings_file.get_object(DNS_SETTINGS_KEY); dns_settings.has_value()) {
+        settings.as_object().get_object(DNS_SETTINGS_KEY)->for_each_member([&](auto const& key, auto const& value) {
+            dns_settings->set(key, value);
+        });
+    }
+    settings_file.set(SETTINGS_FILE_VERSION_KEY, SETTINGS_FILE_VERSION);
+    auto result = write_json_file(m_settings_path, settings_file);
 
     if (m_last_save_failed != result.is_error()) {
         m_last_save_failed = result.is_error();

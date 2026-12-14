@@ -126,7 +126,9 @@ def run_test(webdriver_binary):
                     preset,
                 )
                 assert saved_preset == preset
-                assert json.loads((config / "Settings.json").read_text())["tabs"]["horizontalTabSize"] == preset
+                # The file holds only what differs from the defaults.
+                saved_tabs = json.loads((config / "Settings.json").read_text()).get("tabs", {})
+                assert saved_tabs.get("horizontalTabSize", "small") == preset
 
             # No enabled lists means no download starts, and no loadSettings message is needed.
             assert command(

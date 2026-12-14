@@ -9,6 +9,7 @@
 #include <AK/Array.h>
 #include <AK/HashMap.h>
 #include <AK/HashTable.h>
+#include <AK/JsonObject.h>
 #include <AK/JsonValue.h>
 #include <AK/Optional.h>
 #include <AK/Platform.h>
@@ -284,7 +285,8 @@ class WEBVIEW_API Settings
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    // The platform's languages stand in for the user's list until the settings file carries one.
+    // The platform's languages stand in for the user's list until the user sets one. The settings file holds only what
+    // differs from the defaults, so that what the profile never set follows them.
     static Settings create(ByteString settings_path, Vector<String> platform_languages = {});
 
     // Settings that live in another process, and are never read from or written to a file here.
@@ -456,11 +458,14 @@ private:
 
     void reset_to_defaults();
     void load_from_json(JsonValue const&);
+    void load_over_defaults(JsonObject const&);
 
     void persist_settings();
     ErrorOr<void> write_settings_file(JsonValue const&);
 
     ByteString m_settings_path;
+    // The serialized settings a profile has before it sets anything.
+    JsonObject m_default_settings;
     bool m_last_save_failed { false };
     bool m_dns_override_by_command_line { false };
 

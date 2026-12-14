@@ -241,8 +241,9 @@ def run_test(default):
             switch_to(site_handle)
             wait_for_condition("return matchMedia('(prefers-color-scheme: dark)').matches === " + str(default).lower())
             assert_force_dark("Reset updates an already-open page", default, check_initial=False)
-            saved = json.loads((config / "Settings.json").read_text())["content"]
-            assert "localhost" not in saved["forceDarkPerHost"]
+            # The file holds only what differs from the defaults.
+            saved = json.loads((config / "Settings.json").read_text()).get("content", {})
+            assert "localhost" not in saved.get("forceDarkPerHost", {})
             print(f"PASS: settings toggle and per-host reset (default={default})")
         finally:
             try:
