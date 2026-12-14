@@ -209,7 +209,21 @@ bool WaylandPageSurface::ensure_subsurface(QWindow& parent)
     m_overlay_subsurface = wl_subcompositor_get_subsurface(m_globals.subcompositor, m_overlay_surface, parent_surface);
     m_parent_surface = parent_surface;
     m_parent_surface_id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(parent_surface));
+    if (m_is_below_parent)
+        place_subsurfaces();
     return true;
+}
+
+void WaylandPageSurface::place_subsurfaces()
+{
+    // NB: The overlay stays right above the page, so that it shows over the page, and under whatever Qt paints there.
+    if (m_is_below_parent) {
+        wl_subsurface_place_below(m_subsurface, m_parent_surface);
+        wl_subsurface_place_below(m_overlay_subsurface, m_parent_surface);
+    } else {
+        wl_subsurface_place_above(m_subsurface, m_parent_surface);
+        wl_subsurface_place_above(m_overlay_subsurface, m_surface);
+    }
 }
 
 bool WaylandPageSurface::is_attached_to(wl_surface* parent_surface) const
@@ -508,6 +522,15 @@ void WaylandPageSurface::set_synchronized(bool synchronized)
         wl_subsurface_set_sync(m_subsurface);
     else
         wl_subsurface_set_desync(m_subsurface);
+}
+
+void WaylandPageSurface::set_below_parent(bool below_parent)
+{
+    if (m_is_below_parent == below_parent)
+        return;
+    m_is_below_parent = below_parent;
+    if (m_subsurface)
+        place_subsurfaces();
 }
 
 bool WaylandPageSurface::show_overlay(QWindow& parent, QImage const& image, QPoint position)

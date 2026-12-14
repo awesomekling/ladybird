@@ -1445,6 +1445,15 @@ void WebContentView::paintEvent(QPaintEvent*)
     //     resize, that is most of a window-sized buffer at every step.
     background -= rect_covered_by_page_window();
 #    endif
+#    ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
+    // NB: The page surface goes below the browser window while Qt paints over the page, and shows through the part of
+    //     the window that the view leaves clear.
+    if (m_page_surface && page_surface_can_go_below_window()) {
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(rect_covered_by_page_window(), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    }
+#    endif
     for (auto const& rect : background)
         painter.fillRect(rect, QColor(background_color.red(), background_color.green(), background_color.blue()));
 }

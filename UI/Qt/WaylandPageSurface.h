@@ -94,6 +94,12 @@ public:
     // together. Otherwise, it shows each commit at once.
     void set_synchronized(bool);
     bool is_synchronized() const { return m_is_synchronized; }
+
+    // The surface goes below the browser window while Qt paints over the page, and shows through where the window is
+    // clear. Otherwise it is above, where the compositor of the desktop need not blend the window over every frame.
+    // The change takes effect when the browser window commits next.
+    void set_below_parent(bool);
+    bool is_below_parent() const { return m_is_below_parent; }
     // Counts what the page surface commits, so that a commit after the parent's last one can be told apart.
     u64 commit_count() const { return m_commit_count; }
 
@@ -169,6 +175,7 @@ private:
     bool ensure_subsurface(QWindow& parent);
     bool is_attached_to(wl_surface*) const;
     void destroy_subsurface();
+    void place_subsurfaces();
 
     static void buffer_created(void*, zwp_linux_buffer_params_v1*, wl_buffer*);
     static void buffer_failed(void*, zwp_linux_buffer_params_v1*);
@@ -194,6 +201,7 @@ private:
     QRect m_presented_source;
     QSize m_presented_destination;
     bool m_is_synchronized { false };
+    bool m_is_below_parent { false };
     bool m_is_attached { false };
     u64 m_commit_count { 0 };
 

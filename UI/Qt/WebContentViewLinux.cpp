@@ -1266,9 +1266,11 @@ void WebContentView::schedule_vulkan_window_update()
 {
 #ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
     if (m_page_surface) {
-        // A hidden view keeps its backing stores, as switching costs the page all of them.
+        // NB: The page surface shows the frames from GPU memory, also while Qt paints over the page, unless it cannot
+        //     go below the browser window. A hidden view keeps its backing stores, as switching costs the page all of
+        //     them.
         if (isVisible())
-            set_presents_from_cpu_memory(presents_from_cpu_memory_while_covered());
+            set_presents_from_cpu_memory(!page_surface_can_go_below_window() && presents_from_cpu_memory_while_covered());
         update_page_surface(PageSurfaceContent::MayHaveChanged);
         return;
     }
@@ -1378,12 +1380,27 @@ bool WebContentView::page_surface_can_show_frames() const
 {
     if (!m_page_surface || m_page_surface_failed || !isVisible())
         return false;
-    // NB: Whatever Qt paints over the page has to be under the page surface, so Qt paints the page then.
+    // NB: Whatever Qt paints over the page has to be under the page surface where it cannot go below the browser
+    //     window, so Qt paints the page then.
+    return page_surface_can_go_below_window() || !qt_paints_over_page_surface();
+}
+
+// The page surface shows through the browser window only where the window is clear, which a window without an alpha
+// channel never is.
+bool WebContentView::page_surface_can_go_below_window() const
+{
+    auto* parent = window()->windowHandle();
+    return parent && parent->format().hasAlpha();
+}
+
+// Whatever Qt paints over the page has to be above the page surface.
+bool WebContentView::qt_paints_over_page_surface() const
+{
     if (is_page_covered_by_overlay() || has_floating_surface_over_page())
-        return false;
+        return true;
     // NB: The page surface leaves the strips that hover-expanded chrome covers to Qt, except for a frame scaled to fit.
     auto has_hover_expanded_chrome = m_vertical_tab_overlay_left != 0 || m_vertical_tab_overlay_right != 0 || m_bookmarks_bar_overlay_height != 0;
-    return !scales_frames_to_fit() || !has_hover_expanded_chrome;
+    return scales_frames_to_fit() && has_hover_expanded_chrome;
 }
 
 void WebContentView::backing_stores_were_retired()
@@ -1478,6 +1495,11 @@ void WebContentView::update_page_surface(PageSurfaceContent content)
     if (!m_page_surface->is_showing() || m_page_surface->would_change_placement(frame))
         m_page_surface->set_synchronized(true);
 
+    // NB: The page surface goes below the browser window as the window commits what Qt paints over the page, and comes
+    //     back above once Qt has painted it away. The view leaves the window clear over the page either way.
+    auto stacking_changed = m_page_surface->is_below_parent() != qt_paints_over_page_surface();
+    m_page_surface->set_below_parent(qt_paints_over_page_surface());
+
     m_page_surface->forget_buffers_except(backing_stores().shared_image_buffers());
     auto result = m_page_surface->present(*parent, frame);
     if (result == WaylandPageSurface::PresentResult::Failed) {
@@ -1490,7 +1512,7 @@ void WebContentView::update_page_surface(PageSurfaceContent content)
     QRect covered_rect;
     if (m_page_surface->is_showing())
         covered_rect = result == WaylandPageSurface::PresentResult::Presented ? frame_rect : m_page_surface_rect;
-    if (!covered_rect.contains(m_page_surface_rect))
+    if (!covered_rect.contains(m_page_surface_rect) || stacking_changed)
         update();
     // NB: Nothing else may make the browser window commit, so have Qt repaint a pixel of it. Qt drops updates to any
     //     part of the view that the widgets it is in clip away.
