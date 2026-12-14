@@ -253,11 +253,11 @@ impl BackingStore {
 const MAXIMUM_BACKING_STORE_COUNT: usize = 8;
 const RESIZE_PADDING: i32 = 256;
 
-// A store shown on screen is let go of when the next one is shown, but on macOS the window server is handed the surface
-// itself, and keeps reading it until it has composited the replacement. A third store lets the compositor keep
-// rendering through that window instead of waiting for it.
-fn backing_store_count_for(publication: StorePublication) -> usize {
-    if cfg!(target_os = "macos") && publication != StorePublication::Unpublished {
+// A store shown on screen is let go of when the next one is shown, but on macOS, and where the presentation hands the
+// stores to the window server as they are, the window server keeps reading a store until it has composited the
+// replacement. A third store lets the compositor keep rendering through that window instead of waiting for it.
+fn backing_store_count_for(publication: StorePublication, window_server_reads_shown_stores: bool) -> usize {
+    if publication != StorePublication::Unpublished && (cfg!(target_os = "macos") || window_server_reads_shown_stores) {
         return 3;
     }
     2
@@ -320,6 +320,7 @@ impl BackingStores {
         viewport_size: IntSize,
         window_resize_in_progress: bool,
         publication: StorePublication,
+        window_server_reads_shown_stores: bool,
     ) -> Option<Allocation> {
         if viewport_size.is_empty() {
             return None;
@@ -342,7 +343,7 @@ impl BackingStores {
             return None;
         }
         self.allocated_size = allocation_size;
-        let bitmap_ids = (0..backing_store_count_for(publication))
+        let bitmap_ids = (0..backing_store_count_for(publication, window_server_reads_shown_stores))
             .map(|_| self.take_bitmap_id())
             .collect();
         Some(Allocation {
@@ -740,7 +741,7 @@ mod tests {
 
     fn allocated(publication: StorePublication, shares_gpu_images: bool) -> (BackingStores, AllocationOutcome) {
         let mut stores = BackingStores::default();
-        let allocation = stores.resize_if_needed(VIEWPORT, false, publication).unwrap();
+        let allocation = stores.resize_if_needed(VIEWPORT, false, publication, false).unwrap();
         let outcome = stores.allocate(allocation, publication, shares_gpu_images, &mut factory(None));
         (stores, outcome)
     }
@@ -750,13 +751,13 @@ mod tests {
         let (mut stores, _) = allocated(StorePublication::Unpublished, false);
         assert!(
             stores
-                .resize_if_needed(VIEWPORT, false, StorePublication::Unpublished)
+                .resize_if_needed(VIEWPORT, false, StorePublication::Unpublished, false)
                 .is_none()
         );
         let larger = IntSize { width: 120, height: 50 };
         assert!(
             stores
-                .resize_if_needed(larger, false, StorePublication::Unpublished)
+                .resize_if_needed(larger, false, StorePublication::Unpublished, false)
                 .is_some()
         );
     }
@@ -765,7 +766,7 @@ mod tests {
     fn stores_are_padded_while_the_window_is_resized() {
         let mut stores = BackingStores::default();
         let allocation = stores
-            .resize_if_needed(VIEWPORT, true, StorePublication::Unpublished)
+            .resize_if_needed(VIEWPORT, true, StorePublication::Unpublished, false)
             .unwrap();
         assert_eq!(
             allocation.size,
@@ -778,7 +779,7 @@ mod tests {
         let a_bit_larger = IntSize { width: 150, height: 80 };
         assert!(
             stores
-                .resize_if_needed(a_bit_larger, true, StorePublication::Unpublished)
+                .resize_if_needed(a_bit_larger, true, StorePublication::Unpublished, false)
                 .is_none()
         );
     }
@@ -795,10 +796,23 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_has_a_store_while_the_window_server_reads_the_two_shown_before() {
+        let mut stores = BackingStores::default();
+        let allocation = stores
+            .resize_if_needed(VIEWPORT, false, StorePublication::Published, true)
+            .unwrap();
+        stores.allocate(allocation, StorePublication::Published, true, &mut factory(None));
+        // The presentation holds its first front store, and the store of the frame that replaces it on screen.
+        let (shown_next, _) = stores.acquire_render_target().unwrap();
+        stores.complete_rendering(shown_next);
+        assert!(stores.acquire_render_target().is_some());
+    }
+
+    #[test]
     fn shared_gpu_images_fall_back_to_shared_bitmaps() {
         let mut stores = BackingStores::default();
         let allocation = stores
-            .resize_if_needed(VIEWPORT, false, StorePublication::Published)
+            .resize_if_needed(VIEWPORT, false, StorePublication::Published, false)
             .unwrap();
         let outcome = stores.allocate(
             allocation,
@@ -814,7 +828,7 @@ mod tests {
     fn stores_of_a_remote_layer_that_cannot_be_made_fail_the_allocation() {
         let mut stores = BackingStores::default();
         let allocation = stores
-            .resize_if_needed(VIEWPORT, false, StorePublication::ShownInRemoteLayer)
+            .resize_if_needed(VIEWPORT, false, StorePublication::ShownInRemoteLayer, false)
             .unwrap();
         let outcome = stores.allocate(
             allocation,
@@ -898,7 +912,7 @@ mod tests {
         assert!(stores.latest_rendered_surface().is_none());
         assert!(stores.add_stores_up_to_initial_count(&mut factory(None)).is_none());
         let allocation = stores
-            .resize_if_needed(VIEWPORT, false, StorePublication::Published)
+            .resize_if_needed(VIEWPORT, false, StorePublication::Published, false)
             .unwrap();
         assert!(
             !allocation

@@ -183,6 +183,17 @@ Vector<u64> WebContentView::presentation_drm_format_modifiers()
     return {};
 }
 
+bool WebContentView::presentation_hands_frames_to_window_server()
+{
+#ifdef LADYBIRD_HAS_WAYLAND_GPU_QUERY
+    // NB: The page surface attaches the frame's dma-buf, which the compositor of the desktop reads until it releases
+    //     it, once another frame has replaced it on screen.
+    return WaylandPageSurface::is_available();
+#else
+    return false;
+#endif
+}
+
 // A device of our own to read frames back from GPU memory with, since a view's window has no device while it is hidden.
 static Gfx::VulkanContext const* readback_vulkan_context()
 {

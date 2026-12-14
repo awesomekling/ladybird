@@ -45,6 +45,8 @@ public:
     AK_ALLOC_WITH_KMALLOC;
 
     static OwnPtr<WaylandPageSurface> create();
+    // Whether the window system has what a page surface needs.
+    static bool is_available();
     virtual ~WaylandPageSurface() override;
 
     struct Frame {
@@ -148,6 +150,7 @@ private:
     };
 
     explicit WaylandPageSurface(Globals);
+    static Optional<Globals> const& globals();
 
     virtual bool eventFilter(QObject*, QEvent*) override;
 

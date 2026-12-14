@@ -882,4 +882,13 @@ Vector<u64> Application::platform_presentation_drm_format_modifiers() const
     return WebView::Application::platform_presentation_drm_format_modifiers();
 }
 
+bool Application::platform_presentation_hands_frames_to_window_server() const
+{
+    if (m_host)
+        return m_host->platform_presentation_hands_frames_to_window_server();
+    if (auto const* info = ui_info())
+        return info->presentation_hands_frames_to_window_server;
+    return WebView::Application::platform_presentation_hands_frames_to_window_server();
+}
+
 }

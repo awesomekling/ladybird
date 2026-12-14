@@ -621,6 +621,7 @@ Hub::UIInfo Application::current_ui_info() const
     info.preferred_languages = platform_preferred_languages();
     info.presentation_gpu_device = platform_presentation_gpu_device();
     info.presentation_drm_format_modifiers = platform_presentation_drm_format_modifiers();
+    info.presentation_hands_frames_to_window_server = platform_presentation_hands_frames_to_window_server();
     return info;
 }
 
@@ -1383,6 +1384,15 @@ Vector<u64> Application::platform_presentation_drm_format_modifiers() const
     return WebContentView::presentation_drm_format_modifiers();
 #else
     return {};
+#endif
+}
+
+bool Application::platform_presentation_hands_frames_to_window_server() const
+{
+#ifdef LADYBIRD_QT_USE_VULKAN_WINDOW
+    return WebContentView::presentation_hands_frames_to_window_server();
+#else
+    return false;
 #endif
 }
 

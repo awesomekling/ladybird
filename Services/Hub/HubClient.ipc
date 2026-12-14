@@ -235,6 +235,7 @@ struct Hub::UIInfo {
     Vector<String> preferred_languages;
     Optional<Gfx::GpuDeviceIdentity> presentation_gpu_device;
     Vector<u64> presentation_drm_format_modifiers;
+    bool presentation_hands_frames_to_window_server;
 }
 
 // What the UI needs from the Hub before it can show anything.

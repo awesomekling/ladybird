@@ -2846,7 +2846,7 @@ ErrorOr<void> Application::launch_compositor_process()
 #ifdef USE_DIRECTX
     gpu_presentation_adapter_luid = Gfx::default_dxgi_adapter_luid();
 #endif
-    auto presentation_or_error = m_compositor_client->try_create_presentation_connection(!platform_reports_scroll_momentum(), platform_scrolls_elastically(), gpu_presentation_adapter_luid);
+    auto presentation_or_error = m_compositor_client->try_create_presentation_connection(!platform_reports_scroll_momentum(), platform_scrolls_elastically(), gpu_presentation_adapter_luid, platform_presentation_hands_frames_to_window_server());
     if (presentation_or_error.is_error())
         return Error::from_string_literal("Compositor process disconnected while creating presentation connection");
     auto presentation = presentation_or_error.release_value();

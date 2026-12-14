@@ -461,6 +461,7 @@ impl ContextPresenting {
         env: &PresentingEnvironment<'_>,
         publication: StorePublication,
         gpu_sharing_allowed: bool,
+        presentation_hands_stores_to_window_server: bool,
         presentation_id: Option<u64>,
     ) -> StoreResizeOutcome {
         if !self.presents_to_client {
@@ -470,13 +471,17 @@ impl ContextPresenting {
         if self.backing_stores.is_rendering() {
             return StoreResizeOutcome::Unchanged;
         }
-        let Some(allocation) =
-            self.backing_stores
-                .resize_if_needed(self.raster_size(), self.window_resize_in_progress, publication)
-        else {
+        let shares_gpu_images = env.has_gpu && gpu_sharing_allowed;
+        // A presentation that hands the window server the stores as they are only does so with GPU images.
+        let window_server_reads_shown_stores = presentation_hands_stores_to_window_server && shares_gpu_images;
+        let Some(allocation) = self.backing_stores.resize_if_needed(
+            self.raster_size(),
+            self.window_resize_in_progress,
+            publication,
+            window_server_reads_shown_stores,
+        ) else {
             return StoreResizeOutcome::Unchanged;
         };
-        let shares_gpu_images = env.has_gpu && gpu_sharing_allowed;
         let outcome =
             match self
                 .backing_stores

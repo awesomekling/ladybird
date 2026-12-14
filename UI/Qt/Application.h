@@ -357,6 +357,7 @@ private:
     virtual Vector<String> platform_preferred_languages() const override;
     virtual Optional<Gfx::GpuDeviceIdentity> platform_presentation_gpu_device() const override;
     virtual Vector<u64> platform_presentation_drm_format_modifiers() const override;
+    virtual bool platform_presentation_hands_frames_to_window_server() const override;
 
     void update_tabs_display() const;
 

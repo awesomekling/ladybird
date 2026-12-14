@@ -42,7 +42,7 @@ static u32 opaque_drm_format(u32 drm_format)
     return drm_format;
 }
 
-OwnPtr<WaylandPageSurface> WaylandPageSurface::create()
+Optional<WaylandPageSurface::Globals> const& WaylandPageSurface::globals()
 {
     static Optional<Globals> const globals = []() -> Optional<Globals> {
         auto* application = wayland_application();
@@ -69,7 +69,17 @@ OwnPtr<WaylandPageSurface> WaylandPageSurface::create()
             return {};
         return globals;
     }();
+    return globals;
+}
 
+bool WaylandPageSurface::is_available()
+{
+    return globals().has_value();
+}
+
+OwnPtr<WaylandPageSurface> WaylandPageSurface::create()
+{
+    auto const& globals = WaylandPageSurface::globals();
     if (!globals.has_value())
         return nullptr;
     return adopt_own(*new WaylandPageSurface(*globals));

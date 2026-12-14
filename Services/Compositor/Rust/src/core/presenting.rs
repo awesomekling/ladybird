@@ -71,6 +71,9 @@ pub struct PresentationCapabilities {
     pub gpu_presentation_adapter_luid: Option<u64>,
     // Whether the presentation found it cannot present the shared GPU images it was given.
     pub cannot_present_gpu_images: bool,
+    // Whether the presentation shows a shared GPU image by handing it to the window server as it is, which reads it
+    // until it has shown the next one.
+    pub hands_stores_to_window_server: bool,
 }
 
 /// The GPU the compositor renders with, as presenting shared stores depends on it.
@@ -884,11 +887,15 @@ impl CompositorCore {
             StorePublication::Unpublished
         };
         let gpu_sharing_allowed = self.gpu_sharing_allowed(context_id);
+        let presentation_hands_stores_to_window_server = bound_presentation
+            .and_then(|presentation| self.presentations.borrow().get(&presentation).copied())
+            .is_some_and(|capabilities| capabilities.hands_stores_to_window_server);
         let environment = self.environment(context_id, now, &NoCompositedContexts);
         let outcome = presenting.borrow_mut().resize_backing_stores_if_needed(
             &environment,
             publication,
             gpu_sharing_allowed,
+            presentation_hands_stores_to_window_server,
             bound_presentation.map(|presentation| presentation.0),
         );
         if outcome != StoreResizeOutcome::Unchanged && held_previous_list {

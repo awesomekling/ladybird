@@ -126,6 +126,7 @@ pub struct FfiPresentationCapabilities {
     pub scrolls_elastically: bool,
     pub has_gpu_presentation_adapter: bool,
     pub gpu_presentation_adapter_luid: u64,
+    pub hands_stores_to_window_server: bool,
 }
 
 #[unsafe(no_mangle)]
@@ -146,6 +147,7 @@ pub extern "C" fn compositor_core_register_presentation(
                 .has_gpu_presentation_adapter
                 .then_some(capabilities.gpu_presentation_adapter_luid),
             cannot_present_gpu_images: false,
+            hands_stores_to_window_server: capabilities.hands_stores_to_window_server,
         },
     );
 }

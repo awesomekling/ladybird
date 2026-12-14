@@ -233,6 +233,9 @@ public:
     // The DRM format modifiers the platform can present frames in that are shared from that GPU, or empty if it does
     // not say.
     virtual Vector<u64> platform_presentation_drm_format_modifiers() const { return {}; }
+    // Whether the platform shows a frame shared from that GPU by handing it to the window server as it is, which reads
+    // it until it has shown the next frame.
+    virtual bool platform_presentation_hands_frames_to_window_server() const { return false; }
 
     virtual OwnPtr<PictureInPictureWindow> create_picture_in_picture_window(WebContentPage& requesting_page, CanonicalTraversable&, Gfx::IntSize video_size);
     virtual OwnPtr<ExtensionPopup> create_extension_popup(ViewImplementation& owner_view, String extension_id);

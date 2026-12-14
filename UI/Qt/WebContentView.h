@@ -115,6 +115,8 @@ public:
     // The GPU that the views present on, when the window system says which one it presents on.
     static Optional<Gfx::GpuDeviceIdentity> presentation_gpu_device();
     static Vector<u64> presentation_drm_format_modifiers();
+    // Whether the views show the frames shared from that GPU by handing them to the window system as they are.
+    static bool presentation_hands_frames_to_window_server();
 #endif
 
     // Shows an image over the page, at a position in the view, where the window system can stack it above the page

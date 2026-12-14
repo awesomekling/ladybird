@@ -46,6 +46,7 @@ public:
     virtual Vector<String> platform_preferred_languages() const = 0;
     virtual Optional<Gfx::GpuDeviceIdentity> platform_presentation_gpu_device() const = 0;
     virtual Vector<u64> platform_presentation_drm_format_modifiers() const = 0;
+    virtual bool platform_presentation_hands_frames_to_window_server() const = 0;
 };
 
 // The browser itself: its state, and the helper processes that do its work.
@@ -151,6 +152,7 @@ private:
     virtual Vector<String> platform_preferred_languages() const override;
     virtual Optional<Gfx::GpuDeviceIdentity> platform_presentation_gpu_device() const override;
     virtual Vector<u64> platform_presentation_drm_format_modifiers() const override;
+    virtual bool platform_presentation_hands_frames_to_window_server() const override;
 
     ApplicationHost* m_host { nullptr };
     StringView m_encoded_ui_info;
