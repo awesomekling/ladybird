@@ -119,6 +119,9 @@ pub trait WebGLHost {
         preserve_drawing_buffer: bool,
         show_presented_frame: bool,
     ) -> PresentOutcome;
+    /// How many presented frames the GPU has not finished drawing, after waiting until there are no more than
+    /// `at_most`.
+    fn webgl_presented_frames_in_flight(&self, client: WebContentClientId, canvas_id: CanvasId, at_most: u64) -> u64;
     /// Writes the part of the drawing buffer, or of the frame presented last, that the rect covers to `pixels` as
     /// premultiplied BGRA8888 rows, and answers the size of that part.
     ///

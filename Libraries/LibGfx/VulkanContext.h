@@ -10,6 +10,7 @@
 
 #    include <AK/Error.h>
 #    include <AK/Span.h>
+#    include <AK/Vector.h>
 #    include <LibGfx/DrmRenderNode.h>
 #    include <LibGfx/GpuDeviceIdentity.h>
 #    include <vulkan/vulkan.h>
@@ -31,18 +32,22 @@ struct VulkanContext {
     VkDevice logical_device { VK_NULL_HANDLE };
     VkQueue graphics_queue { VK_NULL_HANDLE };
     uint32_t graphics_queue_family { 0 };
-    ReadonlySpan<char const*> enabled_device_extensions;
+    Vector<char const*, 8> enabled_device_extensions;
     bool can_sample_through_ycbcr_conversion { false };
 #    ifdef USE_VULKAN_DMABUF_IMAGES
     VkCommandPool command_pool { VK_NULL_HANDLE };
     VkCommandBuffer command_buffer { VK_NULL_HANDLE };
     // The DRM render node of the device, for allocating memory outside of Vulkan.
     Optional<DrmRenderNode> render_node;
+    // Whether semaphores can be signaled from and waited for with sync files, which other APIs on the device use too.
+    bool can_share_sync_file_semaphores { false };
     struct
     {
         PFN_vkGetMemoryFdKHR get_memory_fd { nullptr };
         PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties { nullptr };
         PFN_vkGetImageDrmFormatModifierPropertiesEXT get_image_drm_format_modifier_properties { nullptr };
+        PFN_vkGetSemaphoreFdKHR get_semaphore_fd { nullptr };
+        PFN_vkImportSemaphoreFdKHR import_semaphore_fd { nullptr };
     } ext_procs;
 #    endif
 };

@@ -57,6 +57,8 @@ public:
     // Hands the drawing buffer over for compositing and moves the page onto another one, so drawing the next frame
     // cannot change the frame being composited.
     void present_drawing_buffer(bool preserve_drawing_buffer);
+    // How many presented frames GL has not finished drawing, after waiting until there are no more than `at_most`.
+    size_t presented_frames_in_flight(size_t at_most);
 
     void set_size(Gfx::IntSize const&);
 

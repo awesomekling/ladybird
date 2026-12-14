@@ -1007,16 +1007,28 @@ fn a_drawing_buffer_that_is_not_preserved_is_cleared_before_the_next_frame() {
 }
 
 #[test]
-fn a_presented_frame_is_done_once_presenting_drew_it() {
+fn presented_frames_are_done_once_the_gpu_drew_them() {
     let host = FakeHost::default();
     let (mut contexts, canvas_id) = contexts_with_one(&host, false);
     let shared = Box::new(TestMemory::new(&[0; SHARED_DATA_REGION_OFFSET + 64]));
     let done_frame_count = shared.bytes()[DONE_FRAME_COUNT_OFFSET..].as_ptr().cast::<u64>();
-    contexts.set_command_buffer(CLIENT, canvas_id, Some(shared)).unwrap();
-    contexts.present(&host, CLIENT, canvas_id, false).unwrap();
-    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
     // SAFETY: The test owns the memory, which the context holds.
-    assert_eq!(unsafe { done_frame_count.read() }, 2);
+    let done_frame_count = || unsafe { done_frame_count.read() };
+    contexts.set_command_buffer(CLIENT, canvas_id, Some(shared)).unwrap();
+    // NB: With nothing drawn between presents, only a preserved drawing buffer makes each present a new frame.
+    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
+    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
+    assert_eq!(done_frame_count(), 0);
+
+    host.presented_frames_in_flight.set(1);
+    contexts.note_done_frames(&host);
+    assert_eq!(done_frame_count(), 1);
+
+    // NB: A third frame in flight waits for the GPU to draw the second.
+    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
+    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
+    assert_eq!(host.presented_frames_in_flight.get(), 2);
+    assert_eq!(done_frame_count(), 2);
 }
 
 #[test]

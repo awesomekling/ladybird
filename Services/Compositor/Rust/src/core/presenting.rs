@@ -1317,6 +1317,9 @@ impl CompositorCore {
     pub fn vsync(&self, display_id: Option<u64>, frame_time: MonotonicTime, now: MonotonicTime) {
         let _entered = self.enter();
 
+        // NB: Pages that wait for their WebGL frames in flight look again at the rendering opportunities posted below.
+        self.webgl_contexts().note_done_frames(self.raster());
+
         for context_id in self.raster.update_video_sinks() {
             self.present_changed_live_content(context_id, now);
         }

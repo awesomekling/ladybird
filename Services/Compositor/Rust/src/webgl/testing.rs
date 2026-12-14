@@ -82,6 +82,8 @@ pub struct FakeHost {
     pub copy_succeeds: Cell<bool>,
     pub conversion: RefCell<Option<ImageConversionOutcome<Vec<u8>>>>,
     pub has_presented_frame: Cell<bool>,
+    /// The frames presented that the fake GPU has not drawn yet.
+    pub presented_frames_in_flight: Cell<u64>,
 }
 
 impl Default for FakeHost {
@@ -98,6 +100,7 @@ impl Default for FakeHost {
             copy_succeeds: Cell::new(true),
             conversion: RefCell::new(None),
             has_presented_frame: Cell::new(false),
+            presented_frames_in_flight: Cell::new(0),
         }
     }
 }
@@ -154,7 +157,15 @@ impl WebGLHost for FakeHost {
             return PresentOutcome::ShowedPresentedFrame;
         }
         self.has_presented_frame.set(true);
+        self.presented_frames_in_flight
+            .set(self.presented_frames_in_flight.get() + 1);
         PresentOutcome::Presented
+    }
+
+    fn webgl_presented_frames_in_flight(&self, _: WebContentClientId, _: CanvasId, at_most: u64) -> u64 {
+        let frames_in_flight = self.presented_frames_in_flight.get().min(at_most);
+        self.presented_frames_in_flight.set(frames_in_flight);
+        frames_in_flight
     }
 
     unsafe fn read_back_webgl_drawing_buffer(

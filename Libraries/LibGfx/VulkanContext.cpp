@@ -92,13 +92,17 @@ ErrorOr<VkPhysicalDevice> pick_physical_device(VkInstance instance, Optional<Gpu
 }
 
 #ifdef USE_VULKAN_DMABUF_IMAGES
-// NB: The last one is optional, and is only enabled on devices that have it.
-static constexpr Array<char const*, 5> s_enabled_device_extensions = {
+static constexpr Array<char const*, 4> s_required_device_extensions = {
     VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
     VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
     VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME,
     VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+};
+
+// NB: These are only enabled on devices that have them.
+static constexpr Array<char const*, 2> s_optional_device_extensions = {
     VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME,
+    VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME,
 };
 
 static bool device_has_extension(VkPhysicalDevice physical_device, char const* extension_name)
@@ -111,12 +115,29 @@ static bool device_has_extension(VkPhysicalDevice physical_device, char const* e
     return any_of(extensions, [&](auto const& extension) { return strcmp(extension.extensionName, extension_name) == 0; });
 }
 
-static ReadonlySpan<char const*> device_extensions_to_enable(VkPhysicalDevice physical_device)
+static Vector<char const*, 8> device_extensions_to_enable(VkPhysicalDevice physical_device)
 {
-    ReadonlySpan<char const*> enabled_extensions = s_enabled_device_extensions;
-    if (device_has_extension(physical_device, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME))
-        return enabled_extensions;
-    return enabled_extensions.trim(enabled_extensions.size() - 1);
+    Vector<char const*, 8> enabled_extensions;
+    enabled_extensions.append(s_required_device_extensions.data(), s_required_device_extensions.size());
+    for (auto const* extension : s_optional_device_extensions) {
+        if (device_has_extension(physical_device, extension))
+            enabled_extensions.append(extension);
+    }
+    return enabled_extensions;
+}
+
+static bool device_can_share_sync_file_semaphores(VkPhysicalDevice physical_device)
+{
+    if (!device_has_extension(physical_device, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME))
+        return false;
+    VkPhysicalDeviceExternalSemaphoreInfo semaphore_info {};
+    semaphore_info.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO;
+    semaphore_info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+    VkExternalSemaphoreProperties properties {};
+    properties.sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES;
+    vkGetPhysicalDeviceExternalSemaphoreProperties(physical_device, &semaphore_info, &properties);
+    auto const needed_features = VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+    return (properties.externalSemaphoreFeatures & needed_features) == needed_features;
 }
 
 Optional<DrmRenderNode> render_node_of(VkPhysicalDevice physical_device)
@@ -135,7 +156,7 @@ Optional<DrmRenderNode> render_node_of(VkPhysicalDevice physical_device)
     return DrmRenderNode { static_cast<u32>(drm_properties.renderMajor), static_cast<u32>(drm_properties.renderMinor) };
 }
 #else
-static ReadonlySpan<char const*> device_extensions_to_enable(VkPhysicalDevice)
+static Vector<char const*, 8> device_extensions_to_enable(VkPhysicalDevice)
 {
     return {};
 }
@@ -290,6 +311,9 @@ ErrorOr<VulkanContext> create_vulkan_context(Optional<GpuDeviceIdentity> const& 
     if (pfn_vk_get_image_drm_format_modifier_properties_khr == nullptr) {
         return Error::from_string_literal("vkGetImageDrmFormatModifierPropertiesEXT unavailable");
     }
+    auto pfn_vk_get_semaphore_fd_khr = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(vkGetDeviceProcAddr(logical_device, "vkGetSemaphoreFdKHR"));
+    auto pfn_vk_import_semaphore_fd_khr = reinterpret_cast<PFN_vkImportSemaphoreFdKHR>(vkGetDeviceProcAddr(logical_device, "vkImportSemaphoreFdKHR"));
+    auto can_share_sync_file_semaphores = device_can_share_sync_file_semaphores(physical_device) && pfn_vk_get_semaphore_fd_khr && pfn_vk_import_semaphore_fd_khr;
 #endif
 
     return VulkanContext {
@@ -307,10 +331,13 @@ ErrorOr<VulkanContext> create_vulkan_context(Optional<GpuDeviceIdentity> const& 
         .command_pool = command_pool,
         .command_buffer = command_buffer,
         .render_node = render_node_of(physical_device),
+        .can_share_sync_file_semaphores = can_share_sync_file_semaphores,
         .ext_procs = {
             .get_memory_fd = pfn_vk_get_memory_fd_khr,
             .get_memory_fd_properties = pfn_vk_get_memory_fd_properties_khr,
             .get_image_drm_format_modifier_properties = pfn_vk_get_image_drm_format_modifier_properties_khr,
+            .get_semaphore_fd = pfn_vk_get_semaphore_fd_khr,
+            .import_semaphore_fd = pfn_vk_import_semaphore_fd_khr,
         },
 #endif
     };

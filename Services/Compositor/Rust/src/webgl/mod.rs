@@ -25,7 +25,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use libcompositing_rust::display_list::commands::CanvasId;
 use libcompositing_rust::webgl::vocabulary::{CommandType, MAX_COMMAND_STRUCT_SIZE};
 use libcompositing_rust::webgl::wire::{HEADER_SIZE, read_header};
-use libcompositing_rust::webgl::{DONE_FRAME_COUNT_OFFSET, ImageSource, SHARED_DATA_REGION_OFFSET};
+use libcompositing_rust::webgl::{
+    DONE_FRAME_COUNT_OFFSET, ImageSource, MAX_FRAMES_IN_FLIGHT, SHARED_DATA_REGION_OFFSET,
+};
 use libgfx_rust::{IntRect, IntSize};
 
 use self::custom::{clear_buffer_to_default_values, reading_the_resolved_drawing_buffer, supported_extensions};
@@ -66,6 +68,8 @@ struct WebGLContext {
     command_buffer: Option<Box<dyn MappedMemory>>,
     /// How many times WebContent presented the context.
     presented_frame_count: u64,
+    /// How many of those frames the GPU has drawn, as far as the context knows.
+    done_frame_count: u64,
     /// A drawing buffer that is not preserved is cleared before the next command that draws or reads after the frame
     /// was presented, which goes on being the content of the canvas until then.
     needs_clear_before_next_frame: bool,
@@ -84,21 +88,32 @@ impl WebGLContext {
             objects: ObjectMap::default(),
             command_buffer: None,
             presented_frame_count: 0,
+            done_frame_count: 0,
             needs_clear_before_next_frame: false,
             stashed_errors: Vec::new(),
             scratch: Vec::new(),
         }
     }
 
-    /// Tells WebContent how many of the frames that it presented are done, which it waits for before it presents more.
-    fn note_done_frames(&self, done_frame_count: u64) {
+    /// Tells WebContent how many of the frames that it presented are done, which it waits for before it presents more,
+    /// after waiting until no more than `frames_in_flight` are not.
+    fn note_done_frames<H: WebGLHost>(
+        &mut self,
+        host: &H,
+        client: WebContentClientId,
+        canvas_id: CanvasId,
+        frames_in_flight: u64,
+    ) {
+        let frames_in_flight = host.webgl_presented_frames_in_flight(client, canvas_id, frames_in_flight);
+        // NB: A frame that presenting did not hand to the GPU, as one with nothing new to show, is done at once.
+        self.done_frame_count = self.presented_frame_count - frames_in_flight.min(self.presented_frame_count);
         let Some(command_buffer) = self.command_buffer.as_deref() else {
             return;
         };
         // SAFETY: The mapping is larger than the header, which starts at a page, so the u64 is aligned. WebContent only
         //         reads it.
         unsafe { AtomicU64::from_ptr(command_buffer.as_mut_ptr().add(DONE_FRAME_COUNT_OFFSET).cast::<u64>()) }
-            .store(done_frame_count, Ordering::Release);
+            .store(self.done_frame_count, Ordering::Release);
     }
 
     fn give_back_scratch(&mut self, scratch: Vec<u64>) {
@@ -458,6 +473,9 @@ impl WebGLContexts {
         preserve_drawing_buffer: bool,
     ) -> Result<bool, ReplayError> {
         let (context, _) = self.context_and_gl(client, canvas_id)?;
+        // NB: WebContent presents only while fewer frames than that are in flight, so this waits only for a page that
+        //     presented without knowing.
+        context.note_done_frames(host, client, canvas_id, MAX_FRAMES_IN_FLIGHT - 1);
         context.presented_frame_count += 1;
         let outcome = host.present_webgl_context(
             client,
@@ -476,9 +494,19 @@ impl WebGLContexts {
                 ak::warnln!("Compositor: Cannot present a WebGL context without a drawing buffer");
             }
         }
-        // NB: Presenting waits until the GPU has drawn the frame, so the frame is done.
-        context.note_done_frames(context.presented_frame_count);
+        context.note_done_frames(host, client, canvas_id, u64::MAX);
         Ok(outcome == PresentOutcome::Presented)
+    }
+
+    /// Tells WebContent about the frames that the GPU finished drawing since it was told last.
+    pub fn note_done_frames<H: WebGLHost>(&mut self, host: &H) {
+        for (&client, contexts) in &mut self.clients {
+            for (&canvas_id, context) in contexts.iter_mut() {
+                if context.done_frame_count < context.presented_frame_count {
+                    context.note_done_frames(host, client, canvas_id, u64::MAX);
+                }
+            }
+        }
     }
 
     /// A context that is gone already is left alone.

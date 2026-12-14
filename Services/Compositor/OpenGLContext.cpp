@@ -29,6 +29,7 @@ extern "C" {
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/SharedImageBuffer.h>
 #ifdef USE_VULKAN_DMABUF_IMAGES
+#    include <LibGfx/VulkanContext.h>
 #    include <LibGfx/VulkanImage.h>
 #endif
 #include <Compositor/OpenGLContext.h>
@@ -37,6 +38,12 @@ extern "C" {
 
 #include <core/SkCanvas.h>
 #include <core/SkImage.h>
+
+#ifdef USE_VULKAN_DMABUF_IMAGES
+#    include <gpu/ganesh/GrDirectContext.h>
+#    include <gpu/ganesh/vk/GrVkBackendSemaphore.h>
+#    include <unistd.h>
+#endif
 
 #ifdef USE_DIRECTX
 #    include <LibCore/Handle.h>
@@ -76,6 +83,20 @@ struct D3DDrawingBufferSync {
     SharedFence drawing_finished;
     SharedFence compositing_finished;
     u64 value { 0 };
+};
+#endif
+
+#ifdef USE_VULKAN_DMABUF_IMAGES
+// GL and Skia's Vulkan queue wait for each other on the GPU through sync files: Skia's queue waits for what GL drew
+// before it reads a drawing buffer, and GL waits for what Skia's queue read before it draws into one again.
+struct SyncFileDrawingBufferSync {
+    static Optional<SyncFileDrawingBufferSync> create(EGLDisplay, Gfx::SkiaBackendContext&);
+    // Answers a fence that signals once GL has drawn everything so far, or EGL_NO_SYNC where the queues could not be
+    // synchronized.
+    EGLSync synchronize(EGLDisplay, Gfx::SkiaBackendContext&);
+    void destroy_after_skia_work(Gfx::SkiaBackendContext&);
+
+    VkSemaphore compositing_finished { VK_NULL_HANDLE };
 };
 #endif
 
@@ -145,6 +166,14 @@ struct OpenGLContext::Impl {
 #endif
 
 #ifdef USE_VULKAN_DMABUF_IMAGES
+    Optional<SyncFileDrawingBufferSync> drawing_buffer_sync {};
+    // Signals once GL has drawn what was flushed last, until a present hands it to the presented frames.
+    EGLSync drawing_finished_fence { EGL_NO_SYNC };
+#endif
+    // One fence for each presented frame that GL may not have drawn yet, oldest first.
+    Vector<EGLSync, 4> presented_frame_fences {};
+
+#ifdef USE_VULKAN_DMABUF_IMAGES
     struct {
         PFNEGLQUERYDMABUFFORMATSEXTPROC query_dma_buf_formats { nullptr };
         PFNEGLQUERYDMABUFMODIFIERSEXTPROC query_dma_buf_modifiers { nullptr };
@@ -165,6 +194,10 @@ OpenGLContext::OpenGLContext(RefPtr<Gfx::SkiaBackendContext> skia_backend_contex
     if (!m_impl->uses_cpu_painting_surface)
         m_impl->drawing_buffer_sync = D3DDrawingBufferSync::create(m_impl->display, *m_skia_backend_context->direct3d_context().device());
 #endif
+#ifdef USE_VULKAN_DMABUF_IMAGES
+    if (!m_impl->uses_cpu_painting_surface)
+        m_impl->drawing_buffer_sync = SyncFileDrawingBufferSync::create(m_impl->display, *m_skia_backend_context);
+#endif
 }
 
 OpenGLContext::~OpenGLContext()
@@ -176,6 +209,14 @@ OpenGLContext::~OpenGLContext()
 #    ifdef USE_DIRECTX
     m_impl->drawing_buffer_sync.clear();
 #    endif
+#    ifdef USE_VULKAN_DMABUF_IMAGES
+    if (m_impl->drawing_buffer_sync.has_value())
+        m_impl->drawing_buffer_sync->destroy_after_skia_work(*m_skia_backend_context);
+    if (m_impl->drawing_finished_fence != EGL_NO_SYNC)
+        eglDestroySync(m_impl->display, m_impl->drawing_finished_fence);
+#    endif
+    for (auto fence : m_impl->presented_frame_fences)
+        eglDestroySync(m_impl->display, fence);
     --s_context_count;
     terminate_display_without_contexts(m_impl->display);
 #endif
@@ -329,6 +370,132 @@ bool D3DDrawingBufferSync::synchronize(ID3D12CommandQueue& skia_queue)
         return false;
 
     return SUCCEEDED(angle_context->Wait(compositing_finished.d3d11.Get(), value));
+}
+#endif
+
+#ifdef USE_VULKAN_DMABUF_IMAGES
+static bool display_has_extension(EGLDisplay display, StringView extension)
+{
+    auto const* extensions = eglQueryString(display, EGL_EXTENSIONS);
+    return extensions && StringView { extensions, strlen(extensions) }.split_view(' ').contains_slow(extension);
+}
+
+static VkSemaphore create_semaphore(VkDevice device, void const* next)
+{
+    VkSemaphoreCreateInfo create_info {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+        .pNext = next,
+        .flags = 0,
+    };
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    if (vkCreateSemaphore(device, &create_info, nullptr, &semaphore) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    return semaphore;
+}
+
+Optional<SyncFileDrawingBufferSync> SyncFileDrawingBufferSync::create(EGLDisplay display, Gfx::SkiaBackendContext& skia_backend_context)
+{
+    if (!skia_backend_context.vulkan_context().can_share_sync_file_semaphores)
+        return {};
+    if (!display_has_extension(display, "EGL_ANDROID_native_fence_sync"sv) || !display_has_extension(display, "EGL_KHR_wait_sync"sv))
+        return {};
+    VkExportSemaphoreCreateInfo export_info {
+        .sType = VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO,
+        .pNext = nullptr,
+        .handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    SyncFileDrawingBufferSync sync;
+    sync.compositing_finished = create_semaphore(skia_backend_context.vulkan_context().logical_device, &export_info);
+    if (sync.compositing_finished == VK_NULL_HANDLE)
+        return {};
+    return sync;
+}
+
+EGLSync SyncFileDrawingBufferSync::synchronize(EGLDisplay display, Gfx::SkiaBackendContext& skia_backend_context)
+{
+    auto const& vulkan_context = skia_backend_context.vulkan_context();
+    auto& sk_context = *skia_backend_context.sk_context();
+
+    // GL waits for what Skia's queue was given so far, which reads the color buffer that GL draws into next: that one
+    // was presented before the frame presented last, and is composited by nothing submitted after this.
+    auto compositing_finished_semaphore = GrBackendSemaphores::MakeVk(compositing_finished);
+    GrFlushInfo flush_info;
+    flush_info.fNumSemaphores = 1;
+    flush_info.fSignalSemaphores = &compositing_finished_semaphore;
+    if (sk_context.flush(flush_info) != GrSemaphoresSubmitted::kYes || !sk_context.submit())
+        return EGL_NO_SYNC;
+    VkSemaphoreGetFdInfoKHR get_fd_info {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+        .pNext = nullptr,
+        .semaphore = compositing_finished,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    int compositing_finished_fd = -1;
+    if (vulkan_context.ext_procs.get_semaphore_fd(vulkan_context.logical_device, &get_fd_info, &compositing_finished_fd) != VK_SUCCESS)
+        return EGL_NO_SYNC;
+    // NB: A sync file of -1 has signaled already.
+    if (compositing_finished_fd >= 0) {
+        EGLAttrib const attributes[] = { EGL_SYNC_NATIVE_FENCE_FD_ANDROID, compositing_finished_fd, EGL_NONE };
+        auto compositing_finished_fence = eglCreateSync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes);
+        if (compositing_finished_fence == EGL_NO_SYNC) {
+            close(compositing_finished_fd);
+            return EGL_NO_SYNC;
+        }
+        auto waits = eglWaitSync(display, compositing_finished_fence, 0);
+        eglDestroySync(display, compositing_finished_fence);
+        if (!waits)
+            return EGL_NO_SYNC;
+    }
+
+    // Skia's queue waits for what GL drew so far before it runs anything submitted after this.
+    EGLAttrib const attributes[] = { EGL_SYNC_NATIVE_FENCE_FD_ANDROID, EGL_NO_NATIVE_FENCE_FD_ANDROID, EGL_NONE };
+    auto drawing_finished_fence = eglCreateSync(display, EGL_SYNC_NATIVE_FENCE_ANDROID, attributes);
+    if (drawing_finished_fence == EGL_NO_SYNC)
+        return EGL_NO_SYNC;
+    // NB: The fence gets its sync file once it is flushed.
+    glFlush();
+    auto drawing_finished_fd = eglDupNativeFenceFDANDROID(display, drawing_finished_fence);
+    auto drawing_finished_semaphore = create_semaphore(vulkan_context.logical_device, nullptr);
+    VkImportSemaphoreFdInfoKHR import_info {
+        .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
+        .pNext = nullptr,
+        .semaphore = drawing_finished_semaphore,
+        .flags = VK_SEMAPHORE_IMPORT_TEMPORARY_BIT,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+        .fd = drawing_finished_fd,
+    };
+    // NB: The semaphore owns the sync file once it is imported, and Skia owns the semaphore once it waits for it.
+    if (drawing_finished_fd != EGL_NO_NATIVE_FENCE_FD_ANDROID && drawing_finished_semaphore != VK_NULL_HANDLE
+        && vulkan_context.ext_procs.import_semaphore_fd(vulkan_context.logical_device, &import_info) == VK_SUCCESS) {
+        auto backend_semaphore = GrBackendSemaphores::MakeVk(drawing_finished_semaphore);
+        if (sk_context.wait(1, &backend_semaphore, true))
+            return drawing_finished_fence;
+    } else if (drawing_finished_fd != EGL_NO_NATIVE_FENCE_FD_ANDROID) {
+        close(drawing_finished_fd);
+    }
+    if (drawing_finished_semaphore != VK_NULL_HANDLE)
+        vkDestroySemaphore(vulkan_context.logical_device, drawing_finished_semaphore, nullptr);
+    eglDestroySync(display, drawing_finished_fence);
+    return EGL_NO_SYNC;
+}
+
+// A semaphore can only be destroyed once the GPU ran what signals it.
+void SyncFileDrawingBufferSync::destroy_after_skia_work(Gfx::SkiaBackendContext& skia_backend_context)
+{
+    struct SemaphoreToDestroy {
+        VkDevice device;
+        VkSemaphore semaphore;
+    };
+    GrFlushInfo flush_info;
+    flush_info.fFinishedContext = new SemaphoreToDestroy { skia_backend_context.vulkan_context().logical_device, compositing_finished };
+    flush_info.fFinishedProc = [](GrGpuFinishedContext context) {
+        auto* semaphore_to_destroy = static_cast<SemaphoreToDestroy*>(context);
+        vkDestroySemaphore(semaphore_to_destroy->device, semaphore_to_destroy->semaphore, nullptr);
+        delete semaphore_to_destroy;
+    };
+    skia_backend_context.sk_context()->flush(flush_info);
+    skia_backend_context.sk_context()->submit();
+    compositing_finished = VK_NULL_HANDLE;
 }
 #endif
 
@@ -947,9 +1114,21 @@ void OpenGLContext::flush_drawing_buffer()
         return;
     }
     glFinish();
+#    elif defined(USE_VULKAN_DMABUF_IMAGES)
+    if (!m_impl->uses_cpu_painting_surface && m_impl->drawing_buffer_sync.has_value()) {
+        auto drawing_finished_fence = m_impl->drawing_buffer_sync->synchronize(m_impl->display, *m_skia_backend_context);
+        if (drawing_finished_fence != EGL_NO_SYNC) {
+            if (m_impl->drawing_finished_fence != EGL_NO_SYNC)
+                eglDestroySync(m_impl->display, m_impl->drawing_finished_fence);
+            m_impl->drawing_finished_fence = drawing_finished_fence;
+            return;
+        }
+        dbgln("Compositor: Cannot synchronize WebGL with Skia on the GPU; waiting for WebGL on the CPU");
+        m_impl->drawing_buffer_sync->destroy_after_skia_work(*m_skia_backend_context);
+        m_impl->drawing_buffer_sync.clear();
+    }
+    glFinish();
 #    else
-    // FIXME: CPU sync for now, but it would be better to export a fence and have Skia wait for it before reading from a
-    //        shared surface
     glFinish();
 #    endif
 
@@ -962,6 +1141,13 @@ void OpenGLContext::present_drawing_buffer([[maybe_unused]] bool preserve_drawin
 {
 #ifdef ENABLE_WEBGL
     flush_drawing_buffer();
+
+#    ifdef USE_VULKAN_DMABUF_IMAGES
+    if (m_impl->drawing_finished_fence != EGL_NO_SYNC) {
+        m_impl->presented_frame_fences.append(m_impl->drawing_finished_fence);
+        m_impl->drawing_finished_fence = EGL_NO_SYNC;
+    }
+#    endif
 
     auto presented_index = m_impl->drawing_color_buffer_index;
     m_impl->presented_color_buffer_index = presented_index;
@@ -987,6 +1173,23 @@ void OpenGLContext::present_drawing_buffer([[maybe_unused]] bool preserve_drawin
     }
     attach_color_buffer_to_default_framebuffer(next_color_buffer);
     m_impl->drawing_color_buffer_index = next_index;
+#endif
+}
+
+size_t OpenGLContext::presented_frames_in_flight([[maybe_unused]] size_t at_most)
+{
+#ifdef ENABLE_WEBGL
+    auto& fences = m_impl->presented_frame_fences;
+    // NB: GL draws in order, so the oldest frames are drawn first.
+    while (!fences.is_empty()) {
+        auto timeout = fences.size() > at_most ? EGL_FOREVER : 0;
+        if (eglClientWaitSync(m_impl->display, fences.first(), 0, timeout) == EGL_TIMEOUT_EXPIRED)
+            break;
+        eglDestroySync(m_impl->display, fences.take_first());
+    }
+    return fences.size();
+#else
+    return 0;
 #endif
 }
 

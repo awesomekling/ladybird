@@ -370,6 +370,8 @@ pub struct FfiRasterHost {
     /// Arguments: the client, the canvas, whether the drawing buffer is preserved, and whether the frame presented last
     /// goes on being shown where there is one.
     pub present_webgl_context: unsafe extern "C" fn(*mut c_void, u64, CanvasId, bool, bool) -> PresentOutcome,
+    /// Arguments: the client, the canvas, and how many presented frames may stay in flight.
+    pub webgl_presented_frames_in_flight: unsafe extern "C" fn(*mut c_void, u64, CanvasId, u64) -> u64,
     /// Arguments: the client, the canvas, whether the frame presented last is read rather than the drawing buffer, the
     /// rect, where the pixels go, how many bytes fit there, and where the size of what was read is written.
     pub read_back_webgl_drawing_buffer:
@@ -1078,6 +1080,11 @@ impl WebGLHost for RasterHost {
                 show_presented_frame,
             )
         }
+    }
+
+    fn webgl_presented_frames_in_flight(&self, client: WebContentClientId, canvas_id: CanvasId, at_most: u64) -> u64 {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.webgl_presented_frames_in_flight)(self.host(), client.0, canvas_id, at_most) }
     }
 
     unsafe fn read_back_webgl_drawing_buffer(
