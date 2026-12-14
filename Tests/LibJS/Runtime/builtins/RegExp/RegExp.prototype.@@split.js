@@ -141,6 +141,21 @@ describe("repeated splits of a large string", () => {
         expect(input.split(/[,;]/, 2)).toEqual(["long enough to be a separate string", "another value"]);
     });
 
+    test("skipped matches leave no extra elements when the result grows", () => {
+        const text = "a,".repeat(512);
+        for (let i = 0; i < 2; ++i) {
+            const fields = text.split(/,|(?=a)/);
+            expect(fields).toHaveLength(513);
+            expect(fields[511]).toBe("a");
+            expect(fields[512]).toBe("");
+            fields.length = 1025;
+            expect(513 in fields).toBeFalse();
+            expect(1024 in fields).toBeFalse();
+            fields.push("end");
+            expect(fields[1025]).toBe("end");
+        }
+    });
+
     test("ignored zero-width matches still affect legacy properties", () => {
         const text = "a".repeat(1024);
         text.split(/(?:)/);

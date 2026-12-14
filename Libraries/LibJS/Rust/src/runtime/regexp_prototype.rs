@@ -2235,6 +2235,10 @@ impl RegExpPrototype {
                         }));
                     }
                 }
+                // Each match contributes at most one field, followed by the trailing field. The new array
+                // is private until we return it, so fill packed storage and trim any skipped empty matches.
+                let capacity = u32::try_from(matches.len() + 1).expect("the subject bounds the number of matches");
+                array.set_indexed_property_elements_to_undefined(capacity);
                 let mut last_match = None;
                 for matched in matches.iter() {
                     // Split never searches at the end of the string. Other empty matches still affect
@@ -2246,10 +2250,9 @@ impl RegExpPrototype {
                     if matched.end() == last_match_end {
                         continue;
                     }
-                    array.indexed_put(
+                    array.set_packed_indexed_element(
                         array_length,
                         substring(vm, string, last_match_end, matched.start() - last_match_end),
-                        DEFAULT_ATTRIBUTES,
                     );
                     array_length += 1;
                     last_match_end = matched.end();
@@ -2264,11 +2267,13 @@ impl RegExpPrototype {
                         &legacy_capture_slots(&compiled_regex, 0),
                     );
                 }
-                array.indexed_put(
+                array.set_packed_indexed_element(
                     array_length,
                     substring(vm, string, last_match_end, size - last_match_end),
-                    DEFAULT_ATTRIBUTES,
                 );
+                if array_length + 1 < capacity {
+                    array.set_indexed_array_like_size(array_length as usize + 1);
+                }
                 return Ok(Some(Value::from_object(array)));
             }
         }
