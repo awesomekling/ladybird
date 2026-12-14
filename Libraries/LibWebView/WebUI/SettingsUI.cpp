@@ -259,7 +259,7 @@ JsonObject SettingsUI::serialize_settings() const
     auto settings_json = Application::settings().serialize_json();
     auto settings = move(settings_json.as_object());
 
-    settings.set("defaultNewTabPageURL"sv, Settings::default_new_tab_page_url().serialize());
+    settings.set("defaultNewTabPageURL"sv, Application::settings().default_new_tab_page_url().serialize());
     settings.set("saveFailed"sv, Application::settings().last_save_failed());
 
     switch (Application::the().default_browser().status()) {

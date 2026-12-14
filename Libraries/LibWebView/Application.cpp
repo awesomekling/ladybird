@@ -770,10 +770,16 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             warnln("Could not prepare Browser crash reporting: {}", result.error());
     }
 
-    // Test results must not depend on the languages of the machine running the tests.
-    auto platform_languages = m_web_content_options.is_test_mode == IsTestMode::Yes ? Vector<String> {} : platform_preferred_languages();
+    // Test results must not depend on the languages or the default settings of the machine running the tests.
+    Vector<String> platform_languages;
+    Vector<ByteString> system_settings_paths;
+    if (m_web_content_options.is_test_mode == IsTestMode::No) {
+        platform_languages = platform_preferred_languages();
+        for (auto const& directory : Core::StandardPaths::system_config_directories())
+            system_settings_paths.append(LexicalPath::join(directory, "Ladybird"sv, "Settings.json"sv).string());
+    }
 
-    m_settings = make<Settings>(Settings::create(LexicalPath::join(profile().paths().config, "Settings.json"sv).string(), move(platform_languages)));
+    m_settings = make<Settings>(Settings::create(LexicalPath::join(profile().paths().config, "Settings.json"sv).string(), move(platform_languages), system_settings_paths));
     // A browser that crashed left a report that was recovered before the settings were read.
     if (m_settings->crash_report_sending() == CrashReportSending::NeverSend)
         CrashReportOutbox::the().discard_all();

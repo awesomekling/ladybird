@@ -221,6 +221,8 @@ function(ladybird_python_test test_src)
         set(LADYBIRD_TEST_PYTHON_EXECUTABLE "${Python3_EXECUTABLE}")
     endif()
     list(PREPEND LADYBIRD_TEST_ENVIRONMENT "LADYBIRD_SOURCE_DIR=${LADYBIRD_SOURCE_DIR}")
+    # A browser that a test starts must not read the default settings of the machine. The directory does not exist.
+    list(PREPEND LADYBIRD_TEST_ENVIRONMENT "XDG_CONFIG_DIRS=${CMAKE_BINARY_DIR}/no-system-configuration")
 
     get_filename_component(test_src "${test_src}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 

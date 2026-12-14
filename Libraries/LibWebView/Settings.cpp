@@ -12,8 +12,10 @@
 #include <AK/NumericLimits.h>
 #include <AK/Random.h>
 #include <AK/Utf16String.h>
+#include <LibCore/File.h>
 #include <LibCore/GeolocationProvider.h>
 #include <LibCore/StandardPaths.h>
+#include <LibFileSystem/FileSystem.h>
 #include <LibURL/InternalURLs.h>
 #include <LibURL/Parser.h>
 #include <LibUnicode/IDNA.h>
@@ -30,6 +32,9 @@ namespace WebView {
 // Settings files that hold only what differs from the defaults say so. Older ones hold every setting.
 static constexpr auto SETTINGS_FILE_VERSION_KEY = "version"sv;
 static constexpr auto SETTINGS_FILE_VERSION = 2;
+
+// Settings files are some kilobytes. A larger file of the system is a mistake that is not worth reading.
+static constexpr u64 MAXIMUM_SYSTEM_SETTINGS_FILE_SIZE = 1 * MiB;
 
 static constexpr auto FIRST_RUN_COMPLETE_KEY = "firstRunComplete"sv;
 static constexpr auto NEW_TAB_PAGE_URL_KEY = "newTabPageURL"sv;
@@ -798,7 +803,70 @@ void Settings::apply_changes(JsonObject& settings, JsonObject const& changes)
     });
 }
 
-Settings Settings::create(ByteString settings_path, Vector<String> platform_languages)
+static ErrorOr<JsonObject> read_system_settings_file(ByteString const& path)
+{
+    // NB: Only a regular file is read, since reading a pipe or a device could keep the browser from starting.
+    auto status = Core::File::stat(path);
+    if (status.is_error()) {
+        if (status.error().is_errno() && (status.error().code() == ENOENT || status.error().code() == ENOTDIR))
+            return JsonObject {};
+        return status.release_error();
+    }
+    if (!S_ISREG(status.value().st_mode))
+        return Error::from_string_literal("Not a regular file");
+    if (static_cast<u64>(status.value().st_size) > MAXIMUM_SYSTEM_SETTINGS_FILE_SIZE)
+        return Error::from_string_literal("Larger than 1 MiB");
+
+    return read_json_file(path);
+}
+
+// Calls the callback with the keys and the value of each member that is not an object, at any depth.
+static void for_each_leaf_member(JsonObject const& object, Vector<String>& keys, Function<void(Vector<String> const&, JsonValue const&)> const& callback)
+{
+    object.for_each_member([&](auto const& key, auto const& value) {
+        keys.append(key);
+        if (value.is_object())
+            for_each_leaf_member(value.as_object(), keys, callback);
+        else
+            callback(keys, value);
+        keys.take_last();
+    });
+}
+
+static Optional<JsonValue const&> leaf_member(JsonObject const& object, ReadonlySpan<String> keys)
+{
+    auto value = object.get(keys.first());
+    if (keys.size() == 1 || !value.has_value() || !value->is_object())
+        return value;
+    return leaf_member(value->as_object(), keys.slice(1));
+}
+
+static void remove_leaf_member(JsonObject& object, ReadonlySpan<String> keys)
+{
+    if (keys.size() == 1) {
+        object.remove(keys.first());
+        return;
+    }
+    if (auto member = object.get_object(keys.first()); member.has_value())
+        remove_leaf_member(*member, keys.slice(1));
+}
+
+static JsonObject members_that_differ(JsonObject const& settings, JsonObject const& defaults)
+{
+    JsonObject members;
+    settings.for_each_member([&](auto const& key, auto const& value) {
+        auto default_value = defaults.get(key);
+        if (default_value.has_value() && default_value->equals(value))
+            return;
+        if (default_value.has_value() && default_value->is_object() && value.is_object())
+            members.set(key, members_that_differ(value.as_object(), default_value->as_object()));
+        else
+            members.set(key, value);
+    });
+    return members;
+}
+
+Settings Settings::create(ByteString settings_path, Vector<String> platform_languages, Vector<ByteString> const& system_settings_paths)
 {
     Settings settings { move(settings_path) };
 
@@ -814,7 +882,33 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
         settings.m_languages = move(languages);
     }
 
-    // NB: The platform's languages are among the defaults.
+    auto built_in_settings = settings.serialize_json();
+    auto default_settings = built_in_settings.as_object();
+
+    // https://specifications.freedesktop.org/basedir-spec/latest/
+    // When the same information is defined in multiple places the information defined relative to the more important
+    // base directory takes precedent.
+    auto profile_settings_path = FileSystem::real_path(settings.m_settings_path);
+    for (auto const& path : system_settings_paths.in_reverse()) {
+        // NB: The profile's own file, as when $XDG_CONFIG_DIRS names the user's configuration directory, would hold the
+        //     defaults that the profile's settings are compared with, and the next save would drop every one of them.
+        if (auto real_path = FileSystem::real_path(path); !profile_settings_path.is_error() && !real_path.is_error() && real_path.value() == profile_settings_path.value()) {
+            warnln("Ignoring the default settings in {}: It is the profile's own settings file", path);
+            continue;
+        }
+
+        auto system_settings = read_system_settings_file(path);
+        if (system_settings.is_error()) {
+            warnln("Ignoring the default settings in {}: {}", path, system_settings.error());
+            continue;
+        }
+        warn_about_ineffective_settings(path, system_settings.value(), built_in_settings.as_object());
+        apply_changes(default_settings, system_settings.value());
+    }
+
+    // NB: The defaults are read as any settings are, which drops what is not valid, so that they compare equal to what
+    //     the settings serialize to.
+    settings.load_over_defaults(default_settings);
     settings.m_default_settings = settings.serialize_json().as_object();
 
     auto settings_json = read_json_file(settings.m_settings_path);
@@ -823,9 +917,42 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
         return settings;
     }
 
-    settings.load_over_defaults(settings_json.value());
+    // NB: An older file holds every setting, those that were never changed included. Those that still have their
+    //     built-in value are taken as never set, so that the defaults of the system replace them.
+    auto profile_settings = settings_json.release_value();
+    if (!profile_settings.has(SETTINGS_FILE_VERSION_KEY))
+        profile_settings = members_that_differ(profile_settings, built_in_settings.as_object());
+
+    settings.load_over_defaults(profile_settings);
 
     return settings;
+}
+
+// NB: The parser drops what is not valid without a word. That suits a profile's file, but whoever wrote a system file must
+//     hear of it. A member was dropped when the settings hold another value than it gives, and are the same without it.
+void Settings::warn_about_ineffective_settings(ByteString const& path, JsonObject const& system_settings, JsonObject const& built_in_settings)
+{
+    Settings settings { {} };
+    settings.m_default_settings = built_in_settings;
+    settings.load_over_defaults(system_settings);
+    auto effective_settings = settings.serialize_json();
+
+    Vector<String> member_keys;
+    for_each_leaf_member(system_settings, member_keys, [&](Vector<String> const& keys, JsonValue const& value) {
+        // NB: A null removes a default of a less important file, and a file may say which version it is written for.
+        if (value.is_null() || (keys.size() == 1 && keys.first() == SETTINGS_FILE_VERSION_KEY))
+            return;
+        // NB: A list that is empty is left out of the settings.
+        auto effective_value = leaf_member(effective_settings.as_object(), keys);
+        if (effective_value.has_value() ? effective_value->equals(value) : value.is_array() && value.as_array().is_empty())
+            return;
+
+        auto other_settings = system_settings;
+        remove_leaf_member(other_settings, keys);
+        settings.load_over_defaults(other_settings);
+        if (settings.serialize_json().equals(effective_settings))
+            warnln("Ignoring {} in the default settings in {}: It is not a setting, or its value is not valid", MUST(String::join('.', keys)), path);
+    });
 }
 
 Settings::Settings(ByteString settings_path)
@@ -850,7 +977,7 @@ void Settings::reset_to_defaults()
 {
     static_cast<SettingsData&>(*this) = SettingsData();
 
-    m_new_tab_page_url = default_new_tab_page_url();
+    m_new_tab_page_url = URL::about_newtab();
     m_languages = Web::default_preferred_languages();
 
     for (auto const& variable : config_variable_definitions()) {
@@ -1174,8 +1301,12 @@ void Settings::set_window_settings(WindowSettings window_settings)
     persist_settings();
 }
 
-URL::URL const& Settings::default_new_tab_page_url()
+URL::URL Settings::default_new_tab_page_url() const
 {
+    if (auto url = m_default_settings.get_string(NEW_TAB_PAGE_URL_KEY); url.has_value()) {
+        if (auto parsed_url = URL::Parser::basic_parse(*url); parsed_url.has_value())
+            return parsed_url.release_value();
+    }
     return URL::about_newtab();
 }
 

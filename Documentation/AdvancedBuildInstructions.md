@@ -194,6 +194,35 @@ browser installs together with its PDB. Keep it for every build that is handed o
 cpack -G ZIP -D CPACK_COMPONENTS_ALL=ladybird_Symbols
 ```
 
+## Default settings for all users
+
+On Linux, a distribution or an administrator can give every user and every profile other default settings with a file
+at `Ladybird/Settings.json` in a system configuration directory: `/etc/xdg/Ladybird/Settings.json`, or one in another
+directory of `$XDG_CONFIG_DIRS`. The file has the format of a profile's own `Settings.json`, and needs only the settings
+it changes. For example:
+
+```json
+{
+    "languages": ["de-DE", "de", "en"],
+    "appearance": { "colorTheme": "moss" },
+    "searchEngine": { "engine": "DuckDuckGo" }
+}
+```
+
+- A new profile starts from these defaults. A profile keeps whatever its user changed, and takes the rest from the
+  defaults, also when the file changes later. A profile's `Settings.json` holds only what differs from the defaults.
+  The `Settings.json` of an older Ladybird held every setting. A setting in it that has its built-in value is taken as
+  never changed, also when its user had picked that value, and follows this file.
+- When the file is in more than one of the directories of `$XDG_CONFIG_DIRS`, a setting in an earlier directory replaces
+  the same setting in a later one.
+- A list, such as `languages` or the custom search engines, is replaced as a whole. An object, such as `appearance` or
+  the zoom levels of sites, is merged member by member. A `null` member removes that member of a later directory's file.
+- A file that can't be read, isn't a regular file, isn't a JSON object, or is larger than 1 MiB is ignored, with a
+  warning on the standard error that names it. A setting that Ladybird does not know, or a value that is not valid,
+  is ignored with a warning that names it, and the rest of the file is used.
+- macOS and Windows have no such file. Ladybird reads none in test mode either, so that test results don't depend on
+  the machine.
+
 ## Debugging without any optimizations
 
 It’s possible that when trying to inspect certain frame variables in your debugger, you’ll get an error similar to the following:

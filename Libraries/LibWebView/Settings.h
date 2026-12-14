@@ -285,9 +285,10 @@ class WEBVIEW_API Settings
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    // The platform's languages stand in for the user's list until the user sets one. The settings file holds only what
-    // differs from the defaults, so that what the profile never set follows them.
-    static Settings create(ByteString settings_path, Vector<String> platform_languages = {});
+    // The platform's languages stand in for the user's list until the user sets one. The system's settings files, most
+    // important first, hold defaults that replace the built-in ones. The profile's own file holds only what differs
+    // from those defaults, so that what the profile never set follows them.
+    static Settings create(ByteString settings_path, Vector<String> platform_languages = {}, Vector<ByteString> const& system_settings_paths = {});
 
     // Settings that live in another process, and are never read from or written to a file here.
     static Settings create_from_json(JsonValue const&);
@@ -319,7 +320,7 @@ public:
     WindowSettings const& window_settings() const { return m_window_settings; }
     void set_window_settings(WindowSettings);
 
-    static URL::URL const& default_new_tab_page_url();
+    URL::URL default_new_tab_page_url() const;
     URL::URL const& new_tab_page_url() const { return m_new_tab_page_url; }
     void set_new_tab_page_url(URL::URL);
     bool is_builtin_new_tab_page(URL::URL const&) const;
@@ -459,12 +460,13 @@ private:
     void reset_to_defaults();
     void load_from_json(JsonValue const&);
     void load_over_defaults(JsonObject const&);
+    static void warn_about_ineffective_settings(ByteString const& path, JsonObject const& system_settings, JsonObject const& built_in_settings);
 
     void persist_settings();
     ErrorOr<void> write_settings_file(JsonValue const&);
 
     ByteString m_settings_path;
-    // The serialized settings a profile has before it sets anything.
+    // The serialized settings a profile has before it sets anything: the built-in defaults, under the system's.
     JsonObject m_default_settings;
     bool m_last_save_failed { false };
     bool m_dns_override_by_command_line { false };
