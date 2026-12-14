@@ -128,6 +128,11 @@ pub extern "C" fn web_webgl_context_present_for_compositing(context: &InterfaceC
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn web_webgl_context_waits_for_frames_in_flight(context: &InterfaceCell) -> bool {
+    with_context(context, |context| context.proxy.waits_for_frames_in_flight())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn web_webgl_context_clear_drawing_buffer(context: &InterfaceCell) {
     with_context(context, |context| context.proxy.clear_drawing_buffer());
 }

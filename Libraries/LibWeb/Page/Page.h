@@ -542,6 +542,7 @@ public:
     void enqueue_offscreen_canvas_placeholder_commit(HTML::OffscreenCanvas&);
 
     void prepare_canvas_contexts_for_compositing();
+    bool has_canvas_waiting_for_webgl_frames_in_flight(DOM::Document const&);
     void restore_lost_webgl_contexts();
     void notify_all_canvas_elements_of_lost_backing_storage();
     void notify_all_webgl_contexts_lost();

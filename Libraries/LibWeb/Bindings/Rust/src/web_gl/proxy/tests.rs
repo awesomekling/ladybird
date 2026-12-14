@@ -14,9 +14,9 @@ use std::rc::{Rc, Weak};
 
 use super::custom::FrameUpload;
 use super::generated::GetActiveAttribOutputs;
-use libcompositing_rust::webgl::SHARED_DATA_REGION_OFFSET;
 use libcompositing_rust::webgl::vocabulary::{CommandType, SyncCallType, commands, sync_calls};
 use libcompositing_rust::webgl::wire::{Command, DataSpan, HEADER_SIZE, WireStruct};
+use libcompositing_rust::webgl::{DONE_FRAME_COUNT_OFFSET, MAX_FRAMES_IN_FLIGHT, SHARED_DATA_REGION_OFFSET};
 
 use super::recorder::{MAX_PENDING_COMMAND_BYTES, MAX_PENDING_FRAMES, Proxy, bytes_of};
 use super::transport::{ReadPixelsResult, SharedMemory, Transport};
@@ -208,6 +208,16 @@ impl MockReplayer {
             .as_ref()
             .expect("a shared command buffer")
             .bytes(SHARED_DATA_REGION_OFFSET + offset, size)
+    }
+
+    fn store_done_frame_count(&self, done_frame_count: u64) {
+        let shared_command_buffer = self.shared_command_buffer.borrow();
+        let start = shared_command_buffer
+            .as_ref()
+            .expect("a shared command buffer")
+            .as_ptr();
+        // SAFETY: The memory is larger than the header, and the count in it is aligned for a u64.
+        unsafe { &*start.add(DONE_FRAME_COUNT_OFFSET).cast::<AtomicU64>() }.store(done_frame_count, Ordering::Release);
     }
 
     fn store_executed_flush_sequence_number(&self, flush_sequence_number: u64) {
@@ -632,6 +642,36 @@ fn a_flush_comes_before_the_frame_that_would_exceed_the_pending_frames() {
     assert!(
         matches!(calls.as_slice(), [Call::SendFromSharedBuffer { frames, .. }] if *frames == [MAX_PENDING_FRAMES as u32])
     );
+}
+
+#[test]
+fn presenting_waits_while_the_most_frames_are_in_flight() {
+    let replayer = MockReplayer::new();
+    let recorder = replayer.recorder(SMALL_CAPACITY);
+    for _ in 0..MAX_FRAMES_IN_FLIGHT {
+        assert!(!recorder.waits_for_frames_in_flight());
+        recorder.present_canvas_for_compositing(false);
+    }
+    assert!(recorder.waits_for_frames_in_flight());
+
+    replayer.store_done_frame_count(1);
+    assert!(!recorder.waits_for_frames_in_flight());
+    recorder.present_canvas_for_compositing(false);
+    assert!(recorder.waits_for_frames_in_flight());
+
+    recorder.set_lost();
+    assert!(!recorder.waits_for_frames_in_flight());
+}
+
+#[test]
+fn presenting_without_a_shared_buffer_never_waits() {
+    let replayer = MockReplayer::new();
+    replayer.refuses_shared_memory.set(true);
+    let recorder = replayer.recorder(SMALL_CAPACITY);
+    for _ in 0..MAX_FRAMES_IN_FLIGHT + 1 {
+        recorder.present_canvas_for_compositing(false);
+    }
+    assert!(!recorder.waits_for_frames_in_flight());
 }
 
 #[test]

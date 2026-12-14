@@ -6,11 +6,11 @@
 
 use libcompositing_rust::display_list::commands::{CanvasId, ImageFrameResourceId, VideoSinkHandle};
 use libcompositing_rust::webgl::ImageSource;
-use libcompositing_rust::webgl::SHARED_DATA_REGION_OFFSET;
 use libcompositing_rust::webgl::vocabulary::{CommandType, commands, sync_calls};
 use libcompositing_rust::webgl::wire::{
     Command, DataSpan, InlineData, Record, SyncReply, WireStruct, encode_sync_request, resolve_data_span,
 };
+use libcompositing_rust::webgl::{DONE_FRAME_COUNT_OFFSET, SHARED_DATA_REGION_OFFSET};
 use libgfx_rust::{IntRect, IntSize};
 
 use super::gl::recording;
@@ -1004,6 +1004,19 @@ fn a_drawing_buffer_that_is_not_preserved_is_cleared_before_the_next_frame() {
     assert!(calls.contains(&"glClear(17664)".to_string()));
     assert_eq!(calls[calls.len() - 2], "glFlush()");
     assert_eq!(calls[calls.len() - 1], "host.read_back(false)");
+}
+
+#[test]
+fn a_presented_frame_is_done_once_presenting_drew_it() {
+    let host = FakeHost::default();
+    let (mut contexts, canvas_id) = contexts_with_one(&host, false);
+    let shared = Box::new(TestMemory::new(&[0; SHARED_DATA_REGION_OFFSET + 64]));
+    let done_frame_count = shared.bytes()[DONE_FRAME_COUNT_OFFSET..].as_ptr().cast::<u64>();
+    contexts.set_command_buffer(CLIENT, canvas_id, Some(shared)).unwrap();
+    contexts.present(&host, CLIENT, canvas_id, false).unwrap();
+    contexts.present(&host, CLIENT, canvas_id, true).unwrap();
+    // SAFETY: The test owns the memory, which the context holds.
+    assert_eq!(unsafe { done_frame_count.read() }, 2);
 }
 
 #[test]

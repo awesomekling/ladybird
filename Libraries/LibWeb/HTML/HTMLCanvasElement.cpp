@@ -377,7 +377,15 @@ void HTMLCanvasElement::set_canvas_content_dirty()
     m_canvas_content_dirty = true;
 }
 
-void HTMLCanvasElement::prepare_for_compositing()
+bool HTMLCanvasElement::waits_for_webgl_frames_in_flight() const
+{
+    return m_context.visit(
+        [](GC::Ref<WebGL::WebGLRenderingContext> const& context) { return context->waits_for_frames_in_flight(); },
+        [](GC::Ref<WebGL::WebGL2RenderingContext> const& context) { return context->waits_for_frames_in_flight(); },
+        [](auto const&) { return false; });
+}
+
+void HTMLCanvasElement::prepare_for_compositing(WebGLFramesInFlight webgl_frames_in_flight)
 {
     // OPTIMIZATION: Nothing shows a 2D canvas that has no box, and its readbacks read what it drew rather than what it
     //               presented, so what it draws stays unpresented until it has a box. That spares the Compositor a
@@ -386,7 +394,9 @@ void HTMLCanvasElement::prepare_for_compositing()
     if (canvas_rendering_context_2d() && !has_layout_box())
         return;
 
-    if (m_canvas_content_dirty) {
+    if (m_canvas_content_dirty && webgl_frames_in_flight == WebGLFramesInFlight::WaitFor && waits_for_webgl_frames_in_flight()) {
+        document().page().client().request_frame();
+    } else if (m_canvas_content_dirty) {
         m_canvas_content_dirty = false;
 
         m_context.visit(

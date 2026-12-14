@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use libcompositing_rust::display_list::commands::CanvasId;
 use libcompositing_rust::webgl::vocabulary::{CommandType, MAX_COMMAND_STRUCT_SIZE};
 use libcompositing_rust::webgl::wire::{HEADER_SIZE, read_header};
-use libcompositing_rust::webgl::{ImageSource, SHARED_DATA_REGION_OFFSET};
+use libcompositing_rust::webgl::{DONE_FRAME_COUNT_OFFSET, ImageSource, SHARED_DATA_REGION_OFFSET};
 use libgfx_rust::{IntRect, IntSize};
 
 use self::custom::{clear_buffer_to_default_values, reading_the_resolved_drawing_buffer, supported_extensions};
@@ -64,6 +64,8 @@ struct WebGLContext {
     page_color_mask: [u8; 4],
     objects: ObjectMap,
     command_buffer: Option<Box<dyn MappedMemory>>,
+    /// How many times WebContent presented the context.
+    presented_frame_count: u64,
     /// A drawing buffer that is not preserved is cleared before the next command that draws or reads after the frame
     /// was presented, which goes on being the content of the canvas until then.
     needs_clear_before_next_frame: bool,
@@ -81,10 +83,22 @@ impl WebGLContext {
             page_color_mask: [1, 1, 1, 1],
             objects: ObjectMap::default(),
             command_buffer: None,
+            presented_frame_count: 0,
             needs_clear_before_next_frame: false,
             stashed_errors: Vec::new(),
             scratch: Vec::new(),
         }
+    }
+
+    /// Tells WebContent how many of the frames that it presented are done, which it waits for before it presents more.
+    fn note_done_frames(&self, done_frame_count: u64) {
+        let Some(command_buffer) = self.command_buffer.as_deref() else {
+            return;
+        };
+        // SAFETY: The mapping is larger than the header, which starts at a page, so the u64 is aligned. WebContent only
+        //         reads it.
+        unsafe { AtomicU64::from_ptr(command_buffer.as_mut_ptr().add(DONE_FRAME_COUNT_OFFSET).cast::<u64>()) }
+            .store(done_frame_count, Ordering::Release);
     }
 
     fn give_back_scratch(&mut self, scratch: Vec<u64>) {
@@ -444,6 +458,7 @@ impl WebGLContexts {
         preserve_drawing_buffer: bool,
     ) -> Result<bool, ReplayError> {
         let (context, _) = self.context_and_gl(client, canvas_id)?;
+        context.presented_frame_count += 1;
         let outcome = host.present_webgl_context(
             client,
             canvas_id,
@@ -461,6 +476,8 @@ impl WebGLContexts {
                 ak::warnln!("Compositor: Cannot present a WebGL context without a drawing buffer");
             }
         }
+        // NB: Presenting waits until the GPU has drawn the frame, so the frame is done.
+        context.note_done_frames(context.presented_frame_count);
         Ok(outcome == PresentOutcome::Presented)
     }
 

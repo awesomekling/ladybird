@@ -66,7 +66,15 @@ public:
 
     WebIDL::ExceptionOr<GC::Ref<MediaCapture::MediaStream>> capture_stream(Optional<double> frame_request_rate);
 
-    void prepare_for_compositing();
+    // What reads the canvas has its content presented at once. A rendering update leaves the content of a WebGL context
+    // that waits for its frames in flight for a later rendering update, which it asks for.
+    enum class WebGLFramesInFlight : u8 {
+        Ignore,
+        WaitFor,
+    };
+    void prepare_for_compositing(WebGLFramesInFlight = WebGLFramesInFlight::Ignore);
+    // Whether the WebGL context of the canvas cannot present before one of its frames on their way to the screen is done.
+    bool waits_for_webgl_frames_in_flight() const;
     bool has_unpresented_content() const { return m_canvas_content_dirty; }
     void notify_compositor_backing_storage_lost();
     void set_canvas_content_dirty();

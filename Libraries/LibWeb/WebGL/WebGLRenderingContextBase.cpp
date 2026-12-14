@@ -42,6 +42,7 @@ bool web_webgl_context_is_lost(void* context);
 bool web_webgl_context_canvas_id(void* context, u64* out_canvas_id);
 void web_webgl_context_set_size(void* context, i32 width, i32 height);
 void web_webgl_context_present_for_compositing(void* context);
+bool web_webgl_context_waits_for_frames_in_flight(void* context);
 void web_webgl_context_clear_drawing_buffer(void* context);
 void* web_webgl_context_read_back_drawing_buffer(void* context, i32 x, i32 y, i32 width, i32 height);
 
@@ -81,6 +82,11 @@ void WebGLRenderingContextBase::set_size(Gfx::IntSize const& size)
 void WebGLRenderingContextBase::prepare_for_compositing()
 {
     web_webgl_context_present_for_compositing(this);
+}
+
+bool WebGLRenderingContextBase::waits_for_frames_in_flight() const
+{
+    return web_webgl_context_waits_for_frames_in_flight(cell_of(*this));
 }
 
 void WebGLRenderingContextBase::clear_drawing_buffer()

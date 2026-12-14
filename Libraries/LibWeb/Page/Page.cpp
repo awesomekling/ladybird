@@ -2303,7 +2303,7 @@ void Page::enqueue_offscreen_canvas_placeholder_commit(HTML::OffscreenCanvas& of
 void Page::prepare_canvas_contexts_for_compositing()
 {
     for_each_canvas_element([](auto& canvas_element) {
-        canvas_element.prepare_for_compositing();
+        canvas_element.prepare_for_compositing(HTML::HTMLCanvasElement::WebGLFramesInFlight::WaitFor);
     });
 
     // Preparing only records commands and present markers into the shared
@@ -2316,6 +2316,16 @@ void Page::prepare_canvas_contexts_for_compositing()
     m_offscreen_canvases_pending_placeholder_commit.clear();
     for (auto& offscreen_canvas : offscreen_canvases)
         offscreen_canvas->commit_to_placeholder();
+}
+
+bool Page::has_canvas_waiting_for_webgl_frames_in_flight(DOM::Document const& document)
+{
+    auto waits = false;
+    for_each_canvas_element([&](auto& canvas_element) {
+        if (&canvas_element.document() == &document && canvas_element.waits_for_webgl_frames_in_flight())
+            waits = true;
+    });
+    return waits;
 }
 
 void Page::restore_lost_webgl_contexts()

@@ -18,7 +18,9 @@ use libcompositing_rust::webgl::wire::{
     Command, DataSpan, HEADER_SIZE, InlineData, Record, SyncReply, SyncRequest, encode_sync_request,
     padded_record_size, resolve_data_span,
 };
-use libcompositing_rust::webgl::{DEFAULT_SHARED_DATA_REGION_CAPACITY, SHARED_DATA_REGION_OFFSET};
+use libcompositing_rust::webgl::{
+    DEFAULT_SHARED_DATA_REGION_CAPACITY, DONE_FRAME_COUNT_OFFSET, MAX_FRAMES_IN_FLIGHT, SHARED_DATA_REGION_OFFSET,
+};
 
 use super::transport::{SharedMemory, Transport};
 use crate::web_gl::constants::GL_OUT_OF_MEMORY;
@@ -51,6 +53,8 @@ pub(crate) struct Proxy<T: Transport> {
     /// Where the records that are not published yet start.
     shared_data_flush_base: Cell<usize>,
     last_published_flush_sequence_number: Cell<u64>,
+    /// How many frames were presented since the shared command buffer was made.
+    presented_frame_count: Cell<u64>,
 
     /// The records of a context that could not get a shared command buffer.
     out_of_line_commands: Cell<Vec<u8>>,
@@ -89,6 +93,7 @@ impl<T: Transport> Proxy<T> {
             shared_data_cursor: Cell::new(0),
             shared_data_flush_base: Cell::new(0),
             last_published_flush_sequence_number: Cell::new(0),
+            presented_frame_count: Cell::new(0),
             out_of_line_commands: Cell::new(Vec::new()),
             pending_frames: Cell::new(Vec::new()),
             sync_request_bytes: Cell::new(Vec::new()),
@@ -127,6 +132,7 @@ impl<T: Transport> Proxy<T> {
         self.shared_data_cursor.set(0);
         self.shared_data_flush_base.set(0);
         self.last_published_flush_sequence_number.set(0);
+        self.presented_frame_count.set(0);
 
         let transport = self.transport();
         let buffer = transport.create_shared_memory(SHARED_DATA_REGION_OFFSET + self.wanted_shared_data_capacity);
@@ -155,6 +161,27 @@ impl<T: Transport> Proxy<T> {
         // SAFETY: Only called with a shared command buffer, which is mapped, larger than a u64 and aligned for one.
         //         The replayer writes the number as an atomic as well.
         unsafe { &*self.shared_command_buffer_start.get().cast::<AtomicU64>() }.load(Ordering::Acquire)
+    }
+
+    fn done_frame_count(&self) -> u64 {
+        // SAFETY: Only called with a shared command buffer, which is mapped, larger than the header and aligned for a
+        //         u64. The replayer writes the number as an atomic as well.
+        unsafe {
+            &*self
+                .shared_command_buffer_start
+                .get()
+                .add(DONE_FRAME_COUNT_OFFSET)
+                .cast::<AtomicU64>()
+        }
+        .load(Ordering::Acquire)
+    }
+
+    /// Whether as many presented frames are not done yet as there can be, so that presenting has to wait for one of them
+    /// to be done. Without a shared command buffer, the replayer cannot tell, and presenting never waits.
+    pub(crate) fn waits_for_frames_in_flight(&self) -> bool {
+        !self.lost.get()
+            && self.has_shared_command_buffer()
+            && self.presented_frame_count.get().saturating_sub(self.done_frame_count()) >= MAX_FRAMES_IN_FLIGHT
     }
 
     pub(crate) fn set_lost(&self) {
@@ -501,6 +528,9 @@ impl<T: Transport> Proxy<T> {
 
     pub(crate) fn present_canvas_for_compositing(&self, preserve_drawing_buffer: bool) {
         self.flush_commands();
+        if self.transport().canvas_id().is_some() {
+            self.presented_frame_count.set(self.presented_frame_count.get() + 1);
+        }
         self.transport().present_canvas(preserve_drawing_buffer);
     }
 

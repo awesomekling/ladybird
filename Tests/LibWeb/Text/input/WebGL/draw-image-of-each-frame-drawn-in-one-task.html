@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<canvas id="source" width="1" height="1"></canvas>
+<script>
+    // Each drawImage() of a WebGL canvas draws what the context drew last, even when one task draws more frames than
+    // can be on their way to the screen at once.
+    test(() => {
+        const gl = document.getElementById("source").getContext("webgl2");
+        const target = document.createElement("canvas");
+        target.width = 6;
+        target.height = 1;
+        const context = target.getContext("2d");
+        for (let i = 0; i < 6; ++i) {
+            gl.clearColor((i * 40) / 255, 0, 1, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            context.drawImage(gl.canvas, i, 0);
+        }
+        const pixels = context.getImageData(0, 0, 6, 1).data;
+        for (let i = 0; i < 6; ++i)
+            println(`${i}: ${pixels[i * 4]},${pixels[i * 4 + 1]},${pixels[i * 4 + 2]},${pixels[i * 4 + 3]}`);
+    });
+</script>

@@ -30,4 +30,11 @@ pub enum ImageSource {
 /// The `u64` that the replayer stores the sequence number of the last executed flush in is at the start of the shared
 /// command buffer, before the region of records.
 pub const SHARED_DATA_REGION_OFFSET: usize = 128;
+/// Where in the shared command buffer the replayer stores how many of the frames that the context presented are done:
+/// a `u64`, after the sequence number of the last executed flush.
+pub const DONE_FRAME_COUNT_OFFSET: usize = 8;
+const _: () = assert!(DONE_FRAME_COUNT_OFFSET + size_of::<u64>() <= SHARED_DATA_REGION_OFFSET);
+/// How many frames of a context can be presented and not done yet. A frame is done once its commands ran on the GPU.
+/// One more lets a page draw its next frame while the GPU still draws the one before.
+pub const MAX_FRAMES_IN_FLIGHT: u64 = 2;
 pub const DEFAULT_SHARED_DATA_REGION_CAPACITY: usize = 32 * 1024 * 1024;

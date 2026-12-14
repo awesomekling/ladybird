@@ -35,6 +35,9 @@ public:
     void set_size(Gfx::IntSize const&);
     void reset_to_default_state() { }
     void prepare_for_compositing();
+    // Whether the context has as many frames on their way to the screen as it can, so that it presents again only once
+    // one of them is done.
+    bool waits_for_frames_in_flight() const;
     void clear_drawing_buffer();
     Optional<Gfx::DecodedImageFrame> read_back_drawing_buffer(Gfx::IntRect const&);
 };

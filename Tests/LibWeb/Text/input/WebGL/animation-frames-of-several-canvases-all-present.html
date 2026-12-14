@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<canvas id="first" width="4" height="4"></canvas>
+<canvas id="second" width="4" height="4"></canvas>
+<script>
+    // Every animation frame draws a new color into two WebGL canvases. Presenting waits while a canvas has as many
+    // frames on their way to the screen as it can, and the page then skips animation frames. The loop must still go
+    // on, and each canvas must show the color of the last frame it drew.
+    asyncTest(async done => {
+        const contexts = ["first", "second"].map(id => document.getElementById(id).getContext("webgl2"));
+        const reader = document.createElement("canvas").getContext("2d");
+        const frameCount = 30;
+        let frame = 0;
+        await new Promise(resolve => {
+            function draw() {
+                ++frame;
+                for (const gl of contexts) {
+                    gl.clearColor(frame / 255, 0, 1, 1);
+                    gl.clear(gl.COLOR_BUFFER_BIT);
+                }
+                if (frame < frameCount)
+                    requestAnimationFrame(draw);
+                else
+                    resolve();
+            }
+            requestAnimationFrame(draw);
+        });
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        for (const gl of contexts) {
+            reader.drawImage(gl.canvas, 0, 0);
+            const pixel = reader.getImageData(1, 1, 1, 1).data;
+            println(`${gl.canvas.id}: ${pixel.join(",")}`);
+        }
+        done();
+    });
+</script>

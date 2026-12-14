@@ -1099,7 +1099,16 @@ void EventLoop::update_the_rendering()
             && !document->needs_media_query_list_evaluation();
     });
 
-    // FIXME: 5. Remove from docs all Document objects for which the user agent believes that it's preferable to skip updating the rendering for other reasons.
+    // 5. Remove from docs all Document objects for which the user agent believes that it's preferable to skip updating the rendering for other reasons.
+    // NB: A document with a WebGL canvas whose frames in flight are not done skips this rendering update, so that its
+    //     animation frame callbacks do not draw frames faster than the GPU and the Compositor take them. It asks for the
+    //     next rendering opportunity to look again.
+    docs.remove_all_matching([](auto const& document) {
+        if (!document->page().has_canvas_waiting_for_webgl_frames_in_flight(*document))
+            return false;
+        document->page().client().request_frame();
+        return true;
+    });
 
     // AD-HOC: A style sheet link only holds the first rendering of its document, see
     //         HTMLLinkElement::stylesheet_linked_resource_fetch_setup_steps().
