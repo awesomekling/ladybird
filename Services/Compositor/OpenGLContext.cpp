@@ -651,7 +651,13 @@ bool OpenGLContext::allocate_vkimage_color_buffer(ColorBuffer& color_buffer, Gfx
         return false;
     }
     auto vulkan_image = vulkan_image_or_error.release_value();
-    color_buffer.painting_surface = Gfx::PaintingSurface::create_from_vkimage(*m_skia_backend_context, vulkan_image, origin);
+    // NB: Skia draws a texture that it can sample as it is, but it copies a render target first.
+    auto painting_surface = Gfx::PaintingSurface::create_from_vkimage_also_drawn_from(*m_skia_backend_context, vulkan_image, origin);
+    if (painting_surface.is_error()) {
+        dbgln("Compositor: {}; falling back to a CPU painting surface", painting_surface.error());
+        return false;
+    }
+    color_buffer.painting_surface = painting_surface.release_value();
 
     EGLAttrib attribs[] = {
         EGL_WIDTH,
