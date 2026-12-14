@@ -251,6 +251,28 @@ ByteString StandardPaths::config_directory()
     return LexicalPath::canonicalized_path(builder.to_byte_string());
 }
 
+Vector<ByteString> StandardPaths::system_config_directories()
+{
+#if defined(AK_OS_MACOS) || defined(AK_OS_WINDOWS)
+    return {};
+#else
+    // https://specifications.freedesktop.org/basedir-spec/latest/
+    // If $XDG_CONFIG_DIRS is either not set or empty, a value equal to /etc/xdg should be used.
+    auto config_directories = get_environment_if_not_empty("XDG_CONFIG_DIRS"sv).value_or("/etc/xdg"sv);
+    Vector<ByteString> paths;
+    config_directories.for_each_split_view(':', SplitBehavior::Nothing, [&paths](auto config_directory) {
+        // If an implementation encounters a relative path in any of these variables it should consider the path invalid
+        // and ignore it.
+        if (!config_directory.starts_with('/'))
+            return;
+        // NB: A directory named twice is still read once, at its more important place.
+        if (auto path = LexicalPath::canonicalized_path(config_directory); !paths.contains_slow(path))
+            paths.append(move(path));
+    });
+    return paths;
+#endif
+}
+
 ByteString StandardPaths::user_data_directory()
 {
 #ifdef AK_OS_WINDOWS

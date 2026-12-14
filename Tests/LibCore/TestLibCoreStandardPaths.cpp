@@ -124,3 +124,23 @@ TEST_CASE(user_dirs_file_in_xdg_config_home)
     MUST(Core::Environment::unset("XDG_CONFIG_HOME"sv));
     MUST(FileSystem::remove(home, FileSystem::RecursionMode::Allowed));
 }
+
+TEST_CASE(system_config_directories_follow_xdg_config_dirs)
+{
+#if defined(AK_OS_MACOS)
+    MUST(Core::Environment::set("XDG_CONFIG_DIRS"sv, "/etc/vendor"sv, Core::Environment::Overwrite::Yes));
+    EXPECT(Core::StandardPaths::system_config_directories().is_empty());
+#else
+    MUST(Core::Environment::unset("XDG_CONFIG_DIRS"sv));
+    EXPECT_EQ(Core::StandardPaths::system_config_directories(), Vector<ByteString> { "/etc/xdg"sv });
+
+    MUST(Core::Environment::set("XDG_CONFIG_DIRS"sv, " "sv, Core::Environment::Overwrite::Yes));
+    EXPECT_EQ(Core::StandardPaths::system_config_directories(), Vector<ByteString> { "/etc/xdg"sv });
+
+    // Empty, relative and repeated entries are ignored, and the order of the others is kept.
+    MUST(Core::Environment::set("XDG_CONFIG_DIRS"sv, "/etc/vendor/::relative/xdg:/etc/xdg//:/etc/vendor"sv, Core::Environment::Overwrite::Yes));
+    EXPECT_EQ(Core::StandardPaths::system_config_directories(), (Vector<ByteString> { "/etc/vendor"sv, "/etc/xdg"sv }));
+#endif
+
+    MUST(Core::Environment::unset("XDG_CONFIG_DIRS"sv));
+}

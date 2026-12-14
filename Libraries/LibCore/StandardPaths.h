@@ -25,6 +25,8 @@ public:
     static ByteString tempfile_directory();
     static ByteString cache_directory();
     static ByteString config_directory();
+    // The system's configuration directories, most important first. Empty on systems without XDG base directories.
+    static Vector<ByteString> system_config_directories();
     static ByteString user_data_directory();
     static Vector<ByteString> system_data_directories();
     static ErrorOr<ByteString> runtime_directory();
