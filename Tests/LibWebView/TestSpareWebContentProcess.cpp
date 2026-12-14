@@ -34,6 +34,11 @@ public:
     {
         return WebView::Application::has_spare_web_content_process();
     }
+
+    bool keeps_spare_web_content_process() const
+    {
+        return WebView::Application::keeps_spare_web_content_process();
+    }
 };
 
 Core::AnonymousBuffer load_theme()
@@ -91,6 +96,9 @@ TEST_CASE(spare_is_dropped_when_its_process_exits)
     Test::HeadlessTestEnvironment environment { "TestSpareWebContentProcess"sv };
     HashTable<pid_t> exited_pids;
     auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    // A machine with little memory keeps no spare, so there is none to test.
+    if (!app->keeps_spare_web_content_process())
+        return;
     auto theme = load_theme();
 
     auto& process_manager = WebView::Application::process_manager();
@@ -118,6 +126,9 @@ TEST_CASE(spare_is_not_taken_once_its_connection_closed)
     Optional<WebView::Process> held_spare_exit;
     Optional<int> held_spare_exit_status;
     auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    // A machine with little memory keeps no spare, so there is none to test.
+    if (!app->keeps_spare_web_content_process())
+        return;
     auto theme = load_theme();
 
     auto first_tab = WebView::HeadlessWebView::create(theme, { 800, 600 });

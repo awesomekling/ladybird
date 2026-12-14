@@ -42,6 +42,11 @@ public:
         return WebView::Application::has_spare_web_content_process();
     }
 
+    bool keeps_spare_web_content_process() const
+    {
+        return WebView::Application::keeps_spare_web_content_process();
+    }
+
     virtual void create_platform_options(WebView::BrowserOptions& browser_options, WebView::RequestServerOptions&, WebView::WebContentOptions& web_content_options) override
     {
         browser_options.headless_mode = WebView::HeadlessMode::Test;
@@ -122,8 +127,10 @@ TEST_CASE(browser_history_traversal)
     // Wait out the initial about:blank load; navigating before it completes would drop the navigation.
     Core::EventLoop::current().spin_until([&]() { return loads_finished >= expected_loads; });
 
-    // A spare can create its initial traversable before a view adopts it. Preserve that entry across assignment.
-    Core::EventLoop::current().spin_until([&]() { return app->has_spare_web_content_process(); });
+    // A spare can create its initial traversable before a view adopts it. Preserve that entry across assignment. A
+    // machine with little memory keeps no spare, and the view launches its own process.
+    if (app->keeps_spare_web_content_process())
+        Core::EventLoop::current().spin_until([&]() { return app->has_spare_web_content_process(); });
     // A page ID that was never handed out is refused by every client, spare ones included.
     WebView::WebContentClient::for_each_client([](auto& client) {
         VERIFY(!client.may_act_for_page(0));
@@ -262,7 +269,8 @@ TEST_CASE(browser_history_traversal)
     };
     view->request_close();
     Core::EventLoop::current().spin_until([&] { return did_close; });
-    Core::EventLoop::current().spin_until([&] { return app->has_spare_web_content_process(); });
+    if (app->keeps_spare_web_content_process())
+        Core::EventLoop::current().spin_until([&] { return app->has_spare_web_content_process(); });
 
     // Take the spare, so the restored view launches a process of its own the way a private window's tab does. A
     // spare is relaunched from a deferred task, so none is available until the event loop next runs.

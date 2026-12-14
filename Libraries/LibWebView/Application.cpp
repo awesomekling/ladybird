@@ -2302,19 +2302,32 @@ ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_fram
     };
 }
 
-void Application::launch_spare_web_content_process()
+bool Application::keeps_spare_web_content_process() const
 {
     // Spare WebContent processes inherit the active WebDriver endpoint, but they are not part of the
     // session and can race browser shutdown while bootstrapping.
     if (browser_options().webdriver_browser_endpoint.has_value())
-        return;
+        return false;
 
     // Disable spare processes when debugging WebContent. Otherwise, it breaks running
     // `gdb attach -p $(pidof ladybird-render)`.
     if (browser_options().debug_helper_processes.contains_slow(ProcessType::WebContent))
-        return;
+        return false;
     // Disable spare processes when profiling WebContent. This reduces callgrind logging we are not interested in.
     if (browser_options().profile_helper_process == ProcessType::WebContent)
+        return false;
+
+    // A machine with little memory needs it for the pages it has open more than for a faster next new tab. Machines
+    // sold with 2 GB of memory report a bit less than 2 GiB, and those sold with 4 GB a bit less than 4 GiB, so this
+    // catches the former and not the latter. An amount the system can't report counts as plenty.
+    static constexpr u64 little_physical_memory = 2 * GiB;
+    auto physical_memory = Core::System::physical_memory_bytes();
+    return physical_memory == 0 || physical_memory > little_physical_memory;
+}
+
+void Application::launch_spare_web_content_process()
+{
+    if (!keeps_spare_web_content_process())
         return;
 
     if (m_spare_web_content_process || m_has_queued_task_to_launch_spare_web_content_process)
