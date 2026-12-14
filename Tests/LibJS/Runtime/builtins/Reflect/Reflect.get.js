@@ -97,3 +97,15 @@ test("Reflect.get caches the target slot and preserves the receiver", () => {
     delete prototype.missing;
     expect(proxy.missing).toBeUndefined();
 });
+
+test("compiled getters bind each receiver even after an exception", () => {
+    const target = {
+        get field() {
+            return this.inner.value;
+        },
+    };
+    for (let i = 0; i < 10; ++i) {
+        expect(() => Reflect.get(target, "field", {})).toThrow(TypeError);
+        expect(Reflect.get(target, "field", { inner: { value: i } })).toBe(i);
+    }
+});

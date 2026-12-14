@@ -214,12 +214,16 @@ pub fn call_function_object(
 
     // 3. Return ? F.[[Call]](V, argumentsList).
     let function = function_object_as_object(function);
-    // OPTIMIZATION: For an already compiled ordinary function that needs neither a new environment nor a
-    //               this binding, the same executable sizes the frame and runs it. Nothing between those
-    //               steps can collect and flush its code. Keep the native caller's execution context boundary.
+    // OPTIMIZATION: Use the same executable to size the frame and run the callee when setting up the call
+    //               cannot collect and flush its code. An object receiver needs no boxing even in a non-strict
+    //               function. Keep the native caller's execution context boundary.
     let direct = function
         .downcast::<EcmascriptFunctionObject>()
-        .filter(|callee| callee.can_inline_call() && !callee.function_environment_needed() && !callee.uses_this())
+        .filter(|callee| {
+            callee.can_inline_call()
+                && !callee.function_environment_needed()
+                && (!callee.uses_this() || this_value.is_object())
+        })
         .map(|callee| (callee, callee.inline_call_executable()));
     let info = match direct {
         Some((callee, executable)) => callee.frame_info_for_executable(&executable, arguments_list.len()),
@@ -228,6 +232,9 @@ pub fn call_function_object(
     with_callee_context(vm, &function, arguments_list, info, |context| {
         if let Some((callee, executable)) = direct {
             callee.prepare_for_ordinary_call(vm, context, None);
+            if callee.uses_this() {
+                callee.ordinary_call_bind_this(vm, context, this_value);
+            }
             let result = vm.run_executable(NonNull::from(context), executable, 0);
             vm.pop_execution_context();
             return result.map_err(Throw::new);
