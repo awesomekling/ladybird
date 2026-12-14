@@ -98,6 +98,7 @@ public:
     void set_pinned(bool pinned);
     void set_current_tab_of_window(bool current_tab_of_window) { HubConnection::the().async_view_set_current_tab_of_window(view_id(), current_tab_of_window); }
     void set_presents_from_cpu_memory(bool presents_from_cpu_memory) { HubConnection::the().async_view_set_presents_from_cpu_memory(view_id(), presents_from_cpu_memory); }
+    void display_refreshed(MonotonicTime refresh_time, AK::Duration refresh_interval) { HubConnection::the().async_view_display_refreshed(view_id(), refresh_time.nanoseconds(), refresh_interval.to_nanoseconds()); }
     void set_hosts_remote_layer(bool hosts_remote_layer) { HubConnection::the().async_view_set_hosts_remote_layer(view_id(), hosts_remote_layer); }
     void set_wants_frame_notifications(bool wants_frame_notifications) { HubConnection::the().async_view_set_wants_frame_notifications(view_id(), wants_frame_notifications); }
     // What the view shows, from the Compositor, scaled down to fit within the size given.

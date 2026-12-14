@@ -2026,6 +2026,15 @@ void Application::update_compositor_display_metadata(Web::CompositorContextId co
     m_compositor_client->async_set_display_metadata(context_id, display_id, sanitized_display_refresh_rate(refresh_rate), high_dynamic_range_headroom);
 }
 
+void Application::update_compositor_display_refresh(Optional<u64> display_id, i64 refresh_time_nanoseconds, i64 refresh_interval_nanoseconds)
+{
+    if (!can_send_compositor_process_ipc(m_compositor_client))
+        return;
+    VERIFY(m_compositor_client);
+
+    m_compositor_client->async_set_display_refresh(display_id, refresh_time_nanoseconds, refresh_interval_nanoseconds);
+}
+
 void Application::update_compositor_context_visibility(Web::CompositorContextId context_id, Web::HTML::VisibilityState visibility_state)
 {
     if (!can_send_compositor_process_ipc(m_compositor_client))

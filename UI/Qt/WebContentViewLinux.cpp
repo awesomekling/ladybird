@@ -1343,7 +1343,35 @@ bool WebContentView::create_page_surface()
     m_page_surface->on_ready_to_present = [this] {
         schedule_vulkan_window_update();
     };
+    m_page_surface->on_display_refreshed = [this](MonotonicTime refresh_time, AK::Duration refresh_interval) {
+        page_surface_display_refreshed(refresh_time, refresh_interval);
+    };
     return true;
+}
+
+// The Compositor ticks at the refreshes of the display, which only the surfaces on it learn of. It is told whenever its
+// ticks would be off by more than a sixteenth of a refresh, once a second in case it has lost track, and when the
+// display stops showing frames in step with its refreshes, such as when it starts refreshing at a variable rate.
+void WebContentView::page_surface_display_refreshed(MonotonicTime refresh_time, AK::Duration refresh_interval)
+{
+    if (refresh_interval <= AK::Duration::zero()) {
+        if (!m_display_refresh_told_to_compositor.has_value())
+            return;
+        m_display_refresh_told_to_compositor.clear();
+        display_refreshed(refresh_time, AK::Duration::zero());
+        return;
+    }
+    if (m_display_refresh_told_to_compositor.has_value()) {
+        auto const& told = *m_display_refresh_told_to_compositor;
+        auto interval = told.interval.to_nanoseconds();
+        auto since_told = (refresh_time - told.time).to_nanoseconds();
+        auto off_by = since_told - ((since_told + interval / 2) / interval) * interval;
+        // NB: Each display has a tick source of its own, which a view that moves to another display has to tell.
+        if (told.display_id == display_id() && told.interval == refresh_interval && max(off_by, -off_by) <= interval / 16 && since_told < 1'000'000'000)
+            return;
+    }
+    m_display_refresh_told_to_compositor = DisplayRefresh { display_id(), refresh_time, refresh_interval };
+    display_refreshed(refresh_time, refresh_interval);
 }
 
 bool WebContentView::page_surface_can_show_frames() const

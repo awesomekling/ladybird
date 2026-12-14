@@ -373,6 +373,7 @@ public:
     void update_compositor_ui_overlays(Web::CompositorContextId, Compositing::UIOverlays const&);
     void update_compositor_high_dynamic_range_surfaces();
     void update_compositor_display_metadata(Web::CompositorContextId, Optional<u64> display_id, double refresh_rate, Optional<float> high_dynamic_range_headroom);
+    void update_compositor_display_refresh(Optional<u64> display_id, i64 refresh_time_nanoseconds, i64 refresh_interval_nanoseconds);
     void update_compositor_context_visibility(Web::CompositorContextId, Web::HTML::VisibilityState);
     void update_compositor_context_presents_from_cpu_memory(Web::CompositorContextId, bool);
     void update_compositor_context_scales_frames_to_fit(Web::CompositorContextId, bool);

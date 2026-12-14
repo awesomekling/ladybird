@@ -123,7 +123,9 @@ if (LINUX AND NOT ANDROID)
         # https://github.com/wayland-mirror/wayland-protocols/blob/1.41/unstable/relative-pointer/relative-pointer-unstable-v1.xml
         set(wayland_protocols xdg-activation-v1 pointer-constraints-unstable-v1 relative-pointer-unstable-v1)
         if (USE_VULKAN_DMABUF_IMAGES)
-            list(APPEND wayland_protocols linux-dmabuf-v1 viewporter)
+            # presentation-time.xml comes from the wayland-protocols:
+            # https://github.com/wayland-mirror/wayland-protocols/blob/1.47/stable/presentation-time/presentation-time.xml
+            list(APPEND wayland_protocols linux-dmabuf-v1 presentation-time viewporter)
         endif()
 
         foreach(protocol IN LISTS wayland_protocols)

@@ -110,6 +110,15 @@ void ConnectionFromClient::set_context_visibility(Web::CompositorContextId conte
     m_compositor_state->set_context_visibility(context_id, visibility);
 }
 
+void ConnectionFromClient::set_display_refresh(Optional<u64> display_id, i64 refresh_time_nanoseconds, i64 refresh_interval_nanoseconds)
+{
+    // NB: A display that refreshes faster than 1000 or slower than 5 times a second is not one to tick at.
+    auto refresh_interval = AK::Duration::from_nanoseconds(refresh_interval_nanoseconds);
+    if (refresh_interval < AK::Duration::from_milliseconds(1) || refresh_interval > AK::Duration::from_milliseconds(200))
+        refresh_interval = AK::Duration::zero();
+    m_compositor_state->set_display_refresh(display_id, MonotonicTime {} + AK::Duration::from_nanoseconds(refresh_time_nanoseconds), refresh_interval);
+}
+
 void ConnectionFromClient::take_screenshot(i32 web_content_connection_id, Compositing::ScreenshotRequestId request_id)
 {
     auto connection = m_web_content_connections.get(web_content_connection_id);

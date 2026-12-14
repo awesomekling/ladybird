@@ -1482,6 +1482,12 @@ void ConnectionFromUI::view_set_display_metadata(u64 view_id, Optional<u64> disp
     }
 }
 
+void ConnectionFromUI::view_display_refreshed(u64 view_id, i64 refresh_time_nanoseconds, i64 refresh_interval_nanoseconds)
+{
+    if (auto* view = find_view(view_id))
+        Application::the().update_compositor_display_refresh(view->display_id(), refresh_time_nanoseconds, refresh_interval_nanoseconds);
+}
+
 void ConnectionFromUI::view_set_scales_frames_to_fit(u64 view_id, bool scales_frames_to_fit)
 {
     if (auto* view = find_view(view_id)) {

@@ -37,6 +37,7 @@ private:
     virtual ErrorOr<OwnPtr<IPC::MessageBuffer>> handle_raw(IPC::RawMessage&) override;
     virtual void create_context(Web::CompositorContextId, Optional<u64> page_id, i32 web_content_connection_id) override;
     virtual void set_context_visibility(Web::CompositorContextId, Compositing::ContextVisibility) override;
+    virtual void set_display_refresh(Optional<u64> display_id, i64 refresh_time_nanoseconds, i64 refresh_interval_nanoseconds) override;
     virtual void take_screenshot(i32 web_content_connection_id, Compositing::ScreenshotRequestId) override;
     virtual void cancel_screenshot(Compositing::ScreenshotRequestId) override;
     virtual void crash() override;

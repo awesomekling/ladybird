@@ -512,6 +512,7 @@ private:
     void destroy_page_surface();
     void release_retired_backing_stores_no_longer_painted();
     void release_all_retired_backing_stores();
+    void page_surface_display_refreshed(MonotonicTime refresh_time, AK::Duration refresh_interval);
     QRect rect_shown_in_window() const;
     QPoint position_in_surface_of(QWindow const& parent, QPoint) const;
 
@@ -520,6 +521,13 @@ private:
     OwnPtr<WaylandPageSurface> m_page_surface;
 
     bool m_page_surface_failed { false };
+    // What the Compositor was last told of the refreshes of the display that the page surface is on.
+    struct DisplayRefresh {
+        Optional<u64> display_id;
+        MonotonicTime time;
+        AK::Duration interval;
+    };
+    Optional<DisplayRefresh> m_display_refresh_told_to_compositor;
     // Where the page surface shows a frame, in device pixels of the view.
     QRect m_page_surface_rect;
     // Where the page surface last showed a frame, in the logical coordinates of the browser window's surface.

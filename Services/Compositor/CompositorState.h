@@ -107,6 +107,7 @@ public:
     Function<void(Compositing::ScreenshotRequestId, Optional<Gfx::ShareableBitmap>)> on_screenshot_taken;
     Optional<Gfx::ShareableBitmap> take_frame_snapshot(Web::CompositorContextId);
     void presented_bitmap_ready_to_paint(Web::CompositorContextId, i32 bitmap_id);
+    void set_display_refresh(Optional<u64> display_id, MonotonicTime refresh_time, AK::Duration refresh_interval);
 
     struct PlaceholderCanvasAllocation {
         Compositing::CanvasId canvas_id;

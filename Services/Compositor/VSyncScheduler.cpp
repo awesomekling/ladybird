@@ -63,7 +63,7 @@ public:
         m_refresh_rate = refresh_rate;
         auto now = MonotonicTime::now();
         if (!m_next_tick_time.has_value() || refresh_rate_changed)
-            m_next_tick_time = now + frame_interval();
+            m_next_tick_time = first_tick_time_after(now);
         else
             advance_next_tick_time_past(now);
 
@@ -79,7 +79,33 @@ public:
             return {};
 
         advance_next_tick_time_past(now);
-        return *m_next_tick_time - frame_interval();
+        auto tick_time = *m_next_tick_time - frame_interval();
+        // NB: A tick moved onto the display's refreshes can be due later than an interval after the last one.
+        if (tick_time > now)
+            return m_last_tick_time;
+        return tick_time;
+    }
+
+    virtual void set_display_refresh(MonotonicTime refresh_time, AK::Duration refresh_interval) override
+    {
+        if (refresh_interval <= AK::Duration::zero()) {
+            m_display_refresh.clear();
+            return;
+        }
+        m_display_refresh = DisplayRefresh { refresh_time, refresh_interval };
+        if (!m_next_tick_time.has_value())
+            return;
+
+        // NB: The tick moves onto the display's refreshes, but never so close to the last one that a frame between
+        //     them would have no time. A tick that is due already stays due, as it would be skipped otherwise.
+        auto now = MonotonicTime::now();
+        auto half_interval = AK::Duration::from_nanoseconds(frame_interval().to_nanoseconds() / 2);
+        auto earliest_tick_time = now - half_interval;
+        if (m_last_tick_time.has_value())
+            earliest_tick_time = max(earliest_tick_time, *m_last_tick_time + half_interval);
+        m_next_tick_time = first_tick_time_after(earliest_tick_time);
+        if (m_timer->is_active())
+            m_timer->restart(max(*m_next_tick_time - now, AK::Duration::zero()));
     }
 
 private:
@@ -88,12 +114,33 @@ private:
         auto now = MonotonicTime::now();
         advance_next_tick_time_past(now);
         auto frame_time = *m_next_tick_time - frame_interval();
+        m_last_tick_time = frame_time;
         m_tick_callback(frame_time);
     }
 
     AK::Duration frame_interval() const
     {
-        return AK::Duration::from_nanoseconds(static_cast<i64>((1'000'000'000.0 / m_refresh_rate) + 0.5));
+        auto interval = AK::Duration::from_nanoseconds(static_cast<i64>((1'000'000'000.0 / m_refresh_rate) + 0.5));
+        if (!m_display_refresh.has_value())
+            return interval;
+        // NB: A rate below the display's ticks at every so many of its refreshes.
+        auto refresh_interval = m_display_refresh->interval.to_nanoseconds();
+        auto refreshes = max<i64>(1, (interval.to_nanoseconds() + refresh_interval / 2) / refresh_interval);
+        return AK::Duration::from_nanoseconds(refreshes * refresh_interval);
+    }
+
+    // The first tick after the time: on the display's refreshes where they are known, and otherwise an interval later.
+    MonotonicTime first_tick_time_after(MonotonicTime time) const
+    {
+        if (!m_display_refresh.has_value())
+            return time + frame_interval();
+        auto interval = frame_interval().to_nanoseconds();
+        auto since_refresh = (time - m_display_refresh->time).to_nanoseconds();
+        auto intervals = since_refresh >= 0 ? since_refresh / interval + 1 : -((-since_refresh) / interval);
+        auto tick_time = m_display_refresh->time + AK::Duration::from_nanoseconds(intervals * interval);
+        if (tick_time <= time)
+            tick_time += frame_interval();
+        return tick_time;
     }
 
     void advance_next_tick_time_past(MonotonicTime now)
@@ -118,10 +165,17 @@ private:
         m_timer->restart(*m_next_tick_time - now);
     }
 
+    struct DisplayRefresh {
+        MonotonicTime time;
+        AK::Duration interval;
+    };
+
     Function<void(MonotonicTime)> m_tick_callback;
     double m_refresh_rate { 60.0 };
     RefPtr<Core::Timer> m_timer;
     Optional<MonotonicTime> m_next_tick_time;
+    Optional<MonotonicTime> m_last_tick_time;
+    Optional<DisplayRefresh> m_display_refresh;
 };
 
 #if defined(AK_OS_MACOS)

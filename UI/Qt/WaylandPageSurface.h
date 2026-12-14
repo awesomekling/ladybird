@@ -9,6 +9,7 @@
 #include <AK/Function.h>
 #include <AK/NonnullOwnPtr.h>
 #include <AK/OwnPtr.h>
+#include <AK/Time.h>
 #include <AK/Vector.h>
 #include <AK/kmalloc.h>
 #include <LibGfx/Forward.h>
@@ -31,6 +32,8 @@ struct wl_shm;
 struct wl_subcompositor;
 struct wl_subsurface;
 struct wl_surface;
+struct wp_presentation;
+struct wp_presentation_feedback;
 struct wp_viewport;
 struct wp_viewporter;
 struct zwp_linux_buffer_params_v1;
@@ -113,6 +116,9 @@ public:
 
     Function<void(u64 page_id, i32 bitmap_id)> on_backing_store_released;
     Function<void()> on_ready_to_present;
+    // A frame of the page was shown at a refresh of the display, which refreshes once per interval. The interval is zero
+    // where the frame was not shown in step with the display's refreshes.
+    Function<void(MonotonicTime refresh_time, AK::Duration refresh_interval)> on_display_refreshed;
 
 private:
     struct Globals {
@@ -121,6 +127,8 @@ private:
         wp_viewporter* viewporter { nullptr };
         zwp_linux_dmabuf_v1* dmabuf { nullptr };
         wl_shm* shm { nullptr };
+        // Null if the compositor does not tell when it shows what a surface commits, or tells it on another clock.
+        wp_presentation* presentation { nullptr };
     };
 
     enum class BufferState {
@@ -166,6 +174,10 @@ private:
     static void buffer_failed(void*, zwp_linux_buffer_params_v1*);
     static void buffer_released(void*, wl_buffer*);
     static void overlay_buffer_released(void*, wl_buffer*);
+    void request_presentation_feedback();
+    static void frame_presented(void*, wp_presentation_feedback*, u32 seconds_high, u32 seconds_low, u32 nanoseconds, u32 refresh_nanoseconds, u32 sequence_high, u32 sequence_low, u32 flags);
+    static void frame_discarded(void*, wp_presentation_feedback*);
+    void forget_presentation_feedback(wp_presentation_feedback*);
 
     Globals m_globals;
     wl_surface* m_surface { nullptr };
@@ -186,6 +198,7 @@ private:
     u64 m_commit_count { 0 };
 
     Vector<NonnullOwnPtr<Buffer>> m_buffers;
+    Vector<wp_presentation_feedback*> m_presentation_feedbacks;
 
     wl_surface* m_overlay_surface { nullptr };
     wp_viewport* m_overlay_viewport { nullptr };
