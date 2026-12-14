@@ -3316,6 +3316,31 @@ handler GetById(
         goto_handler(pc);
     };
 
+    let invoke_js_getter = |function: Object| @cold {
+        let ecmascript_function: ECMAScriptFunctionObject = alias(function);
+        let shared_data = ecmascript_function.shared_data;
+        let metadata = shared_data.asm_call_metadata;
+        guard metadata has SHARED_FUNCTION_INSTANCE_DATA_ASM_CALL_METADATA_CAN_INLINE_CALL else invoke_accessor_slow;
+        guard metadata lacks SHARED_FUNCTION_INSTANCE_DATA_ASM_CALL_METADATA_NEEDS_ENVIRONMENT_OR_THIS_VALUE_RESOLUTION else invoke_accessor_slow;
+        guard u32(metadata) == 0 else invoke_accessor_slow;
+        let realm_vm = current_vm();
+        guard function.shape.realm == realm_vm.current_realm else invoke_accessor_slow;
+        let executable = shared_data.executable;
+        let argument_count: u32 = 0;
+        let [frame, frame_end, formal_count] = prepare_ecmascript_call(
+            function, executable, metadata, base, argument_count, invoke_accessor_slow);
+        let current_pc: u32 = pc;
+        let mut destination: u32;
+        load8(destination, [pb, pc, dst]);
+        exec_ctx.program_counter = current_pc;
+        # NB: GetById occupies seven bytes.
+        frame.caller_return_pc = current_pc + 7;
+        frame.caller_dst_raw = destination;
+        switch_to_callee(frame, executable);
+        pc = 0;
+        goto_handler(pc);
+    };
+
     let invoke_accessor = |accessor_value: Value, receiver_object: Object, property_cache: PropertyLookupCache| @cold {
         let accessor: Accessor = unbox_object(accessor_value);
         let getter = accessor.getter;
@@ -3329,7 +3354,14 @@ handler GetById(
         };
         let function: Object = alias(getter);
         let flags = function.flags;
-        guard flags has OBJECT_FLAG_IS_RAW_NATIVE_FUNCTION else invoke_accessor_slow;
+        guard flags has OBJECT_FLAG_IS_RAW_NATIVE_FUNCTION else @cold {
+            guard flags has OBJECT_FLAG_IS_ECMASCRIPT_FUNCTION_OBJECT else invoke_accessor_slow;
+            # For an own property, let the helper record a new getter for JIT feedback.
+            if property_cache.prototype == 0 {
+                guard property_cache.getter == getter else invoke_accessor_slow;
+            }
+            goto invoke_js_getter(function);
+        };
 
         if flags has OBJECT_FLAG_IS_DIRECT_GETTER_FUNCTION {
             if property_cache.getter == getter {
@@ -4036,22 +4068,17 @@ inline fn copy_call_arguments(
     }
 }
 
-# Constructs the frame of a call of the ECMAScript function `function`, whose
-# executable is `executable_pointer` and asm call metadata `metadata`, and
-# enters it.
-inline fn enter_ecmascript_function_call(
+# Allocate a frame for a same-realm function that needs no new environment.
+inline fn prepare_ecmascript_call(
     function: Object,
     executable_pointer: Executable,
     metadata: u64,
-    dst: out Operand,
     this_value: in Operand,
-    argument_count: u8,
-    argument_operand_indices: Sequence<u8>,
+    actual_argument_count: u32,
     slow: Label
-) {
+) -> (ExecutionContext, u64, u32) {
     let ecmascript_function: ECMAScriptFunctionObject = alias(function);
     # NB: This form keeps the extra arguments case on the fallthrough path.
-    let actual_argument_count = call_argument_count(argument_count);
     let mut formal_count: u32 = u32(metadata);
     if actual_argument_count > formal_count {
         formal_count = actual_argument_count;
@@ -4110,6 +4137,34 @@ inline fn enter_ecmascript_function_call(
     let undefined_new_target_3: Value = Value<Undefined>;
     frame.new_target = undefined_new_target_3;
     frame.caller_frame = exec_ctx;
+    (frame, frame_end, formal_count)
+}
+
+inline fn switch_to_callee(frame: ExecutionContext, executable_pointer: Executable) {
+    pb = executable_pointer.bytecode_data;
+    switch_dispatch_table(executable_pointer);
+    let direct_vm = current_vm();
+    direct_vm.running_execution_context = frame;
+    exec_ctx = frame;
+    values = exec_ctx.slots;
+}
+
+# Constructs the frame of a call of the ECMAScript function `function`, whose
+# executable is `executable_pointer` and asm call metadata `metadata`, and
+# enters it.
+inline fn enter_ecmascript_function_call(
+    function: Object,
+    executable_pointer: Executable,
+    metadata: u64,
+    dst: out Operand,
+    this_value: in Operand,
+    argument_count: u8,
+    argument_operand_indices: Sequence<u8>,
+    slow: Label
+) {
+    let actual_argument_count = call_argument_count(argument_count);
+    let [frame, frame_end, formal_count] = prepare_ecmascript_call(
+        function, executable_pointer, metadata, this_value, actual_argument_count, slow);
     let [current_pc, return_pc, return_destination] = call_site_info(actual_argument_count, dst);
     # NB: Stack traces show the caller at its program counter.
     exec_ctx.program_counter = current_pc;
@@ -4126,12 +4181,7 @@ inline fn enter_ecmascript_function_call(
         argument_slots[argument_index] = undefined_slot;
         argument_index = argument_index + 1;
     }
-    pb = executable_pointer.bytecode_data;
-    switch_dispatch_table(executable_pointer);
-    let direct_vm = current_vm();
-    direct_vm.running_execution_context = frame;
-    exec_ctx = frame;
-    values = exec_ctx.slots;
+    switch_to_callee(frame, executable_pointer);
     enter_new_frame(executable_pointer);
 }
 
