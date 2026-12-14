@@ -1688,9 +1688,6 @@ fn try_put_by_property_lookup_cache(
     false
 }
 
-// Fast cache-only property read. Tries the entries of `cache` for own-property, prototype chain and missing property
-// lookups with the given cache key (see PropertyLookupCacheEntry::key). Returns the cached value on hit, or Empty on
-// miss.
 /// What a probe of a property lookup cache does with an accessor it finds.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CachedAccessors {
@@ -1704,13 +1701,10 @@ fn try_get_by_property_lookup_cache(base: Value, cache: &PropertyLookupCache, ca
     try_get_by_property_lookup_cache_with(base, cache, cache_key, CachedAccessors::Skip)
 }
 
-/// The value of the property from any entry of the GetById cache, or an accessor if `accessors` says to return them,
-/// or the empty value.
-pub fn try_get_by_id_cache_with(base: Value, cache: &PropertyLookupCache, accessors: CachedAccessors) -> Value {
-    try_get_by_property_lookup_cache_with(base, cache, 0, accessors)
-}
-
-fn try_get_by_property_lookup_cache_with(
+// Fast cache-only property read. Tries the entries of `cache` for own-property, prototype chain and missing property
+// lookups with the given cache key (see PropertyLookupCacheEntry::key). Returns the cached value on hit, or Empty on
+// miss.
+pub fn try_get_by_property_lookup_cache_with(
     base: Value,
     cache: &PropertyLookupCache,
     cache_key: u64,

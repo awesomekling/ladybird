@@ -545,8 +545,8 @@ impl RuntimeFunctions for Runtime {
         instruction: &op::GetByValue,
         values: &mut op::GetByValueValues,
     ) -> SlowPathControl {
-        if property_access::try_get_by_value_cache(vm, instruction, values) {
-            return SlowPathControl::continue_at(pc + op::GetByValue::LENGTH);
+        if let Some(control) = crate::jit::calls::get_by_value_from_jit(vm, pc, instruction, values) {
+            return control;
         }
         property_access::get_by_value(vm, pc, instruction, values, KeyedSiteCache::Use)
     }

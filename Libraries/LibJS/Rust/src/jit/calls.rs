@@ -30,7 +30,7 @@ use crate::interpreter::slow_paths::calls::{
     throw_if_needed_for_asm_call,
 };
 use crate::interpreter::slow_paths::feedback::record_forwarded_call;
-use crate::interpreter::slow_paths::property_access::{CachedAccessors, try_get_by_id_cache_with};
+use crate::interpreter::slow_paths::property_access::{CachedAccessors, try_get_by_property_lookup_cache_with};
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::ExecutionContext;
@@ -1567,10 +1567,6 @@ pub extern "C" fn libjs_jit_slice_arguments(vm: &Vm, frame: &ExecutionContext, s
     Value::from_object(Array::create_from(vm, realm, &arguments.values())).0
 }
 
-/// The GetById slow path of JIT code, before the full one. Generic GetById nodes have no inline cache check, so this
-/// tries the property lookup cache first, like the interpreter's GetById does. Getters found there are called the way
-/// calls from JIT code call their callees where they can be, and called as the full slow path calls them otherwise.
-/// Returns nothing if the full slow path should run.
 pub fn get_by_id_from_jit(
     vm: &Vm,
     pc: u32,
@@ -1579,13 +1575,61 @@ pub fn get_by_id_from_jit(
 ) -> Option<SlowPathControl> {
     let executable = vm.current_executable();
     let cache = executable.property_lookup_cache(instruction.cache as usize);
-    let value = try_get_by_id_cache_with(values.base, cache, CachedAccessors::Return);
-    if value == Value::EMPTY {
+    let value = try_get_by_property_lookup_cache_with(values.base, cache, 0, CachedAccessors::Return);
+    read_cached_property_from_jit(
+        vm,
+        pc,
+        pc + op::GetById::LENGTH,
+        instruction.dst.0.into(),
+        values.base,
+        value,
+        &mut values.dst,
+    )
+}
+
+// Keep numeric keys on the indexed slow path without an extra call into the JIT runtime.
+#[inline(always)]
+pub fn get_by_value_from_jit(
+    vm: &Vm,
+    pc: u32,
+    instruction: &op::GetByValue,
+    values: &mut op::GetByValueValues,
+) -> Option<SlowPathControl> {
+    let key = values.property;
+    if !key.is_string() && !key.is_symbol() {
+        return None;
+    }
+    let executable = vm.current_executable();
+    let cache = executable.property_lookup_cache(instruction.cache as usize);
+    let value = try_get_by_property_lookup_cache_with(values.base, cache, key.0, CachedAccessors::Return);
+    read_cached_property_from_jit(
+        vm,
+        pc,
+        pc + op::GetByValue::LENGTH,
+        instruction.dst.0.into(),
+        values.base,
+        value,
+        &mut values.dst,
+    )
+}
+
+/// Both named and keyed reads can find an accessor in the lookup cache. Call its getter
+/// directly from the JIT frame when possible, keeping the original receiver and return PC.
+fn read_cached_property_from_jit(
+    vm: &Vm,
+    pc: u32,
+    return_pc: u32,
+    dst: u32,
+    base: Value,
+    value: Value,
+    output: &mut Value,
+) -> Option<SlowPathControl> {
+    if value.is_empty() {
         return None;
     }
     if !value.is_accessor() {
-        values.dst = value;
-        return Some(SlowPathControl::continue_at(pc + op::GetById::LENGTH));
+        *output = value;
+        return Some(SlowPathControl::continue_at(return_pc));
     }
     let Some(function) = value
         .as_accessor()
@@ -1595,10 +1639,10 @@ pub fn get_by_id_from_jit(
     else {
         // OPTIMIZATION: Other getters, like the native ones of host objects, are called here as well, rather than by
         //               the full slow path after it has found the same accessor through the same cache again.
-        return Some(match get_cached_property_value(vm, value, values.base) {
+        return Some(match get_cached_property_value(vm, value, base) {
             Ok(result) => {
-                values.dst = result;
-                SlowPathControl::continue_at(pc + op::GetById::LENGTH)
+                *output = result;
+                SlowPathControl::continue_at(return_pc)
             }
             Err(throw) => handle_asm_exception(vm, pc, throw.value()),
         });
@@ -1607,12 +1651,12 @@ pub fn get_by_id_from_jit(
     let site = JitCallSite {
         frame,
         pc,
-        return_pc: pc + op::GetById::LENGTH,
-        dst: instruction.dst.0.into(),
+        return_pc,
+        dst,
     };
-    let control = call_ecmascript_function_from_jit(vm, &site, function, values.base, &[]);
+    let control = call_ecmascript_function_from_jit(vm, &site, function, base, &[]);
     if control.continues_in_frame() {
-        values.dst = frame_of(frame).slots()[instruction.dst.0 as usize].get();
+        *output = frame_of(frame).slots()[dst as usize].get();
     }
     Some(control)
 }
