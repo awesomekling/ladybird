@@ -692,9 +692,7 @@ impl CompositorCore {
             // The frame joins whatever is queued, so a frame queued earlier cannot be presented after it.
             presenting.queue_present_frame(PendingFrame::within(viewport_rect));
         }
-        if !self.try_present_frame_during_resize(context_id, now) {
-            self.schedule_pending_present_frame(context_id, now);
-        }
+        self.present_pending_frame_at_once(context_id, now);
         self.finish_entry(now);
     }
 

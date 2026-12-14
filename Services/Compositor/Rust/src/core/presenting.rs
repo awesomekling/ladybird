@@ -348,10 +348,7 @@ impl CompositorCore {
         if !presenting.borrow().can_schedule_pending_present_frame_if_unblocked() {
             return;
         }
-        if self.try_present_frame_during_resize(context_id, now) {
-            return;
-        }
-        self.schedule_pending_present_frame(context_id, now);
+        self.present_pending_frame_at_once(context_id, now);
     }
 
     pub fn stack_preparation_completed(
@@ -383,29 +380,27 @@ impl CompositorCore {
         self.finish_entry(now);
     }
 
-    pub(super) fn try_present_frame_during_resize(&self, context_id: CompositorContextId, now: MonotonicTime) -> bool {
+    /// Presents the pending frame now, rather than with the next display tick, as one with new content of the page, or
+    /// one that waited for the frame before it. A frame that cannot be presented yet, as the frame before it is still
+    /// being painted, is presented once that is done.
+    pub(super) fn present_pending_frame_at_once(&self, context_id: CompositorContextId, now: MonotonicTime) {
         let Some(presenting) = self.presenting_of(context_id) else {
-            return false;
+            return;
         };
-        {
-            let presenting = presenting.borrow();
-            if !presenting.window_resize_in_progress() || !presenting.presents_to_client {
-                return false;
-            }
-        }
-        if !self.context_is_effectively_visible_inner(context_id) {
-            return false;
+        if !presenting.borrow().presents_to_client || !self.context_is_effectively_visible_inner(context_id) {
+            self.schedule_pending_present_frame(context_id, now);
+            return;
         }
         let pending_frame = presenting.borrow_mut().take_pending_present_frame_if_unblocked();
         let Some(pending_frame) = pending_frame else {
-            return false;
+            // NB: Whatever unblocks the frame presents it, and the frame does not wait for a display tick after that.
+            presenting.borrow_mut().unschedule_pending_present_frame();
+            return;
         };
-        // Rasterize resize frames as soon as a backing store is available, so the previous size does not remain
-        // visible for another display tick. Preparing the frame owns requeuing any blocked frame.
+        // Preparing the frame owns requeuing any blocked frame.
         self.present_frame(context_id, pending_frame, now);
         // The display tick does more than present frames, such as updating the video sinks that are painted.
         self.request_vsync_for(context_id);
-        true
     }
 
     pub(super) fn resolve_composited_context(
