@@ -1,0 +1,247 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    // A filter of webRequest.filterResponseData() gets the body of a response and writes what the page gets in its
+    // place: of a document in a tab or a frame, of XHR and fetch, of a chunked or compressed response, and of one from
+    // the cache, which keeps the body from the network. Integrity checks see what the page gets. A filter may close the
+    // body early, disconnect, or suspend and resume. Of two filters, the one that attached last gets the body first. A
+    // filter attaches only while a blocking listener handles the request, and a page gets the whole body if the
+    // extension of a filter that never wrote unloads.
+    promiseTest(async () => {
+        // NB: Other copies of this test may run at the same time, so each loads extensions of its own, which filter
+        //     only the requests that name them.
+        const { id, uuid } = JSON.parse(await internals.loadTestExtension("response-filter"));
+        const second = JSON.parse(await internals.loadTestExtension("response-filter-b"));
+        const unblocking = JSON.parse(await internals.loadTestExtension("response-filter-unblocking"));
+        const v3 = JSON.parse(await internals.loadTestExtension("response-filter-v3"));
+        const hold = JSON.parse(await internals.loadTestExtension("response-filter-hold"));
+        const server = httpTestServer();
+        const token = crypto.randomUUID();
+        const echo = async (name, body, options = {}) => {
+            const url = new URL(
+                await server.createEcho("GET", `/${name}-${token}`, {
+                    status: 200,
+                    headers: {
+                        "Cache-Control": "no-store",
+                        "Content-Type": options.contentType ?? "text/plain",
+                        "Access-Control-Allow-Origin": "*",
+                        ...options.headers,
+                    },
+                    body,
+                    body_encoding: options.encoding,
+                })
+            );
+            url.hostname = `${name}.responsefilter.localhost`;
+            url.search = options.query ?? "";
+            return url.href;
+        };
+        const make = (name, mode, body, options = {}) =>
+            echo(name, body, { ...options, query: `?f=${id}&mode=${mode}&name=${name}${options.query ?? ""}` });
+
+        const messages = [];
+        let wake;
+        addEventListener("message", event => {
+            messages.push(event.data);
+            wake?.();
+        });
+        const message = async predicate => {
+            for (;;) {
+                const index = messages.findIndex(predicate);
+                if (index !== -1) return messages.splice(index, 1)[0];
+                await new Promise(resolve => (wake = resolve));
+            }
+        };
+        const report = async (extensionUuid, name) => {
+            const frame = document.createElement("iframe");
+            frame.src = `moz-extension://${extensionUuid}/war/report.html#${name}`;
+            document.body.appendChild(frame);
+            const lines = await message(data => Array.isArray(data));
+            frame.remove();
+            for (const line of lines) println(`    ${line}`);
+        };
+
+        // NB: An extension sees the requests of the documents of its hosts only, so a page there makes them.
+        const driver = window.open(
+            await echo(
+                "driver",
+                `<script>
+                    const run = async ({ op, url, integrity }) => {
+                        if (op === "fetch") return await (await fetch(url)).text();
+                        if (op === "cache") return internals.setDiskCacheEnabledForNavigations(url);
+                        if (op === "json") return (await (await fetch(url)).json()).value;
+                        if (op === "xhr") {
+                            const xhr = new XMLHttpRequest();
+                            xhr.open("GET", url);
+                            xhr.responseType = "json";
+                            await new Promise(resolve => {
+                                xhr.onload = resolve;
+                                xhr.send();
+                            });
+                            return xhr.response.value;
+                        }
+                        if (op === "frame") {
+                            const frame = document.createElement("iframe");
+                            const text = new Promise(resolve =>
+                                addEventListener("message", event => event.source === frame.contentWindow && resolve(event.data))
+                            );
+                            frame.src = url;
+                            document.body.appendChild(frame);
+                            const result = await text;
+                            frame.remove();
+                            return result;
+                        }
+                        if (op === "script") {
+                            const script = document.createElement("script");
+                            script.src = url;
+                            script.crossOrigin = "anonymous";
+                            script.integrity = integrity;
+                            window.sriValue = "none";
+                            return await new Promise(resolve => {
+                                script.onload = () => resolve(window.sriValue);
+                                script.onerror = () => resolve("blocked");
+                                document.body.appendChild(script);
+                            });
+                        }
+                    };
+                    addEventListener("message", async event => {
+                        if (event.source !== opener) return;
+                        let result;
+                        try {
+                            result = await run(event.data);
+                        } catch (error) {
+                            result = error.name;
+                        }
+                        opener.postMessage({ step: event.data.step, result }, "*");
+                    });
+                    opener.postMessage({ step: "ready" }, "*");
+                <\/script>`,
+                { contentType: "text/html" }
+            )
+        );
+        await message(data => data.step === "ready");
+        let steps = 0;
+        const run = async (op, url, integrity) => {
+            const step = ++steps;
+            driver.postMessage({ step, op, url, integrity }, "*");
+            return (await message(data => data.step === step)).result;
+        };
+
+        const tab = window.open(
+            await make(
+                "main",
+                "replace",
+                `<p>ORIGINAL main</p><script>opener.postMessage({ page: "main", text: document.querySelector("p").textContent }, "*")<\/script>`,
+                { contentType: "text/html" }
+            )
+        );
+        println(`main frame: ${(await message(data => data.page === "main")).text}`);
+        tab.close();
+        await report(uuid, "main");
+
+        const frame = await make(
+            "frame",
+            "replace",
+            `<p>ORIGINAL frame</p><script>parent.postMessage(document.querySelector("p").textContent, "*")<\/script>`,
+            { contentType: "text/html" }
+        );
+        println(`frame: ${await run("frame", frame)}`);
+        await report(uuid, "frame");
+
+        const json = '{"value":"ORIGINAL"}';
+        println(`XHR: ${await run("xhr", await make("xhr", "replace", json, { contentType: "application/json" }))}`);
+        await report(uuid, "xhr");
+        println(
+            `fetch: ${await run("json", await make("json", "replace", json, { contentType: "application/json" }))}`
+        );
+        await report(uuid, "json");
+
+        println(`pass-through: ${await run("fetch", await make("pass", "pass", "ORIGINAL pass"))}`);
+        await report(uuid, "pass");
+        println(`types: ${await run("fetch", await make("types", "types", "ORIGINAL types"))}`);
+        await report(uuid, "types");
+        println(`early close: ${await run("fetch", await make("early", "early", "ORIGINAL early"))}`);
+        await report(uuid, "early");
+
+        // NB: The server sends the first ten bytes, and the rest once the filter disconnected.
+        const disconnect = await make("disconnect", "disconnect", "0123456789ORIGINAL rest", {
+            query: `&chunks=10&chunk_unblock_tokens=disconnect-${token}`,
+        });
+        println(`disconnect: ${await run("fetch", disconnect)}`);
+        await report(uuid, "disconnect");
+
+        println(`suspend: ${await run("fetch", await make("suspend", "suspend", "ORIGINAL suspend"))}`);
+        await report(uuid, "suspend");
+
+        const chunked = await make("chunked", "replace", "8\r\nORIGINAL\r\n8\r\n chunked\r\n0\r\n\r\n", {
+            headers: { "Transfer-Encoding": "chunked" },
+        });
+        println(`chunked: ${await run("fetch", chunked)}`);
+        await report(uuid, "chunked");
+
+        const gzip = await make("gzip", "replace", "H4sIAAAAAAAA//MP8nT39HP0UUivyixQSMpPqQQA7YPDrBIAAAA=", {
+            headers: { "Content-Encoding": "gzip" },
+            encoding: "base64",
+        });
+        println(`gzip: ${await run("fetch", gzip)}`);
+        await report(uuid, "gzip");
+
+        // NB: The filter appends to the body, so a cache that kept what a filter wrote would give it twice. In test mode,
+        //     the disk cache stores the responses to navigations only once a test asks for it.
+        const cached = await make(
+            "cache",
+            "append",
+            `<script>onload = () => parent.postMessage(document.body.textContent, "*")<\/script><body>ORIGINAL cache`,
+            { contentType: "text/html", headers: { "Cache-Control": "max-age=3600" } }
+        );
+        const diskCacheWasEnabledForNavigations = await run("cache", true);
+        try {
+            println(`from the network: ${await run("frame", cached)}`);
+            println(`from the cache: ${await run("frame", cached)}`);
+        } finally {
+            await run("cache", diskCacheWasEnabledForNavigations);
+        }
+        await report(uuid, "cache");
+
+        const script = "window.sriValue = 'ORIGINAL';";
+        const integrity = async body =>
+            `sha256-${btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)))))}`;
+        const sri = async (name, body) =>
+            await run(
+                "script",
+                await make(name, "replace", script, { contentType: "text/javascript" }),
+                await integrity(body)
+            );
+        println(`integrity of the original body: ${await sri("sri-original", script)}`);
+        await report(uuid, "sri-original");
+        println(`integrity of the filtered body: ${await sri("sri-filtered", script.replace("ORIGINAL", "FILTERED"))}`);
+        await report(uuid, "sri-filtered");
+
+        println(`late: ${await run("fetch", await make("late", "late", "ORIGINAL late"))}`);
+        await report(uuid, "late");
+        println("unknown request IDs:");
+        await report(uuid, "unknown");
+
+        const chain = await echo("chain", "ORIGINAL", { query: `?f=${id}&f=${second.id}&mode=chain&name=chain` });
+        println(`chain: ${await run("fetch", chain)}`);
+
+        println(
+            `without webRequestBlocking: ${await run("fetch", await echo("refused", "ORIGINAL", { query: `?f=${unblocking.id}` }))}`
+        );
+        await report(unblocking.uuid, "refused");
+        println("manifest version 3 without webRequestFilterResponse:");
+        await report(v3.uuid, "v3");
+
+        // NB: The response of the signal waits until the filter that holds the body got it.
+        const signal = fetch(
+            await echo("signal", "signal", { query: `?chunks=0&chunk_unblock_tokens=signal-${token}` })
+        );
+        const held = run(
+            "fetch",
+            await echo("held", "the whole body", { query: `?f=${hold.id}&signal=signal-${token}` })
+        );
+        await (await signal).text();
+        println(`unload: "${await internals.unloadExtension(hold.id)}"`);
+        println(`held: ${await held}`);
+        driver.close();
+    });
+</script>

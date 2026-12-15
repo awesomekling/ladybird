@@ -1,0 +1,99 @@
+main frame: FILTERED main
+    replace main_frame: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+frame: FILTERED frame
+    replace sub_frame: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+XHR: FILTERED
+    replace xmlhttprequest: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+fetch: FILTERED
+    replace xmlhttprequest: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+pass-through: ORIGINAL pass
+    pass xmlhttprequest: uninitialized
+    start: transferringdata
+    end
+types: ORIGINAL types and more
+    types xmlhttprequest: uninitialized
+    start: transferringdata
+    write of String: TypeError
+    write of DataView: TypeError
+    write of Uint16Array: TypeError
+    write over the cap: RangeError
+    end
+early close: early
+    early xmlhttprequest: uninitialized
+    start: transferringdata
+    write after close: Error
+    end
+disconnect: [filtered]0123456789ORIGINAL rest
+    disconnect xmlhttprequest: uninitialized
+    start: transferringdata
+    disconnected: disconnected
+    end
+suspend: ORIGINAL suspend
+    suspend xmlhttprequest: uninitialized
+    start: transferringdata
+    suspended: suspended
+    resumed: transferringdata
+    end
+chunked: FILTERED chunked
+    replace xmlhttprequest: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+gzip: FILTERED gzip body
+    replace xmlhttprequest: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+from the network: ORIGINAL cache+
+from the cache: ORIGINAL cache+
+    append sub_frame: uninitialized
+    start: transferringdata
+    end
+    append sub_frame from the cache: uninitialized
+    start: transferringdata
+    end
+integrity of the original body: blocked
+    replace script: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+integrity of the filtered body: FILTERED
+    replace script: uninitialized
+    start: transferringdata
+    stop: finishedtransferringdata
+    closed: closed
+    end
+late: ORIGINAL late
+    late: failed Invalid request ID
+    end
+unknown request IDs:
+    "123456789012": failed Invalid request ID
+    "abc": failed Invalid request ID
+    "": failed Invalid request ID
+    end
+chain: ORIGINAL B A
+without webRequestBlocking: ORIGINAL
+    failed Invalid request ID
+manifest version 3 without webRequestFilterResponse:
+    Error: Missing required "webRequestFilterResponse" permission
+unload: ""
+held: the whole body
