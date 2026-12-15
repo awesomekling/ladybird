@@ -554,6 +554,25 @@ NonnullRefPtr<Core::Promise<Empty>> RequestServerManager::clear_cache(UnixDateTi
     return clearing->promise;
 }
 
+void RequestServerManager::clear_cache_of_site(Utf16String const& site)
+{
+    // FIXME: Without site RequestServers, the responses of all sites share one cache, which cannot tell them apart.
+    if (!uses_site_request_servers())
+        return;
+
+    auto path = cache_path_for_site(site);
+    if (!is_live_cache_path(path)) {
+        (void)FileSystem::remove(path, FileSystem::RecursionMode::Allowed);
+        if (m_dormant_site_caches.has_value())
+            m_dormant_site_caches->remove(path);
+        return;
+    }
+    for (auto& instance : m_instances) {
+        if (instance->cache_path() == path)
+            (void)instance->control_client().clear_cache(UnixDateTime::earliest());
+    }
+}
+
 HashMap<ByteString, RequestServerManager::DormantSiteCache>& RequestServerManager::dormant_site_caches()
 {
     if (!m_dormant_site_caches.has_value()) {
