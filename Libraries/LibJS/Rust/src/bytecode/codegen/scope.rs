@@ -1866,6 +1866,15 @@ impl Generator<'_> {
             + SliceBlock::room_for::<ak::Utf16FlyString>(variable_name_count)
             + SliceBlock::room_for::<LocalVariableMetadata>(scope.locals.len());
         let (assembled, mut block) = self.finish_stream(other_tables_size);
+        let flags = self.context.scope.flags;
+        // A default derived constructor returns the object from super() directly.
+        // Another can fall off the end with undefined, in which case [[Construct]]
+        // returns the same object if the constructor has bound this.
+        let returns_object_from_super = flags & function_flag::DERIVED_CONSTRUCTOR != 0
+            && (flags & function_flag::DEFAULT_CONSTRUCTOR != 0
+                || (!self.tracks_completion()
+                    && assembled.exception_handlers.is_empty()
+                    && binds_this_before_falling_through(&assembled.bytecode)));
         // SAFETY: The slices and the block end up in an ExecutableData, which drops the slices first.
         let mut link_block = unsafe {
             SliceBlock::builder(
@@ -1940,6 +1949,7 @@ impl Generator<'_> {
             number_of_arguments: assembled.number_of_arguments,
             is_strict: self.strict,
             rest_parameter_is_only_forwarded: assembled.rest_parameter_is_only_forwarded,
+            returns_object_from_super,
             cache_counts: self.cache_counts,
             identifier_table,
             variable_names,
@@ -1993,6 +2003,25 @@ impl Generator<'_> {
             },
         }
     }
+}
+
+/// A derived constructor without exception handlers or a completion register
+/// reaches End with undefined. Rule out explicit returns and any branch that
+/// could skip binding this. An exception before the binding leaves the function.
+fn binds_this_before_falling_through(bytecode: &[u8]) -> bool {
+    use crate::bytecode::instruction::{OpCode, instruction_is_terminator_from_opcode, instruction_length_from_bytes};
+
+    let mut at = 0;
+    let mut binds_this = false;
+    while at < bytecode.len() {
+        let opcode = bytecode[at];
+        if opcode == OpCode::Return as u8 || (!binds_this && instruction_is_terminator_from_opcode(opcode)) {
+            return false;
+        }
+        binds_this |= opcode == OpCode::BindThisFromSuperCall as u8;
+        at += instruction_length_from_bytes(opcode, bytecode, at).expect("a valid instruction");
+    }
+    binds_this
 }
 
 /// Reads the part of a summary that says what the scopes in the code bind, which starts at `at` of `summary`, which is at

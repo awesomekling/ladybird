@@ -604,18 +604,39 @@ pub(crate) fn call_construct_impl(
         call_feedback_flags::SAW_CONSTRUCT,
     );
     let callee = values.callee;
-    // NB: Class constructors cannot be called, so their code is no inline call executable, but a construct of a base
-    //     class without fields runs it in an inline frame all the same.
+    // NB: Class constructors cannot be called but may still run in an inline frame for a construct.
     if let Some(function) = value_as_ecmascript_function_object(callee)
         && (function.can_inline_call() || function.is_class_constructor())
         && callee.is_constructor()
         && vm.is_in_current_realm(function.as_function_object_gc())
-        && function.constructor_kind() == ConstructorKind::Base
-        && !function.has_class_data()
         // NB: Taken before anything allocates: a collection could flush the code of the function otherwise, which this
         //     local keeps from happening (see `bytecode::flushing`).
         && let Some(executable) = function.bytecode_executable()
+        && match function.constructor_kind() {
+            ConstructorKind::Base => !function.has_class_data(),
+            ConstructorKind::Derived => executable.code().returns_object_from_super
+                && !function.shared_data().function_environment_has_this_binding(),
+        }
     {
+        // The frame itself supplies this for an undefined return. Where code generation
+        // proved that super() supplied an object there is no return value left to check.
+        if function.constructor_kind() == ConstructorKind::Derived {
+            let Some(context) = vm.push_inline_frame_without_this(
+                function,
+                executable,
+                arguments,
+                argument_count_of(arguments.len()),
+                pc + instruction.length(),
+                instruction.dst.0.into(),
+                Some(function.upcast()),
+                true,
+            ) else {
+                return throw_error(vm, pc, ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
+            };
+            // SAFETY: This is the newly pushed frame, before the constructor starts running.
+            unsafe { context.as_ref() }.caller_is_derived_construct.set(true);
+            return SlowPathControl::ENTER_FRAME;
+        }
         // NB: With room for the properties the constructor is known to add.
         let this_object = asm_try!(
             vm,
