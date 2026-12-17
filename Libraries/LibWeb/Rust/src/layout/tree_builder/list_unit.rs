@@ -546,6 +546,11 @@ fn first_entry_after_changed_generated_content(
         let mut first = None;
         let mut increments_or_sets_counters = false;
         for &(entry, child) in &plan.fresh_element_entries {
+            // These entries are in list order. Only a reversed counter can make an
+            // addition after the last kept entry change the content of an earlier one.
+            if entry > last_kept_entry && !resets_reversed_counter() {
+                break;
+            }
             let Some(facts) = engine
                 .element_published_box_facts(child)
                 .filter(|facts| !facts.display.is_none())
