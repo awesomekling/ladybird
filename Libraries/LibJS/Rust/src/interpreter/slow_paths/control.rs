@@ -152,6 +152,32 @@ pub fn array_append(
     let lhs_size = lhs_array.indexed_array_like_size();
 
     if instruction.is_spread {
+        // An unmapped arguments object has ordinary indexed properties and owns its iterator
+        // and length. With the original shape those slots are known, but their values can
+        // still change. Check both before using the packed elements in place of iteration.
+        if rhs.is_object()
+            && rhs.as_object().has_parameter_map()
+            && matches!(
+                lhs_array.indexed_storage_kind(),
+                IndexedStorageKind::None | IndexedStorageKind::Packed
+            )
+        {
+            let arguments = rhs.as_object();
+            let realm = current_realm(vm);
+            if arguments.shape() == realm.unmapped_arguments_object_shape()
+                && arguments.indexed_storage_kind() == IndexedStorageKind::Packed
+                && arguments.indexed_packed_element_count() <= u32::MAX - lhs_size
+                && arguments.get_direct(realm.unmapped_arguments_object_length_offset())
+                    == Value::from_f64(f64::from(arguments.indexed_packed_element_count()))
+                && arguments.get_direct(realm.unmapped_arguments_object_well_known_symbol_iterator_offset())
+                    == Value::from_object(realm.array_prototype_values_function())
+                && realm_watchpoints::array_iterators_have_builtin_next(vm, realm)
+            {
+                lhs_array.indexed_append_packed_elements_of(&arguments);
+                return SlowPathControl::continue_at(pc + op::ArrayAppend::LENGTH);
+            }
+        }
+
         let rhs_array = if rhs.is_object() {
             rhs.as_object().downcast::<Array>()
         } else {
