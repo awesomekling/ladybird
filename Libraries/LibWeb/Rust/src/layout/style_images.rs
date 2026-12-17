@@ -345,59 +345,54 @@ pub unsafe extern "C" fn layout_attach_style_images(
         return;
     };
 
-    // A single background, mask, border image, mask border and list marker take five entries.
-    // Keep the temporary lists inline for these and a few additional layers or cursors.
     const INLINE_IMAGES: usize = 8;
-    let mut items = SmallVec::<[_; INLINE_IMAGES]>::new();
+    let mut images = Vec::with_capacity(1);
+    let mut urls = SmallVec::<[_; INLINE_IMAGES]>::new();
+    let mut add_image = |list, index: usize, value: Option<&StyleValueData>| {
+        // Lookups use the original index within each list. The client set only needs the images.
+        let (Some(kind), url) = classify(value, device_pixels_per_css_pixel) else {
+            return;
+        };
+        images.push(StyleImage {
+            list,
+            index: u32::try_from(index).expect("a style has fewer than 2^32 images in a list"),
+            kind,
+            image_data: RefCell::new(None),
+        });
+        urls.push(url);
+    };
     for (list, handle) in [
         (StyleImageList::Background, &style.background().background_image),
         (StyleImageList::Mask, &style.mask().mask_image),
     ] {
         let values = handle_value(handle).map(comma_items).unwrap_or_default();
-        items.extend(
-            values
-                .into_iter()
-                .enumerate()
-                .map(|(index, value)| (list, index, Some(value))),
-        );
+        for (index, value) in values.into_iter().enumerate() {
+            add_image(list, index, Some(value));
+        }
     }
-    items.push((
+    add_image(
         StyleImageList::BorderImageSource,
         0,
         handle_value(&style.border().border_image_source),
-    ));
-    items.push((
+    );
+    add_image(
         StyleImageList::MaskBorderSource,
         0,
         handle_value(&style.mask().mask_border_source),
-    ));
+    );
     for (index, cursor) in style.inherited_ui().cursor.as_slice().iter().enumerate() {
-        let image = handle_value(&cursor.cursor).and_then(|cursor| match cursor {
-            StyleValueData::Cursor(payload) => Some(payload.image.data()),
-            _ => None,
-        });
-        items.push((StyleImageList::Cursor, index, image.filter(|_| cursor.is_cursor_value)));
+        if cursor.is_cursor_value
+            && let Some(StyleValueData::Cursor(payload)) = handle_value(&cursor.cursor)
+        {
+            add_image(StyleImageList::Cursor, index, Some(payload.image.data()));
+        }
     }
-    items.push((
+    add_image(
         StyleImageList::ListStyleImage,
         0,
         handle_value(&style.inherited_list().list_style_image),
-    ));
+    );
     // TODO: Observe other <image> accepting properties once we support them.
-    let (images, urls): (Vec<_>, SmallVec<[_; INLINE_IMAGES]>) = items
-        .into_iter()
-        .filter_map(|(list, index, value)| {
-            // Lookups use the original index within each list. The client set only needs the images.
-            let (kind, url) = classify(value, device_pixels_per_css_pixel);
-            let image = StyleImage {
-                list,
-                index: u32::try_from(index).expect("a style has fewer than 2^32 images in a list"),
-                kind: kind?,
-                image_data: RefCell::new(None),
-            };
-            Some((image, url))
-        })
-        .unzip();
 
     let document = weak_node(document);
     let background_image_element = background_image_element.map(weak_node);
