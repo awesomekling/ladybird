@@ -523,8 +523,18 @@ pub(crate) fn call_with_spread_of_rest_parameter(
         array.set_indexed_property_elements_from(rest_arguments);
         rest = Value::from_object(array);
     }
+    call_with_spread_arguments(vm, pc, rest, call)
+}
+
+/// Invoke the call only after collecting every argument from the iterator.
+fn call_with_spread_arguments(
+    vm: &Vm,
+    pc: u32,
+    iterable: Value,
+    call: impl FnOnce(&[Value]) -> SlowPathControl,
+) -> SlowPathControl {
     let arguments = MarkedVec::with_capacity(vm, 0);
-    let completion = get_iterator_values(vm, rest, |value| {
+    let completion = get_iterator_values(vm, iterable, |value| {
         arguments.push(value);
         None
     });
