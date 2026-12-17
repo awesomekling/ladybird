@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/green-100x100-ref.html" />
+<style>
+    body {
+        margin: 0;
+    }
+    div {
+        width: 100px;
+        height: 100px;
+        background-color: red;
+        background-image: none, url("../data/50x50-green.svg"), none, linear-gradient(green, green);
+        background-position: left, left, left, right;
+        background-repeat: repeat-y;
+        background-size: 50px 50px;
+        mask-image: none, url("../data/50x50-green.svg");
+        mask-size: 0 0, 100px 100px;
+        mask-repeat: no-repeat;
+    }
+</style>
+<div></div>
