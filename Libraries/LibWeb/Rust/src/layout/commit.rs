@@ -319,17 +319,17 @@ impl<'tree> Commit<'_, 'tree> {
         );
         // NB: A partial relayout's root keeps the fragment of its parent as its holder, which the commit does not walk.
         let keeps_its_holder = holder.node.is_invalid() && !self.is_full_commit && node == self.root;
+        // Only a link met at pass level by a partial commit needs its previous holder.
+        let previous_holder = if holder.node.is_invalid() && !self.is_full_commit {
+            self.arena().committed_link_holder(node).map(|(holder, _)| holder)
+        } else {
+            None
+        };
         let recorded_holder = if keeps_its_holder {
-            self.arena()
-                .committed_link_holder(node)
-                .map_or(Node::INVALID, |(holder, _)| holder)
+            previous_holder.unwrap_or(Node::INVALID)
         } else {
             holder.node
         };
-        let was_at_pass_level = self
-            .arena()
-            .committed_link_holder(node)
-            .is_some_and(|(previous_holder, _)| previous_holder.is_invalid());
         let number = self.number;
         self.arena_mut()
             .note_committed_link_holder(node, recorded_holder, number);
@@ -347,7 +347,7 @@ impl<'tree> Commit<'_, 'tree> {
                     !held_by_containing_block,
                 );
         }
-        if holder.node.is_invalid() && !keeps_its_holder && (self.is_full_commit || !was_at_pass_level) {
+        if holder.node.is_invalid() && !keeps_its_holder && previous_holder != Some(Node::INVALID) {
             self.pass_level_links.push(node);
         }
         if let Some(inputs) = link.placement.abspos_layout_inputs() {
