@@ -175,6 +175,22 @@ pub(crate) fn helper_single_ascii_character_string(vm: u64, encoded_value: u64) 
     operators::helper_single_ascii_character_string(vm_from_helper_argument(vm), encoded_value)
 }
 
+/// Apply the first cache entry's shape transition. The interpreter already matched the object's
+/// shape, including its dictionary generation, and initializes the slot immediately on success.
+pub(crate) fn try_add_own_property(encoded_base: u64, entry_address: u64) -> u64 {
+    use crate::bytecode::executable::PropertyLookupCacheEntry;
+    use crate::bytecode::property_access::prepare_cached_property_addition;
+    let object = Value::from_bits(encoded_base).as_object();
+    // SAFETY: The interpreter passes the first entry of the running instruction's cache. Storage
+    // growth cannot collect garbage, call script or replace the cache.
+    let entry = unsafe { &*core::ptr::with_exposed_provenance::<PropertyLookupCacheEntry>(entry_address as usize) };
+    if !prepare_cached_property_addition(Vm::of_cell(&*object), object, entry, None) {
+        return 0;
+    }
+    let slot = object.named_slot_to_initialize(entry.property_offset.get());
+    slot.expose_provenance() as u64
+}
+
 pub(crate) fn try_get_by_id_cache(encoded_base: u64, cache_address: u64) -> u64 {
     // SAFETY: The interpreter passes the address of one of the running executable's property lookup caches.
     let cache = unsafe { &*core::ptr::with_exposed_provenance::<PropertyLookupCache>(cache_address as usize) };
