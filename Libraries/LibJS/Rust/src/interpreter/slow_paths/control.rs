@@ -140,6 +140,28 @@ pub fn new_array_with_length(vm: &Vm, pc: u32, values: &mut op::NewArrayWithLeng
     SlowPathControl::continue_at(pc + op::NewArrayWithLength::LENGTH)
 }
 
+/// An unmapped arguments object has ordinary indexed properties and owns its iterator
+/// and length. With the original shape those slots are known, but their values can
+/// still change. Check both before using the packed elements in place of iteration.
+pub(super) fn packed_arguments_for_spread(vm: &Vm, value: Value) -> Option<Gc<Object>> {
+    if !value.is_object() || !value.as_object().has_parameter_map() {
+        return None;
+    }
+    let arguments = value.as_object();
+    let realm = current_realm(vm);
+    (arguments.shape() == realm.unmapped_arguments_object_shape()
+        && matches!(
+            arguments.indexed_storage_kind(),
+            IndexedStorageKind::None | IndexedStorageKind::Packed
+        )
+        && arguments.get_direct(realm.unmapped_arguments_object_length_offset())
+            == Value::from_f64(f64::from(arguments.indexed_packed_element_count()))
+        && arguments.get_direct(realm.unmapped_arguments_object_well_known_symbol_iterator_offset())
+            == Value::from_object(realm.array_prototype_values_function())
+        && realm_watchpoints::array_iterators_have_builtin_next(vm, realm))
+    .then_some(arguments)
+}
+
 pub fn array_append(
     vm: &Vm,
     pc: u32,
@@ -152,30 +174,16 @@ pub fn array_append(
     let lhs_size = lhs_array.indexed_array_like_size();
 
     if instruction.is_spread {
-        // An unmapped arguments object has ordinary indexed properties and owns its iterator
-        // and length. With the original shape those slots are known, but their values can
-        // still change. Check both before using the packed elements in place of iteration.
-        if rhs.is_object()
-            && rhs.as_object().has_parameter_map()
-            && matches!(
-                lhs_array.indexed_storage_kind(),
-                IndexedStorageKind::None | IndexedStorageKind::Packed
-            )
+        if matches!(
+            lhs_array.indexed_storage_kind(),
+            IndexedStorageKind::None | IndexedStorageKind::Packed
+        ) && let Some(arguments) = packed_arguments_for_spread(vm, rhs)
+            && arguments.indexed_packed_element_count() <= u32::MAX - lhs_size
         {
-            let arguments = rhs.as_object();
-            let realm = current_realm(vm);
-            if arguments.shape() == realm.unmapped_arguments_object_shape()
-                && arguments.indexed_storage_kind() == IndexedStorageKind::Packed
-                && arguments.indexed_packed_element_count() <= u32::MAX - lhs_size
-                && arguments.get_direct(realm.unmapped_arguments_object_length_offset())
-                    == Value::from_f64(f64::from(arguments.indexed_packed_element_count()))
-                && arguments.get_direct(realm.unmapped_arguments_object_well_known_symbol_iterator_offset())
-                    == Value::from_object(realm.array_prototype_values_function())
-                && realm_watchpoints::array_iterators_have_builtin_next(vm, realm)
-            {
+            if arguments.indexed_packed_element_count() != 0 {
                 lhs_array.indexed_append_packed_elements_of(&arguments);
-                return SlowPathControl::continue_at(pc + op::ArrayAppend::LENGTH);
             }
+            return SlowPathControl::continue_at(pc + op::ArrayAppend::LENGTH);
         }
 
         let rhs_array = if rhs.is_object() {
