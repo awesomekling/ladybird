@@ -720,43 +720,75 @@ pub fn super_call_with_spread_arguments(
     finish_call(vm, control)
 }
 
-/// Steps 1, 2, 5 and 6 for a spread call. The preceding instructions
-/// already iterated the arguments and put the results in an array.
+/// The arguments are either one iterable, or the result of earlier
+/// instructions that already collected them in an array.
 pub fn super_call_with_argument_array(
     vm: &Vm,
     pc: u32,
     instruction: &op::SuperCallWithArgumentArray,
     values: &mut op::SuperCallWithArgumentArrayValues,
 ) -> SlowPathControl {
-    let argument_array = as_array_exotic_object(values.arguments);
-    let argument_count = argument_array.indexed_array_like_size();
-    // Give small packed argument lists the same chance to enter an
-    // inline frame as arguments that came from operands. Take a copy
-    // before creating the receiver, which can run arbitrary code.
-    if argument_count == 0
-        || (argument_count as usize <= ArgumentStorage::INLINE_CAPACITY
-            && argument_array.indexed_storage_kind() == IndexedStorageKind::Packed
-            && argument_count == argument_array.indexed_packed_element_count())
-    {
-        let mut storage = ArgumentStorage::empty();
-        if argument_count != 0 {
-            storage.fill(vm, argument_count as usize, |slots| {
-                argument_array.copy_indexed_packed_elements(slots);
-            });
-        }
-        let arguments = storage.values();
-        return super_call_with_arguments(
+    let mut call = |arguments: &[Value]| {
+        super_call_with_arguments(
             vm,
             pc,
             pc + op::SuperCallWithArgumentArray::LENGTH,
             instruction.dst.0.into(),
             values.super_constructor,
-            &arguments,
+            arguments,
             instruction.call_feedback,
             &mut values.dst,
-        );
+        )
+    };
+    let (source, argument_count) = if instruction.is_spread {
+        let value = values.arguments;
+        let source = if let Some(arguments) = super::control::packed_arguments_for_spread(vm, value) {
+            arguments
+        } else if value.is_object()
+            && let Some(array) = value.as_object().downcast::<Array>()
+            && array.is_simple_packed_array()
+            && array.indexed_packed_element_count() == array.indexed_array_like_size()
+            && realm_watchpoints::array_is_iterated_unobservably(
+                vm,
+                vm.current_realm().expect("a call runs in a realm"),
+                &array,
+            )
+        {
+            value.as_object()
+        } else {
+            return call_with_spread_arguments(vm, pc, value, call);
+        };
+        (source, source.indexed_packed_element_count())
+    } else {
+        let array = as_array_exotic_object(values.arguments);
+        let count = array.indexed_array_like_size();
+        if count != 0
+            && (count as usize > ArgumentStorage::INLINE_CAPACITY
+                || array.indexed_storage_kind() != IndexedStorageKind::Packed
+                || count != array.indexed_packed_element_count())
+        {
+            return super_call_from_array(vm, pc, instruction, values, array, count);
+        }
+        (values.arguments.as_object(), count)
+    };
+    // Take a copy before creating the receiver, which can run arbitrary code.
+    let mut storage = ArgumentStorage::empty();
+    if argument_count != 0 {
+        storage.fill(vm, argument_count as usize, |slots| {
+            source.copy_indexed_packed_elements(slots)
+        });
     }
+    call(&storage.values())
+}
 
+fn super_call_from_array(
+    vm: &Vm,
+    pc: u32,
+    instruction: &op::SuperCallWithArgumentArray,
+    values: &mut op::SuperCallWithArgumentArrayValues,
+    argument_array: Gc<Array>,
+    argument_count: u32,
+) -> SlowPathControl {
     feedback::record_call(
         vm,
         instruction.call_feedback,

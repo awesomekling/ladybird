@@ -2021,8 +2021,8 @@ impl Generator<'_> {
         self.push_result_of(self.next_temporary(), |dst| op::GetSuperConstructor { dst });
     }
 
-    /// `super(...)`, with the array of arguments on top of the stack.
-    pub(super) fn super_call(&mut self) {
+    /// `super(...)`, with the array of arguments or a single iterable on top of the stack.
+    pub(super) fn super_call(&mut self, is_spread: bool) {
         let (arguments, _) = self.pop_operand();
         let (super_constructor, first_temporary) = self.pop_operand();
         let call_feedback = self.next_call_feedback();
@@ -2032,6 +2032,7 @@ impl Generator<'_> {
                 dst,
                 super_constructor,
                 arguments,
+                is_spread,
             });
             generator.put(op::BindThisFromSuperCall { result: dst });
         });
@@ -2041,7 +2042,7 @@ impl Generator<'_> {
     pub(super) fn super_call_with_operands(&mut self, argument_count: usize) {
         if argument_count > MAX_OPERAND_LIST_LENGTH {
             self.array(argument_count);
-            self.super_call();
+            self.super_call(false);
             return;
         }
         self.with_operands(argument_count, |generator, arguments| {

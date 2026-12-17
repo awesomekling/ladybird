@@ -121,6 +121,77 @@ describe("arguments of super()", () => {
         });
     });
 
+    test("a single spread into super() reads the iterable before constructing", () => {
+        class Base {
+            constructor(...args) {
+                this.args = args;
+            }
+        }
+        class Forward extends Base {
+            constructor() {
+                super(...arguments);
+            }
+        }
+        class Altered extends Base {
+            constructor(mutate, value) {
+                mutate(arguments);
+                super(...arguments);
+            }
+        }
+        repeat(i => expect(new Forward(i, i + 1).args).toEqual([i, i + 1]));
+        expect(new Forward().args).toEqual([]);
+        expect(
+            new Altered(args => {
+                args[0] = "changed";
+                args.length = 1;
+            }, 42).args
+        ).toEqual(["changed"]);
+        expect(
+            new Altered(args => {
+                args[Symbol.iterator] = function* () {
+                    yield this[1];
+                };
+            }, 42).args
+        ).toEqual([42]);
+        class Invalid extends null {
+            constructor(iterable) {
+                super(...iterable);
+            }
+        }
+        const throwing = {
+            [Symbol.iterator]() {
+                throw new Error("iterated");
+            },
+        };
+        expect(() => new Invalid(throwing)).toThrowWithMessage(Error, "iterated");
+    });
+
+    test("looking up the new target's prototype cannot change the spread arguments", () => {
+        class Base {
+            constructor(...args) {
+                this.args = args;
+            }
+        }
+        class Forward extends Base {
+            constructor(list) {
+                super(...list);
+            }
+        }
+        for (const length of [2, 32]) {
+            const list = [];
+            for (let i = 0; i < length; ++i) list.push(i);
+            const expected = list.slice();
+            const target = new Proxy(Base, {
+                get(object, key) {
+                    if (key === "prototype") list.length = 0;
+                    return object[key];
+                },
+            });
+            expect(Reflect.construct(Forward, [list], target).args).toEqual(expected);
+            expect(list.length).toBe(0);
+        }
+    });
+
     test("an array iterator that is changed is still used by the spread", () => {
         class A {
             constructor(...args) {

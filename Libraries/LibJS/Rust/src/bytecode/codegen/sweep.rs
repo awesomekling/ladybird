@@ -113,6 +113,15 @@ impl Generator<'_> {
             .then(|| (Operand::argument(rest_index), rest_index))
     }
 
+    fn sweep_identifier(&mut self, a: u32) {
+        if let Some(kind) = (a == N_ARGUMENTS).then(|| self.arguments_from_frame()).flatten() {
+            self.value_of_arguments_from_frame(kind);
+        } else {
+            let ident = self.identifier_of(Name(a));
+            self.value_of_identifier(ident);
+        }
+    }
+
     /// Goes through the rows from `first_row` up to `end_row`, which are all of some piece of code.
     pub(super) fn sweep_rows(&mut self, first_row: usize, end_row: usize) -> Result<(), OutOfStack> {
         let tree = self.tree;
@@ -138,14 +147,7 @@ impl Generator<'_> {
             let node = NodeId(row as u32);
             self.current_source_offset = SourceOffset(position);
             match row_tag {
-                tag::IDENT => {
-                    if let Some(kind) = (a == N_ARGUMENTS).then(|| self.arguments_from_frame()).flatten() {
-                        self.value_of_arguments_from_frame(kind);
-                    } else {
-                        let ident = self.identifier_of(Name(a));
-                        self.value_of_identifier(ident);
-                    }
-                }
+                tag::IDENT => self.sweep_identifier(a),
                 tag::IDENT_CALLEE => {
                     let ident = self.identifier_of(Name(a));
                     if self.builtin_abstract_operations_enabled
@@ -255,6 +257,20 @@ impl Generator<'_> {
                         row += 4;
                         continue;
                     }
+                    // A single spread can be iterated by the call without an intermediate array.
+                    if a == 0
+                        && row + 3 < end_row
+                        && tags[row + 1] == tag::IDENT
+                        && tags[row + 2] == tag::SPREAD
+                        && tags[row + 3] == tag::SUPER_CALL_ARRAY
+                    {
+                        self.current_source_offset = SourceOffset(positions[row + 1]);
+                        self.sweep_identifier(a_column[row + 1]);
+                        self.current_source_offset = SourceOffset(positions[row + 3]);
+                        self.super_call(true);
+                        row += 4;
+                        continue;
+                    }
                     self.array_begin(a as usize);
                 }
                 tag::SPREAD => self.append_element(true),
@@ -276,7 +292,7 @@ impl Generator<'_> {
                 tag::SUPER => self.value_of_super_this(),
                 tag::SUPER_CALLEE => self.value_of_super_constructor(),
                 tag::SUPER_CALL => self.super_call_with_operands(tree.node_list(b).len()),
-                tag::SUPER_CALL_ARRAY => self.super_call(),
+                tag::SUPER_CALL_ARRAY => self.super_call(false),
                 tag::SUPER_MEMBER => self.value_of_super_property(Some(Name(b)), false),
                 tag::SUPER_MEMBER_CALLEE => self.value_of_super_property(Some(Name(b)), true),
                 tag::SUPER_MEMBER_TARGET | tag::SUPER_MEMBER_DELETE => self.target_of_super_property(Some(Name(b))),
