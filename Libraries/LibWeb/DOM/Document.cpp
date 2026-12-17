@@ -2866,15 +2866,14 @@ void Document::set_quirks_mode(QuirksMode mode)
     record_style_environment_change(StyleEnvironmentChange::Everything);
 }
 
-void Document::set_needs_mathml_and_svg_user_agent_style_sheets()
+void Document::ensure_namespace_style_sheet(CSS::NamespaceStyleSheet sheet)
 {
-    if (m_needs_mathml_and_svg_user_agent_style_sheets)
+    if (has_flag(m_namespace_style_sheets, sheet))
         return;
-    m_needs_mathml_and_svg_user_agent_style_sheets = true;
+    m_namespace_style_sheets |= sheet;
 
-    // Two sheets join the user-agent origin, so no scope's rule cache survives. The elements they
-    // decide for are all in one of the two namespaces, and the element that brought them is
-    // arriving, so nothing already styled needs marking.
+    // A sheet joins the user-agent origin in every scope. The first element it could
+    // affect is just arriving, so nothing already styled needs marking.
     style_scope().invalidate_style_cache();
     for_each_shadow_root([](auto& shadow_root) {
         shadow_root.style_scope().invalidate_style_cache();

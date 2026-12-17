@@ -2245,13 +2245,14 @@ void Element::inserted()
     if (is_connected()) {
         if (has_element_state_flag(RustFFI::ELEMENT_STATE_STYLE_ATTRIBUTE_IS_DIRTY))
             document().mark_style_attribute_dirty(*this);
-        // The MathML and SVG user-agent sheets decide only for elements in their own namespaces, so
-        // the first such element to connect is what brings them into the document's user-agent
-        // origin. Asking here rather than at style time keeps a page without either from ever
-        // building their rules.
-        // OPTIMIZATION: An HTMLElement is always in the HTML namespace, which its class tells without its name.
-        if (!is_html_element() && (namespace_uri() == Namespace::MathML || namespace_uri() == Namespace::SVG))
-            document().set_needs_mathml_and_svg_user_agent_style_sheets();
+        // Each of these user-agent sheets only matches elements of its own namespace.
+        // OPTIMIZATION: An HTMLElement is always in the HTML namespace.
+        if (!is_html_element()) {
+            if (namespace_uri() == Namespace::SVG)
+                document().ensure_namespace_style_sheet(CSS::NamespaceStyleSheet::SVG);
+            else if (namespace_uri() == Namespace::MathML)
+                document().ensure_namespace_style_sheet(CSS::NamespaceStyleSheet::MathML);
+        }
         if (id().has_value())
             document().element_with_id_was_added({}, *this);
         if (m_has_name)

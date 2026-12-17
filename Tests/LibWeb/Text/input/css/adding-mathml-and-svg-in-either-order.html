@@ -1,0 +1,23 @@
+<!doctype html>
+<script src="../include.js"></script>
+<body>
+<script>
+    test(() => {
+        for (const first of ["svg", "math"]) {
+            const frame = document.body.appendChild(document.createElement("iframe"));
+            const doc = frame.contentDocument;
+            const host = doc.body.appendChild(doc.createElement("div"));
+            const shadow = host.attachShadow({ mode: "open" });
+            const style = element => frame.contentWindow.getComputedStyle(element);
+            const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+            const math = doc.createElementNS("http://www.w3.org/1998/Math/MathML", "mphantom");
+
+            // The first sheet is active when a node in another tree scope needs the second.
+            doc.body.append(first === "svg" ? svg : math);
+            println(`${first} first ${first === "svg" ? style(svg).overflow : style(math).visibility}`);
+            shadow.append(first === "svg" ? math : svg);
+            println(`both ${style(svg).overflow} ${style(math).visibility}`);
+            frame.remove();
+        }
+    });
+</script>

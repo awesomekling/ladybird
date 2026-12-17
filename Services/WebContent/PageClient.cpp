@@ -3199,7 +3199,8 @@ Vector<Web::CSS::StyleSheetIdentifier> PageClient::list_style_sheets() const
         });
     }
 
-    Web::CSS::StyleScope::for_each_user_agent_stylesheet(document && document->in_quirks_mode(), true, [&](auto&, auto const& identifier) {
+    using Web::CSS::NamespaceStyleSheet;
+    Web::CSS::StyleScope::for_each_user_agent_stylesheet(document && document->in_quirks_mode(), NamespaceStyleSheet::MathML | NamespaceStyleSheet::SVG, [&](auto&, auto const& identifier) {
         results.append(identifier);
     });
 
