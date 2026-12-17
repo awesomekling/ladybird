@@ -126,7 +126,8 @@ pub(crate) struct StyleImages {
     slot: NodeSlotId,
     /// The document of the box, which repaints as the images change.
     document: WeakImpl,
-    images: Box<[StyleImage]>,
+    // Keep a single image in the box that owns the client set.
+    images: SmallVec<[StyleImage; 1]>,
     /// https://w3c.github.io/paint-timing/#associated-background-image-requests
     /// NB: The element whose associated background image requests have the background images.
     background_image_element: Option<WeakImpl>,
@@ -346,7 +347,7 @@ pub unsafe extern "C" fn layout_attach_style_images(
     };
 
     const INLINE_IMAGES: usize = 8;
-    let mut images = Vec::with_capacity(1);
+    let mut images = SmallVec::new();
     let mut urls = SmallVec::<[_; INLINE_IMAGES]>::new();
     let mut add_image = |list, index: usize, value: Option<&StyleValueData>| {
         // Lookups use the original index within each list. The client set only needs the images.
@@ -402,7 +403,7 @@ pub unsafe extern "C" fn layout_attach_style_images(
         host: NonNull::from(host),
         slot,
         document,
-        images: images.into_boxed_slice(),
+        images,
         background_image_element,
         // SAFETY: Guaranteed by the caller.
         resources: names_resources.then(|| unsafe { WeakImpl::for_cell(resources) }),
