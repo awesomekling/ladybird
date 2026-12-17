@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 
 use crate::css::computed_value_types::{ComputedFilter, ComputedStyleValueHandle, MaskValues};
 use crate::css::computed_value_views::ComputedValuesView;
@@ -32,22 +32,19 @@ pub(crate) fn handle_value(handle: &ComputedStyleValueHandle) -> Option<&StyleVa
     unsafe { handle.pointer.cast::<StyleValueData>().as_ref() }
 }
 
-fn for_each_comma_item(value: &StyleValueData, mut f: impl FnMut(&StyleValueData) -> bool) -> bool {
-    if let StyleValueData::ValueList { values, separator, .. } = value
+pub(crate) fn iter_comma_items(value: &StyleValueData) -> impl Iterator<Item = &StyleValueData> {
+    let (list, single) = if let StyleValueData::ValueList { values, separator, .. } = value
         && *separator == SEPARATOR_COMMA
     {
-        return values.as_slice().iter().any(|item| f(item.data()));
-    }
-    f(value)
+        (values.as_slice(), None)
+    } else {
+        (&[][..], Some(value))
+    };
+    list.iter().map(|item| item.data()).chain(single)
 }
 
 pub(crate) fn comma_items(value: &StyleValueData) -> SmallVec<[&StyleValueData; 1]> {
-    if let StyleValueData::ValueList { values, separator, .. } = value
-        && *separator == SEPARATOR_COMMA
-    {
-        return values.as_slice().iter().map(|item| item.data()).collect();
-    }
-    smallvec![value]
+    iter_comma_items(value).collect()
 }
 
 pub(crate) fn is_abstract_image(value: &StyleValueData) -> bool {
@@ -73,7 +70,7 @@ pub(crate) fn background_layers_have_image(style: ComputedValuesView<'_>) -> boo
     let Some(value) = handle_value(&style.background().background_image) else {
         return false;
     };
-    for_each_comma_item(value, is_abstract_image)
+    iter_comma_items(value).any(is_abstract_image)
 }
 
 // A single stacking context or containing block decision asks about many properties.
@@ -181,14 +178,14 @@ fn mask_layers_reference_url(mask: &MaskValues) -> bool {
     let Some(value) = handle_value(&mask.mask_image) else {
         return false;
     };
-    for_each_comma_item(value, |item| matches!(item, StyleValueData::Url { .. }))
+    iter_comma_items(value).any(|item| matches!(item, StyleValueData::Url { .. }))
 }
 
 pub(crate) fn mask_layers_have_image(mask: &MaskValues) -> bool {
     let Some(value) = handle_value(&mask.mask_image) else {
         return false;
     };
-    for_each_comma_item(value, is_abstract_image)
+    iter_comma_items(value).any(is_abstract_image)
 }
 
 // https://drafts.csswg.org/css-masking-1/#the-mask-border-source

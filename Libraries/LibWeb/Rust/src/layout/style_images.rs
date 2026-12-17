@@ -34,7 +34,7 @@ use crate::painting::host::{FfiLayerImageList, FfiNaturalSize};
 use crate::painting::image_content::ImageContent;
 use crate::painting::layer_image_paint_facts::{LayerImagePaintFacts, LayerImagePaintFactsEntry};
 use crate::painting::paint_changes::set_layer_image_paint_facts;
-use crate::painting::style_queries::{comma_items, handle_value, is_abstract_image};
+use crate::painting::style_queries::{handle_value, is_abstract_image, iter_comma_items};
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
 
@@ -366,8 +366,10 @@ pub unsafe extern "C" fn layout_attach_style_images(
         (StyleImageList::Background, &style.background().background_image),
         (StyleImageList::Mask, &style.mask().mask_image),
     ] {
-        let values = handle_value(handle).map(comma_items).unwrap_or_default();
-        for (index, value) in values.into_iter().enumerate() {
+        let Some(value) = handle_value(handle) else {
+            continue;
+        };
+        for (index, value) in iter_comma_items(value).enumerate() {
             add_image(list, index, Some(value));
         }
     }
