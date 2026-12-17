@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::css::style::tree::StyleNodeID;
-use crate::layout::node_data::DomPaintFact;
+use crate::layout::node_data::{DomPaintFact, NodeFlag};
 use crate::painting::node_painting;
 use crate::painting::paint_read::PaintRead;
 use crate::painting::paintable_rows::PaintableRowReset;
@@ -395,7 +395,8 @@ impl<'tree> Commit<'_, 'tree> {
         // NB: A link without a containing block leaves the commit to find it among ancestors that may have changed,
         //     a navigable's viewport notes itself on every commit, and the paint of an inline box shows the lines of
         //     its line root.
-        node_facts::kind_is_box(kind)
+        node_facts::has_flag(data, NodeFlag::HasCommittedFragmentLink)
+            && node_facts::kind_is_box(kind)
             && kind != NodeKind::NavigableContainerViewport
             && !link.placement.containing_block.is_invalid()
             && !(holder.line_root_changes.any()
@@ -510,14 +511,20 @@ impl<'tree> Commit<'_, 'tree> {
             first.link
         };
         let has_more_fragments = fragments.len() > 1;
-        let keeps_committed_subtree = !has_more_fragments && self.keeps_committed_subtree(node, link);
         let arena = self.arena();
-        let (previous, link_change) = arena.with_committed_fragment_link(node, |previous_link| {
-            let previous = previous_link
-                .filter(|_| !keeps_committed_subtree)
-                .map(|link| RecommittedBox::of(arena, node, link));
-            (previous, link.change_from(previous_link))
-        });
+        let (keeps_committed_subtree, previous, link_change) =
+            if node_facts::has_flag(arena.data(node), NodeFlag::HasCommittedFragmentLink) {
+                let keeps = !has_more_fragments && self.keeps_committed_subtree(node, link);
+                arena.with_committed_fragment_link(node, |previous_link| {
+                    let previous = previous_link
+                        .filter(|_| !keeps)
+                        .map(|link| RecommittedBox::of(arena, node, link));
+                    (keeps, previous, link.change_from(previous_link))
+                })
+            } else {
+                // A box committing its first link has no fragment to reuse or compare.
+                (false, None, link.change_from(None))
+            };
         if let Some(shift) = link.placement.default_scroll_shift() {
             self.arena_mut().set_default_scroll_shift(
                 node,
@@ -719,7 +726,7 @@ impl<'tree> Commit<'_, 'tree> {
         let (wants_paintable, node_kind) = {
             let data = self.arena().data(node);
             let is_fragmented_inline = node_facts::node_is_fragmented_inline(data, node_facts::node_style_view(data));
-            let has_dom_node = !node_facts::has_flag(data, crate::layout::node_data::NodeFlag::Anonymous);
+            let has_dom_node = !node_facts::has_flag(data, NodeFlag::Anonymous);
             (
                 (has_used_values || (is_fragmented_inline && has_dom_node))
                     && node_painting::has_paintable(data.kind.get()),
