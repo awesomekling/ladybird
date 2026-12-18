@@ -101,11 +101,11 @@ mod tests {
         arena.populate_paintable_row(root);
         arena.paintable_rows_mut().paintable_data_mut(node).containing_block = root;
         let mut content = InlineContent {
-            inline_box_pieces: vec![InlineBoxPieceRecord {
+            inline_box_pieces: Box::new([InlineBoxPieceRecord {
                 node,
                 border_box_rect: rect.into(),
                 ..InlineBoxPieceRecord::default()
-            }],
+            }]),
             ..InlineContent::default()
         };
         content.index_inline_boxes();

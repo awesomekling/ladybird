@@ -589,7 +589,7 @@ impl<'a, A: PaintRead> InlineCursor<'a, A> {
             let dom_offset = |offset| {
                 self.arena.dom_offset_for_rendered_text_offset(
                     node,
-                    fragment.start + offset,
+                    fragment.start() + offset,
                     RenderedTextBoundary::Start,
                 )
             };
@@ -1109,7 +1109,9 @@ impl<'a, A: PaintRead> InlineCursor<'a, A> {
                     downstream: !at_cluster_end,
                 });
             }
-            (LineEdge::End, _) if self.only_collapsible_whitespace_follows(fragment) => fragment.dom_end_offset_in_node(),
+            (LineEdge::End, _) if self.only_collapsible_whitespace_follows(fragment) => {
+                fragment.dom_end_offset_in_node()
+            }
             (LineEdge::End, _) => fragment.dom_end_offset_with_trailing_whitespace(),
             _ => fragment.dom_start_offset_in_node(),
         };
@@ -1125,7 +1127,7 @@ impl<'a, A: PaintRead> InlineCursor<'a, A> {
         ) {
             return false;
         }
-        let end = fragment.start + fragment.length_in_code_units;
+        let end = fragment.start() + fragment.length_in_code_units();
         let is_space_or_tab = |unit: &u16| *unit == u16::from(b' ') || *unit == u16::from(b'\t');
         self.arena.rendered_text(fragment.layout_node).is_some_and(|rendered| {
             rendered
