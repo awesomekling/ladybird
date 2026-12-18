@@ -508,9 +508,9 @@ pub(crate) fn timer_nesting_level_of_currently_running_task(vm: &Vm) -> u32 {
 struct JobCallbackHostDefined {
     /// [[IncumbentSettings]]
     incumbent_settings: CppEnvironmentSettingsObject,
-    /// The realm and script or module of [[ActiveScriptContext]], or no realm if it is null. The execution context
-    /// itself is only made when the callback is called, since most of these callbacks outlive it by far.
-    active_script_realm: Option<Gc<Realm>>,
+    /// The script or module of [[ActiveScriptContext]], or Empty if it is null. The execution context itself is only
+    /// made when the callback is called, since most of these callbacks outlive it by far, and its realm is that of the
+    /// script or module, which active_script_realm() finds again then.
     active_script_or_module: ScriptOrModule,
 }
 
@@ -545,7 +545,6 @@ fn host_make_job_callback(vm: &Vm, callable: Gc<FunctionObject>) -> Gc<JobCallba
     //    settings, [[ActiveScriptContext]]: script execution context } }.
     let host_defined = JOB_CALLBACK_HOST_DEFINED_CLASS.allocate(vm, |_| JobCallbackHostDefined {
         incumbent_settings,
-        active_script_realm: script_realm,
         active_script_or_module,
     });
     let custom_data = ForeignCellSlot::empty();
@@ -572,7 +571,9 @@ fn host_call_job_callback(
     let incumbent_settings = &host_defined.incumbent_settings;
 
     // 2. Let script execution context be callback.[[HostDefined]].[[ActiveScriptContext]].
-    let script_execution_context = host_defined.active_script_realm.map(|realm| {
+    // NB: The realm and the [[HostDefined]] of a script or module never change, so this is the realm that
+    //     HostMakeJobCallback found, and None exactly where it kept Empty.
+    let script_execution_context = active_script_realm(host_defined.active_script_or_module).map(|realm| {
         let context = OwnedExecutionContext::create(0, 0, 0);
         context.set_realm(Some(realm));
         context.set_script_or_module(host_defined.active_script_or_module);
