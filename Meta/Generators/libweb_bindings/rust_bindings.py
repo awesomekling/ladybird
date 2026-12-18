@@ -1581,6 +1581,18 @@ def write_rust_interface(
     method_documentation = "".join(
         f"/// - `{signature}`\n" for signature in implementation_method_signatures(context, interface, members)
     )
+    if is_event_interface(interface, context):
+        # NB: An event finds what wraps it through the class of its cell, see EventCellClass.
+        cell_class_definition = f"""    /// The class of the cells of the objects of the interface, with what wraps an object of the interface.
+    static CELL_CLASS: crate::dom::event::EventCellClass<Implementation> =
+        crate::dom::event::EventCellClass::new(cell_class("{interface.name}"));
+"""
+        cell_class_reference = "&CELL_CLASS.class"
+    else:
+        cell_class_definition = f"""    /// The class of the cells of the objects of the interface.
+    static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class("{interface.name}");
+"""
+        cell_class_reference = "&CELL_CLASS"
     out.write(
         f"""
 /// The bindings of {interface.name}, which call these methods of its implementation, {implementation}:
@@ -1591,11 +1603,9 @@ def write_rust_interface(
     /// Web::Bindings::InterfaceName::{interface.name}.
     pub(crate) const INTERFACE_NAME: u16 = {interface_name_value};
 
-    /// The class of the cells of the objects of the interface.
-    static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class("{interface.name}");
-
+{cell_class_definition}
     impl Interface for Implementation {{
-        const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
+        const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = {cell_class_reference};
         const INTERFACE_NAME: u16 = INTERFACE_NAME;
         const NAME: &'static str = "{interface.namespaced_name}";
         const UNFORGEABLE_ATTRIBUTES_INTERFACE: Option<u16> = {unforgeable_attributes_interface};

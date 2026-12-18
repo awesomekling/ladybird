@@ -442,13 +442,17 @@ pub(in crate::bindings) fn this_implementation<'vm, T: Interface>(
 #[derive(Clone, Copy)]
 pub(crate) struct InterfaceWrapper(fn(&BrandedCallContext<'_>, *mut c_void) -> Gc<Object>);
 
+/// The entry of an InterfaceWrapper of `T`, which only InterfaceWrapper::wrap() calls, with the live cell of an object
+/// of the interface.
+fn wrap_cell_of<T: Interface>(cx: &BrandedCallContext<'_>, cell: *mut c_void) -> Gc<Object> {
+    // SAFETY: Guaranteed by the caller of InterfaceWrapper::wrap().
+    let object = unsafe { cell_if_abi::<T>(cell) };
+    wrap(cx, object.expect("the object is of the interface"))
+}
+
 impl InterfaceWrapper {
-    pub(crate) fn of<T: Interface>() -> Self {
-        Self(|cx, cell| {
-            // SAFETY: Guaranteed by the caller of wrap().
-            let object = unsafe { cell_if_abi::<T>(cell) };
-            wrap(cx, object.expect("the object is of the interface"))
-        })
+    pub(crate) const fn of<T: Interface>() -> Self {
+        Self(wrap_cell_of::<T>)
     }
 
     /// # Safety

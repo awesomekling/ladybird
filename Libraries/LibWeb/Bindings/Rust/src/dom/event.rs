@@ -16,8 +16,10 @@ use core::ptr::NonNull;
 
 use ak::{Utf16FlyString, Utf16String};
 use libjs_rust::api::{
-    Array, Gc, MarkedVec, Object, Realm, ThrowCompletionOr, Trace, Value, Vm, host_data_of, is_host_instance_of,
+    Array, EmbedderClass, Gc, MarkedVec, Object, Realm, ThrowCompletionOr, Trace, Value, Vm, host_data_of,
+    is_host_instance_of,
 };
+use libjs_rust::gc::class::{Class, class_of};
 use libweb_rust::dom::bindings::{self as dom_bindings, EventCell, EventTargetCell, OnMainThreadByContract};
 use libweb_rust::dom::direct_getters::Field;
 use libweb_rust::dom::event::{EVENT_CORE_OFFSET, EventCore, EventKind};
@@ -70,8 +72,30 @@ unsafe impl<T: Interface> EventInterface for T {}
 #[repr(C)]
 pub(crate) struct Event {
     core: EventCore,
-    #[gc(untraced)]
-    interface_wrapper: InterfaceWrapper,
+}
+
+/// The class of the cells of the objects of an interface that is Event or inherits from it, which the generated
+/// bindings of the interface define once, with what wraps an object of exactly that interface.
+///
+/// NB: An event finds its wrapper entry through the class of its cell, rather than keeping a copy in each event.
+#[repr(C)]
+pub(crate) struct EventCellClass<T: Trace + 'static> {
+    /// The class of the cells, at the start so that the class of a cell is also its EventCellClass.
+    pub(crate) class: EmbedderClass<Wrapped<T>>,
+    wrapper: InterfaceWrapper,
+}
+
+// NB: The class is the only field of an EmbedderClass that has a size, so it is at its start.
+const _: () = assert!(size_of::<EmbedderClass<Wrapped<Event>>>() == size_of::<Class>());
+
+#[cfg_attr(not(web_idl_bindings), allow(dead_code))]
+impl<T: EventInterface> EventCellClass<T> {
+    pub(crate) const fn new(class: EmbedderClass<Wrapped<T>>) -> Self {
+        Self {
+            class,
+            wrapper: InterfaceWrapper::of::<T>(),
+        }
+    }
 }
 
 const _: () = assert!(Wrapped::<Event>::IMPLEMENTATION_OFFSET_IN_CELL + offset_of!(Event, core) == EVENT_CORE_OFFSET);
@@ -169,10 +193,7 @@ impl Event {
         core.set_is_trusted(true);
 
         // 5. Return event.
-        Self {
-            core,
-            interface_wrapper: InterfaceWrapper::of::<T>(),
-        }
+        Self { core }
     }
 
     /// https://dom.spec.whatwg.org/#concept-event-create
@@ -497,8 +518,11 @@ impl AnyEvent {
     }
 
     pub(crate) fn wrap(self, cx: &BrandedCallContext<'_>) -> Gc<Object> {
-        // SAFETY: The event is live.
-        unsafe { self.0.interface_wrapper.wrap(cx, self.as_ptr()) }
+        // SAFETY: The generated bindings of every interface that is Event or inherits from it allocate its cells with
+        //         the class at the start of a static EventCellClass, whose layout does not depend on the interface.
+        let class = unsafe { &*core::ptr::from_ref(class_of(self.0)).cast::<EventCellClass<Event>>() };
+        // SAFETY: The event is live, and the entry is that of the interface of its cell.
+        unsafe { class.wrapper.wrap(cx, self.as_ptr()) }
     }
 
     pub(crate) fn cell(&self) -> &EventCell {
