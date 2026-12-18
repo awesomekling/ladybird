@@ -28,20 +28,43 @@ crate::stage::main_thread_ffi_entries!(without_host);
 /// The highest generation of a slot, after which it starts again at 1, so that an identity fits in 53 bits.
 const MAX_GENERATION: u32 = (1 << 21) - 1;
 
+/// A slot of the directory, packed to 12 bytes, as there is one for every node ever named.
+///
+/// NB: `word` holds the node the slot names while it is taken, and while it is free the free slot freed after this one,
+///     shifted left once with the low bit set. A node is aligned, so its address never has the low bit set.
 #[derive(Clone, Copy)]
+#[repr(C, packed(4))]
 struct Slot {
-    /// The node the slot names, while it is taken.
-    node: Option<NonNull<NodeCell>>,
+    word: *mut NodeCell,
     generation: u32,
-    /// The free slot freed after this one, while this one is free.
-    next_free: u32,
 }
 
+const _: () = assert!(size_of::<Slot>() == 12);
+
 const FREE_SLOT: Slot = Slot {
-    node: None,
+    word: free_word(0),
     generation: 0,
-    next_free: 0,
 };
+
+const fn free_word(next_free: u32) -> *mut NodeCell {
+    (((next_free as usize) << 1) | 1) as *mut NodeCell
+}
+
+impl Slot {
+    /// The node the slot names, while it is taken.
+    fn node(self) -> Option<NonNull<NodeCell>> {
+        let word = self.word;
+        if word as usize & 1 != 0 {
+            return None;
+        }
+        NonNull::new(word)
+    }
+
+    /// The free slot freed after this one, while this one is free.
+    fn next_free(self) -> u32 {
+        (self.word as usize >> 1) as u32
+    }
+}
 
 struct Directory {
     slots: Vec<Slot>,
@@ -93,7 +116,7 @@ pub(crate) fn unique_id(main_thread: &mut MainThread<'_>, node: NodeRef) -> i64 
     }
     let mut index = directory.oldest_free;
     if index != 0 {
-        directory.oldest_free = directory.slots[index as usize].next_free;
+        directory.oldest_free = directory.slots[index as usize].next_free();
         if directory.oldest_free == 0 {
             directory.newest_free = 0;
         }
@@ -104,7 +127,7 @@ pub(crate) fn unique_id(main_thread: &mut MainThread<'_>, node: NodeRef) -> i64 
     let slot = &mut directory.slots[index as usize];
     // NB: A generation is never zero, so neither is an identity.
     slot.generation = (slot.generation % MAX_GENERATION) + 1;
-    slot.node = Some(NonNull::from(node.cell()));
+    slot.word = NonNull::from(node.cell()).as_ptr();
     node_slot.set(index);
     unique_id_of_slot(directory, index)
 }
@@ -120,10 +143,9 @@ fn free_slot(main_thread: &mut MainThread<'_>, node: NodeRef) {
     }
     let directory = directory(main_thread);
     let slot = &mut directory.slots[index as usize];
-    slot.node = None;
-    slot.next_free = 0;
+    slot.word = free_word(0);
     if directory.newest_free != 0 {
-        directory.slots[directory.newest_free as usize].next_free = index;
+        directory.slots[directory.newest_free as usize].word = free_word(index);
     } else {
         directory.oldest_free = index;
     }
@@ -166,11 +188,11 @@ fn live_node_slot(main_thread: &mut MainThread<'_>, unique_id: i64) -> Option<No
     let index = (unique_id & 0xffff_ffff) as usize;
     let generation = (unique_id >> 32) as u32;
     let directory = directory(main_thread);
-    let slot = directory.slots.get(index)?;
+    let slot = *directory.slots.get(index)?;
     if slot.generation != generation {
         return None;
     }
-    slot.node
+    slot.node()
 }
 
 /// The node whose unique ID is `unique_id`, or none where no live node has it.
