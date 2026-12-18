@@ -2941,6 +2941,10 @@ impl CompoundMemo {
     /// Forget every answer, for the next element, holding a slot for each of `slots`.
     fn start(&mut self, slots: usize) {
         if self.stamps.len() < slots {
+            // NB: The slots only grow as rules arrive, and the memo keeps them for as long as it lives, so it holds
+            //     exactly as many as asked for rather than doubling.
+            self.stamps.reserve_exact(slots - self.stamps.len());
+            self.answers.reserve_exact(slots - self.answers.len());
             self.stamps.resize(slots, 0);
             self.answers.resize(slots, 0);
         }
