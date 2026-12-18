@@ -517,9 +517,17 @@ impl Drop for TextStateMut<'_> {
 /// How many text states a chunk of [`TextSlots::states`] holds: a write after a fork copies this many.
 const TEXT_STATES_PER_CHUNK: usize = 64;
 
+/// The slice of a text node's characters a split box renders, in UTF-16 code units. Text lengths fit in 32 bits
+/// (a UTF-16 string counts its code units in a u32), so a text row's state need not spend a pair of usizes on it.
+#[derive(Clone, Copy, Default)]
+struct TextSourceSlice {
+    start: u32,
+    length: u32,
+}
+
 #[derive(Clone, Default)]
 struct TextNodeState {
-    source_range: Option<FfiTextSourceRange>,
+    source_range: Option<TextSourceSlice>,
     first_letter: NodeSlotId,
     /// Whether the slice ends where a writing suggestion shows. See [`LayoutNodeArena::set_writing_suggestion_slices`].
     precedes_writing_suggestion: bool,
@@ -1198,11 +1206,16 @@ impl HostStyle {
 }
 
 #[derive(Clone, Copy, Default)]
+// OPTIMIZATION: Whether a commit met the link is a flag beside the generation, not an Option around the holder, which
+//               would take a word of its own: an invalid holder means the top of a pass.
 struct CommittedLinkHolder {
     generation: u8,
-    holder: Option<NodeSlotId>,
+    was_met: bool,
+    holder: NodeSlotId,
     met_at_commit: u32,
 }
+
+const _: () = assert!(size_of::<CommittedLinkHolder>() == 12);
 
 #[derive(Clone)]
 struct MathLayoutFacts {
@@ -1609,7 +1622,8 @@ impl LayoutNodeArena {
         }
         self.committed_link_holders[index] = CommittedLinkHolder {
             generation: id.generation(),
-            holder: Some(holder),
+            was_met: true,
+            holder,
             met_at_commit: commit,
         };
     }
@@ -1619,7 +1633,8 @@ impl LayoutNodeArena {
         self.committed_link_holders
             .get(id.slot_index() as usize)
             .filter(|holder| holder.generation == id.generation())
-            .and_then(|holder| holder.holder.map(|node| (node, holder.met_at_commit)))
+            .filter(|holder| holder.was_met)
+            .map(|holder| (holder.holder, holder.met_at_commit))
     }
 
     pub(crate) fn take_pass_level_committed_links(&mut self) -> Vec<NodeSlotId> {
@@ -6365,12 +6380,14 @@ impl LayoutNodeArena {
         assert_eq!(self.data(first_letter).kind.get(), NodeKind::TextNode);
         assert_eq!(self.data(remainder).kind.get(), NodeKind::TextNode);
         assert!(letter_end <= source_length);
-        self.text_node_state_mut(first_letter).source_range = Some(FfiTextSourceRange {
+        let letter_end = u32::try_from(letter_end).expect("text lengths fit in u32");
+        let source_length = u32::try_from(source_length).expect("text lengths fit in u32");
+        self.text_node_state_mut(first_letter).source_range = Some(TextSourceSlice {
             start: 0,
             length: letter_end,
         });
         let mut remainder_state = self.text_node_state_mut(remainder);
-        remainder_state.source_range = Some(FfiTextSourceRange {
+        remainder_state.source_range = Some(TextSourceSlice {
             start: letter_end,
             length: source_length - letter_end,
         });
@@ -6466,10 +6483,10 @@ impl LayoutNodeArena {
         // NB: A slice's range was taken from the text when its ::first-letter split was built. The text can change
         //     or leave the document before the next tree build replaces the split, and a layout in the meantime
         //     renders the part of the range that the current text still has.
-        let start = range.start.min(source_length);
+        let start = (range.start as usize).min(source_length);
         FfiTextSourceRange {
             start,
-            length: range.length.min(source_length - start),
+            length: (range.length as usize).min(source_length - start),
         }
     }
 
