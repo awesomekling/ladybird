@@ -30,6 +30,10 @@
       ]
     },
     {
+      "name": "d3d12-memory-allocator",
+      "platform": "windows"
+    },
+    {
       "name": "dbus",
       "default-features": false,
       "platform": "linux | freebsd"
@@ -331,6 +335,10 @@
     {
       "name": "dav1d",
       "version": "1.5.4#0"
+    },
+    {
+      "name": "d3d12-memory-allocator",
+      "version": "3.2.0#0"
     },
     {
       "name": "dbus",

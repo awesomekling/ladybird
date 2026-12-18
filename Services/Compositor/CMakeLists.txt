@@ -69,7 +69,8 @@ if (HAS_FONTCONFIG)
 endif()
 
 if (HAS_DIRECTX)
-    target_sources(compositorservice PRIVATE Direct3DCompletionFence.cpp)
+    target_sources(compositorservice PRIVATE Direct3DCompletionFence.cpp SkiaDirect3DMemoryAllocator.cpp)
+    target_link_libraries(compositorservice PRIVATE GPUOpen::D3D12MemoryAllocator)
 endif()
 
 if (HAS_VULKAN)
