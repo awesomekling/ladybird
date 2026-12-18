@@ -252,11 +252,14 @@ pub struct Promise {
     /// direct resolve() of a promise nothing else resolves.
     has_resolver: Cell<bool>,
     result: Cell<Value>, // [[PromiseResult]]
+    /// [[PromiseFulfillReactions]] and [[PromiseRejectReactions]], as (fulfill, reject) pairs.
+    /// NB: PerformPromiseThen is the only thing that appends to these lists, and it always appends one reaction to each,
+    ///     so the two lists always have the same length and are kept together in one Vec.
     #[gc(owned = "only the mutator changes the reactions, and only the promise's destructor frees them")]
-    fulfill_reactions: GcRefCell<Vec<Gc<PromiseReaction>>>, // [[PromiseFulfillReactions]]
-    #[gc(owned = "only the mutator changes the reactions, and only the promise's destructor frees them")]
-    reject_reactions: GcRefCell<Vec<Gc<PromiseReaction>>>, // [[PromiseRejectReactions]]
+    reactions: GcRefCell<Vec<(Gc<PromiseReaction>, Gc<PromiseReaction>)>>,
 }
+
+const _: () = assert!(size_of::<Promise>() == 80);
 
 define_cell!(
     Promise,
@@ -268,8 +271,7 @@ define_cell!(
 // Promise::external_memory_size(), which counts the reactions in place of the storage Object counts.
 impl ExternalMemorySize for Promise {
     fn external_memory_size(&self) -> usize {
-        self.fulfill_reactions.borrow().capacity() * size_of::<Gc<PromiseReaction>>()
-            + self.reject_reactions.borrow().capacity() * size_of::<Gc<PromiseReaction>>()
+        self.reactions.borrow().capacity() * size_of::<(Gc<PromiseReaction>, Gc<PromiseReaction>)>()
     }
 }
 
@@ -301,8 +303,7 @@ impl Promise {
             is_handled: Cell::new(false),
             has_resolver: Cell::new(false),
             result: Cell::new(Value::UNDEFINED),
-            fulfill_reactions: GcRefCell::new(Vec::new()),
-            reject_reactions: GcRefCell::new(Vec::new()),
+            reactions: GcRefCell::new(Vec::new()),
         }
     }
 
@@ -544,8 +545,7 @@ impl Promise {
 
         // 7. Perform TriggerPromiseReactions(reactions, value).
         self.trigger_reactions(vm);
-        drop(self.fulfill_reactions.replace(Vec::new()));
-        drop(self.reject_reactions.replace(Vec::new()));
+        drop(self.reactions.replace(Vec::new()));
 
         // 8. Return unused.
     }
@@ -577,8 +577,7 @@ impl Promise {
 
         // 8. Perform TriggerPromiseReactions(reactions, reason).
         self.trigger_reactions(vm);
-        drop(self.fulfill_reactions.replace(Vec::new()));
-        drop(self.reject_reactions.replace(Vec::new()));
+        drop(self.reactions.replace(Vec::new()));
 
         // 9. Return unused.
     }
@@ -586,16 +585,13 @@ impl Promise {
     // 27.2.1.8 TriggerPromiseReactions ( reactions, argument ), https://tc39.es/ecma262/#sec-triggerpromisereactions
     fn trigger_reactions(&self, vm: &Vm) {
         assert!(self.is_settled());
-        let reactions = if self.state.get() == PromiseState::Fulfilled {
-            &self.fulfill_reactions
-        } else {
-            &self.reject_reactions
-        };
+        let fulfilled = self.state.get() == PromiseState::Fulfilled;
 
         // 1. For each element reaction of reactions, do
-        let reaction_count = reactions.borrow().len();
+        let reaction_count = self.reactions.borrow().len();
         for index in 0..reaction_count {
-            let reaction = reactions.borrow()[index];
+            let (fulfill_reaction, reject_reaction) = self.reactions.borrow()[index];
+            let reaction = if fulfilled { fulfill_reaction } else { reject_reaction };
 
             // a. Let job be NewPromiseReactionJob(reaction, argument).
             let job = create_promise_reaction_job(vm, reaction, self.result.get());
@@ -661,12 +657,10 @@ impl Promise {
             // 9. If promise.[[PromiseState]] is pending, then
             PromiseState::Pending => {
                 // a. Append fulfillReaction as the last element of the List that is promise.[[PromiseFulfillReactions]].
-                let fulfill_reaction = create_fulfill_reaction();
-                self.fulfill_reactions.borrow_mut(vm).push(fulfill_reaction);
-
                 // b. Append rejectReaction as the last element of the List that is promise.[[PromiseRejectReactions]].
+                let fulfill_reaction = create_fulfill_reaction();
                 let reject_reaction = create_reject_reaction();
-                self.reject_reactions.borrow_mut(vm).push(reject_reaction);
+                self.reactions.borrow_mut(vm).push((fulfill_reaction, reject_reaction));
             }
             // 10. Else if promise.[[PromiseState]] is fulfilled, then
             PromiseState::Fulfilled => {
