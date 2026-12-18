@@ -56,6 +56,11 @@ impl VectorImageKey {
 /// How many renderings an SVG image's document keeps: the oldest goes first.
 const KEPT_RENDERINGS: usize = 10;
 
+/// How many bytes of records the renderings newer than a kept one may hold. An image that is drawn at a few sizes at
+/// once keeps them all, while one with large records that is resized over and over, which asks for each size once,
+/// keeps the last few.
+const KEPT_BYTES_BEFORE_A_RENDERING: usize = 8 * 1024 * 1024;
+
 /// The renderings of an SVG image's document, oldest first.
 #[derive(Default)]
 pub(crate) struct VectorImageCache {
@@ -71,10 +76,17 @@ impl VectorImageCache {
 
     fn keep(&mut self, key: VectorImageKey, vector_image: Arc<VectorImageRecords>) {
         self.renderings.retain(|(rendered_key, _)| *rendered_key != key);
-        if self.renderings.len() >= KEPT_RENDERINGS {
-            self.renderings.remove(0);
-        }
         self.renderings.push((key, vector_image));
+        let mut newer_bytes = 0;
+        let mut kept = 0;
+        for (_, rendering) in self.renderings.iter().rev() {
+            if kept == KEPT_RENDERINGS || newer_bytes >= KEPT_BYTES_BEFORE_A_RENDERING {
+                break;
+            }
+            newer_bytes += rendering.records.len();
+            kept += 1;
+        }
+        self.renderings.drain(..self.renderings.len() - kept);
     }
 
     pub(crate) fn clear(&mut self) {
