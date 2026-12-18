@@ -537,6 +537,9 @@ struct TextNodeState {
     generated_text: Option<ak::Utf16String>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<TextNodeState>() == 80);
+
 /// How far a document's rows have been written. See [`LayoutNodeArena::rows_version`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct RowsVersion {
