@@ -892,7 +892,7 @@ impl LayoutNodeArena {
                 .dirty_boxes
                 .note_removed(RemovedBoxBlocks {
                     slot: id,
-                    node_handles: handles.map(Arc::unwrap_or_clone).unwrap_or_default(),
+                    node_handles: handles,
                     former_paint_parent,
                 });
         } else {
