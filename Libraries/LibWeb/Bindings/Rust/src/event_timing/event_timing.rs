@@ -12,6 +12,7 @@ use ak::Utf16String;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Trace, Vm};
 
 use libweb_rust::dom::bindings::{self as dom_bindings, EventCell, EventTargetCell};
+use libweb_rust::dom::strings::units_equal_ascii;
 
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::relevant_settings_object;
@@ -61,6 +62,10 @@ pub(crate) struct WindowEventTimingState {
     // interactionCount, an integer which counts the total number of distinct user interactions, for which there was a
     // unique interactionId computed via computing interactionId.
     interaction_count: Cell<u64>,
+    // OPTIMIZATION: The number of events of each type that were dispatched without a timing entry, as no entry of
+    //               theirs could be observed, which the next rendering update adds to eventCounts.
+    #[gc(untraced)]
+    pending_event_counts: RefCell<Vec<(Utf16String, u64)>>,
 }
 
 static WINDOW_EVENT_TIMING_STATE_CLASS: EmbedderClass<WindowEventTimingState> =
@@ -91,6 +96,7 @@ impl WindowEventTimingState {
             last_click_interaction_value: Cell::new(None),
             event_counts: Cell::new(None),
             interaction_count: Cell::new(0),
+            pending_event_counts: RefCell::default(),
         })
     }
 
@@ -168,6 +174,14 @@ impl WindowEventTimingState {
         match pointer_map.iter_mut().find(|(key, _)| *key == pointer_id) {
             Some(entry) => entry.1 = value,
             None => pointer_map.push((pointer_id, value)),
+        }
+    }
+
+    fn increment_pending_event_count(&self, name: Utf16String) {
+        let mut pending_event_counts = self.pending_event_counts.borrow_mut();
+        match pending_event_counts.iter_mut().find(|(key, _)| *key == name) {
+            Some(entry) => entry.1 += 1,
+            None => pending_event_counts.push((name, 1)),
         }
     }
 
@@ -612,7 +626,7 @@ fn set_event_timing_entry_duration(
 
 fn has_pending_event_timing_entries(vm: &Vm, window: &CppWindow) -> bool {
     let state = window.event_timing_state(vm);
-    if !state.entries_to_be_queued.borrow().is_empty() {
+    if !state.entries_to_be_queued.borrow().is_empty() || !state.pending_event_counts.borrow().is_empty() {
         return true;
     }
     state
@@ -634,6 +648,7 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
 
     // OPTIMIZATION: There is nothing to do while no event has been timed.
     if state.entries_to_be_queued.borrow().is_empty()
+        && state.pending_event_counts.borrow().is_empty()
         && state.pending_pointer_downs.borrow().is_empty()
         && state.pending_key_downs.borrow().is_empty()
     {
@@ -670,6 +685,16 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
                     .then_with(|| lhs.dispatch_order.cmp(&rhs.dispatch_order))
             })
     };
+
+    // OPTIMIZATION: Events that were dispatched without a timing entry, see web_dom_initialize_event_timing, are counted
+    //               as step 5 of setting their entry's duration would.
+    let pending_event_counts = core::mem::take(&mut *state.pending_event_counts.borrow_mut());
+    if !pending_event_counts.is_empty() {
+        let event_counts = state.event_counts(vm);
+        for (name, count) in &pending_event_counts {
+            event_counts.increase_by(name, *count);
+        }
+    }
 
     // 3. For each timingEntry in window's entries to be queued:
     // 4. Set window's entries to be queued to an empty list.
@@ -731,6 +756,13 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
     }
 }
 
+fn event_type_is_pending_until_interaction(event: AnyEvent) -> bool {
+    let r#type = event.core().r#type();
+    ["pointerdown", "keydown"]
+        .iter()
+        .any(|pending_type| units_equal_ascii(r#type.as_units(), pending_type))
+}
+
 /// Steps 1 and 2 of the event timing modifications of dispatch for `event`, whose target's relevant global object is
 /// `window`, which the dispatch in libweb_rust calls through its event hooks: answers the timing entry.
 /// https://w3c.github.io/event-timing/#sec-modifications-DOM
@@ -745,6 +777,31 @@ pub extern "C" fn web_dom_initialize_event_timing(
 
     // 1. Let interactionId be the result of computing interactionId given event.
     let interaction_id = compute_interaction_id(vm, event, &window);
+
+    // OPTIMIZATION: An event whose timing entry nobody can observe gets no entry, and is only counted in eventCounts by
+    //               the next rendering update. That is the case for an event without an interactionId, which is not a
+    //               pointerdown or keydown that may later be given one, while no observer observes "event" entries, and
+    //               once entries to be queued hold as many entries as the "event" performance entry buffer can still
+    //               take. All entries of one rendering update get the same rendering timestamp, so their durations do
+    //               not increase in dispatch order, and they are buffered in dispatch order, so a later entry could
+    //               neither be buffered nor delivered. A long script that dispatches many events would otherwise keep
+    //               every entry, and its target selector, until then.
+    if interaction_id == 0 && !event_type_is_pending_until_interaction(event) {
+        let state = window.event_timing_state(vm);
+        let event_entry_type = Utf16String::from_utf8("event");
+        let timeline = PerformanceTimeline::of(vm, window.realm());
+        let entries_to_be_queued = state.entries_to_be_queued.borrow().len() as u64;
+        if !timeline.has_performance_observer_for_entry_type(&event_entry_type)
+            && timeline
+                .remaining_performance_entry_buffer_capacity(&event_entry_type)
+                .is_some_and(|remaining_capacity| entries_to_be_queued >= remaining_capacity)
+        {
+            state.increment_pending_event_count(event.core().r#type().into());
+            // SAFETY: The Window is live.
+            unsafe { web_event_timing_request_frame(window.as_ptr()) };
+            return core::ptr::null_mut();
+        }
+    }
 
     // 2. Let timingEntry be the result of initializing event timing given event, the current high resolution time, and
     //    interactionId.

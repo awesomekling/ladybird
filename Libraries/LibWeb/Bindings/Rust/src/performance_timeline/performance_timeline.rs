@@ -293,6 +293,31 @@ impl PerformanceTimeline {
         result
     }
 
+    /// Whether a registered performance observer of this global object observes entries of `entry_type`.
+    pub(crate) fn has_performance_observer_for_entry_type(&self, entry_type: &Utf16String) -> bool {
+        self.registered_performance_observer_objects
+            .borrow()
+            .iter()
+            .any(|registered_observer| {
+                registered_observer
+                    .options_list()
+                    .iter()
+                    .any(|options| match &options.entry_types {
+                        Some(entry_types) => entry_types.contains(entry_type),
+                        None => options.r#type.as_ref() == Some(entry_type),
+                    })
+            })
+    }
+
+    /// How many more entries the performance entry buffer of `entry_type` can take, if it has a maxBufferSize.
+    pub(crate) fn remaining_performance_entry_buffer_capacity(&self, entry_type: &Utf16String) -> Option<u64> {
+        self.with_relevant_performance_entry_tuple(entry_type, |tuple| {
+            tuple
+                .max_buffer_size
+                .map(|max_buffer_size| max_buffer_size.saturating_sub(tuple.performance_entry_buffer.len() as u64))
+        })
+    }
+
     pub(crate) fn register_performance_observer(&self, vm: &Vm, observer: Ref<PerformanceObserver>) {
         if !self.has_registered_performance_observer(observer) {
             self.registered_performance_observer_objects

@@ -42,6 +42,10 @@ impl EventCounts {
     }
 
     pub(crate) fn increment(&self, event_type: &Utf16String) {
+        self.increase_by(event_type, 1);
+    }
+
+    pub(crate) fn increase_by(&self, event_type: &Utf16String, count: u64) {
         let mut entries = self.entries.borrow_mut();
         // OPTIMIZATION: An event's type of up to seven characters is stored inline, as the string of the list is, so
         //               look for the same string first, and compare characters only if that finds nothing.
@@ -51,7 +55,7 @@ impl EventCounts {
             .position(|entry| entry.0.raw_identity() == identity)
             .or_else(|| entries.iter().position(|entry| &entry.0 == event_type))
             .expect("eventCounts contains every event type considered for Event Timing");
-        entries[index].1 += 1;
+        entries[index].1 += count;
     }
 }
 
