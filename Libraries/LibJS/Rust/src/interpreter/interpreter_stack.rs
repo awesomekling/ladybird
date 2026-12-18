@@ -4,9 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#[cfg(windows)]
-use std::alloc::{Layout, alloc, dealloc};
-
 use core::cell::Cell;
 use core::ptr::NonNull;
 
@@ -32,11 +29,6 @@ impl InterpreterStackMemory {
     /// What lies past the limit, for allocate_past_limit(). Once a frame is in here, no script can get a frame until it
     /// is gone. So this holds what the steps of a native function nest to at most.
     const RESERVE_SIZE: usize = 64 * 1024;
-    #[cfg(windows)]
-    const LAYOUT: Layout = match Layout::from_size_align(Self::SIZE, align_of::<ExecutionContext>()) {
-        Ok(layout) => layout,
-        Err(_) => panic!("the interpreter stack layout is valid"),
-    };
 
     pub fn allocate() -> Self {
         #[cfg(not(windows))]
@@ -60,10 +52,19 @@ impl InterpreterStackMemory {
         }
         #[cfg(windows)]
         {
-            // SAFETY: The layout has a non-zero size.
-            let memory = unsafe { alloc(Self::LAYOUT) };
+            // Take the stack straight from the system, as the mapping above does, so it stays out of the allocator's
+            // arenas: the system backs its pages only once they are touched.
+            // SAFETY: An allocation at an address of the system's choosing has no preconditions.
+            let memory = unsafe {
+                windows::VirtualAlloc(
+                    core::ptr::null_mut(),
+                    Self::SIZE,
+                    windows::MEM_RESERVE | windows::MEM_COMMIT,
+                    windows::PAGE_READWRITE,
+                )
+            };
             Self {
-                memory: NonNull::new(memory).expect("allocate the interpreter stack"),
+                memory: NonNull::new(memory.cast()).expect("allocate the interpreter stack"),
             }
         }
     }
@@ -88,9 +89,26 @@ impl Drop for InterpreterStackMemory {
         }
         #[cfg(windows)]
         {
-            // SAFETY: The memory was allocated with this layout.
-            unsafe { dealloc(self.memory.as_ptr(), Self::LAYOUT) };
+            // SAFETY: The memory is a whole allocation from VirtualAlloc, which MEM_RELEASE frees with a size of zero.
+            unsafe { windows::VirtualFree(self.memory.as_ptr().cast(), 0, windows::MEM_RELEASE) };
         }
+    }
+}
+
+/// The system calls that take memory straight from the system on Windows, as mmap does elsewhere.
+#[cfg(windows)]
+pub(crate) mod windows {
+    use core::ffi::c_void;
+
+    pub const MEM_COMMIT: u32 = 0x1000;
+    pub const MEM_RESERVE: u32 = 0x2000;
+    pub const MEM_RELEASE: u32 = 0x8000;
+    pub const PAGE_READWRITE: u32 = 0x04;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn VirtualAlloc(address: *mut c_void, size: usize, allocation_type: u32, protect: u32) -> *mut c_void;
+        pub fn VirtualFree(address: *mut c_void, size: usize, free_type: u32) -> i32;
     }
 }
 
