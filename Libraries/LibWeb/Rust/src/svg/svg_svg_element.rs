@@ -216,16 +216,16 @@ pub(crate) fn write_viewport_facts(main_thread: &MainThread<'_>, element: NodeRe
         })
     };
     let svg = as_element(main_thread, element);
-    facts.natural_width = to_ffi_length(length_attribute(svg, "width", property_id::WIDTH));
-    facts.natural_height = to_ffi_length(length_attribute(svg, "height", property_id::HEIGHT));
+    facts.rare_mut().natural_width = to_ffi_length(length_attribute(svg, "width", property_id::WIDTH));
+    facts.rare_mut().natural_height = to_ffi_length(length_attribute(svg, "height", property_id::HEIGHT));
     if let Some((numerator, denominator)) = view_box_natural_aspect_ratio(main_thread, element) {
-        facts.has_view_box_aspect_ratio = true;
-        facts.view_box_aspect_ratio_numerator = numerator;
-        facts.view_box_aspect_ratio_denominator = denominator;
+        facts.rare_mut().has_view_box_aspect_ratio = true;
+        facts.rare_mut().view_box_aspect_ratio_numerator = numerator;
+        facts.rare_mut().view_box_aspect_ratio_denominator = denominator;
     }
     if let Some(active_view_box) = active_view_box(main_thread, element) {
         facts.has_active_view_box = true;
-        facts.active_view_box = active_view_box;
+        facts.rare_mut().active_view_box = active_view_box;
     }
 }
 

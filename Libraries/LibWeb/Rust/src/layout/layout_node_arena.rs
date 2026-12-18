@@ -3961,10 +3961,12 @@ impl LayoutNodeArena {
     pub(crate) fn set_style_node_svg_attribute_facts(
         &mut self,
         style_node: StyleNodeID,
-        facts: super::svg_formatting_context::SvgAttributeFacts,
+        mut facts: super::svg_formatting_context::SvgAttributeFacts,
         points: &[super::svg_formatting_context::FfiFloatPoint],
         text_positions: &[super::svg_formatting_context::FfiSvgTextPosition],
     ) {
+        // Most elements parse nothing into the rare block, so it is not kept where it holds only defaults.
+        facts.shed_default_rare();
         let retained = Self::published_reference_atoms(&facts);
         let replaced = self
             .style_node_tables

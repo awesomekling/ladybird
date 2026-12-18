@@ -118,19 +118,62 @@ impl LineDataState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// NB: Only viewports, resources and elements with a `pathLength` commit anything but the additional transform, so
+///     the rest lives in a block of its own that is left out while it holds only defaults.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CommittedSvgFacts {
-    pub(crate) viewport_transform: Option<svg_formatting_context::FfiAffineTransform>,
     pub(crate) additional_element_transform: Option<svg_formatting_context::FfiAffineTransform>,
+    pub(crate) resource_content_units_are_object_bounding_box: bool,
+    rare: Option<Box<CommittedSvgRareFacts>>,
+}
+
+const _: () = assert!(size_of::<CommittedSvgFacts>() == 40);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CommittedSvgRareFacts {
+    pub(crate) viewport_transform: Option<svg_formatting_context::FfiAffineTransform>,
     /// The object bounding box of the element that a mask, clip path or pattern box was laid out for, in that
     /// element's user space.
     pub(crate) object_bounding_box_of_resource_target: Option<libgfx_rust::FloatRect>,
     /// The masking area of a mask box, in the user space of the element it masks. An empty area disables rendering of
     /// that element.
     pub(crate) mask_area_in_target_user_space: Option<libgfx_rust::FloatRect>,
-    pub(crate) resource_content_units_are_object_bounding_box: bool,
     /// The `pathLength` of a geometry element, where its element has one.
     pub(crate) author_path_length: Option<f32>,
+}
+
+impl CommittedSvgFacts {
+    pub(crate) fn viewport_transform(&self) -> Option<svg_formatting_context::FfiAffineTransform> {
+        self.rare.as_ref()?.viewport_transform
+    }
+
+    pub(crate) fn object_bounding_box_of_resource_target(&self) -> Option<libgfx_rust::FloatRect> {
+        self.rare.as_ref()?.object_bounding_box_of_resource_target
+    }
+
+    pub(crate) fn mask_area_in_target_user_space(&self) -> Option<libgfx_rust::FloatRect> {
+        self.rare.as_ref()?.mask_area_in_target_user_space
+    }
+
+    pub(crate) fn author_path_length(&self) -> Option<f32> {
+        self.rare.as_ref()?.author_path_length
+    }
+
+    pub(crate) fn set_author_path_length(&mut self, author_path_length: Option<f32>) {
+        // NB: Nearly every element commits no path length, which must not cost the block a round trip.
+        if author_path_length.is_some() || self.rare.is_some() {
+            self.update_rare(|rare| rare.author_path_length = author_path_length);
+        }
+    }
+
+    /// Changes the rare facts, keeping the block only while it holds something other than the defaults.
+    pub(crate) fn update_rare(&mut self, update: impl FnOnce(&mut CommittedSvgRareFacts)) {
+        let mut rare = self.rare.take().unwrap_or_default();
+        update(&mut rare);
+        if *rare != CommittedSvgRareFacts::default() {
+            self.rare = Some(rare);
+        }
+    }
 }
 
 /// The sizes, size constraints and box sides of a box.

@@ -71,7 +71,7 @@ pub(crate) fn write_view_box_facts(element: Element<'_>, facts: &mut SvgAttribut
     if facts.is_fit_to_view_box && class_id != NodeClassId::SVGSVGElement {
         let view_box = view_box_attribute(element);
         facts.has_active_view_box = view_box.is_some();
-        facts.active_view_box = view_box.unwrap_or_default();
+        facts.rare_mut().active_view_box = view_box.unwrap_or_default();
     }
 }
 

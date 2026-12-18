@@ -202,15 +202,15 @@ pub(crate) fn write_text_facts(
         return;
     };
     if is_text_positioning_element(class_id) || class_id == NodeClassId::SVGTextPathElement {
-        facts.text_length = text_length(view).unwrap_or_default();
+        facts.rare_mut().text_length = text_length(view).unwrap_or_default();
         // https://svgwg.org/svg2-draft/text.html#TextElementLengthAdjustAttribute
         // lengthAdjust = "spacing | spacingAndGlyphs"
-        facts.text_length_adjusts_glyphs = attribute_in_no_namespace(view, "lengthAdjust")
+        facts.rare_mut().text_length_adjusts_glyphs = attribute_in_no_namespace(view, "lengthAdjust")
             .is_some_and(|value| units_equal_ascii(value.units(), "spacingAndGlyphs"));
     }
     if class_id == NodeClassId::SVGTextPathElement {
         // https://svgwg.org/svg2-draft/text.html#TextPathElementStartOffsetAttribute
-        facts.text_path_start_offset = attribute_in_no_namespace(view, "startOffset")
+        facts.rare_mut().text_path_start_offset = attribute_in_no_namespace(view, "startOffset")
             .and_then(|value| parse_svg_number_percentage(value.units()))
             .map_or_else(FfiSvgNumberPercentage::default, |(value, is_percentage)| {
                 FfiSvgNumberPercentage {

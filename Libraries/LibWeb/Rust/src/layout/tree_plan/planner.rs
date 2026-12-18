@@ -2700,7 +2700,15 @@ impl<'a> Planner<'a> {
             if svg_attributes.is_graphics_element {
                 // NB: The box of an SVG resource a graphics element references is built again with the element's list.
                 let in_unit_list = std::mem::take(&mut self.in_unit_list);
-                self.plan_svg_resources(element, node, *svg_attributes);
+                // NB: Only the references are read, so the rare block is left behind.
+                self.plan_svg_resources(
+                    element,
+                    node,
+                    crate::layout::svg_formatting_context::SvgAttributeFacts {
+                        rare: None,
+                        ..*svg_attributes
+                    },
+                );
                 self.in_unit_list = in_unit_list;
             } else if type_facts & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
                 && let Some(clip_path) = self

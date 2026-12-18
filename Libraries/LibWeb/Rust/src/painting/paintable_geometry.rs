@@ -288,7 +288,7 @@ pub(crate) fn committed_svg_viewport_transform(
     slot: NodeSlotId,
 ) -> Option<svg_formatting_context::FfiAffineTransform> {
     arena.with_committed_fragment_link(slot, |link| {
-        link.and_then(|link| link.fragment.svg()?.facts.viewport_transform)
+        link.and_then(|link| link.fragment.svg()?.facts.viewport_transform())
     })
 }
 
@@ -307,7 +307,7 @@ pub(crate) fn committed_svg_mask_area_in_target_user_space(
     slot: NodeSlotId,
 ) -> Option<libgfx_rust::FloatRect> {
     arena.with_committed_fragment_link(slot, |link| {
-        link.and_then(|link| link.fragment.svg()?.facts.mask_area_in_target_user_space)
+        link.and_then(|link| link.fragment.svg()?.facts.mask_area_in_target_user_space())
     })
 }
 
@@ -318,7 +318,7 @@ pub(crate) fn committed_object_bounding_box_of_svg_resource_target(
     slot: NodeSlotId,
 ) -> Option<libgfx_rust::FloatRect> {
     arena.with_committed_fragment_link(slot, |link| {
-        link.and_then(|link| link.fragment.svg()?.facts.object_bounding_box_of_resource_target)
+        link.and_then(|link| link.fragment.svg()?.facts.object_bounding_box_of_resource_target())
     })
 }
 
@@ -354,7 +354,7 @@ pub(crate) fn svg_marker_viewport(arena: &impl GeometryRead, marker: NodeSlotId)
 pub(crate) fn committed_svg_author_path_length(arena: &impl GeometryRead, slot: NodeSlotId) -> Option<f32> {
     arena.with_committed_fragment_link(slot, |link| {
         link.and_then(|link| link.fragment.svg())
-            .and_then(|svg| svg.facts.author_path_length)
+            .and_then(|svg| svg.facts.author_path_length())
     })
 }
 
