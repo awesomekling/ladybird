@@ -32,7 +32,6 @@ use libgc_api::member::write_barrier;
 use smallvec::SmallVec;
 
 use super::dispatch;
-use super::event_handlers::is_one_of;
 use super::event_target::EVENT_TARGET_HAS_EVENT_LISTENER_LIST_CHANGED_STEPS;
 use super::event_target::EVENT_TARGET_IS_WINDOW;
 use super::event_target::EventTargetCell;
@@ -44,7 +43,6 @@ use super::node::heap_region_base;
 use super::node_class::NodeClassId;
 use super::node_core::NodePointer;
 use super::node_ref::NodeRef;
-use super::strings::BorrowedString;
 use super::trace::member_cell_address;
 use crate::stage::MainThread;
 
@@ -372,12 +370,6 @@ fn first_child_where(parent: NodeRef, predicate: impl Fn(NodeRef) -> bool) -> Op
 }
 
 /// The type of `fields`, borrowed for as long as the listener lives.
-#[inline(always)]
-fn listener_type(fields: &EventListenerFields) -> BorrowedString<'_> {
-    // SAFETY: The listener holds a reference to its type, which it never changes, for as long as it lives.
-    unsafe { BorrowedString::from_raw(fields.type_raw()) }
-}
-
 /// The body element of `document`: the first of the html element's children that is either a body element or a
 /// frameset element, or null if there is no such element.
 /// https://html.spec.whatwg.org/multipage/dom.html#the-body-element-2
@@ -556,9 +548,9 @@ pub(super) fn contains_matching_event_listener(
 }
 
 /// Whether the event listener list of `target` holds a listener whose type is one of `types`.
-pub(crate) fn has_event_listener_of_type_in(target: EventTargetRef, types: &[&str]) -> bool {
+pub(crate) fn has_event_listener_of_type_in(target: EventTargetRef, types: &[usize]) -> bool {
     listener_list(&target)
-        .is_some_and(|list| (0..list.len()).any(|index| is_one_of(&listener_type(list.get(index).fields()), types)))
+        .is_some_and(|list| (0..list.len()).any(|index| types.contains(&list.get(index).fields().type_raw())))
 }
 
 /// The identity of the JS object `callback` as the callback of a listener: its compressed pointer, as callbacks are
