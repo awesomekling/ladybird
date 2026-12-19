@@ -619,7 +619,8 @@ impl CssImageResources {
             },
         );
         add_callbacks(vm, request, Some(on_finish), None, None, true);
-        id
+        // Only a new request can have run callbacks since the check for a live resource.
+        this.for_new_user(vm, id)
     }
 
     /// Tells the clients of the resource that its image loaded, and registers the resource with its image data.
@@ -692,8 +693,7 @@ pub unsafe extern "C" fn web_rust_css_image_resources_create_client_set(
     let mut entries = Vec::with_capacity(count);
     for (entry_index, &image) in images.iter().enumerate() {
         let id = NonNull::new(image.cast_mut()).map_or(ResourceId::NONE, |image| {
-            let id = CssImageResources::resource_for_image(resources, vm, image);
-            resources.for_new_user(vm, id)
+            CssImageResources::resource_for_image(resources, vm, image)
         });
         let reports_to_paint_timing = entry_index < paint_timing_count;
         let reported_to_paint_timing = reports_to_paint_timing
