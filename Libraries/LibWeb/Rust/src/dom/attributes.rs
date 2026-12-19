@@ -1772,12 +1772,10 @@ const MAX_SHARED_ATTRIBUTE_COUNT: usize = 8;
 const MAX_SHARED_VALUE_LENGTH: usize = 256;
 
 struct SharedElementDataEntry {
-    /// The key of the attributes of the list, or without a list, of the attributes that an element last had here, or 0
-    /// for none.
+    /// The key of the stored list, or the most recent key if no list is stored. Zero for none.
     key: u64,
-    /// The key of other attributes that an element had here since an element last shared the list, or 0 for none.
-    /// Attributes that come twice before the list is shared again take its place, so that the lists of markup that a
-    /// page no longer makes give way to the lists of the markup it makes now.
+    /// While there is no list, the key before that one. With a list, the last other key
+    /// seen since a hit on the list. Zero for none.
     challenger: Cell<u64>,
     /// The list of an element with those attributes, once a second element came with them: the attributes of most
     /// elements are theirs alone, and a list that an element shares is copied as the element changes its attributes.
@@ -1854,8 +1852,7 @@ impl SharedElementDataCache {
         }
     }
 
-    /// Notes that an element came with the attributes whose key is `key`, and answers whether one came with them just
-    /// before, so that its list is worth keeping.
+    /// Whether this key has come up again, so that its list is worth keeping.
     #[inline(always)]
     fn saw(&mut self, key: u64) -> bool {
         if key == 0 {
@@ -1865,13 +1862,15 @@ impl SharedElementDataCache {
         if entry.key == key {
             return true;
         }
-        // NB: An entry without a list is one whose key was seen once. A list that is kept here stays until other
-        //     attributes come twice with no element that shares it between, see keep().
-        if entry.list.is_none() {
-            entry.key = key;
-            return false;
-        }
-        entry.challenger.replace(key) == key
+        // Until a list takes the slot, remember both of the last two keys. Otherwise
+        // two alternating keys could keep each other out indefinitely. Once a list is
+        // stored, another key has to repeat without a hit on that list in between.
+        let other = if entry.list.is_none() {
+            std::mem::replace(&mut entry.key, key)
+        } else {
+            key
+        };
+        entry.challenger.replace(other) == key
     }
 
     /// Keeps `list` for the attributes whose key is `key`, and gives back the list it takes the place of.
@@ -2207,4 +2206,25 @@ pub fn element_attributes(cx: impl OnMainThread, element: &NodeCell) -> Vec<(ak:
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SharedElementDataCache;
+
+    #[test]
+    fn recognize_lists_with_an_intervening_collision() {
+        let mut cache = SharedElementDataCache::new();
+        // These keys map to the same entry.
+        assert!(!cache.saw(1));
+        assert!(!cache.saw(3));
+        assert!(cache.saw(1));
+
+        let mut cache = SharedElementDataCache::new();
+        assert!(!cache.saw(1));
+        assert!(!cache.saw(3));
+        assert!(!cache.saw(5));
+        assert!(!cache.saw(1));
+        assert!(cache.saw(1));
+    }
 }
