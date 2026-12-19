@@ -54,7 +54,7 @@
 
 namespace GC {
 
-static constexpr size_t GC_MIN_BYTES_THRESHOLD { 32 * 1024 * 1024 };
+static constexpr size_t GC_MIN_BYTES_THRESHOLD { 24 * 1024 * 1024 };
 
 // The share of running time we want to spend collecting. A cycle costs its marking time and lasts as long as it takes
 // to allocate its budget, so meeting this share takes a budget of allocation_rate * marking_time * (1 - u) / u.
