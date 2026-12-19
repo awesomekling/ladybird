@@ -324,6 +324,8 @@ fn prefetch_publication_ahead(index: usize, count: usize, node_at: impl Fn(usize
 /// The facts an element takes from its parent where it has none of its own.
 #[derive(Clone, Copy)]
 struct Inherited {
+    /// Only compared for identity. These elements remain connected throughout publication.
+    element: NodePointer,
     directionality: u8,
     language_atom: StyleAtomID,
 }
@@ -332,7 +334,7 @@ const ROWS_PER_BLOCK: usize = 256;
 
 /// One run of elements publishing their initial features. Nothing but the run changes the DOM or what the engine reads
 /// while it lives. Write each row as its facts become available. Publish the extra inputs after each block.
-struct ElementPublication<'r, 'a, 'b, 'c> {
+struct ElementPublication<'r, 'a, 'b> {
     host: &'r DocumentHost,
     document: NodeRef,
     /// NB: The document holds the hovered node for as long as the publication lives, as nothing moves the hover.
@@ -341,15 +343,14 @@ struct ElementPublication<'r, 'a, 'b, 'c> {
     ltr_atom: StyleAtomID,
     rtl_atom: StyleAtomID,
     engine_reads_style_attribute: bool,
-    ancestors: &'r mut RootedNodes<'a>,
     inherited: Vec<Inherited>,
-    asked_their_language: &'r mut RootedNodes<'b>,
+    asked_their_language: &'r mut RootedNodes<'a>,
     arrivals: ElementArrivals<'r>,
     rows_in_block: usize,
     /// Rows with something more to publish once the block is written, in arrival order.
     beside_row: Vec<u8>,
     custom_states: Vec<StyleAtomID>,
-    elements: &'r mut RootedNodes<'c>,
+    elements: &'r mut RootedNodes<'b>,
 }
 
 /// The atom of the constant fly string whose raw word is `name`.
@@ -386,13 +387,12 @@ pub(super) fn intern_language_atom(host: &DocumentHost, text: FfiUtf16View<'_>) 
     atom
 }
 
-impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
+impl<'r, 'a, 'b> ElementPublication<'r, 'a, 'b> {
     fn new(
         host: &'r DocumentHost,
         document: NodeRef,
-        ancestors: &'r mut RootedNodes<'a>,
-        asked_their_language: &'r mut RootedNodes<'b>,
-        elements: &'r mut RootedNodes<'c>,
+        asked_their_language: &'r mut RootedNodes<'a>,
+        elements: &'r mut RootedNodes<'b>,
     ) -> Self {
         let style = ak::fly_string!("style");
         // SAFETY: The name is live for the call.
@@ -405,7 +405,6 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
             ltr_atom: intern_constant(host, ak::fly_string_raw!("ltr")),
             rtl_atom: intern_constant(host, ak::fly_string_raw!("rtl")),
             engine_reads_style_attribute: !host_atoms::attribute_is_known_unread(host, style_name),
-            ancestors,
             inherited: Vec::new(),
             asked_their_language,
             arrivals: ElementArrivals::new(host, document.document_core().in_quirks_mode()),
@@ -434,22 +433,15 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
             core::ptr::NonNull::new(hovered.cast_mut()).map(|cell| unsafe { NodeRef::from_cell_unchecked(cell) });
     }
 
-    /// The entry of the element's parent on the stack of the elements just published, which a parent that is not on
-    /// it is pushed for. Elements come mostly in tree order, so most parents were just published.
+    /// Pop back to the parent. Ask the DOM for its language and direction when the walk came from elsewhere.
     fn pop_to_parent(&mut self, parent: Option<NodeRef>) -> bool {
-        while !self.inherited.is_empty() && Some(self.ancestors.last()) != parent {
+        let parent = parent.map(NodeRef::pointer);
+        while self.inherited.last().is_some_and(|entry| Some(entry.element) != parent) {
             self.inherited.pop();
-            self.ancestors.truncate(self.inherited.len());
         }
         parent.is_some() && self.inherited.is_empty()
     }
 
-    fn published(&mut self, element: NodeRef, inherited: Inherited) {
-        self.ancestors.push(element);
-        self.inherited.push(inherited);
-    }
-
-    /// NB: A tag read now may not be final, as an XML parser sets attributes after insertion, so none is left cached.
     fn drop_languages_read(&self, main_thread: &mut MainThread<'_>) {
         for &element in self.asked_their_language.as_slice() {
             language::invalidate_inclusive_ancestors(main_thread, element);
@@ -486,8 +478,8 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
                 .attributes()
                 .iter()
                 .any(|attribute| attribute.name().local_name().raw_identity() == ak::fly_string_raw!("lang"));
-        let parent_or_host = element.parent_or_shadow_host().filter(|parent| parent.is_element());
-        let asks_parent = self.pop_to_parent(parent_or_host);
+        let parent = element.parent().filter(|parent| parent.is_element());
+        let asks_parent = self.pop_to_parent(parent);
 
         let mut asks = 0;
         if self.engine_reads_style_attribute {
@@ -514,27 +506,25 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
         // NB: The tag is computed afresh. One cached where the element used to be says nothing about where it arrives, as
         //     a subtree that moves while detached is never reached by the walk a `lang` change runs.
         let parent_language_atom = asks_parent.then(|| {
-            let parent = parent_or_host.expect("a parent to ask");
+            let parent = parent.expect("a parent to ask");
             language::invalidate(main_thread, parent);
             self.language_atom(main_thread, parent)
         });
-        let own_language_atom = (parent_or_host.is_none() || has_own_language).then(|| {
+        let own_language_atom = (parent.is_none() || has_own_language).then(|| {
             language::invalidate(main_thread, element);
             self.language_atom(main_thread, element)
         });
         if let Some(language_atom) = parent_language_atom {
-            let parent = parent_or_host.expect("a parent to ask");
+            let parent = parent.expect("a parent to ask");
             self.asked_their_language.push(parent);
             let directionality = directionality::directionality(main_thread, parent);
-            self.published(
-                parent,
-                Inherited {
-                    directionality,
-                    language_atom,
-                },
-            );
+            self.inherited.push(Inherited {
+                element: parent.pointer(),
+                directionality,
+                language_atom,
+            });
         }
-        let inherited = parent_or_host.map(|_| *self.inherited.last().expect("the parent's entry"));
+        let inherited = parent.map(|_| *self.inherited.last().expect("the parent's entry"));
         let language_atom = match inherited {
             Some(inherited) if !has_own_language => inherited.language_atom,
             _ => {
@@ -547,13 +537,11 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
                 .unwrap_or(inherited.directionality),
             None => directionality::directionality(main_thread, element),
         };
-        self.published(
-            element,
-            Inherited {
-                directionality,
-                language_atom,
-            },
-        );
+        self.inherited.push(Inherited {
+            element: element.pointer(),
+            directionality,
+            language_atom,
+        });
 
         let heading_level = if element_facts::is_heading(element) {
             html_element::computed_heading_level(main_thread, element).min(255) as u8
@@ -821,36 +809,22 @@ pub(super) fn record_subtree_arrivals(
     if publishes {
         host_atoms::document_host_learn_selector_requirements(host, read);
     }
-    with_rooted_nodes(main_thread, |main_thread, ancestors| {
-        with_rooted_nodes(main_thread, |main_thread, asked| {
-            with_rooted_nodes(main_thread, |main_thread, block| {
-                let mut publication =
-                    publishes.then(|| ElementPublication::new(host, document, ancestors, asked, block));
-                let took_in_roots = record_subtree_arrivals_with(
-                    main_thread,
-                    host,
-                    document,
-                    roots,
-                    children_wait,
-                    publication.as_mut(),
-                );
-                let finished_roots = if took_in_roots { roots.as_slice() } else { &[] };
-                // SAFETY: The document is live, and the list roots the nodes.
-                unsafe {
-                    web_css_finish_subtree_arrivals(
-                        document.cell(),
-                        finished_roots.as_ptr(),
-                        finished_roots.len(),
-                        true,
-                    );
-                }
-                if publishes {
-                    element_states::set_marks_on_focus_within_chain(document, false);
-                }
-                if let Some(publication) = &publication {
-                    publication.drop_languages_read(main_thread);
-                }
-            });
+    with_rooted_nodes(main_thread, |main_thread, asked| {
+        with_rooted_nodes(main_thread, |main_thread, block| {
+            let mut publication = publishes.then(|| ElementPublication::new(host, document, asked, block));
+            let took_in_roots =
+                record_subtree_arrivals_with(main_thread, host, document, roots, children_wait, publication.as_mut());
+            let finished_roots = if took_in_roots { roots.as_slice() } else { &[] };
+            // SAFETY: The document is live, and the list roots the nodes.
+            unsafe {
+                web_css_finish_subtree_arrivals(document.cell(), finished_roots.as_ptr(), finished_roots.len(), true);
+            }
+            if publishes {
+                element_states::set_marks_on_focus_within_chain(document, false);
+            }
+            if let Some(publication) = &publication {
+                publication.drop_languages_read(main_thread);
+            }
         });
     });
 }
@@ -862,7 +836,7 @@ fn record_subtree_arrivals_with(
     document: NodeRef,
     roots: &RootedNodes<'_>,
     children_wait: &[bool],
-    mut publication: Option<&mut ElementPublication<'_, '_, '_, '_>>,
+    mut publication: Option<&mut ElementPublication<'_, '_, '_>>,
 ) -> bool {
     with_rooted_nodes(main_thread, |main_thread, arrival_list| {
         with_rooted_nodes(main_thread, |main_thread, texts| {
@@ -1073,40 +1047,38 @@ fn publish_pending_element_features(
         return;
     }
     host_atoms::document_host_learn_selector_requirements(host, read);
-    with_rooted_nodes(main_thread, |main_thread, ancestors| {
-        with_rooted_nodes(main_thread, |main_thread, asked| {
-            with_rooted_nodes(main_thread, |main_thread, block| {
-                let mut publication = ElementPublication::new(host, document, ancestors, asked, block);
-                publication.begin();
-                let style_nodes = &host.engine_memo().style_nodes;
-                for (index, &node) in nodes.iter().enumerate() {
-                    prefetch_publication_ahead(index, nodes.len(), |index| style_nodes.node(nodes[index]));
-                    // NB: An element that left the tree gave up its mark. Its identity may have gone to an element
-                    //     since, which is then listed twice and published at the first.
-                    let Some(element) = style_nodes.node(node).filter(|node| node.is_element()) else {
-                        continue;
-                    };
-                    let core = element.element_core().expect("the node is an element");
-                    if core.flags() & ELEMENT_INITIAL_STYLE_FEATURES_PENDING == 0 {
-                        continue;
-                    }
-                    if !element.is_connected() {
-                        defer_element_initial_features(host, element);
-                        continue;
-                    }
-                    core.set_flag(ELEMENT_INITIAL_STYLE_FEATURES_PENDING, false);
-                    if identified_host(&element).is_some() {
-                        publication.publish_arrival(main_thread, element, None);
-                    }
+    with_rooted_nodes(main_thread, |main_thread, asked| {
+        with_rooted_nodes(main_thread, |main_thread, block| {
+            let mut publication = ElementPublication::new(host, document, asked, block);
+            publication.begin();
+            let style_nodes = &host.engine_memo().style_nodes;
+            for (index, &node) in nodes.iter().enumerate() {
+                prefetch_publication_ahead(index, nodes.len(), |index| style_nodes.node(nodes[index]));
+                // NB: An element that left the tree gave up its mark. Its identity may have gone to an element
+                //     since, which is then listed twice and published at the first.
+                let Some(element) = style_nodes.node(node).filter(|node| node.is_element()) else {
+                    continue;
+                };
+                let core = element.element_core().expect("the node is an element");
+                if core.flags() & ELEMENT_INITIAL_STYLE_FEATURES_PENDING == 0 {
+                    continue;
                 }
-                publication.finish_block(main_thread);
-                // SAFETY: The document is live.
-                unsafe {
-                    web_css_finish_subtree_arrivals(document.cell(), core::ptr::null(), 0, false);
+                if !element.is_connected() {
+                    defer_element_initial_features(host, element);
+                    continue;
                 }
-                element_states::set_marks_on_focus_within_chain(document, false);
-                publication.drop_languages_read(main_thread);
-            });
+                core.set_flag(ELEMENT_INITIAL_STYLE_FEATURES_PENDING, false);
+                if identified_host(&element).is_some() {
+                    publication.publish_arrival(main_thread, element, None);
+                }
+            }
+            publication.finish_block(main_thread);
+            // SAFETY: The document is live.
+            unsafe {
+                web_css_finish_subtree_arrivals(document.cell(), core::ptr::null(), 0, false);
+            }
+            element_states::set_marks_on_focus_within_chain(document, false);
+            publication.drop_languages_read(main_thread);
         });
     });
 }
