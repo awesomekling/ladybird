@@ -295,14 +295,67 @@ pub struct GlyphRunRecord {
     pub is_upright: bool,
     // Conservative painted bounds in CSS pixels, relative to the run's baseline origin.
     pub bounding_box: libgfx_rust::FloatRect,
-    /// The font's ascent and descent in whole pixels, as layout counts them.
-    pub ascent: CssPixels,
-    pub descent: CssPixels,
     /// Built the first time a caret, selection or hit-testing query asks.
-    pub cluster_geometry: std::sync::OnceLock<Box<ClusterGeometry>>,
+    pub cluster_geometry: LazyClusterGeometry,
+}
+
+// OPTIMIZATION: Every text fragment holds a run, which this size fits in an allocation of 96 bytes with its counts.
+const _: () = assert!(size_of::<GlyphRunRecord>() <= 80);
+
+/// The geometry of a run's clusters, made the first time a query asks for it, behind a single pointer.
+#[derive(Default)]
+pub struct LazyClusterGeometry(std::sync::atomic::AtomicPtr<ClusterGeometry>);
+
+impl LazyClusterGeometry {
+    pub fn get(&self) -> Option<&ClusterGeometry> {
+        // SAFETY: A non-null pointer came from `Box::into_raw` in `get_or_init`, and stays valid until `self` drops.
+        unsafe { self.0.load(std::sync::atomic::Ordering::Acquire).as_ref() }
+    }
+
+    fn get_or_init(&self, make: impl FnOnce() -> ClusterGeometry) -> &ClusterGeometry {
+        if let Some(geometry) = self.get() {
+            return geometry;
+        }
+        let made = Box::into_raw(Box::new(make()));
+        match self.0.compare_exchange(
+            std::ptr::null_mut(),
+            made,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ) {
+            // SAFETY: `self` now owns `made`, which stays valid until `self` drops.
+            Ok(_) => unsafe { &*made },
+            Err(made_by_another_thread) => {
+                // SAFETY: `made` was never shared.
+                drop(unsafe { Box::from_raw(made) });
+                // SAFETY: As in `get`.
+                unsafe { &*made_by_another_thread }
+            }
+        }
+    }
+}
+
+impl Drop for LazyClusterGeometry {
+    fn drop(&mut self) {
+        let geometry = *self.0.get_mut();
+        if !geometry.is_null() {
+            // SAFETY: A non-null pointer came from `Box::into_raw` in `get_or_init`, and only `self` owns it.
+            drop(unsafe { Box::from_raw(geometry) });
+        }
+    }
 }
 
 impl GlyphRunRecord {
+    /// The font's ascent in whole pixels, as layout counts it.
+    pub fn ascent(&self) -> CssPixels {
+        super::line_builder::font_metric_in_whole_pixels(self.font.facts().ascent)
+    }
+
+    /// The font's descent in whole pixels, as layout counts it.
+    pub fn descent(&self) -> CssPixels {
+        super::line_builder::font_metric_in_whole_pixels(self.font.facts().descent)
+    }
+
     pub fn glyph_intercepts(
         &self,
         scale: f32,
@@ -323,8 +376,7 @@ impl GlyphRunRecord {
     }
 
     pub fn cluster_geometry(&self) -> &ClusterGeometry {
-        self.cluster_geometry
-            .get_or_init(|| Box::new(ClusterGeometry::of(self)))
+        self.cluster_geometry.get_or_init(|| ClusterGeometry::of(self))
     }
 
     /// Whether the cluster that ends at the code unit `offset` runs right to left, as the run's geometry tells, without
@@ -739,8 +791,6 @@ impl InlineContent {
                         libgfx_rust::text_layout::glyph_run_bounding_box(&glyph_data.font, &glyph_data.glyphs, 1.0),
                     );
                     std::sync::Arc::new(GlyphRunRecord {
-                        ascent: super::line_builder::font_metric_in_whole_pixels(glyph_data.font.facts().ascent),
-                        descent: super::line_builder::font_metric_in_whole_pixels(glyph_data.font.facts().descent),
                         glyphs: glyph_data.glyphs,
                         font: glyph_data.font,
                         is_upright: glyph_data.is_upright,
@@ -1047,8 +1097,6 @@ impl InlineContent {
                     font: run.font.clone(),
                     is_upright: true,
                     bounding_box,
-                    ascent: run.ascent,
-                    descent: run.descent,
                     cluster_geometry: Default::default(),
                 }));
                 fragment.baseline = CssPixels::nearest_value_for_f32(ascent);

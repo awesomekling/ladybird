@@ -371,8 +371,8 @@ pub(crate) fn rect_for_selection_offsets_in_geometry<'geometry>(
 
     if let Some(run) = &fragment.glyph_run {
         let zero = CssPixels::from_raw(0);
-        let overflow_top = (run.ascent - fragment.baseline).max(zero);
-        let overflow_bottom = (run.descent - secondary_size(rect, horizontal) + fragment.baseline).max(zero);
+        let overflow_top = (run.ascent() - fragment.baseline).max(zero);
+        let overflow_bottom = (run.descent() - secondary_size(rect, horizontal) + fragment.baseline).max(zero);
         if horizontal {
             rect.inflate(overflow_top, zero, overflow_bottom, zero);
         } else {

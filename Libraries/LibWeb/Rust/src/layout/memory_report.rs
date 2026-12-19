@@ -146,7 +146,7 @@ impl LayoutMemoryReport {
                 bytes += run
                     .cluster_geometry
                     .get()
-                    .map_or(0, |geometry| size_of_val(&**geometry) + geometry.heap_bytes());
+                    .map_or(0, |geometry| size_of_val(geometry) + geometry.heap_bytes());
             }
         }
         self.add(LayoutMemoryOwner::InlineContent, bytes);
