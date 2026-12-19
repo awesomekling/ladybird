@@ -502,8 +502,7 @@ impl CssImageResources {
             }
         };
         resource.client_count += 1;
-        drop(slots);
-        Self::register_with_image_data_if_needed(this, vm, id);
+        Self::register_with_image_data_if_needed(this, vm, id, resource);
         client_index
     }
 
@@ -539,12 +538,7 @@ impl CssImageResources {
 
     /// Registers the resource with the decoded image data of its image, if it has clients and its image loaded, so
     /// that it hears of changes to the image.
-    fn register_with_image_data_if_needed(this: ResourcesRef, vm: &Vm, id: ResourceId) {
-        let Some(index) = this.live_index(id) else {
-            return;
-        };
-        let mut slots = this.slots.borrow_mut(vm);
-        let resource = slots[index].resource.as_mut().expect("the slot is live");
+    fn register_with_image_data_if_needed(this: ResourcesRef, vm: &Vm, id: ResourceId, resource: &mut Resource) {
         if resource.client_count == 0 || resource.image_data_registration.is_some() {
             return;
         }
@@ -611,7 +605,11 @@ impl CssImageResources {
     /// Tells the clients of the resource that its image loaded, and registers the resource with its image data.
     fn did_load(this: ResourcesRef, vm: &Vm, id: ResourceId) {
         this.notify_clients(id);
-        Self::register_with_image_data_if_needed(this, vm, id);
+        if let Some(index) = this.live_index(id) {
+            let mut slots = this.slots.borrow_mut(vm);
+            let resource = slots[index].resource.as_mut().expect("the slot is live");
+            Self::register_with_image_data_if_needed(this, vm, id, resource);
+        }
     }
 }
 
