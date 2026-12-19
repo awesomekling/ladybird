@@ -1863,10 +1863,9 @@ impl<'a> Scratch<'a> {
 
     fn children_are_styled(context: &PassContext<'_>, node: StyleNodeID) -> bool {
         // The descendants of an element that is not displayed have no style to compute.
-        !context
-            .records
-            .assigned_record_view(node)
-            .is_none_or(|view| view.longhands().effective_display(None).is_none())
+        // A successful computation or reuse has put the base record in this pass.
+        // As when deciding which pseudo-elements to style, read display before animations.
+        context.records.get(node).is_some_and(Record::is_displayed)
     }
 
     /// Compute the style of `node` from its cascade into a record.
