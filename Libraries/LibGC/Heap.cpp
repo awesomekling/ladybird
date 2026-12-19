@@ -56,8 +56,11 @@ namespace GC {
 
 static constexpr size_t GC_MIN_BYTES_THRESHOLD { 32 * 1024 * 1024 };
 
-// The share of running time we want to spend collecting. A cycle costs its mark and sweep time and lasts as long as it
-// takes to allocate its budget, so meeting this share takes a budget of allocation_rate * cost * (1 - u) / u.
+// The share of running time we want to spend collecting. A cycle costs its marking time and lasts as long as it takes
+// to allocate its budget, so meeting this share takes a budget of allocation_rate * marking_time * (1 - u) / u.
+// NB: Finalizing and sweeping the dead cells cost the same per byte allocated however often we collect, so they do not
+//     count. Counting them would make the budget feed itself: a larger budget leaves more garbage to sweep, which makes
+//     the next budget larger still.
 static constexpr double GC_TARGET_TIME_FRACTION { 0.1 };
 
 // A heap that allocates steadily is collected from the idle timer once its garbage reaches this share of its live
@@ -69,18 +72,18 @@ static constexpr double GC_STEADY_TIME_FRACTION { 0.02 };
 
 // Growth factors relative to live cell bytes. The minimum lets the heap triple between collections, which is where a
 // page that allocates slowly ends up. A lower minimum would save more memory, but marking pauses the page for as long
-// as it takes to mark everything alive, and it would do so more often while the page is busy.
+// as it takes to mark everything alive, and it would do so more often while the page is busy. The maximum lets a page
+// that allocates fast quadruple its heap between collections. More would let a burst of cells that are alive for one
+// collection leave several times their size in garbage before the next one. A heap that keeps little alive still gets
+// a budget of GC_MIN_BYTES_THRESHOLD.
 static constexpr double GC_MIN_GROWTH_FACTOR { 2 };
-static constexpr double GC_MAX_GROWTH_FACTOR { 8 };
+static constexpr double GC_MAX_GROWTH_FACTOR { 3 };
 
 // The maximum factor goes down to the minimum as the live heap, counting the memory its cells own outside it, grows
-// from the first size to the second. Letting a large heap grow by the maximum factor would add gigabytes of garbage.
+// from the first size to the second. Letting a large heap grow by the maximum factor would add hundreds of megabytes
+// of garbage.
 static constexpr size_t GC_LARGE_HEAP_START_BYTES { 128 * 1024 * 1024 };
 static constexpr size_t GC_LARGE_HEAP_END_BYTES { 512 * 1024 * 1024 };
-
-// OPTIMIZATION: A program that allocates fast and keeps little alive gains from a budget far above the maximum factor,
-//               so the maximum never limits a budget below this.
-static constexpr size_t GC_MAX_BUDGET_FLOOR_BYTES { 256 * 1024 * 1024 };
 
 // NB: Memory that cells own outside the heap (array buffer contents, decoded images) is mostly large, long-lived data,
 //     and allocating more cells does not grow it. Letting it grow the threshold by the growth factor makes a page with
@@ -668,7 +671,7 @@ double Heap::next_growth_factor(size_t live_cell_bytes)
         return GC_MIN_GROWTH_FACTOR;
 
     auto live = static_cast<double>(live_cell_bytes);
-    auto cost_seconds = static_cast<double>(m_mark_duration_ns + m_sweep_duration_ns) / 1e9;
+    auto cost_seconds = static_cast<double>(m_mark_duration_ns) / 1e9;
     auto wanted_budget = m_allocation_bytes_per_second * cost_seconds * (1 - GC_TARGET_TIME_FRACTION) / GC_TARGET_TIME_FRACTION;
 
     // NB: Allocation rates swing from one cycle to the next, so keep an average that the clamp below does not touch.
@@ -679,7 +682,6 @@ double Heap::next_growth_factor(size_t live_cell_bytes)
     auto heap_size = static_cast<double>(live_cell_bytes) + static_cast<double>(m_marked_external_bytes);
     auto large_heap_share = clamp((heap_size - GC_LARGE_HEAP_START_BYTES) / (GC_LARGE_HEAP_END_BYTES - GC_LARGE_HEAP_START_BYTES), 0.0, 1.0);
     auto max_growth_factor = GC_MAX_GROWTH_FACTOR - (GC_MAX_GROWTH_FACTOR - GC_MIN_GROWTH_FACTOR) * large_heap_share;
-    max_growth_factor = max(max_growth_factor, static_cast<double>(GC_MAX_BUDGET_FLOOR_BYTES) / live);
     return clamp(m_wanted_growth_factor.value(), GC_MIN_GROWTH_FACTOR, max_growth_factor);
 }
 
@@ -694,7 +696,6 @@ void Heap::update_gc_bytes_threshold()
         m_stats->live_external_bytes = live_external_bytes;
     }
     Checked<size_t> next_gc_bytes_threshold = static_cast<size_t>(static_cast<double>(live_cell_bytes) * next_growth_factor(live_cell_bytes));
-    m_sweep_duration_ns = 0;
 
     Checked<size_t> external_growth = live_external_bytes;
     external_growth *= GC_EXTERNAL_GROWTH_FACTOR_NUMERATOR;
@@ -1176,6 +1177,7 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
                 ScopedPhaseTimer timer { report, g_phase_timings.mark_live_cells_us };
                 mark_live_cells(roots);
             }
+            m_mark_duration_ns = MonotonicTime::now().nanoseconds() - mark_start_ns;
         } else {
             m_marked_cell_bytes = 0;
             m_marked_external_bytes = 0;
@@ -1183,7 +1185,6 @@ void Heap::run_collection(ReadonlySpan<FlatPtr> callee_saved_registers, Collecti
         clear_weak_pointers_to_dead_cells(report);
         run_post_mark_phases(report);
         m_weak_pointers_to_dead_cells_are_cleared = false;
-        m_mark_duration_ns = MonotonicTime::now().nanoseconds() - mark_start_ns;
 
         // NB: A collection that moves cells moves them before it sweeps, into slots that are free already. The sweep
         //     that follows frees the dead cells and lets go of the blocks that were emptied, as after any collection, so
@@ -2254,7 +2255,6 @@ void Heap::sweep_weak_blocks()
 void Heap::sweep_dead_cells(bool print_report, Core::ElapsedTimer const& measurement_timer)
 {
     dbgln_if(HEAP_DEBUG, "sweep_dead_cells:");
-    auto sweep_start_ns = MonotonicTime::now().nanoseconds();
 
     size_t collected_cells = 0;
     size_t live_cells = 0;
@@ -2279,7 +2279,6 @@ void Heap::sweep_dead_cells(bool print_report, Core::ElapsedTimer const& measure
 
     {
         ScopedPhaseTimer timer { g_recording_phase_timings, g_phase_timings.sweep_update_threshold_us };
-        m_sweep_duration_ns += MonotonicTime::now().nanoseconds() - sweep_start_ns;
         update_gc_bytes_threshold();
     }
 
@@ -2311,7 +2310,6 @@ void Heap::sweep_block(HeapBlock& block)
 void Heap::did_sweep(size_t swept_blocks, i64 duration_ns)
 {
     m_blocks_swept += swept_blocks;
-    m_sweep_duration_ns += duration_ns;
     if (m_stats)
         m_stats->sweep_duration_ns += duration_ns;
 }

@@ -511,8 +511,8 @@ private:
     Optional<double> m_wanted_growth_factor;
     u64 m_total_allocated_bytes_at_last_collection { 0 };
     i64 m_last_collection_end_ns { 0 };
+    // How long the last collection took to find and mark what is alive.
     i64 m_mark_duration_ns { 0 };
-    i64 m_sweep_duration_ns { 0 };
 };
 
 inline void Heap::did_create_root(Badge<RootImpl>, RootImpl& impl)
