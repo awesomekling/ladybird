@@ -868,7 +868,8 @@ impl<'a> Scratch<'a> {
         let facts = state.projection.facts(node);
         // An element standing for its shadow host's pseudo-element is styled from the host's
         // rules, which no other element's style tells.
-        let backed = state.backed_host_pseudo_element(node);
+        let host_facts = state.projection.host_facts(node);
+        let backed = state.backed_host_pseudo_element(node, host_facts);
         // NB: The entries such an element is restyled for are the host's, which its own matches
         //     cannot answer.
         let rematched = context.keeps_matches
@@ -905,7 +906,15 @@ impl<'a> Scratch<'a> {
         let key = facts
             .filter(|_| backed.is_none() && context.uses_caches)
             .and_then(|facts| {
-                super::sharing::key_of(context, &mut self.tested_names, node, facts, parent?, shadow_root)
+                super::sharing::key_of(
+                    context,
+                    &mut self.tested_names,
+                    node,
+                    facts,
+                    parent?,
+                    shadow_root,
+                    host_facts.adjustment_facts,
+                )
             });
         // A rematched element already has all its matches, including the ones that
         // revalidate for style sharing. Only a fresh match needs the ancestor filter.

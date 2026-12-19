@@ -171,6 +171,7 @@ pub(super) fn key_of(
     facts: &ElementFacts,
     parent: StyleNodeID,
     shadow_root: Option<StyleNodeID>,
+    adjustment_facts: u32,
 ) -> Option<SharingKey> {
     let state = context.state;
     let index = context.index;
@@ -218,7 +219,7 @@ pub(super) fn key_of(
         language: facts.language(),
         heading_level: facts.heading_level(),
         part_exposure: facts.part_exposure(),
-        adjustment_facts: state.projection.adjustment_facts(node),
+        adjustment_facts,
         assigned_slot: facts.assigned_slot(),
         // The pass generates built-in highlights only where the host shows one. A style
         // read elsewhere computes the highlight on demand, with its own inheritance parent.
