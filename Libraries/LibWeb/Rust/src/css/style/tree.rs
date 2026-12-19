@@ -337,8 +337,9 @@ pub struct HostTree {
     elements: CowColumn<ElementRow, ELEMENT_ROWS_PER_CHUNK>,
     /// One past the greatest element slot the tree minted.
     element_slots: usize,
-
-    live: BitColumn,
+    /// The host mints element slots in order. Below element_slots only the slots it
+    /// retired and has not yet reused need recording.
+    retired_elements: BitColumn,
     /// Identities that stand in the tree without being styled: the document, whose children the
     /// DOM child sequence hangs from. A selector never names one and nothing publishes features
     /// for one, so a style pass that reaches one must pass it by rather than ask it to match.
@@ -455,7 +456,7 @@ impl HostTree {
             + text.data.heap_size(sizer, |_, _| 0)
             + text.pending_reuse.row_bytes();
         self.elements.heap_size(sizer, |_, _| 0)
-            + self.live.heap_size()
+            + self.retired_elements.heap_size()
             + self.relation_only.heap_size()
             + self.pending_reuse.row_bytes()
             + ids
@@ -482,7 +483,7 @@ impl HostTree {
         let mut tree = Self {
             elements: CowColumn::default(),
             element_slots: 1,
-            live: BitColumn::default(),
+            retired_elements: BitColumn::default(),
             relation_only: BitColumn::default(),
             connected_element_count: 0,
             pending_reuse: Default::default(),
@@ -543,19 +544,20 @@ impl HostTree {
 
     #[must_use]
     pub fn is_live(&self, node: StyleNodeID) -> bool {
-        Self::is_live_in(node, &self.live, &self.text.flags)
+        Self::is_live_in(node, self.element_slots, &self.retired_elements, &self.text.flags)
     }
 
     fn is_live_in(
         node: StyleNodeID,
-        live: &BitColumn,
+        element_slots: usize,
+        retired_elements: &BitColumn,
         text_flags: &CowColumn<TextFlags, TEXT_FLAGS_PER_CHUNK>,
     ) -> bool {
         match node.text_index() {
             Some(index) => text_flags
                 .get(index as usize)
                 .is_some_and(|flags| flags.0 & TextFlags::LIVE != 0),
-            None => live.contains(node.element_slot()),
+            None => node.element_slot() < element_slots && !retired_elements.contains(node.element_slot()),
         }
     }
 
@@ -563,7 +565,7 @@ impl HostTree {
     pub fn live_nodes(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
         (1..self.element_slots).filter_map(|index| {
             let index = u32::try_from(index).expect("style node index space exhausted");
-            self.live.contains(index as usize).then(|| StyleNodeID::element(index))
+            (!self.retired_elements.contains(index as usize)).then(|| StyleNodeID::element(index))
         })
     }
 
@@ -575,10 +577,8 @@ impl HostTree {
         self.dom_order_version += 1;
         let index = node.element_index().expect("mint_element requires an element identity");
         if (index as usize) < self.element_slots {
-            assert!(
-                !self.live.contains(index as usize),
-                "minting an element identity that is live"
-            );
+            let was_retired = self.retired_elements.set(index as usize, false).0;
+            assert!(was_retired, "minting an element identity that is live");
             // NB: The unique node id stays: the host may publish it before minting the identity.
             self.update_element_row(index as usize, |row| {
                 *row = ElementRow {
@@ -594,7 +594,6 @@ impl HostTree {
             self.element_slots += 1;
             self.elements.grow_to(self.element_slots);
         }
-        self.live.set(index as usize, true);
         self.connected_element_count += 1;
     }
 
@@ -627,13 +626,14 @@ impl HostTree {
                 .element_index()
                 .expect("retire_element requires an element identity");
             assert!(
-                self.live.contains(index as usize),
-                "retiring an identity that is not live"
+                (index as usize) < self.element_slots,
+                "retiring an identity that was never minted"
             );
+            let was_live = self.retired_elements.set(index as usize, true).0;
+            assert!(was_live, "retiring an identity that is not live");
             if let Some(ids) = &mut self.ids {
                 ids.set(node, StyleAtomID::NONE);
             }
-            self.live.set(index as usize, false);
             self.dom_paint_facts.remove(&node);
             self.table_spans.remove(&node);
             self.frameset_layouts.remove(&node);
@@ -930,7 +930,8 @@ impl HostTree {
     /// Splice the nodes into their parents' child sequences, in tree order, each after its previous sibling or
     /// first where it has none. Keep a writer on each column as a subtree usually writes adjacent rows.
     pub(super) fn link_nodes_in_dom_order(&mut self, links: &[[Option<StyleNodeID>; 3]]) {
-        let is_live = |&node: &StyleNodeID| Self::is_live_in(node, &self.live, &self.text.flags);
+        let is_live =
+            |&node: &StyleNodeID| Self::is_live_in(node, self.element_slots, &self.retired_elements, &self.text.flags);
         let mut elements = self.elements.writer();
         let mut texts = self.text.links.writer();
         for &[node, parent, previous] in links {
@@ -1192,10 +1193,7 @@ impl HostTree {
         let nodes = self.ids.as_ref()?.nodes_by_name.get(&name)?;
         let mut first = None;
         for &node in nodes {
-            let Some(index) = node.element_index() else {
-                continue;
-            };
-            if !self.live.contains(index as usize) || projection.tree_scope(node) != tree_scope {
+            if node.element_index().is_none() || !self.is_live(node) || projection.tree_scope(node) != tree_scope {
                 continue;
             }
             first = match first {
@@ -1627,6 +1625,25 @@ mod tests {
         assert_eq!(fixture.tree.deepest_depth_under(&fixture.projection, child), 2);
         assert_eq!(fixture.tree.deepest_depth_under(&fixture.projection, parent), 2);
         assert_eq!(fixture.tree.deepest_depth_under(&fixture.projection, root), 2);
+    }
+
+    #[test]
+    fn retired_and_unissued_element_slots_are_not_live_in_a_fork() {
+        let mut tree = HostTree::new();
+        let first = tree.allocate_element();
+        let last = tree.allocate_element();
+        let before = tree.clone();
+        tree.retire_elements(&[first]);
+        let retired = tree.clone();
+        tree.release_retired_identities();
+        assert_eq!(tree.allocate_element(), first);
+        let fresh = tree.allocate_element();
+        assert!(tree.is_live(first) && tree.is_live(fresh));
+        assert_eq!(before.live_nodes().collect::<Vec<_>>(), [first, last]);
+        assert_eq!(retired.live_nodes().collect::<Vec<_>>(), [last]);
+        assert!(before.is_live(first) && !retired.is_live(first));
+        assert!(!before.is_live(fresh) && !retired.is_live(fresh));
+        assert_eq!(tree.live_nodes().collect::<Vec<_>>(), [first, last, fresh]);
     }
 
     #[test]
