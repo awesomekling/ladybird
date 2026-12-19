@@ -931,17 +931,15 @@ impl<'a> Scratch<'a> {
             let matches = &mut scratch.matches;
             let matcher = &mut scratch.matcher;
             let filter = &scratch.ancestors.filter;
-            let identity = scratch
-                .sharing
-                .find(state, context.records, node, key, facts, move || {
-                    // A failed attempt at sharing will start the full match with an empty buffer.
-                    // Keep a full match we already have, including one we waited to share.
-                    if !have_matches {
-                        matches.clear();
-                        matcher.match_revalidation_entries(node, facts, filter, matches).ok()?;
-                    }
-                    Some(super::sharing::revalidation_of(context.index, matches))
-                })?;
+            let identity = scratch.sharing.find(state, node, key, facts, move || {
+                // A failed attempt at sharing will start the full match with an empty buffer.
+                // Keep a full match we already have, including one we waited to share.
+                if !have_matches {
+                    matches.clear();
+                    matcher.match_revalidation_entries(node, facts, filter, matches).ok()?;
+                }
+                Some(super::sharing::revalidation_of(context.index, matches))
+            })?;
             let (record, matches) = context.records.insert_shared(node, identity);
             if let Some(before) = &matched_before {
                 scratch.backing_elements_moved = Self::moves_backing_elements(
@@ -1057,7 +1055,7 @@ impl<'a> Scratch<'a> {
                         computed.element_dependent || pseudo_elements_element_dependent || self.gated,
                     ) {
                         let revalidation = super::sharing::revalidation_of(context.index, &self.matches).collect();
-                        self.sharing.insert(key, node, revalidation);
+                        self.sharing.insert(context.records, key, node, revalidation);
                     }
                     drop(computing);
                     self.audit_caches(
