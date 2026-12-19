@@ -83,11 +83,11 @@ impl StyleImage {
     }
 
     /// Whether the image paints anything: a gradient always does, and a url() image once it has image data.
-    fn is_paintable(&self) -> bool {
+    fn is_paintable(&self, image_data: Option<NonNull<c_void>>) -> bool {
         match self.kind {
             StyleImageKind::ImageSet(None) => false,
             StyleImageKind::Gradient | StyleImageKind::ImageSet(Some((_, _, true))) => true,
-            StyleImageKind::Url | StyleImageKind::ImageSet(Some((_, _, false))) => self.image_data().is_some(),
+            StyleImageKind::Url | StyleImageKind::ImageSet(Some((_, _, false))) => image_data.is_some(),
         }
     }
 
@@ -108,7 +108,7 @@ impl StyleImage {
         // SAFETY: The image data is null or live, and the images are only used on the main thread.
         let content = unsafe { content_of_image_data(image_data) };
         Some(LayerImagePaintFacts {
-            is_paintable: self.is_paintable(),
+            is_paintable: self.is_paintable(image_data),
             natural: image_data.map_or_else(SizeWithAspectRatio::default, |image_data| {
                 SizeWithAspectRatio::from_ffi(&self.natural_size(image_data))
             }),
@@ -525,7 +525,7 @@ pub unsafe extern "C" fn layout_style_cursor_image(
             true,
             Some(payload.options.as_slice()[option as usize].values()[0].data()),
         ),
-        _ => (entry.is_some_and(StyleImage::is_paintable), None),
+        _ => (entry.is_some_and(|image| image.is_paintable(image_data)), None),
     };
     // https://drafts.csswg.org/css-ui-3/#cursor
     // The default object size for cursor images is a UA-defined size that should be based on the size of a typical
