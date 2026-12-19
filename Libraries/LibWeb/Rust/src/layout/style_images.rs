@@ -97,11 +97,17 @@ impl StyleImage {
         unsafe { natural_size_of_image_data_at(image_data, resolution_of(self.kind)) }
     }
 
-    fn layer_image_paint_facts(&self) -> LayerImagePaintFacts {
+    fn layer_image_paint_facts(&self) -> Option<LayerImagePaintFacts> {
         let image_data = self.image_data();
+        // Missing layer facts mean no content, no size and no selected option. The client
+        // publishes again when the image loads. Keep a selected image-set() index even
+        // while waiting for its data.
+        if image_data.is_none() && matches!(self.kind, StyleImageKind::Url | StyleImageKind::ImageSet(None)) {
+            return None;
+        }
         // SAFETY: The image data is null or live, and the images are only used on the main thread.
         let content = unsafe { content_of_image_data(image_data) };
-        LayerImagePaintFacts {
+        Some(LayerImagePaintFacts {
             is_paintable: self.is_paintable(),
             natural: image_data.map_or_else(SizeWithAspectRatio::default, |image_data| {
                 SizeWithAspectRatio::from_ffi(&self.natural_size(image_data))
@@ -115,7 +121,7 @@ impl StyleImage {
             // SAFETY: The image data is live, and the images are only used on the main thread.
             single_pixel_color: image_data
                 .and_then(|image_data| unsafe { single_pixel_color_of_image_data(image_data) }),
-        }
+        })
     }
 }
 
@@ -144,14 +150,20 @@ impl StyleImages {
     }
 
     fn push_layer_image_paint_facts(&self) {
-        // The layer images come before the cursor and list images. Collect from just that
-        // slice so the common single layer only allocates space for one entry.
+        let mut entries = Vec::new();
+        // The layer images come before the cursor and list images. Wait to allocate
+        // until there is something to publish, then leave room for the rest.
         let end = self
             .images
             .partition_point(|image| !matches!(image.list, StyleImageList::Cursor | StyleImageList::ListStyleImage));
-        let entries = self.images[..end]
-            .iter()
-            .map(|image| LayerImagePaintFactsEntry {
+        for (index, image) in self.images[..end].iter().enumerate() {
+            let Some(facts) = image.layer_image_paint_facts() else {
+                continue;
+            };
+            if entries.is_empty() {
+                entries.reserve_exact(end - index);
+            }
+            entries.push(LayerImagePaintFactsEntry {
                 list: match image.list {
                     StyleImageList::Background => FfiLayerImageList::Background,
                     StyleImageList::Mask => FfiLayerImageList::Mask,
@@ -159,9 +171,10 @@ impl StyleImages {
                     _ => FfiLayerImageList::MaskBorderSource,
                 },
                 computed_index: image.index,
-                facts: image.layer_image_paint_facts(),
-            })
-            .collect();
+                facts,
+            });
+        }
+        // An empty list clears any facts for the previous style.
         set_layer_image_paint_facts(self.host(), self.slot, entries);
     }
 
