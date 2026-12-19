@@ -50,7 +50,9 @@ constexpr bool AllocatedWithSystemAllocator<skgpu::VulkanExtensions> = true;
 
 namespace Gfx {
 
-static constexpr size_t skia_resource_cache_limit = 96 * MiB;
+// NB: Surfaces of tiles and canvases are not in the budget. What is in it are mostly scratch textures and buffers, glyph
+//     atlases and cached paths, which a page that draws a lot fills up to the limit whether or not it uses them again.
+static constexpr size_t skia_resource_cache_limit = 48 * MiB;
 static constexpr auto skia_deferred_cleanup_interval = AK::Duration::from_seconds(1);
 static constexpr auto skia_aggressive_cleanup_interval = AK::Duration::from_seconds(2);
 #ifdef AK_OS_MACOS
