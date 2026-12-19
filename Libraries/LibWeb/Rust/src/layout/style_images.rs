@@ -144,10 +144,13 @@ impl StyleImages {
     }
 
     fn push_layer_image_paint_facts(&self) {
-        let entries = self
+        // The layer images come before the cursor and list images. Collect from just that
+        // slice so the common single layer only allocates space for one entry.
+        let end = self
             .images
+            .partition_point(|image| !matches!(image.list, StyleImageList::Cursor | StyleImageList::ListStyleImage));
+        let entries = self.images[..end]
             .iter()
-            .filter(|image| image.list != StyleImageList::Cursor && image.list != StyleImageList::ListStyleImage)
             .map(|image| LayerImagePaintFactsEntry {
                 list: match image.list {
                     StyleImageList::Background => FfiLayerImageList::Background,
