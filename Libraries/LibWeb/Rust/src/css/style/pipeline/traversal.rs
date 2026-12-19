@@ -927,7 +927,9 @@ impl<'a> Scratch<'a> {
                 // Keep a full match we already have, including one we waited to share.
                 if !have_matches {
                     matches.clear();
-                    matcher.match_revalidation_entries(node, facts, filter, matches).ok()?;
+                    matcher
+                        .match_revalidation_entries(node, facts, filter, key.is_reached_from_other_trees(), matches)
+                        .ok()?;
                 }
                 Some(super::sharing::revalidation_of(context.index, matches))
             })?;

@@ -268,6 +268,12 @@ pub(super) struct SharingCache {
 }
 
 impl SharingKey {
+    /// Elements exposed as parts cannot share. The key already describes the two remaining
+    /// ways rules from another tree can reach this element.
+    pub(super) fn is_reached_from_other_trees(&self) -> bool {
+        self.host_group.is_some() || self.assigned_slot.is_some()
+    }
+
     /// Avoid looking through all the candidates with other parents, tags or classes.
     /// A collision just makes us check more keys.
     fn bucket(&self) -> usize {
