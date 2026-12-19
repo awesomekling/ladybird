@@ -18,6 +18,7 @@
 
 #include <core/SkGraphics.h>
 #include <core/SkSurface.h>
+#include <gpu/ganesh/GrContextOptions.h>
 #include <gpu/ganesh/GrDirectContext.h>
 #include <stdlib.h>
 
@@ -53,6 +54,17 @@ namespace Gfx {
 // NB: Surfaces of tiles and canvases are not in the budget. What is in it are mostly scratch textures and buffers, glyph
 //     atlases and cached paths, which a page that draws a lot fills up to the limit whether or not it uses them again.
 static constexpr size_t skia_resource_cache_limit = 48 * MiB;
+
+static GrContextOptions skia_context_options()
+{
+    GrContextOptions options;
+    // NB: A glyph atlas is a texture of the full size from its first glyph on, and adds more such textures when its
+    //     glyphs need more room. This size makes each texture 2 MiB, instead of 8 MiB for color glyphs and 4 MiB for
+    //     others.
+    options.fGlyphCacheTextureMaximumBytes = 1024 * 512 * 4;
+    return options;
+}
+
 static constexpr auto skia_deferred_cleanup_interval = AK::Duration::from_seconds(1);
 static constexpr auto skia_aggressive_cleanup_interval = AK::Duration::from_seconds(2);
 #ifdef AK_OS_MACOS
@@ -354,7 +366,7 @@ RefPtr<SkiaBackendContext> SkiaBackendContext::create_direct3d_context(NonnullRe
     backend_context.fProtectedContext = GrProtected::kNo;
     backend_context.fMemoryAllocator = create_skia_direct3d_memory_allocator(*direct3d_context);
 
-    auto context = GrDirectContexts::MakeD3D(backend_context);
+    auto context = GrDirectContexts::MakeD3D(backend_context, skia_context_options());
     if (!context) {
         dbgln("Skia Direct3D context creation failed");
         return {};
@@ -438,7 +450,7 @@ RefPtr<SkiaBackendContext> SkiaBackendContext::create_vulkan_context(VulkanConte
     backend_context.fMemoryAllocator = create_skia_vulkan_memory_allocator(vulkan_context);
     VERIFY(backend_context.fMemoryAllocator);
 
-    sk_sp<GrDirectContext> ctx = GrDirectContexts::MakeVulkan(backend_context);
+    sk_sp<GrDirectContext> ctx = GrDirectContexts::MakeVulkan(backend_context, skia_context_options());
     VERIFY(ctx);
     ctx->setResourceCacheLimit(skia_resource_cache_limit);
     return adopt_ref(*new SkiaVulkanBackendContext(ctx, vulkan_context, move(extensions)));
@@ -478,7 +490,7 @@ RefPtr<SkiaBackendContext> SkiaBackendContext::create_metal_context(NonnullRefPt
     GrMtlBackendContext backend_context;
     backend_context.fDevice.retain(metal_context->device());
     backend_context.fQueue.retain(metal_context->queue());
-    sk_sp<GrDirectContext> ctx = GrDirectContexts::MakeMetal(backend_context);
+    sk_sp<GrDirectContext> ctx = GrDirectContexts::MakeMetal(backend_context, skia_context_options());
     VERIFY(ctx);
     ctx->setResourceCacheLimit(skia_resource_cache_limit);
     return adopt_ref(*new SkiaMetalBackendContext(move(ctx), move(metal_context)));
