@@ -177,8 +177,6 @@ struct LiveScratch {
     invalidate: InvalidateScratch,
     /// The records the last pass replaced.
     replaced: Replaced,
-    /// The elements whose records the last pass kept.
-    kept: Vec<StyleNodeID>,
     /// What the last installation worked in.
     install: super::install_scratch::InstallScratch,
 }
@@ -479,7 +477,6 @@ impl Live {
         self.scratch.invalidate = InvalidateScratch::default();
         self.scratch.install = Default::default();
         self.scratch.replaced = Default::default();
-        self.scratch.kept = Vec::new();
     }
 
     /// The matched declarations cache the passes keep for the next.
@@ -529,8 +526,7 @@ impl Live {
             vec_bytes(&self.uninstalled)
                 + vec_bytes(&self.plans_owed)
                 + vec_bytes(&self.compositions_owed)
-                + vec_bytes(&self.kept_hidden)
-                + vec_bytes(&self.scratch.kept),
+                + vec_bytes(&self.kept_hidden),
         );
         self.scratch.matched_declarations.report_memory(report);
         for cache in self.scratch.groups.made() {
@@ -2519,13 +2515,12 @@ impl Live {
         if let Some(roots) = roots {
             self.hints.topmost = roots;
         }
-        let mut kept = std::mem::take(&mut self.scratch.kept);
-        kept.extend(statistics.styled.iter().chain(&statistics.moved_custom_properties));
+        let kept = statistics.styled.iter().chain(&statistics.moved_custom_properties);
         let changed_start = self.uninstalled.len();
         let scratch = &mut *self.scratch;
         self.records.absorb(
             &mut scratch.cells,
-            &kept,
+            kept.clone(),
             Some(&mut self.uninstalled),
             &mut scratch.replaced,
         );
@@ -2565,7 +2560,7 @@ impl Live {
         // A read may have had the host install the record of a pseudo-element that generates no box,
         // which no pass keeps: it goes once its element is restyled, for the next read to demand
         // anew.
-        for &node in &kept {
+        for &node in kept {
             let holds_demanded = state.held_pseudo_style_records.get(&node).is_some_and(|held| {
                 held.iter().any(|&(target, record)| {
                     record != 0
@@ -2581,8 +2576,6 @@ impl Live {
                 self.uninstalled.push(node);
             }
         }
-        recycle(&mut kept);
-        self.scratch.kept = kept;
         // The host clears the styles of the descendants of an element that is not displayed, but
         // for those SVG resources read: the descendants of one displayed again install the
         // records they hold anew, which the host takes as first records, whether or not the pass
