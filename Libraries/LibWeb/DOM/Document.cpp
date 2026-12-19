@@ -5039,6 +5039,14 @@ void Document::note_matching_dark_color_scheme_query()
 
 void Document::add_media_query_list(GC::Ref<CSS::MediaQueryList> media_query_list)
 {
+    // NB: A list that was collected leaves an entry that only the next evaluation of the lists removes, which a document
+    //     that gets no rendering updates never runs. Remove them before the vector grows, and leave it at least half
+    //     empty, so that this takes constant time per list on average.
+    if (m_media_query_lists.size() == m_media_query_lists.capacity()) {
+        m_media_query_lists.remove_all_matching([](auto& it) { return !it; });
+        if (m_media_query_lists.size() > m_media_query_lists.capacity() / 2)
+            m_media_query_lists.ensure_capacity(m_media_query_lists.capacity() * 2);
+    }
     m_media_query_lists.append(media_query_list);
     m_needs_media_query_list_evaluation = true;
 }
