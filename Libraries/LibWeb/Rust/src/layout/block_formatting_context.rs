@@ -5062,7 +5062,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 cells.border_top = CssPixels::default();
                 cells.padding_top = CssPixels::default();
             });
-            fragment_facts.breaks.continues_from_previous = true;
+            fragment_facts.breaks.set_continues_from_previous(true);
         }
 
         if facts.is_floating() {
@@ -5605,7 +5605,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 continuation.as_ref(),
             );
             broken_inside = broken;
-            fragment_facts.breaks.continues_in_next = broken_inside.is_some();
+            fragment_facts.breaks.set_continues_in_next(broken_inside.is_some());
             if let Some(position) = pending_position.as_mut() {
                 *position = FfiCssPixelPoint {
                     x: placement.content_inline_offset,
@@ -5842,7 +5842,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     cells.border_bottom = CssPixels::default();
                     cells.margin_bottom = CssPixels::default();
                 });
-                fragment_facts.breaks.continues_in_next = true;
+                fragment_facts.breaks.set_continues_in_next(true);
                 std::rc::Rc::make_mut(&mut token).consumed_block_size = continuation
                     .as_ref()
                     .map_or(CssPixels::default(), |continuation| continuation.consumed_block_size)
@@ -6007,7 +6007,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             margins_left_by_contents.as_ref(),
             collapses_through,
             margins_after_clearance,
-            fragment_facts.breaks.continues_in_next,
+            fragment_facts.breaks.continues_in_next(),
             metrics.margin_bottom(),
             self.facts(node).has_quirky_block_end_margin(),
         );

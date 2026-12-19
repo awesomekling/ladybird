@@ -80,7 +80,7 @@ impl<'a> PlacedBoxes<'a> {
         let mut right = self.content_left(node)
             + sides.content_size.width
             + sides.padding.right
-            + sides.border_box_edges().right
+            + link.fragment.border_box_edges().right
             + link.placement.margins().right;
 
         let mut current = node;

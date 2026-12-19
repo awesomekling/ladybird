@@ -109,6 +109,7 @@ impl LayoutMemoryReport {
             self.add(
                 LayoutMemoryOwner::Fragments,
                 shallow
+                    + fragment.scrollable_overflow_heap_bytes()
                     + fragment.children.len() * size_of::<super::fragment_tree::FragmentLink>()
                     + placements
                     + payload,

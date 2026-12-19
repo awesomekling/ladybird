@@ -657,7 +657,7 @@ fn place_child_slow(
             let child = entry.child_box;
             let block_end = lay_out_pending_abspos_child(run, entry);
             // Only a break inside the parent needs the extent of these children.
-            if facts_decided_by_parent.fragment_facts.breaks.continues_in_next && pass.parent(child) == node {
+            if facts_decided_by_parent.fragment_facts.breaks.continues_in_next() && pass.parent(child) == node {
                 abspos_block_end = Some(abspos_block_end.map_or(block_end, |end: CssPixels| end.max(block_end)));
             }
         }

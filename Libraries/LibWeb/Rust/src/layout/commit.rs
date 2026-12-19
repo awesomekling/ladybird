@@ -836,7 +836,7 @@ impl<'tree> Commit<'_, 'tree> {
                 self.arena_mut().update_viewport_background_and_scroll_state(
                     node,
                     change.had_scrollable_overflow,
-                    fragment.scrollable_overflow.has_scrollable_overflow,
+                    fragment.has_scrollable_overflow(),
                 );
             }
             return new_parent;
@@ -899,7 +899,7 @@ impl<'tree> Commit<'_, 'tree> {
             self.arena_mut().note_scrollable_overflow_change(
                 node,
                 change.had_scrollable_overflow,
-                fragment.scrollable_overflow.has_scrollable_overflow,
+                fragment.has_scrollable_overflow(),
                 paint_change,
             );
         } else if painted_geometry_lives_in_enclosing_line_root {
@@ -977,17 +977,17 @@ impl<'tree> Commit<'_, 'tree> {
             (
                 committed.len() != later_fragments.len()
                     || committed.iter().zip(later_fragments).any(|(committed, fragment)| {
-                        committed.link.fragment.scrollable_overflow != fragment.link.fragment.scrollable_overflow
+                        committed.link.fragment.scrollable_overflow() != fragment.link.fragment.scrollable_overflow()
                     }),
                 committed
                     .iter()
-                    .any(|committed| committed.link.fragment.scrollable_overflow.has_scrollable_overflow),
+                    .any(|committed| committed.link.fragment.has_scrollable_overflow()),
             )
         };
         if later_overflow_changed {
             let later_fragments_have_scrollable_overflow = later_fragments
                 .iter()
-                .any(|fragment| fragment.link.fragment.scrollable_overflow.has_scrollable_overflow);
+                .any(|fragment| fragment.link.fragment.has_scrollable_overflow());
             self.arena_mut().note_scrollable_overflow_change(
                 slot,
                 later_fragments_had_scrollable_overflow,

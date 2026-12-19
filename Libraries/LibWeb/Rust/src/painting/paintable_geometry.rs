@@ -64,7 +64,7 @@ pub(crate) fn committed_inset(arena: &impl GeometryRead, slot: NodeSlotId) -> Ff
 
 pub(crate) fn committed_uses_collapsing_borders_model(arena: &impl GeometryRead, slot: NodeSlotId) -> bool {
     arena.with_committed_fragment_link(slot, |link| {
-        link.is_some_and(|link| link.fragment.sides.collapsing.uses_collapsing_borders_model())
+        link.is_some_and(|link| link.fragment.collapsing.uses_collapsing_borders_model())
     })
 }
 
@@ -524,10 +524,10 @@ pub(crate) fn committed_fragment_border(arena: &impl GeometryRead, slot: NodeSlo
 pub(crate) fn committed_fragment_present_edges(arena: &impl GeometryRead, slot: NodeSlotId, index: usize) -> u8 {
     let edges_of = |fragment: &crate::layout::fragment_tree::Fragment| {
         let mut edges = PIECE_EDGE_LEFT | PIECE_EDGE_RIGHT;
-        if !fragment.breaks.continues_from_previous {
+        if !fragment.breaks.continues_from_previous() {
             edges |= PIECE_EDGE_TOP;
         }
-        if !fragment.breaks.continues_in_next {
+        if !fragment.breaks.continues_in_next() {
             edges |= PIECE_EDGE_BOTTOM;
         }
         edges
@@ -661,9 +661,7 @@ pub(crate) fn first_fragment_padding_box_rect(arena: &impl GeometryRead, slot: N
 /// the part before the grid line goes to the box before the line, the part after it to the box after the line.
 pub(crate) fn committed_border_box_edges(arena: &impl GeometryRead, slot: NodeSlotId) -> FfiPixelBox {
     arena.with_committed_fragment_link(slot, |link| {
-        link.map_or_else(FfiPixelBox::default, |link| {
-            link.fragment.sides.border_box_edges().into()
-        })
+        link.map_or_else(FfiPixelBox::default, |link| link.fragment.border_box_edges().into())
     })
 }
 
@@ -719,7 +717,7 @@ pub(crate) fn scrollable_overflow_rect(arena: &impl GeometryRead, slot: NodeSlot
         return stores_scroll_offset.then(|| first_fragment_padding_box_rect(arena, slot));
     }
     let first = arena.with_committed_fragment_link(slot, |link| {
-        link.map(|link| link.fragment.scrollable_overflow.rect_relative_to_padding_box)
+        link.map(|link| link.fragment.scrollable_overflow().rect_relative_to_padding_box)
     })?;
     let mut rect = first.translated_by(first_fragment_padding_box_rect(arena, slot).location());
     for (index, fragment) in arena.committed_side_data(slot).box_fragments().iter().enumerate() {
@@ -727,7 +725,7 @@ pub(crate) fn scrollable_overflow_rect(arena: &impl GeometryRead, slot: NodeSlot
             fragment
                 .link
                 .fragment
-                .scrollable_overflow
+                .scrollable_overflow()
                 .rect_relative_to_padding_box
                 .translated_by(absolute_fragment_padding_box_rect(arena, slot, index + 1).location()),
         );
@@ -744,10 +742,10 @@ pub(crate) fn has_scrollable_overflow(arena: &impl GeometryRead, slot: NodeSlotI
         return false;
     }
     arena.with_committed_fragment_link(slot, |link| {
-        link.is_some_and(|link| link.fragment.scrollable_overflow.has_scrollable_overflow)
+        link.is_some_and(|link| link.fragment.has_scrollable_overflow())
     }) || arena
         .committed_side_data(slot)
         .box_fragments()
         .iter()
-        .any(|fragment| fragment.link.fragment.scrollable_overflow.has_scrollable_overflow)
+        .any(|fragment| fragment.link.fragment.has_scrollable_overflow())
 }

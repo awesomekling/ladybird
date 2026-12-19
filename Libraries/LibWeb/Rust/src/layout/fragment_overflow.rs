@@ -42,7 +42,7 @@ fn inflated_by(rect: CssPixelRect, sides: Sides) -> CssPixelRect {
 pub(crate) fn physical_border_box_around(content_box: CssPixelRect, fragment: &Fragment) -> CssPixelRect {
     inflated_by(
         inflated_by(content_box, fragment.sides.padding),
-        fragment.sides.border_box_edges(),
+        fragment.border_box_edges(),
     )
 }
 
@@ -81,7 +81,7 @@ impl ContainedBoxesRelativeToContainerPaddingBox {
         Self {
             content_box,
             padding_box,
-            border_box: inflated_by(padding_box, fragment.sides.border_box_edges()),
+            border_box: inflated_by(padding_box, fragment.border_box_edges()),
         }
     }
 }
@@ -163,7 +163,7 @@ pub(crate) fn include_links_held_beside_their_containing_blocks(
             fragment,
             contained_links(fragment).chain(held_beside_indices.iter().map(|&held| &links[held])),
         );
-        if overflow != fragment.scrollable_overflow {
+        if overflow != fragment.scrollable_overflow() {
             links[index].fragment = std::sync::Arc::new(fragment.with_scrollable_overflow(overflow));
         }
     }
@@ -505,7 +505,7 @@ pub(crate) fn scrollable_overflow_of<'link>(
                     &ContainedBoxTransformGeometry {
                         contained: &contained,
                         container: &own,
-                        container_border: fragment.sides.border_box_edges(),
+                        container_border: fragment.border_box_edges(),
                         svg: child
                             .svg()
                             .filter(|_| style_queries::kind_is_svg_element_box(child_row.kind())),
@@ -549,7 +549,7 @@ pub(crate) fn scrollable_overflow_of<'link>(
         let child_overflow_y = child_style.map_or(overflow::VISIBLE, |style| style.overflow_y());
         if child_overflow_x == overflow::VISIBLE || child_overflow_y == overflow::VISIBLE {
             let untransformed_child_scrollable_overflow = child
-                .scrollable_overflow
+                .scrollable_overflow()
                 .rect_relative_to_padding_box
                 .translated_by(contained.padding_box.location());
             let mut child_scrollable_overflow = through_transform(untransformed_child_scrollable_overflow);
@@ -825,12 +825,12 @@ impl LayoutNodeArena {
 
     fn has_scrollable_overflow_in_any_fragment(&self, node: NodeSlotId) -> bool {
         self.with_committed_fragment_link(node, |link| {
-            link.is_some_and(|link| link.fragment.scrollable_overflow.has_scrollable_overflow)
+            link.is_some_and(|link| link.fragment.has_scrollable_overflow())
         }) || self
             .committed_side_data(node)
             .box_fragments()
             .iter()
-            .any(|fragment| fragment.link.fragment.scrollable_overflow.has_scrollable_overflow)
+            .any(|fragment| fragment.link.fragment.has_scrollable_overflow())
     }
 
     fn recalculate_fragment_overflow_of(&mut self, node: NodeSlotId) -> bool {
@@ -846,7 +846,7 @@ impl LayoutNodeArena {
         let had_scrollable_overflow = self.has_scrollable_overflow_in_any_fragment(node);
         let mut changed = false;
         let overflow = self.recalculated_fragment_overflow(node, &link, 0);
-        if overflow != link.fragment.scrollable_overflow {
+        if overflow != link.fragment.scrollable_overflow() {
             let fragment = std::sync::Arc::new(link.fragment.with_scrollable_overflow(overflow));
             self.paintable_rows
                 .replace_committed_fragment_link_keeping_its_geometry_epoch(
@@ -862,7 +862,7 @@ impl LayoutNodeArena {
             let mut any_changed = false;
             for (index, box_fragment) in recalculated.iter_mut().enumerate() {
                 let overflow = self.recalculated_fragment_overflow(node, &box_fragment.link, index as u32 + 1);
-                if overflow != box_fragment.link.fragment.scrollable_overflow {
+                if overflow != box_fragment.link.fragment.scrollable_overflow() {
                     box_fragment.link.fragment =
                         std::sync::Arc::new(box_fragment.link.fragment.with_scrollable_overflow(overflow));
                     any_changed = true;

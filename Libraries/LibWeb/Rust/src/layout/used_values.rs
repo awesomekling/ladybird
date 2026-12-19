@@ -254,11 +254,12 @@ impl RootInputCells {
                 bottom: self.padding_bottom,
                 left: self.padding_left,
             },
-            collapsing: fragment_tree::CollapsingBorders::of(
-                self.uses_collapsing_borders_model,
-                self.is_collapsed_borders_table_box,
-            ),
         }
+    }
+
+    /// The border model of the box.
+    pub(crate) fn collapsing_borders(&self) -> fragment_tree::CollapsingBorders {
+        fragment_tree::CollapsingBorders::of(self.uses_collapsing_borders_model, self.is_collapsed_borders_table_box)
     }
 
     /// The used margins of the box.

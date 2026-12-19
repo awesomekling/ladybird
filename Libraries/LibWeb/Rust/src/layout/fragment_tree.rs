@@ -42,7 +42,6 @@ pub(crate) struct BoxSides {
     pub(crate) content_size: FfiCssPixelSize,
     pub(crate) border: geometry::Sides,
     pub(crate) padding: geometry::Sides,
-    pub(crate) collapsing: CollapsingBorders,
 }
 
 impl BoxSides {
@@ -63,38 +62,55 @@ impl BoxSides {
             content_size,
             border: self.border.in_frame(from, to),
             padding: self.padding.in_frame(from, to),
-            collapsing: self.collapsing,
         }
     }
 
-    /// The widths of the borders that lie within the border box. In the collapsing borders model, a collapsed border is
-    /// centered on the grid line between two boxes, so only a part of it belongs to each (see
-    /// `used_values::collapsed_border_share`).
-    pub(crate) fn border_box_edges(&self) -> geometry::Sides {
-        if !self.collapsing.uses_collapsing_borders_model() {
-            return self.border;
-        }
-        let is_table_box = self.collapsing.is_collapsed_borders_table_box();
-        geometry::Sides {
-            top: used_values::collapsed_border_share(self.border.top, true, is_table_box),
-            right: used_values::collapsed_border_share(self.border.right, false, is_table_box),
-            bottom: used_values::collapsed_border_share(self.border.bottom, false, is_table_box),
-            left: used_values::collapsed_border_share(self.border.left, true, is_table_box),
-        }
+    /// The box at the origin that the padding box of these sides spans.
+    pub(crate) fn padding_box_at_origin(&self) -> CssPixelRect {
+        CssPixelRect::new(
+            CssPixels::from_raw(0),
+            CssPixels::from_raw(0),
+            self.padding.left + self.content_size.width + self.padding.right,
+            self.padding.top + self.content_size.height + self.padding.bottom,
+        )
     }
 }
 
 /// Whether fragmentation broke the box, so that its fragment continues one in an earlier fragmentainer, or continues
 /// in a later one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BreakFacts {
-    pub(crate) continues_from_previous: bool,
-    pub(crate) continues_in_next: bool,
-}
+pub(crate) struct BreakFacts(u8);
 
 impl BreakFacts {
+    const CONTINUES_FROM_PREVIOUS: u8 = 1 << 0;
+    const CONTINUES_IN_NEXT: u8 = 1 << 1;
+
+    pub(crate) fn continues_from_previous(self) -> bool {
+        self.0 & Self::CONTINUES_FROM_PREVIOUS != 0
+    }
+
+    pub(crate) fn continues_in_next(self) -> bool {
+        self.0 & Self::CONTINUES_IN_NEXT != 0
+    }
+
+    pub(crate) fn set_continues_from_previous(&mut self, continues: bool) {
+        self.set(Self::CONTINUES_FROM_PREVIOUS, continues);
+    }
+
+    pub(crate) fn set_continues_in_next(&mut self, continues: bool) {
+        self.set(Self::CONTINUES_IN_NEXT, continues);
+    }
+
+    fn set(&mut self, flag: u8, on: bool) {
+        if on {
+            self.0 |= flag;
+        } else {
+            self.0 &= !flag;
+        }
+    }
+
     pub(crate) fn box_is_broken(self) -> bool {
-        self.continues_from_previous || self.continues_in_next
+        self.0 != 0
     }
 }
 
@@ -400,14 +416,18 @@ pub(crate) struct Fragment {
     pub(crate) payload: Option<std::sync::Arc<FcPayload>>,
     pub(crate) line_clamp: LineClampFacts,
     pub(crate) breaks: BreakFacts,
-    pub(crate) scrollable_overflow: fragment_overflow::FragmentScrollableOverflow,
+    pub(crate) collapsing: CollapsingBorders,
+    /// OPTIMIZATION: None where the scrollable overflow is the padding box and makes no scrollable overflow, as for
+    ///               most boxes, so that only the others pay for a rect.
+    scrollable_overflow: Option<Box<fragment_overflow::FragmentScrollableOverflow>>,
     pub(crate) outer_links: OuterLinks,
     /// OPTIMIZATION: A boxed slice, as a fragment never adds children once built, and the capacity of a vector would
     ///               take the fragment past the size of a smaller allocation.
     pub(crate) children: Box<[FragmentLink]>,
 }
 
-const _: () = assert!(size_of::<Fragment>() == 112);
+// NB: With the count of an Arc, this fills a 112-byte allocation.
+const _: () = assert!(size_of::<Fragment>() == 96);
 
 /// What the formatting context that placed a box holds of it: sizes that it took from the style of the box and the
 /// layout input it gave the box alone, and facts about its place. The contents of the box, its siblings and the floats
@@ -954,8 +974,58 @@ impl Fragment {
 
     fn builds_identically_to(&self, previous: &Fragment) -> bool {
         std::ptr::eq(self, previous)
-            || self.scrollable_overflow == previous.scrollable_overflow
+            || self.scrollable_overflow() == previous.scrollable_overflow()
                 && self.builds_like_apart_from_overflow(previous)
+    }
+
+    /// The scrollable overflow of the box, relative to its padding box.
+    pub(crate) fn scrollable_overflow(&self) -> fragment_overflow::FragmentScrollableOverflow {
+        match &self.scrollable_overflow {
+            Some(overflow) => **overflow,
+            None => fragment_overflow::FragmentScrollableOverflow {
+                rect_relative_to_padding_box: self.sides.padding_box_at_origin(),
+                has_scrollable_overflow: false,
+            },
+        }
+    }
+
+    /// The bytes the fragment holds for a scrollable overflow other than its padding box.
+    pub(crate) fn scrollable_overflow_heap_bytes(&self) -> usize {
+        self.scrollable_overflow
+            .as_ref()
+            .map_or(0, |overflow| size_of_val(&**overflow))
+    }
+
+    pub(crate) fn has_scrollable_overflow(&self) -> bool {
+        self.scrollable_overflow
+            .as_ref()
+            .is_some_and(|overflow| overflow.has_scrollable_overflow)
+    }
+
+    pub(crate) fn set_scrollable_overflow(
+        &mut self,
+        scrollable_overflow: fragment_overflow::FragmentScrollableOverflow,
+    ) {
+        self.scrollable_overflow = (scrollable_overflow.has_scrollable_overflow
+            || scrollable_overflow.rect_relative_to_padding_box != self.sides.padding_box_at_origin())
+        .then(|| Box::new(scrollable_overflow));
+    }
+
+    /// The widths of the borders that lie within the border box. In the collapsing borders model, a collapsed border is
+    /// centered on the grid line between two boxes, so only a part of it belongs to each (see
+    /// `used_values::collapsed_border_share`).
+    pub(crate) fn border_box_edges(&self) -> geometry::Sides {
+        let border = self.sides.border;
+        if !self.collapsing.uses_collapsing_borders_model() {
+            return border;
+        }
+        let is_table_box = self.collapsing.is_collapsed_borders_table_box();
+        geometry::Sides {
+            top: used_values::collapsed_border_share(border.top, true, is_table_box),
+            right: used_values::collapsed_border_share(border.right, false, is_table_box),
+            bottom: used_values::collapsed_border_share(border.bottom, false, is_table_box),
+            left: used_values::collapsed_border_share(border.left, true, is_table_box),
+        }
     }
 
     fn builds_like_apart_from_overflow(&self, previous: &Fragment) -> bool {
@@ -976,7 +1046,7 @@ impl Fragment {
         scrollable_overflow: fragment_overflow::FragmentScrollableOverflow,
         children: Box<[FragmentLink]>,
     ) -> Self {
-        Self {
+        let mut fragment = Self {
             identity: self.identity,
             node: self.node,
             sides: self.sides,
@@ -984,10 +1054,13 @@ impl Fragment {
             payload: self.payload.clone(),
             line_clamp: self.line_clamp,
             breaks: self.breaks,
-            scrollable_overflow,
+            collapsing: self.collapsing,
+            scrollable_overflow: None,
             outer_links: self.outer_links,
             children,
-        }
+        };
+        fragment.set_scrollable_overflow(scrollable_overflow);
+        fragment
     }
 
     /// Whether the fragment holds links of boxes whose containing block is `node`.
@@ -1038,6 +1111,7 @@ impl Fragment {
     ) -> bool {
         self.node == previous.node
             && self.sides == previous.sides
+            && self.collapsing == previous.collapsing
             && self.breaks == previous.breaks
             && self.has_payloads_matching(previous, same_payload)
     }
@@ -1115,7 +1189,8 @@ impl FragmentLink {
                 payload: None,
                 line_clamp: LineClampFacts::default(),
                 breaks: BreakFacts::default(),
-                scrollable_overflow: Default::default(),
+                collapsing: CollapsingBorders::default(),
+                scrollable_overflow: None,
                 outer_links: OuterLinks::None,
                 children: Box::default(),
             }),
@@ -1171,7 +1246,7 @@ impl FragmentLink {
             .map(|previous| previous.sides.content_size)
             .unwrap_or_default();
         let previous_scrollable_overflow = previous_fragment
-            .map(|previous| previous.scrollable_overflow)
+            .map(|previous| previous.scrollable_overflow())
             .unwrap_or_default();
         let hidden_by_position_visibility_changed = previous.is_some_and(|previous| {
             previous.placement.hidden_by_position_visibility() != self.placement.hidden_by_position_visibility()
@@ -1190,7 +1265,7 @@ impl FragmentLink {
                 .is_none_or(|previous| previous.placement.shown_as() != self.placement.shown_as()),
             content_size_change: (previous_content_size != content_size)
                 .then_some((previous_content_size, content_size)),
-            scrollable_overflow_changed: previous_scrollable_overflow != fragment.scrollable_overflow,
+            scrollable_overflow_changed: previous_scrollable_overflow != fragment.scrollable_overflow(),
             had_scrollable_overflow: previous_scrollable_overflow.has_scrollable_overflow,
             hidden_by_position_visibility_changed,
             paint_order_link_inputs_changed: previous.is_none_or(|previous| {
@@ -1623,6 +1698,7 @@ impl FragmentGeometry {
     /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
     pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, frame: geometry::Frame) -> bool {
         fragment.sides == self.cells.box_sides().in_frame(frame, geometry::Frame::PHYSICAL)
+            && fragment.collapsing == self.cells.collapsing_borders()
             && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
     }
 }
@@ -1664,7 +1740,7 @@ fn fragment_with_contained_links_moved(
             link
         })
         .collect::<Box<[FragmentLink]>>();
-    let mut rebuilt = fragment.with_scrollable_overflow_and_children(fragment.scrollable_overflow, children);
+    let mut rebuilt = fragment.with_scrollable_overflow_and_children(fragment.scrollable_overflow(), children);
     rebuilt.outer_links = outer_links;
     rebuilt_fragment(pass, rebuilt)
 }
@@ -1753,7 +1829,7 @@ fn snapshot_fragment(
     let PendingPayload { payload, line_clamp } = payload;
     let sides = cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL);
     let mut children = place_links_awaiting_size_of(pass, node, sides.content_size, children);
-    if line_clamp.has_line_clamp_point() && !breaks.continues_in_next {
+    if line_clamp.has_line_clamp_point() && !breaks.continues_in_next() {
         line_clamp_edge::clip_floats_at_block_end_content_edge(
             pass,
             node,
@@ -1777,22 +1853,24 @@ fn snapshot_fragment(
         payload: payload.filter(|payload| !payload.holds_nothing()),
         line_clamp,
         breaks,
-        scrollable_overflow: Default::default(),
+        collapsing: cells.collapsing_borders(),
+        scrollable_overflow: None,
         outer_links,
         // OPTIMIZATION: Links pushed one at a time leave the vector room to spare that the committed fragment would
         //               hold for as long as it lives. Where they were collected at their exact count, this does nothing.
         children: children.into_boxed_slice(),
     };
-    fragment.scrollable_overflow = fragment_overflow::scrollable_overflow_of(
+    let scrollable_overflow = fragment_overflow::scrollable_overflow_of(
         pass.arena(),
         &fragment,
         fragment_overflow::contained_links(&fragment),
     );
+    fragment.set_scrollable_overflow(scrollable_overflow);
     if let Some(previous) = previously_committed_fragment_like(pass, &fragment) {
-        if previous.scrollable_overflow == fragment.scrollable_overflow {
+        if previous.scrollable_overflow() == scrollable_overflow {
             return previous;
         }
-        return std::sync::Arc::new(previous.with_scrollable_overflow(fragment.scrollable_overflow));
+        return std::sync::Arc::new(previous.with_scrollable_overflow(scrollable_overflow));
     }
     fragment.identity = next_unique_identity(pass.worker_scratch());
     std::sync::Arc::new(fragment)
@@ -1807,7 +1885,7 @@ pub(crate) fn fragment_with_children(
 ) -> std::sync::Arc<Fragment> {
     rebuilt_fragment(
         pass,
-        fragment.with_scrollable_overflow_and_children(fragment.scrollable_overflow, children.into_boxed_slice()),
+        fragment.with_scrollable_overflow_and_children(fragment.scrollable_overflow(), children.into_boxed_slice()),
     )
 }
 

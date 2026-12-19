@@ -1382,7 +1382,10 @@ mod tests {
             let fragment = std::sync::Arc::get_mut(&mut link.fragment).unwrap();
             fragment.sides.content_size.width = crate::css::css_pixels::CssPixels::from_integer(100);
             fragment.sides.content_size.height = crate::css::css_pixels::CssPixels::from_integer(100);
-            fragment.scrollable_overflow.has_scrollable_overflow = true;
+            fragment.set_scrollable_overflow(crate::layout::fragment_overflow::FragmentScrollableOverflow {
+                has_scrollable_overflow: true,
+                ..Default::default()
+            });
             arena.set_committed_fragment_link(viewport, link, None);
             arena.request_fragment_overflow_recalculation(viewport);
             viewport
