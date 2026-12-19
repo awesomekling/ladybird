@@ -54,7 +54,7 @@ pub(crate) enum EngineWrite {
         sampled_over: Option<u64>,
     },
     /// The host minted these identities, which the engine's tree makes live ahead of anything recorded about them.
-    MintStyleNodes(Box<[u32]>),
+    MintStyleNodes(smallvec::SmallVec<[StyleNodeID; 1]>),
     /// The unique node ids the document names the elements of an arriving subtree by.
     ElementUniqueNodeIds(Box<[(StyleNodeID, i64)]>),
     /// Newly minted text identities of an arriving subtree, with what each holds.
@@ -220,7 +220,11 @@ impl EngineWrite {
                 identity,
                 sampled_over,
             } => engine.set_pseudo_element_custom_property_data(node, pseudo, data, identity, sampled_over),
-            Self::MintStyleNodes(nodes) => engine.mint_style_nodes(&nodes),
+            Self::MintStyleNodes(nodes) => {
+                for &node in &nodes {
+                    engine.mint_style_node(node);
+                }
+            }
             Self::ElementUniqueNodeIds(ids) => engine.retained.tree.set_unique_node_ids(&ids),
             Self::DomOrderLinks(links) => engine.link_style_nodes_in_dom_order(&links),
             Self::TextArrivals(texts) => {
@@ -425,22 +429,23 @@ pub unsafe extern "C" fn style_engine_set_pseudo_element_custom_property_data(
     host.queue_change(ArenaChange::Engine(write));
 }
 
-/// Mints an identity into each slot of `nodes`, text identities where `text`, otherwise element ones, and makes them
-/// live in the engine.
+/// Mint the identity of the document itself.
 #[unsafe(no_mangle)]
-pub extern "C" fn style_engine_mint_style_nodes(host: &DocumentHost, text: bool, nodes: ak::SpanMut<'_, u32>) {
-    mint_style_nodes(host, text, nodes.into_slice());
+pub extern "C" fn style_engine_mint_style_node(host: &DocumentHost) -> u32 {
+    mint_style_nodes(host, 1).0[0].raw()
 }
 
-pub(crate) fn mint_style_nodes(host: &DocumentHost, text: bool, nodes: &mut [u32]) -> usize {
-    let reused = host.engine_memo().identities.borrow_mut().mint(text, nodes);
+/// The host publishes the nodes' facts under the same identities it sends the engine.
+/// A shadow root can take its identity alone before any of its descendants arrive.
+pub(super) fn mint_style_nodes(host: &DocumentHost, count: usize) -> (smallvec::SmallVec<[StyleNodeID; 1]>, usize) {
+    let (nodes, reused) = host.engine_memo().identities.borrow_mut().mint_elements(count);
     host.engine_memo()
         .projection
         .borrow_mut()
         .writes()
-        .mint(nodes.iter().copied().filter_map(StyleNodeID::from_raw));
-    host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes((&*nodes).into())));
-    reused
+        .mint(nodes.iter().copied());
+    host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes(nodes.clone())));
+    (nodes, reused)
 }
 
 /// Whether the host's projection row of `node` holds the attribute `name`.

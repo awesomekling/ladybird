@@ -26,18 +26,20 @@ impl StyleEngine {
     #[cfg(test)]
     pub fn allocate_style_nodes(&mut self, out: &mut [u32]) {
         for slot in out.iter_mut() {
-            *slot = self.retained.tree.mint_test_identity(false).raw();
+            let node = self.retained.tree.mint_test_identity(false);
+            self.mint_style_node(node);
+            *slot = node.raw();
         }
-        self.mint_style_nodes(out);
     }
 
     /// Mint `out.len()` text identities from the tree's own space, for a test.
     #[cfg(test)]
     pub fn allocate_text_style_nodes(&mut self, out: &mut [u32]) {
         for slot in out.iter_mut() {
-            *slot = self.retained.tree.mint_test_identity(true).raw();
+            let node = self.retained.tree.mint_test_identity(true);
+            self.mint_style_node(node);
+            *slot = node.raw();
         }
-        self.mint_style_nodes(out);
     }
 
     /// Leaves the atom sweep of the transactions taken until the next call to a later one, where `defers`.

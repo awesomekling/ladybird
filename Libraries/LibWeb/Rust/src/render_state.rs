@@ -1085,7 +1085,7 @@ mod tests {
         use crate::css::style::engine_calls::EngineWrite;
         use crate::css::style::tree::StyleNodeID;
         let text = StyleNodeID::text(1);
-        let mint = || ArenaChange::Engine(EngineWrite::MintStyleNodes(Box::new([text.raw()])));
+        let mint = || ArenaChange::Engine(EngineWrite::MintStyleNodes(smallvec::smallvec![text]));
         let retire = || ArenaChange::Engine(EngineWrite::RetireTexts(Box::new([text])));
         let is_mint = |changes: Vec<ArenaChange>| changes.iter().map(ArenaChange::is_mint).collect::<Vec<_>>();
         let drained = |queue: &ChangeQueue| queue.drain(|changes| changes.collect::<Vec<_>>());
@@ -1120,7 +1120,9 @@ mod tests {
             host.engine_memo().note_backing_element(StyleNodeID::element(1));
             host.publish_element_writes();
         };
-        host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes(Box::new([text.raw()]))));
+        host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes(smallvec::smallvec![
+            text
+        ])));
         host.queue_change(ArenaChange::Engine(EngineWrite::RetireTexts(Box::new([text]))));
         publish();
         host.set_writes_aside();

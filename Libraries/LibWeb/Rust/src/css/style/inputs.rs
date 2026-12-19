@@ -2434,19 +2434,15 @@ impl StyleEngine {
         self.replace_rule_version(rule, version);
     }
 
-    /// Make the identities the host minted live, ahead of anything the host records about their
-    /// nodes. Mints are batched because a call per node is exactly the boundary shape this design
-    /// rules out.
-    pub fn mint_style_nodes(&mut self, nodes: &[u32]) {
-        for node in nodes.iter().filter_map(|&raw| StyleNodeID::from_raw(raw)) {
-            if node.text_index().is_some() {
-                self.retained.tree.mint_text(node);
-            } else {
-                self.retained.tree.mint_element(node);
-                #[cfg(test)]
-                self.retained.write_projection_for_test(|writes| writes.mint([node]));
-                self.retained.counters.bump(Counter::StyleNodesAllocated);
-            }
+    /// Make a node from a batch of newly minted identities live before applying its inputs.
+    pub(super) fn mint_style_node(&mut self, node: StyleNodeID) {
+        if node.text_index().is_some() {
+            self.retained.tree.mint_text(node);
+        } else {
+            self.retained.tree.mint_element(node);
+            #[cfg(test)]
+            self.retained.write_projection_for_test(|writes| writes.mint([node]));
+            self.retained.counters.bump(Counter::StyleNodesAllocated);
         }
     }
 
