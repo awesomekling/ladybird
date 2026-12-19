@@ -2208,7 +2208,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             flags |= PreparedItem::TAB_STOP;
             self.buffers.tab_stops.push(tab_stop);
         }
-        let font_index = self.buffers.index_of_font(font);
+        let font_index = text_chunker::index_of_font(&mut self.buffers.fonts, std::borrow::Cow::Borrowed(font));
         Some(PreparedItem::text(
             text_node,
             chunk.start()..chunk.start() + chunk.length(),

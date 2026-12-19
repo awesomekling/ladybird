@@ -15,7 +15,7 @@ pub(crate) struct PreparedInlineContent {
     pub(super) validity: FcRunCacheValidity,
     pub(super) items: Box<[PreparedItem]>,
     pub(super) box_events: Box<[InlineBoxEvent]>,
-    pub(super) fonts: Box<[FontHandle]>,
+    pub(super) fonts: smallvec::SmallVec<[FontHandle; 1]>,
     /// The language the text is shaped in, other than in the text nodes of [`Self::other_languages`].
     pub(super) language: ShapingLanguage,
     pub(super) other_languages: Option<Box<HashMap<Node, ShapingLanguage>>>,
@@ -248,7 +248,7 @@ const _: () = assert!(size_of::<PreparedTabStop>() == 24);
 pub(crate) struct InlineContentPreparationBuffers {
     pub(super) items: Vec<PreparedItem>,
     pub(super) box_events: Vec<InlineBoxEvent>,
-    pub(super) fonts: Vec<FontHandle>,
+    pub(super) fonts: smallvec::SmallVec<[FontHandle; 1]>,
     /// The first text node's language and the nodes that use another one.
     language: Option<ShapingLanguage>,
     other_languages: Option<Box<HashMap<Node, ShapingLanguage>>>,
@@ -259,18 +259,6 @@ pub(crate) struct InlineContentPreparationBuffers {
 }
 
 impl InlineContentPreparationBuffers {
-    /// Where `font` is among the fonts of the content, adding it the first time.
-    pub(super) fn index_of_font(&mut self, font: &FontHandle) -> u16 {
-        let index = match self.fonts.iter().rposition(|kept| kept == font) {
-            Some(index) => index,
-            None => {
-                self.fonts.push(font.clone());
-                self.fonts.len() - 1
-            }
-        };
-        u16::try_from(index).expect("inline content is set in fewer than 65536 fonts")
-    }
-
     pub(super) fn note_language(&mut self, text_node: Node, language: ShapingLanguage) {
         if *self.language.get_or_insert(language) != language {
             self.other_languages.get_or_insert_default().insert(text_node, language);
@@ -283,7 +271,7 @@ impl InlineContentPreparationBuffers {
             validity,
             items: self.items.drain(..).collect(),
             box_events: self.box_events.drain(..).collect(),
-            fonts: self.fonts.drain(..).collect(),
+            fonts: std::mem::take(&mut self.fonts),
             language: self.language.take().unwrap_or_default(),
             other_languages: self.other_languages.take(),
             tab_stops: self.tab_stops.drain(..).collect(),
@@ -501,7 +489,7 @@ impl PreparedInlineContentMemos {
                 shallow
                     + size_of_val(&*content.items)
                     + size_of_val(&*content.box_events)
-                    + size_of_val(&*content.fonts)
+                    + crate::heap_size::small_vec_bytes(&content.fonts)
                     + size_of_val(&*content.tab_stops)
                     + size_of_val(&*content.soft_wraps)
                     + content.bidi.as_deref().map_or(0, |bidi| {
