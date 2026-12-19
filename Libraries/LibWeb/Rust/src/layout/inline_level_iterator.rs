@@ -1952,10 +1952,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 break;
             }
             if chunk.can_break_after {
-                self.buffers.soft_wraps.push((
-                    u32::try_from(self.buffers.items.len()).expect("item indices fit in 32 bits"),
-                    next.start,
-                ));
+                self.buffers.note_soft_wrap(next.start);
                 has_soft_wraps = true;
             }
             chunk.length += next.length;
