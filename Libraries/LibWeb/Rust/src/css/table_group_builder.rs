@@ -1986,14 +1986,9 @@ fn build_border_group(
                 .value(width_property)
                 .expect("a computed border width has a value"),
         );
-        crate::css::computed_value_types::ComputedBorderSide {
-            color: style_color(
-                values
-                    .value(color_property)
-                    .expect("a computed border color has a value"),
-                input,
-            )
-            .expect("a computed border color resolves in Rust"),
+        let color = values.handle(color_property);
+        let side = crate::css::computed_value_types::ComputedBorderSide {
+            color: style_color(color.data(), input).expect("a computed border color resolves in Rust"),
             line_style,
             // LineStyle::None and LineStyle::Hidden.
             width: if line_style == 0 || line_style == 1 {
@@ -2001,54 +1996,47 @@ fn build_border_group(
             } else {
                 computed_width
             },
-        }
+        };
+        (side, computed_width, ComputedStyleValueHandle::from_retained(color))
     };
 
     builder.finish_with(
         |payload: &mut BorderValues| {
-            payload.border_left = side(
+            (
+                payload.border_left,
+                payload.border_left_computed_width,
+                payload.border_left_color_style_value,
+            ) = side(
                 property_id::BORDER_LEFT_STYLE,
                 property_id::BORDER_LEFT_WIDTH,
                 property_id::BORDER_LEFT_COLOR,
             );
-            payload.border_top = side(
+            (
+                payload.border_top,
+                payload.border_top_computed_width,
+                payload.border_top_color_style_value,
+            ) = side(
                 property_id::BORDER_TOP_STYLE,
                 property_id::BORDER_TOP_WIDTH,
                 property_id::BORDER_TOP_COLOR,
             );
-            payload.border_right = side(
+            (
+                payload.border_right,
+                payload.border_right_computed_width,
+                payload.border_right_color_style_value,
+            ) = side(
                 property_id::BORDER_RIGHT_STYLE,
                 property_id::BORDER_RIGHT_WIDTH,
                 property_id::BORDER_RIGHT_COLOR,
             );
-            payload.border_bottom = side(
+            (
+                payload.border_bottom,
+                payload.border_bottom_computed_width,
+                payload.border_bottom_color_style_value,
+            ) = side(
                 property_id::BORDER_BOTTOM_STYLE,
                 property_id::BORDER_BOTTOM_WIDTH,
                 property_id::BORDER_BOTTOM_COLOR,
-            );
-            payload.border_left_color_style_value = retained(property_id::BORDER_LEFT_COLOR);
-            payload.border_top_color_style_value = retained(property_id::BORDER_TOP_COLOR);
-            payload.border_right_color_style_value = retained(property_id::BORDER_RIGHT_COLOR);
-            payload.border_bottom_color_style_value = retained(property_id::BORDER_BOTTOM_COLOR);
-            payload.border_left_computed_width = length_to_css_pixels(
-                values
-                    .value(property_id::BORDER_LEFT_WIDTH)
-                    .expect("border-left-width has a computed value"),
-            );
-            payload.border_top_computed_width = length_to_css_pixels(
-                values
-                    .value(property_id::BORDER_TOP_WIDTH)
-                    .expect("border-top-width has a computed value"),
-            );
-            payload.border_right_computed_width = length_to_css_pixels(
-                values
-                    .value(property_id::BORDER_RIGHT_WIDTH)
-                    .expect("border-right-width has a computed value"),
-            );
-            payload.border_bottom_computed_width = length_to_css_pixels(
-                values
-                    .value(property_id::BORDER_BOTTOM_WIDTH)
-                    .expect("border-bottom-width has a computed value"),
             );
             payload.border_bottom_left_radius = retained(property_id::BORDER_BOTTOM_LEFT_RADIUS);
             payload.border_bottom_right_radius = retained(property_id::BORDER_BOTTOM_RIGHT_RADIUS);
