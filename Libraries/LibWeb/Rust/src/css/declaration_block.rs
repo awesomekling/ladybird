@@ -822,7 +822,9 @@ impl DeclarationBlockBuilder {
             let target_declaration = &self.properties[index];
             // 2. Let needs append be false.
             let mut needs_append = false;
-            if let Some(group) = property_logical_group(declaration.property_id) {
+            if index + 1 < self.properties.len()
+                && let Some(group) = property_logical_group(declaration.property_id)
+            {
                 let is_logical = property_is_logical_alias_including_shorthands(declaration.property_id);
                 // 3. For each declaration in declarations after target declaration:
                 for property in &self.properties[index + 1..] {
