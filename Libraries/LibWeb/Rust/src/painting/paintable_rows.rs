@@ -17,7 +17,7 @@ use crate::painting::stacking_context::entries::StackingContextEntryColumn;
 use crate::painting::visual_context::dirty::{RemovedBoxBlocks, VisualContextBoxDirtyKind, VisualContextUpdateScope};
 use crate::painting::visual_context::{
     BoxVisualContextNodeHandles, EMPTY_BOX_VISUAL_CONTEXT_NODE_HANDLES, PaintableVisualContextRecord,
-    records::{HeldVisualContextRecord, SharedDescendantVisualContexts},
+    records::{DescendantVisualContexts, HeldVisualContextRecord, SharedWithRecentRows},
 };
 use smallvec::{SmallVec, smallvec};
 use std::cell::RefCell;
@@ -279,9 +279,10 @@ pub(crate) struct PaintableRowStore {
     committed_side_data: CowColumn<CommittedSideData, PAINTABLE_SLOTS_PER_CHUNK>,
     pub(crate) paint_change_stamps: CowColumn<PaintChangeStamps, PAINTABLE_SLOTS_PER_CHUNK>,
     pub(crate) paint_generations: PaintGenerations,
-    // NB: Boxed, as most rows have no record, and a row holds no more than a pointer for one.
-    visual_context_records: CowColumn<Option<Box<HeldVisualContextRecord>>, PAINTABLE_SLOTS_PER_CHUNK>,
-    shared_descendant_visual_contexts: SharedDescendantVisualContexts,
+    // NB: Shared, as most rows have no record, and a row holds no more than a pointer for one.
+    visual_context_records: CowColumn<Option<Arc<HeldVisualContextRecord>>, PAINTABLE_SLOTS_PER_CHUNK>,
+    shared_visual_context_records: SharedWithRecentRows<HeldVisualContextRecord>,
+    shared_descendant_visual_contexts: SharedWithRecentRows<DescendantVisualContexts>,
     /// The visual context node handles of each row that has a record. They are kept here only, in
     /// a column a frame publishes, so the visual context update and the recording read the same.
     visual_context_node_handles: VisualContextNodeHandleColumn,
@@ -578,7 +579,11 @@ impl PaintableRowStore {
             .visual_context_records
             .heap_size(&mut report.sizer, |record, sizer| {
                 record.as_ref().map_or(0, |record| {
-                    size_of::<HeldVisualContextRecord>()
+                    let shallow = sizer.arc_shallow(record);
+                    if shallow == 0 {
+                        return 0;
+                    }
+                    shallow
                         + sizer.arc_shallow(&record.inherited_input)
                         + sizer.arc_shallow(&record.output_for_descendants)
                 })
@@ -991,9 +996,7 @@ impl LayoutNodeArena {
             subtree_may_own_geometry_dependent_nodes: record.subtree_may_own_geometry_dependent_nodes,
             stacking_context: record.stacking_context,
         };
-        self.paintable_rows
-            .visual_context_records
-            .set(id.slot_index() as usize, Some(Box::new(record)));
+        self.set_shared_visual_context_record(id, record);
         if let Some(inputs) = inputs {
             if self.update_paint_order_inputs(id, inputs) {
                 self.note_paint_order_changed(id);
@@ -1087,22 +1090,45 @@ impl LayoutNodeArena {
         if !self.paintable_row_is_populated(id) {
             return None;
         }
-        let records = &mut self.paintable_rows.visual_context_records;
-        let mut row = records.row_mut(id.slot_index() as usize)?;
-        let record = row.as_mut()?;
+        let record = self
+            .paintable_rows
+            .visual_context_records
+            .get(id.slot_index() as usize)?
+            .as_deref()?;
         let was_flagged = record.subtree_may_own_geometry_dependent_nodes;
-        record.subtree_may_own_geometry_dependent_nodes = true;
+        if !was_flagged {
+            let record = HeldVisualContextRecord {
+                subtree_may_own_geometry_dependent_nodes: true,
+                ..record.clone()
+            };
+            self.set_shared_visual_context_record(id, record);
+        }
         Some(was_flagged)
     }
 
     pub(crate) fn set_paintable_record_stacking_context_contribution_registered(&mut self, id: NodeSlotId) {
         debug_assert!(self.paintable_row_is_populated(id));
-        let records = &mut self.paintable_rows.visual_context_records;
-        if let Some(mut row) = records.row_mut(id.slot_index() as usize)
-            && let Some(record) = row.as_mut()
-        {
+        let Some(record) = self
+            .paintable_rows
+            .visual_context_records
+            .get(id.slot_index() as usize)
+            .and_then(Option::as_deref)
+        else {
+            return;
+        };
+        if !record.stacking_context.contribution_is_registered {
+            let mut record = record.clone();
             record.stacking_context.contribution_is_registered = true;
+            self.set_shared_visual_context_record(id, record);
         }
+    }
+
+    /// Sets the visual context record of `id`, shared with the rows written lately that hold the same.
+    fn set_shared_visual_context_record(&mut self, id: NodeSlotId, record: HeldVisualContextRecord) {
+        let record = self.paintable_rows.shared_visual_context_records.share(record);
+        self.paintable_rows
+            .visual_context_records
+            .set(id.slot_index() as usize, Some(record));
     }
 
     pub(crate) fn note_line_root_needs_fragment_ownership(&mut self, line_root: NodeSlotId) {

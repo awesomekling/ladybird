@@ -197,7 +197,8 @@ pub(crate) struct PaintableVisualContextRecord {
 ///
 /// OPTIMIZATION: Almost every box hands its descendants the contexts it inherited, which are the contexts its parent
 ///               hands every child. So a row shares the contexts it holds with the rows around it, rather than
-///               holding two copies of its own.
+///               holding two copies of its own. Siblings mostly hold the very same record, so rows share whole records
+///               the same way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeldVisualContextRecord {
     pub inherited_input: std::sync::Arc<DescendantVisualContexts>,
@@ -207,23 +208,29 @@ pub(crate) struct HeldVisualContextRecord {
     pub stacking_context: crate::painting::stacking_context::StackingContextFacts,
 }
 
-/// The descendant contexts the rows written last hold, the latest first, which the next rows written share where
-/// theirs are the same: a walk writes a box's children right after the box.
-#[derive(Clone, Default)]
-pub(crate) struct SharedDescendantVisualContexts {
-    recent: Vec<std::sync::Arc<DescendantVisualContexts>>,
+/// The values the rows written last hold, the latest first, which the next rows written share where theirs are the
+/// same: a walk writes a box's children right after the box.
+#[derive(Clone)]
+pub(crate) struct SharedWithRecentRows<T> {
+    recent: Vec<std::sync::Arc<T>>,
 }
 
-impl SharedDescendantVisualContexts {
+impl<T> Default for SharedWithRecentRows<T> {
+    fn default() -> Self {
+        Self { recent: Vec::new() }
+    }
+}
+
+impl<T: Eq> SharedWithRecentRows<T> {
     const HELD: usize = 8;
 
-    /// `contexts`, shared with the rows written lately that hold the same.
-    pub(crate) fn share(&mut self, contexts: DescendantVisualContexts) -> std::sync::Arc<DescendantVisualContexts> {
-        if let Some(position) = self.recent.iter().position(|held| **held == contexts) {
+    /// `value`, shared with the rows written lately that hold the same.
+    pub(crate) fn share(&mut self, value: T) -> std::sync::Arc<T> {
+        if let Some(position) = self.recent.iter().position(|held| **held == value) {
             self.recent[..=position].rotate_right(1);
             return self.recent[0].clone();
         }
-        let shared = std::sync::Arc::new(contexts);
+        let shared = std::sync::Arc::new(value);
         self.recent.truncate(Self::HELD - 1);
         self.recent.insert(0, shared.clone());
         shared
