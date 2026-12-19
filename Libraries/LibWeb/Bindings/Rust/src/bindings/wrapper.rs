@@ -364,6 +364,11 @@ pub(crate) fn wrapper_is_preserved(vm: &Vm, wrapper: Gc<Object>) -> bool {
 ///
 /// `wrappable` must be the start of the cell of a live Bindings::Wrappable.
 unsafe fn is_owned_by_rust_interface_object(wrappable: NonNull<c_void>) -> bool {
+    // No node is owned by an object of a Rust interface, see create_wrapper().
+    // SAFETY: Guaranteed by the caller.
+    if unsafe { dom_bindings::node_class_id_of_wrappable(wrappable) }.is_a(NodeClassId::Node) {
+        return false;
+    }
     let mut interface_name = 0;
     // SAFETY: Guaranteed by the caller.
     !unsafe { web_bindings_wrappable_rust_interface_owner(wrappable.as_ptr(), &raw mut interface_name) }.is_null()
