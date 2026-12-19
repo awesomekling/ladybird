@@ -804,11 +804,12 @@ impl ShapedText {
 
 const SINGLE_ASCII_SHAPE_CACHE_SIZE: usize = 128;
 const MAX_SHAPE_CACHE_FONTS: usize = 64;
-const MAX_SHAPE_CACHE_TEXTS_PER_FONT: usize = 16384;
+const MAX_SHAPE_CACHE_TEXTS_PER_FONT: usize = 4096;
 /// How many bytes the shapes of texts in one thread's cache may hold. Every thread that lays out text has its own
 /// cache, and a text costs its code units and glyphs, so without this the counts above alone would let each thread
-/// keep hundreds of megabytes of long lines (of code, say) that it shaped once.
-const MAX_SHAPE_CACHE_BYTES: usize = 4 * 1024 * 1024;
+/// keep hundreds of megabytes of long lines (of code, say) that it shaped once. The texts a cache hits again are mostly
+/// short words, which fit many times over: on Speedometer 3, four times both limits hit no more often.
+const MAX_SHAPE_CACHE_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy)]
 struct ShapeParams {
