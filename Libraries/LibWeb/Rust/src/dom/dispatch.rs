@@ -159,8 +159,8 @@ pub struct EventHooks {
     /// Steps 1 and 2 of the event timing modifications of dispatch for `event`, whose target's relevant global object
     /// is `window`, which the Rust bindings run, in Libraries/LibWeb/Bindings/Rust/src/event_timing/event_timing.rs:
     /// computes the event's interactionId and answers the PerformanceEventTiming that initializing event timing given
-    /// it and `processing_start` makes. C++ registers the function of the bindings itself, so that the call goes from
-    /// Rust to Rust.
+    /// it and `processing_start` makes, or null if the bindings keep no entry for the event. C++ registers the function
+    /// of the bindings itself, so that the call goes from Rust to Rust.
     pub initialize_event_timing:
         unsafe extern "C" fn(event: RawEventRef, window: RawEventTargetRef, processing_start: f64) -> *mut c_void,
     /// Finalizes event timing for `timing_entry`, `event` and `target`, whose relevant global object is the Window

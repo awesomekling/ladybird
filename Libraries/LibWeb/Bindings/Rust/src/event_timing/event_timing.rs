@@ -61,7 +61,17 @@ pub(crate) struct WindowEventTimingState {
     // interactionCount, an integer which counts the total number of distinct user interactions, for which there was a
     // unique interactionId computed via computing interactionId.
     interaction_count: Cell<u64>,
+    // AD-HOC: The number of events of each type that got no timing entry because entries to be queued was full, which
+    //         the next rendering update adds to eventCounts. See should_keep_timing_entry().
+    #[gc(untraced)]
+    events_without_timing_entry: RefCell<Vec<(Utf16String, u64)>>,
 }
+
+// AD-HOC: Entries to be queued only empties at the next rendering update, so a task that keeps dispatching events, as
+//         one calling document.execCommand() in a loop does, would keep an entry for each until it ends. Beyond this
+//         many entries, an entry that nothing could take any more is not kept. The event buffer holds at most 150
+//         entries, and the oldest entries have the longest duration, so the entries that are kept fill it first.
+const MAX_ENTRIES_TO_BE_QUEUED: usize = 1000;
 
 static WINDOW_EVENT_TIMING_STATE_CLASS: EmbedderClass<WindowEventTimingState> =
     EmbedderClass::new("WindowEventTimingState");
@@ -91,6 +101,7 @@ impl WindowEventTimingState {
             last_click_interaction_value: Cell::new(None),
             event_counts: Cell::new(None),
             interaction_count: Cell::new(0),
+            events_without_timing_entry: RefCell::default(),
         })
     }
 
@@ -452,6 +463,38 @@ fn initialize_event_timing(
     )
 }
 
+// AD-HOC: Whether to keep an entry for `event`, whose interactionId is `interaction_id`, see MAX_ENTRIES_TO_BE_QUEUED.
+//         While an observer of "event" entries is registered, every entry is kept for it. An entry with an
+//         interactionId may become the first input, and a pointerdown or keydown entry waits for its interaction, so
+//         those are kept too. An event without an entry still counts in eventCounts, but not in droppedEntriesCount.
+fn should_keep_timing_entry(vm: &Vm, event: AnyEvent, window: &CppWindow, interaction_id: u64) -> bool {
+    if interaction_id != 0 {
+        return true;
+    }
+    let state = window.event_timing_state(vm);
+    if state.entries_to_be_queued.borrow().len() < MAX_ENTRIES_TO_BE_QUEUED {
+        return true;
+    }
+    let r#type = Utf16String::from(event.core().r#type());
+    if r#type == "pointerdown" || r#type == "keydown" {
+        return true;
+    }
+    if PerformanceTimeline::of(vm, window.realm())
+        .has_registered_performance_observer_for(&Utf16String::from_utf8("event"))
+    {
+        return true;
+    }
+    let mut events_without_timing_entry = state.events_without_timing_entry.borrow_mut();
+    match events_without_timing_entry
+        .iter_mut()
+        .find(|(event_type, _)| *event_type == r#type)
+    {
+        Some((_, count)) => *count += 1,
+        None => events_without_timing_entry.push((r#type, 1)),
+    }
+    false
+}
+
 // https://w3c.github.io/event-timing/#finalize-event-timing
 fn finalize_event_timing(
     vm: &Vm,
@@ -612,7 +655,7 @@ fn set_event_timing_entry_duration(
 
 fn has_pending_event_timing_entries(vm: &Vm, window: &CppWindow) -> bool {
     let state = window.event_timing_state(vm);
-    if !state.entries_to_be_queued.borrow().is_empty() {
+    if !state.entries_to_be_queued.borrow().is_empty() || !state.events_without_timing_entry.borrow().is_empty() {
         return true;
     }
     state
@@ -634,6 +677,7 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
 
     // OPTIMIZATION: There is nothing to do while no event has been timed.
     if state.entries_to_be_queued.borrow().is_empty()
+        && state.events_without_timing_entry.borrow().is_empty()
         && state.pending_pointer_downs.borrow().is_empty()
         && state.pending_key_downs.borrow().is_empty()
     {
@@ -696,6 +740,15 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
         }
     }
 
+    // AD-HOC: Count the events that got no timing entry, see should_keep_timing_entry().
+    let events_without_timing_entry = core::mem::take(&mut *state.events_without_timing_entry.borrow_mut());
+    if !events_without_timing_entry.is_empty() {
+        let event_counts = state.event_counts(vm);
+        for (event_type, count) in &events_without_timing_entry {
+            event_counts.increment_by(event_type, *count);
+        }
+    }
+
     // 5. For each pendingPointerDownEntry in the values from window's pending pointer downs:
     let pending_pointer_downs = MarkedVec::new(vm);
     for (_, entry) in state.pending_pointer_downs.borrow().iter() {
@@ -732,7 +785,8 @@ fn dispatch_pending_event_timing_entries(vm: &Vm, window: &CppWindow) {
 }
 
 /// Steps 1 and 2 of the event timing modifications of dispatch for `event`, whose target's relevant global object is
-/// `window`, which the dispatch in libweb_rust calls through its event hooks: answers the timing entry.
+/// `window`, which the dispatch in libweb_rust calls through its event hooks: answers the timing entry, or null if none
+/// is kept for the event.
 /// https://w3c.github.io/event-timing/#sec-modifications-DOM
 #[unsafe(no_mangle)]
 pub extern "C" fn web_dom_initialize_event_timing(
@@ -745,6 +799,10 @@ pub extern "C" fn web_dom_initialize_event_timing(
 
     // 1. Let interactionId be the result of computing interactionId given event.
     let interaction_id = compute_interaction_id(vm, event, &window);
+
+    if !should_keep_timing_entry(vm, event, &window, interaction_id) {
+        return core::ptr::null_mut();
+    }
 
     // 2. Let timingEntry be the result of initializing event timing given event, the current high resolution time, and
     //    interactionId.

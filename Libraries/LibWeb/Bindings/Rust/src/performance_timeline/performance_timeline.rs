@@ -307,6 +307,22 @@ impl PerformanceTimeline {
             .retain(|registered_observer| *registered_observer != observer);
     }
 
+    /// Whether a registered performance observer observes entries of `entry_type`, as queuing an entry checks.
+    pub(crate) fn has_registered_performance_observer_for(&self, entry_type: &Utf16String) -> bool {
+        self.registered_performance_observer_objects
+            .borrow()
+            .iter()
+            .any(|registered_observer| {
+                registered_observer
+                    .options_list()
+                    .iter()
+                    .any(|options| match &options.entry_types {
+                        Some(entry_types) => entry_types.contains(entry_type),
+                        None => options.r#type.as_ref() == Some(entry_type),
+                    })
+            })
+    }
+
     pub(crate) fn has_registered_performance_observer(&self, observer: Ref<PerformanceObserver>) -> bool {
         self.registered_performance_observer_objects
             .borrow()
