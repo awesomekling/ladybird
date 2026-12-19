@@ -444,7 +444,12 @@ fn bit(fact: FfiStateFact) -> u64 {
 /// `:picture-in-picture` always, and those the returned ARRIVAL_ASKS_* bits ask for. `:hover` is left out, as the
 /// engine's hover chain holds it. The local link and validity states are left out where the selectors are known not to
 /// test them, which the returned bits have C++ note.
-pub(crate) fn arrival_states(main_thread: &mut MainThread<'_>, element: NodeRef, host: &DocumentHost) -> (u64, u8) {
+pub(crate) fn arrival_states(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    host: &DocumentHost,
+    focused: bool,
+) -> (u64, u8) {
     let mut states = 0;
     let mut asks = 0;
     let mut set = |fact: FfiStateFact, holds: bool| {
@@ -455,9 +460,8 @@ pub(crate) fn arrival_states(main_thread: &mut MainThread<'_>, element: NodeRef,
 
     set(FfiStateFact::Active, is_being_activated(element));
     set(FfiStateFact::Defined, custom_element_state(element).is_defined());
-    let focused_area = focused_area(element.document());
-    set(FfiStateFact::Focus, has_the_focus(element, focused_area));
-    if focused_area == Some(element) {
+    set(FfiStateFact::Focus, focused);
+    if focused && focused_area(element.document()) == Some(element) {
         asks |= ARRIVAL_ASKS_FOCUS_VISIBLE;
     }
     set(FfiStateFact::Fullscreen, is_fullscreen(element));
