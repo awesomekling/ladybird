@@ -16,6 +16,11 @@ use std::ops::Range;
 
 const RESERVED_CANVAS_ID_COUNT: u64 = 1 << 20;
 
+/// How many bytes of commands a context draws before what it drew is submitted to the GPU. The GPU driver holds memory
+/// for the work of a submission until the GPU has done it, which for a canvas that draws many thousands of commands
+/// between frames grows by hundreds of megabytes, so the work is submitted in parts of about this size instead.
+const TAPE_BYTES_DRAWN_PER_SUBMISSION: usize = 64 * 1024;
+
 #[derive(Default)]
 pub struct Canvas2DContexts {
     clients: HashMap<WebContentClientId, ClientContexts>,
@@ -32,6 +37,7 @@ struct Context {
     drew_since_presenting: bool,
     /// A canvas that is not double buffered shows the surface its context draws into, and holds no other.
     is_double_buffered: bool,
+    tape_bytes_drawn_since_submitting: usize,
 }
 
 pub struct ContextCreation {
@@ -81,6 +87,7 @@ impl Canvas2DContexts {
                     drew_since_presenting: false,
                     // A canvas that draws in memory presents onto the GPU.
                     is_double_buffered: creation.will_read_frequently,
+                    tape_bytes_drawn_since_submitting: 0,
                 },
             );
         }
@@ -178,12 +185,14 @@ impl Canvas2DContexts {
 
         let mut canvases_that_presented = Vec::new();
         let mut contexts_that_read_gpu_pixels_that_change_outside_skia = Vec::new();
+        let mut contexts_to_submit = Vec::new();
         for segment in segments {
             // The canvas may have been destroyed while this segment was pending in
             // WebContent, so a missing context is not a protocol violation.
             let Some(Context {
                 state,
                 drew_since_presenting,
+                tape_bytes_drawn_since_submitting,
                 ..
             }) = contexts.contexts.get_mut(&segment.canvas_id)
             else {
@@ -198,6 +207,13 @@ impl Canvas2DContexts {
                     contexts_that_read_gpu_pixels_that_change_outside_skia.push(segment.canvas_id);
                 }
                 *drew_since_presenting = true;
+                *tape_bytes_drawn_since_submitting += segment.tape.len();
+                if *tape_bytes_drawn_since_submitting >= TAPE_BYTES_DRAWN_PER_SUBMISSION {
+                    *tape_bytes_drawn_since_submitting = 0;
+                    if !contexts_to_submit.contains(&segment.canvas_id) {
+                        contexts_to_submit.push(segment.canvas_id);
+                    }
+                }
             }
             if segment.present
                 && *drew_since_presenting
@@ -213,6 +229,11 @@ impl Canvas2DContexts {
         // after this stream, so the GPU has to have finished reading them by then.
         if !contexts_that_read_gpu_pixels_that_change_outside_skia.is_empty() {
             raster.flush_canvas_2d_contexts(client.0, &contexts_that_read_gpu_pixels_that_change_outside_skia);
+        }
+        contexts_to_submit
+            .retain(|canvas_id| !contexts_that_read_gpu_pixels_that_change_outside_skia.contains(canvas_id));
+        if !contexts_to_submit.is_empty() {
+            raster.submit_canvas_2d_contexts(client.0, &contexts_to_submit);
         }
         Ok(canvases_that_presented)
     }

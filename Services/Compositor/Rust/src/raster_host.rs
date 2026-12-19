@@ -361,6 +361,9 @@ pub struct FfiRasterHost {
     pub resume_double_buffering_canvas_2d_context: unsafe extern "C" fn(*mut c_void, u64, CanvasId) -> bool,
     /// Arguments: the client and canvases of its contexts. Submits the GPU work drawn into their surfaces.
     pub flush_canvas_2d_contexts: unsafe extern "C" fn(*mut c_void, u64, ak::Span<'_, CanvasId>),
+    /// Arguments: the client and canvases of its contexts. Submits the GPU work drawn into their surfaces without
+    /// waiting for the GPU to do it, unless the GPU has yet to do work submitted this way before.
+    pub submit_canvas_2d_contexts: unsafe extern "C" fn(*mut c_void, u64, ak::Span<'_, CanvasId>),
 
     /// Answers the address of the GL function of the name, or null.
     pub gl_proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *const c_void,
@@ -1030,6 +1033,11 @@ impl RasterHost {
     pub fn flush_canvas_2d_contexts(&self, client: u64, canvas_ids: &[CanvasId]) {
         // SAFETY: The host outlives this, and reads the IDs during the call.
         unsafe { (self.0.flush_canvas_2d_contexts)(self.host(), client, ak::Span::new(canvas_ids)) };
+    }
+
+    pub fn submit_canvas_2d_contexts(&self, client: u64, canvas_ids: &[CanvasId]) {
+        // SAFETY: The host outlives this, and reads the IDs during the call.
+        unsafe { (self.0.submit_canvas_2d_contexts)(self.host(), client, ak::Span::new(canvas_ids)) };
     }
 }
 

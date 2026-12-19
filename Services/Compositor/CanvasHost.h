@@ -75,6 +75,7 @@ public:
     bool try_stop_double_buffering_2d_context(Compositing::CanvasId);
     bool try_resume_double_buffering_2d_context(Compositing::CanvasId);
     void flush_2d_contexts(ReadonlySpan<Compositing::CanvasId>);
+    void submit_2d_contexts(ReadonlySpan<Compositing::CanvasId>);
 
     Compositing::CanvasSurfaceOwnerId canvas_surface_owner_id() const { return m_canvas_surface_owner_id; }
 

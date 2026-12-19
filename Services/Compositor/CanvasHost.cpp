@@ -343,6 +343,29 @@ void CanvasHost::flush_2d_contexts(ReadonlySpan<Compositing::CanvasId> canvas_id
         m_skia_backend_context->flush_and_submit(canvas_2d_context(canvas_id).draw_surface);
 }
 
+// How many submissions of the work of 2D contexts the GPU has yet to do.
+static u32 s_canvas_2d_submissions_in_flight = 0;
+
+void CanvasHost::submit_2d_contexts(ReadonlySpan<Compositing::CanvasId> canvas_ids)
+{
+    if (!m_skia_backend_context)
+        return;
+    // The GPU driver holds memory for the work of a submission until the GPU has done it. A canvas that draws faster
+    // than the GPU keeps up would pile up submissions, so while the GPU has yet to do the previous submission, this one
+    // waits for the GPU to do both.
+    m_skia_backend_context->check_async_work_completion();
+    for (auto canvas_id : canvas_ids) {
+        auto& surface = *canvas_2d_context(canvas_id).draw_surface;
+        if (s_canvas_2d_submissions_in_flight > 0) {
+            m_skia_backend_context->flush_and_submit(surface);
+            m_skia_backend_context->check_async_work_completion();
+            continue;
+        }
+        ++s_canvas_2d_submissions_in_flight;
+        m_skia_backend_context->flush_and_submit_async(surface, [] { --s_canvas_2d_submissions_in_flight; });
+    }
+}
+
 sk_sp<SkImage> CanvasHost::held_video_frame_image(Media::VideoSinkHandle handle, u64 generation, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context_of_canvas, Gfx::IntSize& picture_size)
 {
     auto* video_frame_image = m_video_frame_images.get(handle).value_or(nullptr);
