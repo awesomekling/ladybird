@@ -1833,6 +1833,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         // Where no text node in the paragraph holds a soft hyphen, line breaking
         // needn't look up the text again to check for one at the end of each word.
         self.buffers.has_soft_hyphen |= content.features.has_soft_hyphen;
+        self.buffers.note_language(text_node, chunk_style.shaping_language);
         TextNodeContext {
             chunks,
             chunk_style,
@@ -2208,7 +2209,6 @@ impl<'pass> InlineContentPreparer<'pass> {
             self.buffers.tab_stops.push(tab_stop);
         }
         let font_index = self.buffers.index_of_font(font);
-        self.buffers.note_language(text_node, chunk_style.shaping_language);
         Some(PreparedItem::text(
             text_node,
             chunk.start()..chunk.start() + chunk.length(),
