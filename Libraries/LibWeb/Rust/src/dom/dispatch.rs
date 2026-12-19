@@ -856,9 +856,10 @@ struct PathFacts {
     type_is_load: bool,
 }
 
-/// Dispatch also needs to know when a parent is reached through slot assignment.
+/// How dispatch reached the next invocation target.
 #[derive(Clone, Copy, PartialEq)]
 enum EventParent {
+    TreeParent(EventTargetRef),
     AssignedSlot(NodeRef),
     Other(EventTargetRef),
 }
@@ -867,7 +868,7 @@ impl EventParent {
     fn target(self) -> EventTargetRef {
         match self {
             Self::AssignedSlot(slot) => slot.into(),
-            Self::Other(target) => target,
+            Self::TreeParent(target) | Self::Other(target) => target,
         }
     }
 }
@@ -921,7 +922,7 @@ fn get_the_parent(
     if let Some(slot) = node.assigned_slot() {
         return Some(EventParent::AssignedSlot(slot));
     }
-    node.parent().map(|parent| EventParent::Other(parent.into()))
+    node.parent().map(|parent| EventParent::TreeParent(parent.into()))
 }
 
 /// Whether `root`, the root of a tree, is a shadow-including inclusive ancestor of `node`.
@@ -1168,12 +1169,15 @@ pub(crate) fn dispatch(
             // INTEROP: A parent that is neither a Window object nor a node, such as the transaction and the connection
             //          an IndexedDB request propagates its events to, is handled like a Window object too. This keeps
             //          the event's target as it propagates, as other browsers do.
-            let parent_is_in_scope = match (current_parent.as_node(), target.as_node()) {
-                (Some(parent_node), Some(target_node)) => {
-                    root_is_shadow_including_inclusive_ancestor_of(target_node.root(), parent_node)
-                }
-                _ => true,
-            };
+            // OPTIMIZATION: The previous invocation target is in scope, since we made it the target if it wasn't.
+            //               Its ordinary tree parent has the same root. Check again across slots and shadow hosts.
+            let parent_is_in_scope = matches!(event_parent, EventParent::TreeParent(_))
+                || match (current_parent.as_node(), target.as_node()) {
+                    (Some(parent_node), Some(target_node)) => {
+                        root_is_shadow_including_inclusive_ancestor_of(target_node.root(), parent_node)
+                    }
+                    _ => true,
+                };
             if parent_is_in_scope {
                 // 1. If isActivationEvent is true, event's bubbles attribute is true, activationTarget is null, and
                 //    parent has activation behavior, then set activationTarget to parent.
@@ -2303,7 +2307,9 @@ mod tests {
         let event = event_ref(&event, &main_thread);
         assert!(get_the_parent(&mut main_thread, event, FACTS, text, text) == Some(assigned));
         assert!(get_the_parent(&mut main_thread, event, FACTS, child, child) == Some(assigned));
-        assert!(get_the_parent(&mut main_thread, event, FACTS, slot, text) == Some(EventParent::Other(shadow_root)));
+        assert!(
+            get_the_parent(&mut main_thread, event, FACTS, slot, text) == Some(EventParent::TreeParent(shadow_root))
+        );
         // A shadow root is the end of the path of an event that is not composed and was dispatched inside it.
         assert!(get_the_parent(&mut main_thread, event, FACTS, shadow_root, slot).is_none());
         assert!(get_the_parent(&mut main_thread, event, FACTS, shadow_root, text) == Some(EventParent::Other(host)));
