@@ -1966,14 +1966,6 @@ fn build_border_group(
         return builder.finish(parent);
     }
     let retained = |property| ComputedStyleValueHandle::from_retained(values.handle(property));
-    let has_noninitial_border_radii = [
-        property_id::BORDER_BOTTOM_LEFT_RADIUS,
-        property_id::BORDER_BOTTOM_RIGHT_RADIUS,
-        property_id::BORDER_TOP_LEFT_RADIUS,
-        property_id::BORDER_TOP_RIGHT_RADIUS,
-    ]
-    .into_iter()
-    .any(|property| !border_radius_is_initial(values.value(property).expect("a border radius has a computed value")));
     let side = |style_property: u16, width_property: u16, color_property: u16| {
         let style_keyword = values
             .value(style_property)
@@ -2042,7 +2034,14 @@ fn build_border_group(
             payload.border_bottom_right_radius = retained(property_id::BORDER_BOTTOM_RIGHT_RADIUS);
             payload.border_top_left_radius = retained(property_id::BORDER_TOP_LEFT_RADIUS);
             payload.border_top_right_radius = retained(property_id::BORDER_TOP_RIGHT_RADIUS);
-            payload.has_noninitial_border_radii = has_noninitial_border_radii;
+            payload.has_noninitial_border_radii = [
+                &payload.border_bottom_left_radius,
+                &payload.border_bottom_right_radius,
+                &payload.border_top_left_radius,
+                &payload.border_top_right_radius,
+            ]
+            .into_iter()
+            .any(|radius| !border_radius_is_initial(radius.data().expect("a border radius has a computed value")));
             payload.border_image_source = retained(property_id::BORDER_IMAGE_SOURCE);
             payload.border_shape = retained(property_id::BORDER_SHAPE);
             payload.border_image_slice = retained(property_id::BORDER_IMAGE_SLICE);
