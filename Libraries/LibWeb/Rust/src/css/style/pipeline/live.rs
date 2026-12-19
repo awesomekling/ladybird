@@ -2534,7 +2534,7 @@ impl Live {
         // elements. Only check for a missing installation where it did not queue the element.
         let mut next_changed = changed_start;
         let changed_end = self.uninstalled.len();
-        for &node in &statistics.styled {
+        for (index, &node) in kept.enumerate() {
             if next_changed < changed_end && self.uninstalled[next_changed] == node {
                 next_changed += 1;
                 continue;
@@ -2543,24 +2543,16 @@ impl Live {
             //     installed, which it is not for an element that arrived in the place of another. Nor
             //     is it for one whose style the host cleared below an undisplayed element, and which a
             //     move in the flat tree, such as to another slot, displays again with that record.
-            if state.computed_group_sets.assigned_style_record(node).is_none()
-                || !state.held_style_records.contains(node)
+            if index < statistics.styled.len()
+                && (state.computed_group_sets.assigned_style_record(node).is_none()
+                    || !state.held_style_records.contains(node))
             {
                 self.uninstalled.push(node);
+                continue;
             }
-        }
-        // NB: An element moved out from below an undisplayed one may hold what it held before it moved there.
-        if !self.installed_as_undisplayed.is_empty() {
-            for node in &statistics.styled {
-                if self.installed_as_undisplayed.remove(node) {
-                    self.uninstalled.push(*node);
-                }
-            }
-        }
-        // A read may have had the host install the record of a pseudo-element that generates no box,
-        // which no pass keeps: it goes once its element is restyled, for the next read to demand
-        // anew.
-        for &node in kept {
+            // A read may have had the host install the record of a pseudo-element that generates no box,
+            // which no pass keeps: it goes once its element is restyled, for the next read to demand
+            // anew.
             let holds_demanded = state.held_pseudo_style_records.get(&node).is_some_and(|held| {
                 held.iter().any(|&(target, record)| {
                     record != 0
@@ -2574,6 +2566,14 @@ impl Live {
             });
             if holds_demanded {
                 self.uninstalled.push(node);
+            }
+        }
+        // NB: An element moved out from below an undisplayed one may hold what it held before it moved there.
+        if !self.installed_as_undisplayed.is_empty() {
+            for node in &statistics.styled {
+                if self.installed_as_undisplayed.remove(node) {
+                    self.uninstalled.push(*node);
+                }
             }
         }
         // The host clears the styles of the descendants of an element that is not displayed, but
