@@ -208,15 +208,14 @@ fn can_match_enabled(element: NodeRef) -> bool {
 fn matches_placeholder_shown(main_thread: &mut MainThread<'_>, element: NodeRef) -> bool {
     // The :placeholder-shown pseudo-class must match any element falling into one of the following categories:
     // - input elements that have a placeholder attribute whose value is currently being presented to the user.
-    if is(element, NodeClassId::HTMLInputElement) && has(main_thread, element, ak::fly_string_raw!("placeholder")) {
-        return relevant_value_length(main_thread, element) == 0
-            && facts(type_state(element)) & INPUT_FACT_PLACEHOLDER_APPLIES != 0
-            && has(main_thread, element, ak::fly_string_raw!("placeholder"));
+    if is(element, NodeClassId::HTMLInputElement) {
+        return facts(type_state(element)) & INPUT_FACT_PLACEHOLDER_APPLIES != 0
+            && has(main_thread, element, ak::fly_string_raw!("placeholder"))
+            && relevant_value_length(main_thread, element) == 0;
     }
     // - textarea elements that have a placeholder attribute whose value is currently being presented to the user.
     if is(element, NodeClassId::HTMLTextAreaElement) && has(main_thread, element, ak::fly_string_raw!("placeholder")) {
-        return text_node(&element).is_some_and(|text| text.read(main_thread).data().units().is_empty())
-            && has(main_thread, element, ak::fly_string_raw!("placeholder"));
+        return text_node(&element).is_some_and(|text| text.read(main_thread).data().units().is_empty());
     }
     false
 }
