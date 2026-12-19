@@ -187,9 +187,8 @@ impl ObservableArrayType for AdoptedStyleSheets {
 
     fn backing_list_changed(array: Gc<HostArray>) {
         let vm = Vm::of_this_thread();
-        let node = document_or_shadow_root(array);
-        update_other_arrays(vm, array, node);
-        let main_array = adopted_style_sheets_of(node);
+        let main_array = adopted_style_sheets_of(document_or_shadow_root(array));
+        update_other_arrays(vm, array, main_array);
         // SAFETY: The array keeps its document or shadow root alive, and the change runs on the main thread.
         let (node, cx) = unsafe { (document_or_shadow_root_cell(array), OnMainThreadByContract::new()) };
         scope_sheets::adopted_sheets_changed(cx, node, |callback| {
@@ -275,8 +274,7 @@ fn take_sheets_of(vm: &Vm, target: Gc<HostArray>, source: Gc<HostArray>) {
 }
 
 /// Has the arrays of the document or the shadow root other than the array whose backing list changed take its sheets.
-fn update_other_arrays(vm: &Vm, changed_array: Gc<HostArray>, node: *mut c_void) {
-    let main_array = adopted_style_sheets_of(node);
+fn update_other_arrays(vm: &Vm, changed_array: Gc<HostArray>, main_array: Gc<HostArray>) {
     let Some(views) = world_views_of(vm, main_array) else {
         return;
     };
