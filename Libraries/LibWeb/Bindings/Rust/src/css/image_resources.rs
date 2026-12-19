@@ -25,6 +25,7 @@ use core::ffi::c_void;
 use core::hash::{BuildHasher, Hash, Hasher};
 use core::num::NonZeroU32;
 use core::ptr::NonNull;
+use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 
@@ -186,7 +187,7 @@ struct ClientEntry {
 struct ClientSet {
     owner: NonNull<c_void>,
     handler: ClientSetHandler,
-    entries: Vec<ClientEntry>,
+    entries: SmallVec<[ClientEntry; 1]>,
 }
 
 struct ClientSetSlot {
@@ -674,7 +675,7 @@ pub unsafe extern "C" fn web_rust_css_image_resources_create_client_set(
         u32::try_from(sets.len() - 1).expect("a document has fewer than 2^32 client sets")
     });
     let previous = resources.live_client_set(previous);
-    let mut entries = Vec::with_capacity(count);
+    let mut entries = SmallVec::with_capacity(count);
     for (entry_index, &image) in images.iter().enumerate() {
         let id = NonNull::new(image.cast_mut())
             .and_then(|image| CssImageResources::resource_for_image(resources, vm, image));
