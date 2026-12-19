@@ -22,12 +22,11 @@
 
 use core::cell::RefCell;
 use core::ffi::c_void;
-use core::hash::BuildHasher;
 use core::num::NonZeroU32;
 use core::ptr::NonNull;
 use smallvec::SmallVec;
 use std::collections::HashMap;
-use std::collections::hash_map::RandomState;
+use std::rc::Rc;
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Visitor, Vm};
 use libweb_rust::image_resource_key::{ImageResourceKey, ImageResourceSource, ResolvedImage};
@@ -147,10 +146,7 @@ struct ClientSetSlot {
 }
 
 struct Resource {
-    key: ImageResourceKey,
-    hash: u64,
-    /// The next resource whose key has the same hash.
-    next_with_same_hash: Option<u32>,
+    key: Rc<ImageResourceKey>,
     request: RequestRef,
     /// The clients registered with the resource, or none where one left.
     clients: Vec<Option<ClientRef>>,
@@ -179,9 +175,8 @@ pub(crate) struct CssImageResources {
     document: CppCell,
     slots: GcRefCell<Vec<Slot>>,
     free_slots: RefCell<Vec<u32>>,
-    /// The slot of the first resource whose key has the hash.
-    by_hash: RefCell<HashMap<u64, u32>>,
-    hasher_builder: RandomState,
+    /// All live resources, including those waiting to be removed as unused.
+    by_key: RefCell<HashMap<Rc<ImageResourceKey>, ResourceId>>,
     last_image: RefCell<Option<(ImageResourceSource, ResourceId)>>,
     /// The resources whose last client left since the rendering was last updated, see note_unused().
     unused: RefCell<Vec<ResourceId>>,
@@ -221,17 +216,7 @@ impl CssImageResources {
     }
 
     fn find(&self, key: &ImageResourceKey) -> Option<ResourceId> {
-        let hash = self.hasher_builder.hash_one(key);
-        let slots = self.slots.borrow();
-        let mut index = *self.by_hash.borrow().get(&hash)?;
-        loop {
-            let slot = &slots[index as usize];
-            let resource = slot.resource.as_ref().expect("a hash names a live resource");
-            if resource.hash == hash && *key == resource.key {
-                return Some(ResourceId::new(index, slot.generation));
-            }
-            index = resource.next_with_same_hash?;
-        }
+        self.by_key.borrow().get(key).copied()
     }
 
     /// The resource `id` names, for a new client: none where it went, or where it has no clients and its fetch was
@@ -253,11 +238,7 @@ impl CssImageResources {
     }
 
     fn add(&self, vm: &Vm, key: ImageResourceKey, request: RequestRef) -> ResourceId {
-        debug_assert!(
-            self.find(&key).is_none(),
-            "the caller adds only a resource that is not there yet"
-        );
-        let hash = self.hasher_builder.hash_one(&key);
+        let key = Rc::new(key);
         let mut slots = self.slots.borrow_mut(vm);
         let index = self.free_slots.borrow_mut().pop().unwrap_or_else(|| {
             slots.push(Slot {
@@ -266,20 +247,20 @@ impl CssImageResources {
             });
             u32::try_from(slots.len() - 1).expect("a document has fewer than 2^32 CSS image resources")
         });
-        let mut by_hash = self.by_hash.borrow_mut();
         let slot = &mut slots[index as usize];
         slot.generation = slot.generation.wrapping_add(1).max(1);
+        let id = ResourceId::new(index, slot.generation);
+        let previous = self.by_key.borrow_mut().insert(key.clone(), id);
+        debug_assert!(previous.is_none(), "the caller adds only a new resource");
         slot.resource = Some(Resource {
             key,
-            hash,
-            next_with_same_hash: by_hash.insert(hash, index),
             request,
             clients: Vec::new(),
             free_client_indices: Vec::new(),
             client_count: 0,
             image_data_registration: None,
         });
-        ResourceId::new(index, slot.generation)
+        id
     }
 
     fn remove(&self, vm: &Vm, id: ResourceId) {
@@ -294,30 +275,8 @@ impl CssImageResources {
         let mut slots = self.slots.borrow_mut(vm);
         let index = id.index;
         let resource = slots[index as usize].resource.take().expect("the resource is live");
-        let mut by_hash = self.by_hash.borrow_mut();
-        // Unlink the resource from the resources whose keys have the same hash.
-        let head = by_hash.get(&resource.hash).copied().expect("a live resource is linked");
-        if head == index {
-            match resource.next_with_same_hash {
-                Some(next) => by_hash.insert(resource.hash, next),
-                None => by_hash.remove(&resource.hash),
-            };
-        } else {
-            let mut previous = head;
-            loop {
-                let previous_resource = slots[previous as usize]
-                    .resource
-                    .as_mut()
-                    .expect("a linked resource is live");
-                if previous_resource.next_with_same_hash == Some(index) {
-                    previous_resource.next_with_same_hash = resource.next_with_same_hash;
-                    break;
-                }
-                previous = previous_resource
-                    .next_with_same_hash
-                    .expect("a live resource is linked");
-            }
-        }
+        let removed = self.by_key.borrow_mut().remove(&resource.key);
+        debug_assert!(removed == Some(id));
         self.free_slots.borrow_mut().push(index);
     }
 
@@ -576,8 +535,7 @@ pub extern "C" fn web_rust_css_image_resources_create(document: &LentCppCell<cpp
         document: CppCell::from_lent(document),
         slots: GcRefCell::new(Vec::new()),
         free_slots: RefCell::new(Vec::new()),
-        by_hash: RefCell::new(HashMap::new()),
-        hasher_builder: RandomState::new(),
+        by_key: RefCell::new(HashMap::new()),
         last_image: RefCell::new(None),
         unused: RefCell::new(Vec::new()),
         client_sets: RefCell::new(Vec::new()),
@@ -722,24 +680,18 @@ pub extern "C" fn web_rust_css_image_resources_shown_image_data(
     resources: &EmbedderCell<CssImageResources>,
 ) -> *mut ShownImageData {
     let (_, resources) = lent(resources);
-    // NB: The chains of resources with the same key hash link every live resource, including those that wait to be
-    //     removed as unused, and none of the slots that resources left.
     let slots = resources.slots.borrow();
     let mut shown = std::collections::HashSet::new();
-    for &head in resources.by_hash.borrow().values() {
-        let mut index = Some(head);
-        while let Some(current) = index {
-            let resource = slots[current as usize]
-                .resource
-                .as_ref()
-                .expect("a linked resource is live");
-            // NB: Image data that a resource is registered with has a client, so its request is not pruned anyway.
-            if resource.image_data_registration.is_none()
-                && let Some(image_data) = resource.request.image_data()
-            {
-                shown.insert(image_data);
-            }
-            index = resource.next_with_same_hash;
+    for id in resources.by_key.borrow().values() {
+        let resource = slots[id.index as usize]
+            .resource
+            .as_ref()
+            .expect("a key names a live resource");
+        // NB: Image data that a resource is registered with has a client, so its request is not pruned anyway.
+        if resource.image_data_registration.is_none()
+            && let Some(image_data) = resource.request.image_data()
+        {
+            shown.insert(image_data);
         }
     }
     if shown.is_empty() {
