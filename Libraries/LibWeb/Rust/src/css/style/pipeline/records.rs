@@ -1417,6 +1417,51 @@ pub(super) fn highlights_moved(
 /// elements that matched alike share.
 pub(in super::super) type MatchList = Arc<Box<[u32]>>;
 
+/// The match lists the elements hold, each once, so that the elements that matched alike share one list however far
+/// apart, or in whichever passes, they were styled. A thread shares a list only with the few elements it styled just
+/// before.
+#[derive(Default)]
+pub(super) struct MatchListInterner {
+    lists: HashSet<MatchList>,
+    /// How many lists were left after the last sweep for those no element holds any more.
+    lists_after_last_sweep: usize,
+    /// The last list interned and the one it was swapped for, as the elements a thread styled one after another often
+    /// hold one list already.
+    last: Option<(MatchList, MatchList)>,
+}
+
+impl MatchListInterner {
+    /// How many more lists than were left after a sweep the interner holds before the next sweep.
+    const LISTS_BEFORE_FIRST_SWEEP: usize = 1024;
+
+    /// Swaps `matches` for the list the interner holds with the same entries, keeping it where it holds none.
+    fn intern(&mut self, matches: &mut MatchList) {
+        if let Some((last, interned)) = &self.last
+            && Arc::ptr_eq(last, matches)
+        {
+            *matches = interned.clone();
+            return;
+        }
+        let interned = match self.lists.get(matches) {
+            Some(interned) => interned.clone(),
+            None => {
+                if self.lists.len() >= 2 * self.lists_after_last_sweep + Self::LISTS_BEFORE_FIRST_SWEEP {
+                    self.last = None;
+                    self.lists.retain(|list| Arc::strong_count(list) > 1);
+                    self.lists_after_last_sweep = self.lists.len();
+                }
+                self.lists.insert(matches.clone());
+                matches.clone()
+            }
+        };
+        self.last = Some((std::mem::replace(matches, interned.clone()), interned));
+    }
+
+    pub(super) fn heap_size(&self) -> usize {
+        crate::heap_size::set_bytes(&self.lists)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct BoxlessPseudoReads(AtomicU16);
 
@@ -1667,6 +1712,7 @@ impl RetainedRecords {
         styled: &[StyleNodeID],
         mut changed: Option<&mut Vec<StyleNodeID>>,
         replaced: &mut Replaced,
+        mut match_lists: Option<&mut MatchListInterner>,
     ) {
         self.reserve(cells.slot_count);
         // The copies of the records the pass computed that style the pseudo-elements their
@@ -1683,6 +1729,11 @@ impl RetainedRecords {
             };
             let cell = slot % CELL_PAGE_SIZE;
             if let Some(mut held) = page.held[cell].take() {
+                if let Some(match_lists) = match_lists.as_deref_mut()
+                    && let Some(matches) = &mut held.matches
+                {
+                    match_lists.intern(matches);
+                }
                 let container_reads = page.container_reads[cell].take();
                 let reads_containers = container_reads.is_some();
                 let mut pseudo_element_records = page.pseudo_element_records[cell].take().unwrap_or_default();

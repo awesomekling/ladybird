@@ -181,6 +181,8 @@ struct LiveScratch {
     kept: Vec<StyleNodeID>,
     /// What the last installation worked in.
     install: super::install_scratch::InstallScratch,
+    /// The match lists the passes kept, each once.
+    match_lists: super::records::MatchListInterner,
 }
 
 impl LiveScratch {
@@ -205,6 +207,7 @@ impl LiveScratch {
             + groups
             + self.invalidate.heap_size()
             + self.install.heap_size()
+            + self.match_lists.heap_size()
     }
 }
 
@@ -480,6 +483,7 @@ impl Live {
         self.scratch.install = Default::default();
         self.scratch.replaced = Default::default();
         self.scratch.kept = Vec::new();
+        self.scratch.match_lists = Default::default();
     }
 
     /// The matched declarations cache the passes keep for the next.
@@ -2528,6 +2532,7 @@ impl Live {
             &kept,
             Some(&mut self.uninstalled),
             &mut scratch.replaced,
+            Some(&mut scratch.match_lists),
         );
         self.counts.note_pass(
             !hinted,

@@ -540,7 +540,7 @@ pub(super) fn reference_pass(
         if statistics.font_requests.is_empty() && statistics.random_requests.is_empty() {
             let styled: Vec<_> = state.projection.style_preorder(root).collect();
             let mut records = RetainedRecords::default();
-            records.absorb(&mut cells, &styled, None, &mut Default::default());
+            records.absorb(&mut cells, &styled, None, &mut Default::default(), None);
             return Ok(ReferencePass {
                 records,
                 #[cfg(test)]
@@ -700,7 +700,7 @@ mod tests {
         cells.reserve(engine.retained.projection.element_slot_count());
         Records::new(&engine.retained, &cells, None).insert(nodes[1], seeded, None);
         live.records
-            .absorb(&mut cells, &[nodes[1]], None, &mut Default::default());
+            .absorb(&mut cells, &[nodes[1]], None, &mut Default::default(), None);
         engine.retained.live_style = Some(live);
 
         let failures = engine.self_check_failures(nodes[0], Some(4));

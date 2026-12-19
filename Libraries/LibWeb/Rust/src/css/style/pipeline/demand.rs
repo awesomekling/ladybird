@@ -420,7 +420,7 @@ impl Live {
             .collect();
         let overlay = self.demand_overlay();
         let mut records = overlay.records.take().unwrap_or(base);
-        records.absorb(&mut cells, &kept, None, &mut Default::default());
+        records.absorb(&mut cells, &kept, None, &mut Default::default(), None);
         overlay.records = Some(records);
         overlay.computed.extend(kept);
         if starting_style && !matched_starting_style_rule {
