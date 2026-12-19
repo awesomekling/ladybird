@@ -18,8 +18,8 @@ use std::rc::Rc;
 use ak::{Utf16FlyString, Utf16String};
 
 use libjs_rust::api::{
-    EmbedderCell, EmbedderClass, EmbedderValue, ExecutionContext, Gc, GcRefCell, Must, Object, OwnedExecutionContext,
-    Realm, ScriptOrModule, SharedArrayBufferBinding, Trace, Vm, wrappable_of,
+    EmbedderCell, EmbedderClass, EmbedderValue, ExecutionContext, Gc, GcRefCell, GcWeak, Must, Object,
+    OwnedExecutionContext, Realm, ScriptOrModule, SharedArrayBufferBinding, Trace, Vm, wrappable_of,
 };
 use liburl_rust::Url;
 
@@ -32,7 +32,9 @@ use crate::bindings::intrinsics::css_style_sheet_is_exposed;
 use crate::bindings::realm_data::realm_data;
 use crate::bindings::world_realms::register_realm_of_world;
 use crate::bindings::wrapper::{create_wrapper, remember_global_object_wrapper};
-use crate::html::microtask_queue::{EventLoopOfAgent, Microtask, perform_a_microtask_checkpoint};
+use crate::html::microtask_queue::{
+    EventLoopOfAgent, JobCallbackHostDefined, Microtask, perform_a_microtask_checkpoint,
+};
 use crate::html::window_proxy::ensure_window_proxy_object;
 
 unsafe extern "C" {
@@ -108,6 +110,10 @@ pub(crate) struct AgentData {
     /// css_style_properties.rs.
     #[gc(untraced)]
     pub(crate) css_property_accessor_names: OnceCell<Rc<[(Utf16FlyString, u32)]>>,
+    /// The [[HostDefined]] field of the last job callback that HostMakeJobCallback made, which the next one shares if
+    /// it holds the same, see microtask_queue.rs.
+    #[gc(untraced = "a weak reference holds no cell")]
+    pub(crate) last_job_callback_host_defined: RefCell<Option<GcWeak<EmbedderCell<JobCallbackHostDefined>>>>,
 }
 
 static AGENT_DATA_CLASS: EmbedderClass<AgentData> = EmbedderClass::new("HTMLScriptingAgentData");

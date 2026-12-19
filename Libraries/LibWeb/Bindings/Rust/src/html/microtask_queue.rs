@@ -15,8 +15,8 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libjs_rust::api::{
-    AgentRecord, EmbedderClass, EmbedderValue, ForeignCellSlot, FunctionObject, Gc, HeapFunction, JobCallback, Object,
-    OwnedExecutionContext, Realm, ScriptOrModule, ThrowCompletionOr, Trace, Value, Vm, call,
+    AgentRecord, EmbedderClass, EmbedderValue, ForeignCellSlot, FunctionObject, Gc, GcWeak, HeapFunction, JobCallback,
+    Object, OwnedExecutionContext, Realm, ScriptOrModule, ThrowCompletionOr, Trace, Value, Vm, call,
 };
 
 use crate::bindings::callback::CallbackFunction;
@@ -505,7 +505,7 @@ pub(crate) fn timer_nesting_level_of_currently_running_task(vm: &Vm) -> u32 {
 
 /// The [[HostDefined]] field of a JobCallback Record that HostMakeJobCallback makes.
 #[derive(Trace)]
-struct JobCallbackHostDefined {
+pub(crate) struct JobCallbackHostDefined {
     /// [[IncumbentSettings]]
     incumbent_settings: CppEnvironmentSettingsObject,
     /// The realm and script or module of [[ActiveScriptContext]], or no realm if it is null. The execution context
@@ -519,6 +519,25 @@ static JOB_CALLBACK_HOST_DEFINED_CLASS: EmbedderClass<JobCallbackHostDefined> =
 
 impl EmbedderValue for JobCallbackHostDefined {
     const CLASS: &'static EmbedderClass<Self> = &JOB_CALLBACK_HOST_DEFINED_CLASS;
+}
+
+impl JobCallbackHostDefined {
+    fn holds(
+        &self,
+        incumbent_settings: &CppEnvironmentSettingsObject,
+        active_script_realm: Option<Gc<Realm>>,
+        active_script_or_module: ScriptOrModule,
+    ) -> bool {
+        let same_script_or_module = match (self.active_script_or_module, active_script_or_module) {
+            (ScriptOrModule::Empty, ScriptOrModule::Empty) => true,
+            (ScriptOrModule::Script(a), ScriptOrModule::Script(b)) => a == b,
+            (ScriptOrModule::Module(a), ScriptOrModule::Module(b)) => a == b,
+            _ => false,
+        };
+        self.incumbent_settings.as_ptr() == incumbent_settings.as_ptr()
+            && self.active_script_realm == active_script_realm
+            && same_script_or_module
+    }
 }
 
 /// HostMakeJobCallback(callable), https://html.spec.whatwg.org/multipage/webappapis.html#hostmakejobcallback
@@ -543,10 +562,23 @@ fn host_make_job_callback(vm: &Vm, callable: Gc<FunctionObject>) -> Gc<JobCallba
 
     // 5. Return the JobCallback Record { [[Callback]]: callable, [[HostDefined]]: { [[IncumbentSettings]]: incumbent
     //    settings, [[ActiveScriptContext]]: script execution context } }.
-    let host_defined = JOB_CALLBACK_HOST_DEFINED_CLASS.allocate(vm, |_| JobCallbackHostDefined {
-        incumbent_settings,
-        active_script_realm: script_realm,
-        active_script_or_module,
+    // OPTIMIZATION: Nothing changes the host defined data of a job callback, and the callbacks that one script makes in
+    //               a row mostly hold the same, so a callback shares the data of the last one when it holds the same.
+    let data = agent_data(vm);
+    let last = data
+        .last_job_callback_host_defined
+        .borrow()
+        .as_ref()
+        .and_then(GcWeak::get)
+        .filter(|last| last.holds(&incumbent_settings, script_realm, active_script_or_module));
+    let host_defined = last.unwrap_or_else(|| {
+        let host_defined = JOB_CALLBACK_HOST_DEFINED_CLASS.allocate(vm, |_| JobCallbackHostDefined {
+            incumbent_settings,
+            active_script_realm: script_realm,
+            active_script_or_module,
+        });
+        *data.last_job_callback_host_defined.borrow_mut() = Some(GcWeak::new(vm.heap(), host_defined));
+        host_defined
     });
     let custom_data = ForeignCellSlot::empty();
     // SAFETY: The host defined data is a live cell of the heap.
