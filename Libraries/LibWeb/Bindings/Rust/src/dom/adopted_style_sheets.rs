@@ -112,7 +112,9 @@ fn attach(array: Gc<HostArray>, style_sheet: Ref<CSSStyleSheet>, index: u32, ski
 }
 
 impl ObservableArrayType for AdoptedStyleSheets {
-    fn convert_to_idl_value(vm: &Vm, array: Gc<HostArray>, value: Value) -> ThrowCompletionOr<()> {
+    type Element = Ref<CSSStyleSheet>;
+
+    fn convert_to_idl_value(vm: &Vm, array: Gc<HostArray>, value: Value) -> ThrowCompletionOr<Self::Element> {
         let Some(style_sheet) = css_style_sheet_from_value(value) else {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&"CSSStyleSheet"]);
         };
@@ -136,12 +138,15 @@ impl ObservableArrayType for AdoptedStyleSheets {
         if !style_sheet.native().was_constructed_for(cx, node) {
             return not_allowed_error("Sharing a StyleSheet between documents is not allowed.");
         }
-        Ok(())
+        Ok(style_sheet)
     }
 
-    fn set_an_indexed_value(_vm: &Vm, array: Gc<HostArray>, value: Value, index: u32) -> ThrowCompletionOr<()> {
-        let style_sheet = css_style_sheet_from_value(value).expect("the value converted to a CSSStyleSheet");
-
+    fn set_an_indexed_value(
+        _vm: &Vm,
+        array: Gc<HostArray>,
+        style_sheet: Self::Element,
+        index: u32,
+    ) -> ThrowCompletionOr<()> {
         // Adopted sheets are not in any StyleSheetList, so nothing else announces them to the engine. Observable array
         // operations can write displaced entries before the insertion point, so preserve their final order by
         // attaching before the entry currently following this index.
