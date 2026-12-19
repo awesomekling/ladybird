@@ -14,7 +14,7 @@ use super::super::*;
 use super::bloom::{AncestorBits, AncestorFilter, SiblingFilter, SiblingKey};
 use super::extent_map::KeyHash;
 use super::projection::{ElementFacts, Projection, ProjectionEvaluator};
-use super::rules::{BucketSlots, BucketSource, Buckets, RuleIndex, ScopeGroupID, ScopeIndex};
+use super::rules::{BucketSlot, BucketSlots, BucketSource, Buckets, RuleIndex, ScopeGroupID, ScopeIndex};
 use crate::css::selector::Specificity;
 use smallvec::SmallVec;
 
@@ -723,22 +723,20 @@ impl<'a> Matcher<'a> {
         keys: ElementKeys,
         out: &mut Vec<ElementMatch>,
     ) -> Result<bool, Incomplete> {
-        let (scope, filter) = (reach.scope, reach.filter);
+        let filter = reach.filter;
         let dead_in = source.binding_with_dead_entries();
         let missing_bloom = !keys.bloom;
         let mut reached = false;
-        let mut candidates: u64 = 0;
-        let mut bloom_rejections: u64 = 0;
         for bucket_entry in bucket {
-            candidates += 1;
+            self.statistics.candidates += 1;
             // Check the subject first. Its keys and namespace reject most of the candidates
             // in a bucket the element reached by just one of its keys.
             if bucket_entry.subject_bloom() & missing_bloom != 0 {
-                bloom_rejections += 1;
+                self.statistics.bloom_rejections += 1;
                 continue;
             }
             if filter.is_some_and(|filter| !filter.might_contain_all(&bucket_entry.ancestor_hashes())) {
-                bloom_rejections += 1;
+                self.statistics.bloom_rejections += 1;
                 continue;
             }
             reached = true;
@@ -756,88 +754,97 @@ impl<'a> Matcher<'a> {
                 }
                 *offered = self.stamp;
             }
-            // An element of the entry's own tree is rejected on the keys of its earlier siblings as on those of its
-            // ancestors.
-            if filter.is_some()
-                && let Some(key) = bucket_entry.sibling_key()
-                && self.rejected_by_siblings(node, key)
-            {
-                bloom_rejections += 1;
-                continue;
-            }
-            // NB: An entry its bucket's key proves matches without its selector being read, and
-            //     matches unscoped.
-            let scope_proximity = match bucket_entry.covered(keys.lowercase_tag_namespace) {
-                true => u32::MAX,
-                false => {
-                    let selector = match bucket_entry.scoped() {
-                        true => self.index.entry_selector(entry),
-                        false => EntrySelector::unscoped(source.space.resolve(bucket_entry.selector())),
-                    };
-                    self.statistics.evaluations += 1;
-                    let matches = match bucket_entry.subject_covered(keys.lowercase_tag_namespace.is_some()) {
-                        true => {
-                            let result =
-                                self.evaluator
-                                    .matches_left_of_subject(selector, node, self.state.document_matching());
-                            if result.is_err() {
-                                self.statistics.candidates += candidates;
-                                self.statistics.bloom_rejections += bloom_rejections;
-                            }
-                            result?
-                        }
-                        false => {
-                            let result =
-                                self.evaluator
-                                    .matches_entry_selector(selector, node, self.state.document_matching());
-                            if result.is_err() {
-                                self.statistics.candidates += candidates;
-                                self.statistics.bloom_rejections += bloom_rejections;
-                            }
-                            result?
-                        }
-                    };
-                    if !matches {
-                        continue;
-                    }
-                    self.evaluator.scope_proximity_of_match(node)
-                }
-            };
-            // NB: The entry is read once, in place from the segment holding it where the buckets are one's.
-            let matched = source.matched(self.index, entry);
-            let (group, rule) = (matched.group, matched.rule);
-            // A document sheet the scope holds too decides from the scope.
-            if scope_group != Some(group)
-                && self
-                    .state
-                    .rules
-                    .attachment_in_scope(self.state.rules.rule_sheet(rule), scope)
-                    .is_some()
-            {
-                continue;
-            }
-            self.statistics.matches += 1;
-            out.push(ElementMatch {
-                entry,
-                rule,
-                specificity: matched.specificity,
-                scope_proximity,
-                pseudo_kind: matched.pseudo_kind,
-                context_depth: match group {
-                    ScopeGroupID::DOCUMENT => 0,
-                    _ => *reach
-                        .scope_depth
-                        .get_or_insert_with(|| self.state.tree_scope_depth(scope)),
-                },
-                scope: match group {
-                    ScopeGroupID::DOCUMENT => TreeScopeID::DOCUMENT,
-                    _ => scope,
-                },
-            });
+            self.evaluate_candidate(
+                bucket_entry,
+                source,
+                node,
+                reach,
+                scope_group,
+                keys.lowercase_tag_namespace,
+                out,
+            )?;
         }
-        self.statistics.candidates += candidates;
-        self.statistics.bloom_rejections += bloom_rejections;
         Ok(reached)
+    }
+
+    /// The checks on a candidate that still depend on the element and its position in the tree.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_candidate(
+        &mut self,
+        bucket_entry: BucketSlot<'_>,
+        source: BucketSource<'_>,
+        node: StyleNodeID,
+        reach: &mut Reach<'_>,
+        scope_group: Option<ScopeGroupID>,
+        lowercase_tag_namespace: Option<StyleAtomID>,
+        out: &mut Vec<ElementMatch>,
+    ) -> Result<(), Incomplete> {
+        let scope = reach.scope;
+        let entry = source.first + bucket_entry.entry();
+        // An element of the entry's own tree is rejected on the keys of its earlier siblings as on those of its
+        // ancestors.
+        if reach.filter.is_some()
+            && let Some(key) = bucket_entry.sibling_key()
+            && self.rejected_by_siblings(node, key)
+        {
+            self.statistics.bloom_rejections += 1;
+            return Ok(());
+        }
+        // NB: An entry its bucket's key proves matches without its selector being read, and
+        //     matches unscoped.
+        let scope_proximity = match bucket_entry.covered(lowercase_tag_namespace) {
+            true => u32::MAX,
+            false => {
+                let selector = match bucket_entry.scoped() {
+                    true => self.index.entry_selector(entry),
+                    false => EntrySelector::unscoped(source.space.resolve(bucket_entry.selector())),
+                };
+                self.statistics.evaluations += 1;
+                let matches = if bucket_entry.subject_covered(lowercase_tag_namespace.is_some()) {
+                    self.evaluator
+                        .matches_left_of_subject(selector, node, self.state.document_matching())?
+                } else {
+                    self.evaluator
+                        .matches_entry_selector(selector, node, self.state.document_matching())?
+                };
+                if !matches {
+                    return Ok(());
+                }
+                self.evaluator.scope_proximity_of_match(node)
+            }
+        };
+        // NB: The entry is read once, in place from the segment holding it where the buckets are one's.
+        let matched = source.matched(self.index, entry);
+        let (group, rule) = (matched.group, matched.rule);
+        // A document sheet the scope holds too decides from the scope.
+        if scope_group != Some(group)
+            && self
+                .state
+                .rules
+                .attachment_in_scope(self.state.rules.rule_sheet(rule), scope)
+                .is_some()
+        {
+            return Ok(());
+        }
+        self.statistics.matches += 1;
+        out.push(ElementMatch {
+            entry,
+            rule,
+            specificity: matched.specificity,
+            scope_proximity,
+            pseudo_kind: matched.pseudo_kind,
+            context_depth: match group {
+                ScopeGroupID::DOCUMENT => 0,
+                _ => *reach
+                    .scope_depth
+                    .get_or_insert_with(|| self.state.tree_scope_depth(scope)),
+            },
+            scope: match group {
+                ScopeGroupID::DOCUMENT => TreeScopeID::DOCUMENT,
+                _ => scope,
+            },
+        });
+        Ok(())
     }
 }
 
