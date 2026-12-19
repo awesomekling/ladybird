@@ -57,6 +57,10 @@ const _: () = assert!(
         == libweb_rust::dom::event_listeners::CALLBACK_TYPE_CALLBACK_OFFSET
 );
 const _: () = assert!(size_of::<EmbedderCell<CallbackTypeData>>() == 24);
+// A DOMEventListener also holds CallbackTypeData inline. See InlineCallback in event_listeners.rs.
+const _: () = assert!(size_of::<CallbackTypeData>() == 8 && align_of::<CallbackTypeData>() == 4);
+const _: () = assert!(core::mem::offset_of!(CallbackTypeData, callback_context) == 0);
+const _: () = assert!(core::mem::offset_of!(CallbackTypeData, callback) == 4);
 
 /// What a WebIDL::CallbackType holds: the object of a callback function value or a callback interface value, and its
 /// callback context, https://webidl.spec.whatwg.org/#dfn-callback-context

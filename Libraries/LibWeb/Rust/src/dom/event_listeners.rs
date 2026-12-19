@@ -63,6 +63,14 @@ pub struct EventListenerCell {
     _owned_by_cpp: PhantomData<(*mut u8, PhantomPinned)>,
 }
 
+/// The callback data held by a listener added from script. The bindings check the layout of CallbackTypeData
+/// against these offsets, including when it follows the header of a standalone callback cell.
+#[repr(C)]
+struct InlineCallback {
+    context: Cell<u32>,
+    object: Cell<u32>,
+}
+
 /// The fields of a DOM::DOMEventListener, laid out as C++ declares them after the cell's header, which
 /// DOMEventListener.cpp asserts. Rust reads them, and sets only the removed flag.
 /// https://dom.spec.whatwg.org/#concept-event-listener
@@ -72,7 +80,7 @@ pub struct EventListenerFields {
     /// The EVENT_LISTENER_* flags, which are the embedder flags of the cell.
     flags: Cell<u8>,
     _embedder_type_id: [u8; 2],
-    /// The GC::Member<WebIDL::CallbackType> of the listener's callback, 0 for null.
+    /// The callback cell of a listener created by C++, 0 for null or for an inline callback.
     /// https://dom.spec.whatwg.org/#event-listener-callback
     callback: Cell<u32>,
     /// https://dom.spec.whatwg.org/#event-listener-signal
@@ -80,6 +88,8 @@ pub struct EventListenerFields {
     /// The raw word of the interned string of the listener's type.
     /// https://dom.spec.whatwg.org/#event-listener-type
     type_: UnsafeCell<usize>,
+    /// Both members are null for a listener with a standalone callback cell.
+    inline_callback: InlineCallback,
 }
 
 /// https://dom.spec.whatwg.org/#event-listener-capture
@@ -93,10 +103,15 @@ pub const EVENT_LISTENER_REMOVED: u8 = 1 << 2;
 pub const EVENT_LISTENER_PASSIVE_IS_SET: u8 = 1 << 3;
 pub const EVENT_LISTENER_PASSIVE: u8 = 1 << 4;
 
-const _: () = assert!(size_of::<EventListenerFields>() == 32 && align_of::<EventListenerFields>() == 8);
+const _: () = assert!(size_of::<EventListenerFields>() == 40 && align_of::<EventListenerFields>() == 8);
 pub const EVENT_LISTENER_FLAGS_OFFSET: usize = 11;
 pub const EVENT_LISTENER_CALLBACK_OFFSET: usize = 16;
 pub const EVENT_LISTENER_TYPE_OFFSET: usize = 24;
+pub const EVENT_LISTENER_CONTEXT_OFFSET: usize = 32;
+pub const EVENT_LISTENER_OBJECT_OFFSET: usize = 36;
+const _: () = assert!(offset_of!(EventListenerFields, inline_callback.context) == EVENT_LISTENER_CONTEXT_OFFSET);
+const _: () = assert!(offset_of!(EventListenerFields, inline_callback.object) == EVENT_LISTENER_OBJECT_OFFSET);
+const _: () = assert!(size_of::<InlineCallback>() == 8 && align_of::<InlineCallback>() == 4);
 const _: () = assert!(offset_of!(EventListenerFields, flags) == EVENT_LISTENER_FLAGS_OFFSET);
 const _: () = assert!(offset_of!(EventListenerFields, callback) == EVENT_LISTENER_CALLBACK_OFFSET);
 const _: () = assert!(offset_of!(EventListenerFields, type_) == EVENT_LISTENER_TYPE_OFFSET);
@@ -150,6 +165,9 @@ impl EventListenerFields {
     /// are compared, or none if it is null.
     #[inline(always)]
     fn callback_identity(&self) -> Option<NonZeroU32> {
+        if let Some(object) = NonZeroU32::new(self.inline_callback.object.get()) {
+            return Some(object);
+        }
         // SAFETY: The listener keeps its callback alive.
         member_cell_address(self.callback.get()).map(|callback| unsafe { callback_identity(callback) })
     }
@@ -157,6 +175,9 @@ impl EventListenerFields {
     /// https://dom.spec.whatwg.org/#event-listener-callback
     #[inline(always)]
     pub(super) fn callback_data(&self) -> *const c_void {
+        if self.inline_callback.object.get() != 0 {
+            return core::ptr::from_ref(&self.inline_callback).cast();
+        }
         let callback = member_cell_address(self.callback.get()).expect("a listener in a list has a callback");
         // SAFETY: The listener keeps this cell alive. The bindings check the offset of CallbackTypeData.
         unsafe { callback.as_ptr().byte_add(CALLBACK_TYPE_CONTEXT_OFFSET) }
@@ -693,7 +714,7 @@ pub(super) fn add_an_event_listener(
     let fields = listener.fields();
 
     // 3. If listener’s callback is null, then return.
-    if fields.callback.get() == 0 {
+    if fields.callback.get() == 0 && fields.inline_callback.object.get() == 0 {
         return false;
     }
 
