@@ -42,6 +42,7 @@ use crate::html::text_control::{
     INPUT_CHECKED, INPUT_INDETERMINATE, INPUT_PICKER_IS_OPEN, TEXT_CONTROL_USER_VALIDITY, relevant_value_length,
     text_control_core, text_node,
 };
+use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -450,12 +451,7 @@ fn bit(fact: FfiStateFact) -> u64 {
 /// `:picture-in-picture` always, and those the returned ARRIVAL_ASKS_* bits ask for. `:hover` is left out, as the
 /// engine's hover chain holds it. The local link and validity states are left out where the selectors are known not to
 /// test them, which the returned bits have C++ note.
-pub(crate) fn arrival_states(
-    main_thread: &mut MainThread<'_>,
-    element: NodeRef,
-    local_link_is_known_untested: bool,
-    validity_is_known_untested: bool,
-) -> (u64, u8) {
+pub(crate) fn arrival_states(main_thread: &mut MainThread<'_>, element: NodeRef, host: &DocumentHost) -> (u64, u8) {
     let mut states = 0;
     let mut asks = 0;
     let mut set = |fact: FfiStateFact, holds: bool| {
@@ -506,7 +502,7 @@ pub(crate) fn arrival_states(
         set(FfiStateFact::Link, is_link);
         set(FfiStateFact::Visited, is_visited);
         set(FfiStateFact::AnyLink, is_link || is_visited);
-        if is_link && local_link_is_known_untested {
+        if is_link && host.known_selectors_test_local_link() == Some(false) {
             asks |= ARRIVAL_ASKS_NOTE_LOCAL_LINK_WITHHELD;
         } else if is_link || is_visited {
             asks |= ARRIVAL_ASKS_LOCAL_LINK;
@@ -516,7 +512,7 @@ pub(crate) fn arrival_states(
     if is_control {
         let can_have_validity =
             form_associated || class.is_a(NodeClassId::HTMLFormElement) || class.is_a(NodeClassId::HTMLFieldSetElement);
-        let ask_validity = !(can_have_validity && validity_is_known_untested);
+        let ask_validity = !(can_have_validity && host.known_selectors_test_validity() == Some(false));
         if !ask_validity {
             asks |= ARRIVAL_ASKS_NOTE_VALIDITY_WITHHELD;
         }
