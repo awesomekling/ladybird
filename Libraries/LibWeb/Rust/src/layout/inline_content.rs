@@ -1291,13 +1291,8 @@ impl FragmentRecord {
 
     fn finish_text_offsets(&mut self, arena: &LayoutNodeArena) {
         let end = self.start() + self.length_in_code_units();
-        let dom_offset = |offset, boundary| {
-            super::line_box_fragment::code_units_u32(arena.dom_offset_for_rendered_text_offset(
-                self.layout_node,
-                offset,
-                boundary,
-            ))
-        };
+        let map = arena.dom_offset_mapper(self.layout_node);
+        let dom_offset = |offset, boundary| super::line_box_fragment::code_units_u32(map(offset, boundary));
         self.dom_start_offset_in_node = dom_offset(self.start(), super::RenderedTextBoundary::Start);
         self.dom_end_offset_in_node = if self.length_in_code_units() == 0 {
             self.dom_start_offset_in_node
