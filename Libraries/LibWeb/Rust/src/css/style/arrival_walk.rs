@@ -432,8 +432,8 @@ impl<'r, 'a, 'b> ElementPublication<'r, 'a, 'b> {
     }
 
     fn drop_languages_read(&self, main_thread: &mut MainThread<'_>) {
-        for index in 0..self.asked_their_language.len() {
-            language::invalidate_inclusive_ancestors(main_thread, self.asked_their_language.get(index));
+        for &element in self.asked_their_language.as_slice() {
+            language::invalidate_inclusive_ancestors(main_thread, element);
         }
     }
 
@@ -760,11 +760,10 @@ pub(crate) fn record_top_layer_changed(document: NodeRef) {
 
 /// Assignment runs inside the insertion that connects a node, before the subtree it arrived in is named, so both ends
 /// of the relation publish again on arrival: a slottable the list it became a member of, a slot the list it owns.
-fn republish_assigned_slots_of(main_thread: &mut MainThread<'_>, nodes: &RootedNodes<'_>) {
+fn republish_assigned_slots_of(main_thread: &mut MainThread<'_>, nodes: &[NodeRef]) {
     with_rooted_nodes(main_thread, |main_thread, slot_list| {
         let mut seen = HashSet::new();
-        for index in 0..nodes.len() {
-            let node = nodes.get(index);
+        for &node in nodes {
             if let Some(slot) = node.assigned_slot() {
                 assign_slottables_if_needed(main_thread, slot);
                 if seen.insert(slot.pointer()) {
@@ -775,8 +774,8 @@ fn republish_assigned_slots_of(main_thread: &mut MainThread<'_>, nodes: &RootedN
                 slot_list.push(node);
             }
         }
-        for index in 0..slot_list.len() {
-            super::slot_assignment::record_slot_assignment_changed(main_thread, slot_list.get(index));
+        for &slot in slot_list.as_slice() {
+            super::slot_assignment::record_slot_assignment_changed(main_thread, slot);
         }
     });
 }
@@ -861,6 +860,8 @@ fn record_subtree_arrivals_with(
                         slottables_identified_earlier,
                         element_count,
                     } = collected;
+                    let arrival_list = arrival_list.as_slice();
+                    let dom_order = dom_order.as_slice();
 
                     if let Some(publication) = publication.as_deref_mut() {
                         publication.begin();
@@ -872,8 +873,7 @@ fn record_subtree_arrivals_with(
                         let mut identities = host.engine_memo().identities.borrow_mut();
                         let reused = identities.reusable_text_count();
                         let mut arrivals = Vec::with_capacity(texts.len());
-                        for index in 0..texts.len() {
-                            let text = texts.get(index);
+                        for (index, &text) in texts.as_slice().iter().enumerate() {
                             let node = identities.mint_text();
                             text.set_style_node_id(Some(node));
                             // An identity never issued before cannot carry marks from a previous holder.
@@ -900,11 +900,10 @@ fn record_subtree_arrivals_with(
                         let identities = mint_elements(host, arrival_list.len());
                         let mut next_element_identity = 0;
                         let mut next_shadow_root_identity = element_count;
-                        for index in 0..arrival_list.len() {
-                            if index + NODES_AHEAD < arrival_list.len() {
-                                prefetch_node(arrival_list.get(index + NODES_AHEAD));
+                        for (index, &node) in arrival_list.iter().enumerate() {
+                            if let Some(&ahead) = arrival_list.get(index + NODES_AHEAD) {
+                                prefetch_node(ahead);
                             }
-                            let node = arrival_list.get(index);
                             if node.is_element() {
                                 let style_node = identities[next_element_identity];
                                 next_element_identity += 1;
@@ -946,11 +945,8 @@ fn record_subtree_arrivals_with(
                         // The elements of the subtrees arrive in the engine's tree in one write, each standing in no
                         // tree before.
                         let mut arriving_elements = Vec::new();
-                        for index in 0..arrival_list.len() {
-                            prefetch_publication_ahead(index, arrival_list.len(), |index| {
-                                Some(arrival_list.get(index))
-                            });
-                            let element = arrival_list.get(index);
+                        for (index, &element) in arrival_list.iter().enumerate() {
+                            prefetch_publication_ahead(index, arrival_list.len(), |index| Some(arrival_list[index]));
                             if !element.is_element() {
                                 continue;
                             }
@@ -987,19 +983,15 @@ fn record_subtree_arrivals_with(
                             publication.finish_block(main_thread);
                         }
                         record_element_arrivals(main_thread, host, document, &arriving_elements);
-                        for index in 0..slottables_identified_earlier.len() {
-                            record_element_assigned_slot_changed(
-                                main_thread,
-                                slottables_identified_earlier.get(index),
-                                None,
-                            );
+                        for &slottable in slottables_identified_earlier.as_slice() {
+                            record_element_assigned_slot_changed(main_thread, slottable, None);
                         }
                     }
 
                     if dom_order.is_empty() {
                         return false;
                     }
-                    dom_inputs::link_nodes_in_dom_order(host, main_thread, dom_order.as_slice());
+                    dom_inputs::link_nodes_in_dom_order(host, main_thread, dom_order);
 
                     republish_assigned_slots_of(main_thread, dom_order);
 
@@ -1008,14 +1000,14 @@ fn record_subtree_arrivals_with(
                     unsafe {
                         web_css_publish_dom_paint_facts_of_arrivals(
                             document.cell(),
-                            dom_order.as_slice().as_ptr(),
+                            dom_order.as_ptr(),
                             dom_order.len(),
                         );
                     }
 
                     // The top layer is published whole, naming only the members that have arrived.
                     if top_layer::top_layer_len(document) != 0
-                        && arrival_list.as_slice().iter().any(|node| {
+                        && arrival_list.iter().any(|node| {
                             node.element_core()
                                 .is_some_and(|core| core.extra_flags() & ELEMENT_EXTRA_IN_TOP_LAYER != 0)
                         })
