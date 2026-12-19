@@ -48,8 +48,9 @@ use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
 
-/// Where WebIDL::CallbackType keeps the compressed pointer to the object of its callback, in bytes from the start of its
-/// cell, which the bindings crate asserts where it defines the cell (bindings/callback.rs).
+/// Byte offsets in WebIDL::CallbackType. The bindings check these against the cell that they allocate.
+/// The callback data starts with its context, followed by its JavaScript object.
+pub const CALLBACK_TYPE_CONTEXT_OFFSET: usize = 12;
 pub const CALLBACK_TYPE_CALLBACK_OFFSET: usize = 16;
 
 /// A DOM::DOMEventListener as C++ allocates it, which C++ sees as that class. FFI entry points take listeners as
@@ -155,8 +156,10 @@ impl EventListenerFields {
 
     /// https://dom.spec.whatwg.org/#event-listener-callback
     #[inline(always)]
-    pub(super) fn callback_type(&self) -> NonNull<c_void> {
-        member_cell_address(self.callback.get()).expect("a listener in a list has a callback")
+    pub(super) fn callback_data(&self) -> *const c_void {
+        let callback = member_cell_address(self.callback.get()).expect("a listener in a list has a callback");
+        // SAFETY: The listener keeps this cell alive. The bindings check the offset of CallbackTypeData.
+        unsafe { callback.as_ptr().byte_add(CALLBACK_TYPE_CONTEXT_OFFSET) }
     }
 }
 
