@@ -1178,60 +1178,41 @@ pub(crate) fn dispatch(
                     }
                     _ => true,
                 };
-            if parent_is_in_scope {
-                // 1. If isActivationEvent is true, event's bubbles attribute is true, activationTarget is null, and
-                //    parent has activation behavior, then set activationTarget to parent.
-                if is_activation_event
-                    && event.core().bubbles()
-                    && activation_target.is_none()
-                    && let Some(parent_as_activation_target) = as_activation_target(main_thread, current_parent)
-                {
-                    activation_target = Some(parent_as_activation_target);
-                    activation_event_target = target;
+            let shadow_adjusted_target = if parent_is_in_scope {
+                None
+            } else {
+                // 7. Otherwise, if parent is relatedTarget, then set parent to null.
+                if related_target == Some(current_parent) {
+                    break;
                 }
-
-                // 2. Append to an event path with event, parent, null, relatedTarget, touchTargets, and
-                //    slotInClosedTree.
-                append_to_an_event_path(
-                    event,
-                    current_parent,
-                    None,
-                    related_target,
-                    touch_targets,
-                    slot_in_closed_tree,
-                );
-            }
-            // 7. Otherwise, if parent is relatedTarget, then set parent to null.
-            else if related_target == Some(current_parent) {
-                break;
-            }
-            // 8. Otherwise:
-            else {
-                // 1. Set target to parent.
+                // 8.1. Set target to parent.
                 target = current_parent;
+                Some(target)
+            };
 
-                // 2. If isActivationEvent is true, activationTarget is null, and target has activation behavior, then
-                //    set activationTarget to target.
-                if is_activation_event
-                    && activation_target.is_none()
-                    && let Some(target_as_activation_target) = as_activation_target(main_thread, target)
-                {
-                    activation_target = Some(target_as_activation_target);
-                    activation_event_target = target;
-                }
-
-                // 3. Append to an event path with event, parent, target, relatedTarget, touchTargets, and
-                //    slotInClosedTree.
-                target_item_index = event.core().path().items().len();
-                append_to_an_event_path(
-                    event,
-                    current_parent,
-                    Some(target),
-                    related_target,
-                    touch_targets,
-                    slot_in_closed_tree,
-                );
+            // 6.1 and 8.2. A new target can activate even for an event that does not bubble.
+            if is_activation_event
+                && activation_target.is_none()
+                && (shadow_adjusted_target.is_some() || event.core().bubbles())
+                && let Some(parent_as_activation_target) = as_activation_target(main_thread, current_parent)
+            {
+                activation_target = Some(parent_as_activation_target);
+                activation_event_target = target;
             }
+
+            // 6.2 and 8.3. Append to an event path with event, parent, the shadow-adjusted target, relatedTarget,
+            //              touchTargets, and slotInClosedTree.
+            if shadow_adjusted_target.is_some() {
+                target_item_index = event.core().path().items().len();
+            }
+            append_to_an_event_path(
+                event,
+                current_parent,
+                shadow_adjusted_target,
+                related_target,
+                touch_targets,
+                slot_in_closed_tree,
+            );
 
             // 9. If parent is non-null, then set parent to the result of invoking parent's get the parent with event.
             parent = get_the_parent(main_thread, event, facts, current_parent, first_invocation_target);
