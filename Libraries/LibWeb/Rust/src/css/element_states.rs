@@ -24,7 +24,6 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::queries::flat_tree_parent;
 use crate::dom::top_layer::rendered_in_top_layer;
 use crate::html::constraint_validation::{is_candidate_for_constraint_validation, satisfies_its_constraints};
-use crate::html::custom_element_registry::custom_element_definition;
 use crate::html::dialog;
 use crate::html::focus::focused_area;
 use crate::html::form_controls::{is_actually_disabled, is_disabled_form_control, is_submit_button};
@@ -477,7 +476,8 @@ pub(crate) fn arrival_states(main_thread: &mut MainThread<'_>, element: NodeRef,
             .is_some_and(|core| core.has_state_flag(ELEMENT_STATE_MARKED_ON_FOCUS_WITHIN_CHAIN)),
     );
 
-    // A custom element's definition says whether it's form-associated, and elements of one name can differ in that.
+    // The form association test includes form-associated custom elements. Other custom
+    // elements only need the states of their built-in kind and the usual editability check.
     let class = element.class_id();
     let form_associated = is_form_associated_element(element);
     let is_control = form_associated
@@ -486,8 +486,7 @@ pub(crate) fn arrival_states(main_thread: &mut MainThread<'_>, element: NodeRef,
         || class.is_a(NodeClassId::HTMLFormElement)
         || class.is_a(NodeClassId::HTMLProgressElement)
         || class.is_a(NodeClassId::HTMLDetailsElement)
-        || class.is_a(NodeClassId::HTMLDialogElement)
-        || custom_element_definition(element).is_some();
+        || class.is_a(NodeClassId::HTMLDialogElement);
     let disabled = is_control && is_actually_disabled(main_thread, element);
 
     // Read-write is what the editing hosts answer, so it is asked of everything too.
