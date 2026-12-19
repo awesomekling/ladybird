@@ -1402,7 +1402,7 @@ mod hover_replay_tests {
             old: Some(before),
             new: after,
         };
-        engine.apply_transaction_batch(&[delta], (&[], &[]), &[], &[], &[], &[]);
+        engine.apply_transaction_batch(&[delta], &[], &[], &[], &[], &[]);
         if let Some(target) = hover {
             EngineWrite::MoveHover(target).apply(engine);
         }
@@ -1513,7 +1513,7 @@ mod hover_replay_tests {
             old: Some(before),
             new: None,
         };
-        engine.apply_transaction_batch(&[delta], (&[], &[]), &[], &[], &[], &[]);
+        engine.apply_transaction_batch(&[delta], &[], &[], &[], &[], &[]);
         assert!(engine.retained.projection.written_relations(nodes[1]).is_none());
         assert_staged_hover_facts(&engine, &nodes, &[]);
         discard_transaction(&mut engine);

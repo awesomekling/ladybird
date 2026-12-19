@@ -14,12 +14,13 @@ use std::collections::{HashMap, HashSet};
 
 use super::arrivals;
 use super::boundary::{self, StyleChange};
-use super::bridge::FfiElementArrival;
 use super::dom_inputs::{self, ElementArrivals};
 use super::element_facts;
+use super::element_host_facts::HostFactSet;
 use super::engine_calls::EngineWrite;
 use super::host_atoms;
-use super::index::StyleAtomID;
+use super::index::{StateSet, StyleAtomID};
+use super::pipeline::projection::ArrivalFacts;
 use super::tree::{StyleNodeID, TextArrival, TreeScopeID};
 use crate::css::css_tokenizer::TokenizerInput;
 use crate::css::declaration_block::prefetch;
@@ -370,7 +371,7 @@ struct ElementPublication<'r, 'a, 'b, 'c> {
     rows_in_block: usize,
     /// Rows with something more to publish once the block is written, in arrival order.
     beside_row: Vec<u8>,
-    custom_states: Vec<u32>,
+    custom_states: Vec<StyleAtomID>,
     elements: &'r mut RootedNodes<'c>,
 }
 
@@ -541,7 +542,7 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
             for state in states {
                 // SAFETY: The state is live for the call.
                 self.custom_states
-                    .push(unsafe { host_atoms::intern(self.host, state.raw_identity()) }.0);
+                    .push(unsafe { host_atoms::intern(self.host, state.raw_identity()) });
             }
         });
         let mut facts = FfiElementArrivalFacts {
@@ -637,20 +638,21 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
                 .as_element()
                 .expect("an arriving element is an element"),
             node,
-            FfiElementArrival {
-                states: facts.states,
-                node: node.raw(),
-                language_atom: language_atom.0,
-                directionality_atom: self.directionality_atom(directionality).0,
-                custom_state_count: self.custom_states.len() as u32,
+            ArrivalFacts {
+                host_facts: HostFactSet {
+                    associated_pseudo_kind_plus_one: facts.associated_pseudo_kind_plus_one,
+                    box_kind,
+                    adjustment_facts,
+                    construction_facts,
+                },
+                states: StateSet(facts.states),
+                language: language_atom,
+                directionality: self.directionality_atom(directionality),
                 heading_level,
                 is_slot: element.class_id().is_a(NodeClassId::HTMLSlotElement),
-                associated_pseudo_kind_plus_one: facts.associated_pseudo_kind_plus_one,
-                box_kind,
-                adjustment_facts,
-                construction_facts,
+                custom_states: &self.custom_states,
+                ..Default::default()
             },
-            &self.custom_states,
             arriving,
         );
         self.rows_in_block += 1;

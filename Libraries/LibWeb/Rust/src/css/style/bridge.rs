@@ -54,6 +54,8 @@ use super::input_types::StateFact;
 #[cfg(test)]
 use super::input_types::TreeRelations;
 use super::instrumentation::Counter;
+#[cfg(test)]
+use super::pipeline::projection::ArrivalFacts;
 use super::pipeline::rule_store::RuleID;
 use super::pipeline::rule_store::SheetID;
 use super::tree::StyleNodeID;
@@ -594,32 +596,6 @@ impl FfiStyleRecordView {
     }
 }
 
-/// The selector-visible facts an element arrives with that the host gathers, all of which its projection row takes in
-/// one write with those read from the element itself (see `dom_inputs`). Its custom states occupy a shared atom column,
-/// from this row's offset on.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiElementArrival {
-    /// The element's states, a bit per `FfiStateFact`.
-    pub states: u64,
-    pub node: u32,
-    pub language_atom: u32,
-    pub directionality_atom: u32,
-    pub custom_state_count: u32,
-    pub heading_level: u8,
-    pub is_slot: bool,
-    /// One plus the element-backed pseudo-element kind the element stands for in its host's
-    /// shadow tree, or zero.
-    pub associated_pseudo_kind_plus_one: u8,
-    /// The principal box the element asks for.
-    pub box_kind: ElementBoxKind,
-    /// The element's `element_adjustment_fact` bits: what the box-type transformation and the
-    /// element style adjustments read of the DOM.
-    pub adjustment_facts: u32,
-    /// The element's `element_construction_fact` bits: what a layout row built for it records.
-    pub construction_facts: u32,
-}
-
 pub const FIRST_ELEMENT_REFERENCE_PSEUDO_ELEMENT_KIND: u8 = 11;
 pub const LAST_ELEMENT_REFERENCE_PSEUDO_ELEMENT_KIND: u8 = 19;
 
@@ -1064,37 +1040,6 @@ fn decode_feature_value(kind: FfiFeatureValueKind, atom: u32) -> FeatureValue {
 }
 
 impl super::projection_writes::ProjectionWrites<'_> {
-    /// Write the arrival a test publishes as `test_arrival`, whose custom states, classes and attribute pairs come next
-    /// in `atoms`, the shared atom column.
-    #[cfg(test)]
-    pub(crate) fn record_test_element_arrival(&mut self, test_arrival: &TestElementArrival, atoms: &mut &[u32]) {
-        let arrival = &test_arrival.arrival;
-        let Some(node) = StyleNodeID::from_raw(arrival.node) else {
-            debug_assert!(false, "an element arrival named an invalid style node");
-            return;
-        };
-        let count = arrival.custom_state_count as usize
-            + test_arrival.class_count as usize
-            + 2 * test_arrival.attribute_count as usize;
-        let Some((arrival_atoms, rest)) = atoms.split_at_checked(count) else {
-            debug_assert!(false, "an element arrival named atoms outside the shared atom column");
-            return;
-        };
-        *atoms = rest;
-        let (custom_states, rest) = arrival_atoms.split_at(arrival.custom_state_count as usize);
-        let (classes, attributes) = rest.split_at(test_arrival.class_count as usize);
-        let element = super::projection_writes::ElementArrivalFacts {
-            tag: StyleAtomID(test_arrival.tag_atom),
-            folded_tag: StyleAtomID(test_arrival.folded_tag_atom),
-            namespace: StyleAtomID(test_arrival.namespace_atom),
-            id: StyleAtomID(test_arrival.id_atom),
-            has_text_content: test_arrival.has_text_content,
-            classes: StyleAtomID::slice_of_raw(classes),
-            attributes: super::index::AttributeFact::slice_of_raw(attributes.as_chunks::<2>().0),
-        };
-        self.record_element_arrival(node, arrival, &element, custom_states, None);
-    }
-
     /// Write the local fact the host published as `delta`.
     pub(crate) fn record_ffi_local_feature(&mut self, delta: &FfiLocalFeatureDelta) {
         let Some(node) = StyleNodeID::from_raw(delta.node) else {
@@ -1134,21 +1079,6 @@ pub(crate) struct TestTreeDelta {
     pub new: Option<TreeRelations>,
 }
 
-/// An element's arrival as a test publishes it: what the host gathers, and the facts read from the element itself, whose
-/// classes and attribute pairs follow its custom states in the shared atom column.
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub struct TestElementArrival {
-    pub arrival: FfiElementArrival,
-    pub tag_atom: u32,
-    pub folded_tag_atom: u32,
-    pub id_atom: u32,
-    pub namespace_atom: u32,
-    pub class_count: u32,
-    pub attribute_count: u32,
-    pub has_text_content: bool,
-}
-
 impl StyleEngine {
     /// Apply one flat transaction as a test's host would publish it at one barrier: its tree deltas in order, then its
     /// arrivals, local facts and states, then its declarations and style inputs.
@@ -1157,19 +1087,18 @@ impl StyleEngine {
     pub(super) fn apply_transaction_batch(
         &mut self,
         tree_deltas: &[TestTreeDelta],
-        arrival_columns: (&[TestElementArrival], &[u32]),
+        element_arrivals: &[(StyleNodeID, ArrivalFacts<'_>)],
         local_feature_deltas: &[FfiLocalFeatureDelta],
         state_deltas: &[FfiStateDelta],
         element_declaration_deltas: &[FfiElementDeclarationDelta],
         element_style_inputs: &[FfiElementStyleInput],
     ) {
-        let (element_arrivals, mut arrival_atoms) = arrival_columns;
         self.retained.write_projection_for_test(|writes| {
             for delta in tree_deltas {
                 writes.record_tree_delta(delta.node, delta.old, delta.new);
             }
-            for arrival in element_arrivals {
-                writes.record_test_element_arrival(arrival, &mut arrival_atoms);
+            for (node, facts) in element_arrivals {
+                writes.record_element_arrival(*node, facts);
             }
             for delta in local_feature_deltas {
                 writes.record_ffi_local_feature(delta);
@@ -1178,11 +1107,9 @@ impl StyleEngine {
                 writes.record_ffi_state(delta);
             }
         });
-        for TestElementArrival { arrival, .. } in element_arrivals {
-            if let Some(node) = StyleNodeID::from_raw(arrival.node)
-                && arrival.associated_pseudo_kind_plus_one != 0
-            {
-                self.retained.note_backing_element(node);
+        for (node, facts) in element_arrivals {
+            if facts.host_facts.associated_pseudo_kind_plus_one != 0 {
+                self.retained.note_backing_element(*node);
             }
         }
         // As the adoption of a host's publication does, the hover's chain follows the tree where it moved.
@@ -1696,7 +1623,7 @@ pub(crate) unsafe fn borrow<'a, T>(pointer: *const T, count: usize) -> &'a [T] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::css::style::index::AttributeFact;
+    use crate::css::style::index::{AttributeFact, StateSet};
     use crate::css::style::instrumentation::Counter;
     use crate::css::style::pipeline::projection::ElementChange;
 
@@ -1738,7 +1665,7 @@ mod tests {
             tree_arrival(nodes[1], nodes[0], 0, 0),
             tree_arrival(nodes[2], nodes[1], 0, 0),
         ];
-        engine.apply_transaction_batch(&initial_tree, (&[], &[]), &[], &[], &[], &[]);
+        engine.apply_transaction_batch(&initial_tree, &[], &[], &[], &[], &[]);
 
         let root = StyleNodeID::from_raw(nodes[0]).unwrap();
         let child = StyleNodeID::from_raw(nodes[1]).unwrap();
@@ -1757,7 +1684,7 @@ mod tests {
         assert_eq!(engine.counters().get(Counter::TreeDeltas), 3);
 
         let later_arrival = [tree_arrival(nodes[3], nodes[0], nodes[1], 0)];
-        engine.apply_transaction_batch(&later_arrival, (&[], &[]), &[], &[], &[], &[]);
+        engine.apply_transaction_batch(&later_arrival, &[], &[], &[], &[], &[]);
         let transaction = engine.take_transaction();
         let later = StyleNodeID::from_raw(nodes[3]).unwrap();
         assert_eq!(
@@ -1780,7 +1707,7 @@ mod tests {
             let mut nodes = [0_u32; 4];
             engine.allocate_style_nodes(&mut nodes);
             let root = StyleNodeID::from_raw(nodes[0]).unwrap();
-            engine.apply_transaction_batch(&[tree_arrival(nodes[0], 0, 0, 0)], (&[], &[]), &[], &[], &[], &[]);
+            engine.apply_transaction_batch(&[tree_arrival(nodes[0], 0, 0, 0)], &[], &[], &[], &[], &[]);
             let transaction = engine.take_transaction();
             engine.release_transaction(transaction);
 
@@ -1796,7 +1723,7 @@ mod tests {
                 .collect();
             let chunk_size = if split_batches { 1 } else { arrivals.len() };
             for chunk in arrivals.chunks(chunk_size) {
-                engine.apply_transaction_batch(chunk, (&[], &[]), &[], &[], &[], &[]);
+                engine.apply_transaction_batch(chunk, &[], &[], &[], &[], &[]);
                 // Settling the tree between batches must not lose a row's before side.
                 engine.settle_tree_at_barrier();
             }
@@ -1814,50 +1741,49 @@ mod tests {
 
     #[test]
     fn element_arrival_rows_install_intrinsic_facts() {
-        assert_eq!(size_of::<FfiElementArrival>(), 40);
         let mut engine = StyleEngine::new();
         let mut nodes = [0_u32; 2];
         engine.allocate_style_nodes(&mut nodes);
         let tree = [tree_arrival(nodes[0], 0, 0, 0), tree_arrival(nodes[1], nodes[0], 0, 0)];
-        let arrivals = [
-            TestElementArrival {
-                arrival: FfiElementArrival {
-                    node: nodes[0],
-                    language_atom: 12,
-                    directionality_atom: 13,
-                    custom_state_count: 2,
-                    heading_level: 4,
-                    is_slot: true,
-                    states: 1 << StateFact::Checked as u32,
-                    ..arrival_for(0, 0).arrival
-                },
-                tag_atom: 41,
-                folded_tag_atom: 42,
-                namespace_atom: 11,
-                class_count: 2,
-                attribute_count: 1,
-                ..arrival_for(0, 0)
-            },
-            TestElementArrival {
-                arrival: FfiElementArrival {
-                    node: nodes[1],
-                    language_atom: 22,
-                    directionality_atom: 23,
-                    custom_state_count: 1,
-                    ..arrival_for(0, 0).arrival
-                },
-                tag_atom: 51,
-                folded_tag_atom: 51,
-                namespace_atom: 21,
-                has_text_content: true,
-                ..arrival_for(0, 0)
-            },
-        ];
-        engine.apply_transaction_batch(&tree, (&arrivals, &[31, 32, 62, 61, 71, 72, 33]), &[], &[], &[], &[]);
-        let transaction = engine.take_transaction();
-
         let root = StyleNodeID::from_raw(nodes[0]).unwrap();
         let child = StyleNodeID::from_raw(nodes[1]).unwrap();
+        let arrivals = [
+            (
+                root,
+                ArrivalFacts {
+                    language: StyleAtomID(12),
+                    directionality: StyleAtomID(13),
+                    custom_states: &[StyleAtomID(31), StyleAtomID(32)],
+                    heading_level: 4,
+                    is_slot: true,
+                    states: StateSet(1 << StateFact::Checked as u32),
+                    tag: StyleAtomID(41),
+                    folded_tag: StyleAtomID(42),
+                    namespace: StyleAtomID(11),
+                    classes: &[StyleAtomID(62), StyleAtomID(61)],
+                    attributes: &[AttributeFact {
+                        name: StyleAtomID(71),
+                        value: StyleAtomID(72),
+                    }],
+                    ..Default::default()
+                },
+            ),
+            (
+                child,
+                ArrivalFacts {
+                    language: StyleAtomID(22),
+                    directionality: StyleAtomID(23),
+                    custom_states: &[StyleAtomID(33)],
+                    tag: StyleAtomID(51),
+                    folded_tag: StyleAtomID(51),
+                    namespace: StyleAtomID(21),
+                    has_text_content: true,
+                    ..Default::default()
+                },
+            ),
+        ];
+        engine.apply_transaction_batch(&tree, &arrivals, &[], &[], &[], &[]);
+        let transaction = engine.take_transaction();
         let root_facts = engine.projection.facts(root).unwrap();
         assert_eq!(root_facts.namespace(), StyleAtomID(11));
         assert_eq!(root_facts.language(), StyleAtomID(12));
@@ -1900,49 +1826,39 @@ mod tests {
         engine.release_transaction(transaction);
     }
 
-    fn arrival_for(node: u32, custom_state_count: u32) -> TestElementArrival {
-        TestElementArrival {
-            arrival: FfiElementArrival {
-                states: 0,
-                node,
-                language_atom: 2,
-                directionality_atom: 3,
-                custom_state_count,
-                adjustment_facts: 0,
-                construction_facts: 0,
-                heading_level: 0,
-                is_slot: false,
-                associated_pseudo_kind_plus_one: 0,
-                box_kind: ElementBoxKind::FromDisplay,
-            },
-            tag_atom: 4,
-            folded_tag_atom: 4,
-            id_atom: 0,
-            namespace_atom: 1,
-            class_count: 0,
-            attribute_count: 0,
-            has_text_content: false,
-        }
-    }
-
     #[test]
-    #[should_panic(expected = "an element arrival named an invalid style node")]
-    fn malformed_element_arrival_rejects_an_invalid_node() {
+    fn rows_arriving_with_their_links_can_reuse_the_same_input_buffer() {
         let mut engine = StyleEngine::new();
-        engine.apply_transaction_batch(&[], (&[arrival_for(0, 0)], &[]), &[], &[], &[], &[]);
-    }
-
-    #[test]
-    #[should_panic(expected = "an element arrival named atoms outside the shared atom column")]
-    fn malformed_element_arrival_rejects_an_out_of_bounds_atom_range() {
-        let mut engine = StyleEngine::new();
-        let mut nodes = [0];
+        let mut nodes = [0_u32; 2];
         engine.allocate_style_nodes(&mut nodes);
-        let arrival = TestElementArrival {
-            attribute_count: 1,
-            ..arrival_for(nodes[0], 0)
-        };
-        engine.apply_transaction_batch(&[], (&[arrival], &[1]), &[], &[], &[], &[]);
+        let [root, child] = nodes.map(|node| StyleNodeID::from_raw(node).unwrap());
+        let mut custom_states = [StyleAtomID::NONE];
+        for (node, parent, state) in [(root, None, StyleAtomID(31)), (child, Some(root), StyleAtomID(32))] {
+            custom_states[0] = state;
+            let facts = ArrivalFacts {
+                relations: Some(TreeRelations {
+                    parent,
+                    ..TreeRelations::detached(TreeScopeID::DOCUMENT)
+                }),
+                tag: StyleAtomID(1),
+                folded_tag: StyleAtomID(1),
+                custom_states: &custom_states,
+                ..Default::default()
+            };
+            engine.apply_transaction_batch(&[], &[(node, facts)], &[], &[], &[], &[]);
+        }
+
+        let transaction = engine.take_transaction();
+        assert_eq!(engine.projection.parent(child), Some(root));
+        assert_eq!(
+            engine.projection.facts(root).unwrap().custom_states(),
+            &[StyleAtomID(31)]
+        );
+        assert_eq!(
+            engine.projection.facts(child).unwrap().custom_states(),
+            &[StyleAtomID(32)]
+        );
+        engine.release_transaction(transaction);
     }
 
     #[test]
@@ -1955,7 +1871,7 @@ mod tests {
         // everything it publishes onto its arrival entry, so a state change is only its own input
         // once the element is already there.
         let arrival = [tree_arrival(nodes[0], 0, 0, 0), tree_arrival(nodes[1], nodes[0], 0, 0)];
-        engine.apply_transaction_batch(&arrival, (&[], &[]), &[], &[], &[], &[]);
+        engine.apply_transaction_batch(&arrival, &[], &[], &[], &[], &[]);
         let settled = engine.take_transaction();
         engine.release_transaction(settled);
 
@@ -1983,7 +1899,7 @@ mod tests {
             reaction: crate::css::style::input_types::STYLE_REACTION_RECOMPUTE_STYLE,
             inherited_style_groups: 0,
         }];
-        engine.apply_transaction_batch(&tree, (&[], &[]), &features, &states, &declarations, &style_inputs);
+        engine.apply_transaction_batch(&tree, &[], &features, &states, &declarations, &style_inputs);
 
         let transaction = engine.take_transaction();
         let node0 = StyleNodeID::from_raw(nodes[0]).unwrap();

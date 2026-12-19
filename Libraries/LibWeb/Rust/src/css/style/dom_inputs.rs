@@ -8,9 +8,7 @@
 //! algorithms in Rust, hand over the nodes, and the entries read the nodes' cores on the main thread, as they write the
 //! host's side of the mirror.
 
-use super::bridge::{
-    FfiElementArrival, FfiFeatureKind, FfiFeatureValueKind, FfiLocalFeatureDelta, FfiStateDelta, FfiStateFact,
-};
+use super::bridge::{FfiFeatureKind, FfiFeatureValueKind, FfiLocalFeatureDelta, FfiStateDelta, FfiStateFact};
 use super::dom_tree_relations::{
     PreviousSiblings, arrived_element_at_or_after, arrived_element_at_or_before, dom_order_link_of, relations_of,
     tree_scope_of,
@@ -19,7 +17,7 @@ use super::engine_calls::EngineWrite;
 use super::host_atoms;
 use super::index::{AttributeFact, StyleAtomID};
 use super::input_types::TreeRelations;
-use super::projection_writes::ElementArrivalFacts;
+use super::pipeline::projection::ArrivalFacts;
 use super::tree::{StyleNodeID, TreeScopeID};
 use crate::dom::element::Element;
 use crate::dom::element_core::ELEMENT_INITIAL_STYLE_FEATURES_PENDING;
@@ -554,31 +552,27 @@ impl<'h> ElementArrivals<'h> {
 
     /// Write one element's projection row. An element that already took its
     /// place in the tree arrives without its unique ID and assigned slot.
-    pub(super) fn publish(
-        &mut self,
+    pub(super) fn publish<'a>(
+        &'a mut self,
         element: Element<'_>,
         node: StyleNodeID,
-        mut arrival: FfiElementArrival,
-        custom_states: &[u32],
+        mut facts: ArrivalFacts<'a>,
         arriving: Option<(u64, Option<StyleNodeID>)>,
     ) {
         let host = self.host;
         let memo = host.engine_memo();
-        let relations = arriving.map(|(unique_node_id, assigned_slot)| {
+        facts.relations = arriving.map(|(unique_node_id, assigned_slot)| {
             self.ids.push((node, unique_node_id.cast_signed()));
             relations_of(element, PreviousSiblings::Arrived, assigned_slot)
         });
         // Interning a name can itself write the projection. Borrow it only while
         // writing this row, which consumes the slices before the next element.
-        let kind = self.kind_of(element);
-        arrival.adjustment_facts |= kind.facts.adjustment;
-        arrival.construction_facts |= kind.facts.construction;
-        let (facts, id_name) = self.facts_of(element, kind);
+        let id_name = self.fill_element_facts(element, &mut facts);
         memo.projection
             .borrow_mut()
             .writes()
-            .record_element_arrival(node, &arrival, &facts, custom_states, relations);
-        if arrival.associated_pseudo_kind_plus_one != 0 {
+            .record_element_arrival(node, &facts);
+        if facts.host_facts.associated_pseudo_kind_plus_one != 0 {
             memo.note_backing_element(node);
         }
         // The engine finds an element by its ID as it is written, in every mode.
@@ -627,7 +621,15 @@ impl<'h> ElementArrivals<'h> {
 
     /// Borrow the class and attribute buffers for one element. The selector ID
     /// may be folded, so return the ID as written for the engine's index too.
-    fn facts_of(&mut self, element: Element<'_>, kind: ElementKind) -> (ElementArrivalFacts<'_>, Option<StyleAtomID>) {
+    /// Complete the arrival with the element's own names, attributes and text children. The lists are borrowed
+    /// until the projection has taken the row. Return the original ID, before any quirks-mode folding.
+    fn fill_element_facts<'a>(&'a mut self, element: Element<'_>, facts: &mut ArrivalFacts<'a>) -> Option<StyleAtomID> {
+        let kind = self.kind_of(element);
+        facts.tag = kind.tag;
+        facts.folded_tag = kind.folded_tag;
+        facts.namespace = kind.namespace;
+        facts.host_facts.adjustment_facts |= kind.facts.adjustment;
+        facts.host_facts.construction_facts |= kind.facts.construction;
         let host = self.host;
         let (id, id_name) = match element.id() {
             Some(id) => {
@@ -696,21 +698,13 @@ impl<'h> ElementArrivals<'h> {
             });
         }
 
-        (
-            ElementArrivalFacts {
-                tag: kind.tag,
-                folded_tag: kind.folded_tag,
-                namespace: kind.namespace,
-                id,
-                has_text_content: element.node().children().any(|child| {
-                    matches!(child.node_type(), NodeType::TEXT_NODE | NodeType::CDATA_SECTION_NODE)
-                        && !child.data().is_empty()
-                }),
-                classes: &self.classes,
-                attributes: &self.attributes,
-            },
-            id_name,
-        )
+        facts.id = id;
+        facts.has_text_content = element.node().children().any(|child| {
+            matches!(child.node_type(), NodeType::TEXT_NODE | NodeType::CDATA_SECTION_NODE) && !child.data().is_empty()
+        });
+        facts.classes = &self.classes;
+        facts.attributes = &self.attributes;
+        id_name
     }
 }
 

@@ -24,13 +24,6 @@ impl StyleAtomID {
     pub fn is_none(self) -> bool {
         self == Self::NONE
     }
-
-    /// The atoms a list of raw atom words holds, read in place.
-    #[must_use]
-    pub fn slice_of_raw(raw: &[u32]) -> &[Self] {
-        // SAFETY: `StyleAtomID` is a transparent `u32`, and every `u32` is a valid one.
-        unsafe { ak::slice_from_raw_parts(raw.as_ptr().cast(), raw.len()) }
-    }
 }
 
 /// Which local fact of a style node is being described.
@@ -150,17 +143,6 @@ pub struct AttributeFact {
 
 const _: () = assert!(size_of::<AttributeFact>() == size_of::<[u32; 2]>());
 const _: () = assert!(align_of::<AttributeFact>() == align_of::<[u32; 2]>());
-
-#[cfg(test)]
-impl AttributeFact {
-    /// The attributes a list of raw (name, value) atom words holds, read in place.
-    #[must_use]
-    pub fn slice_of_raw(raw: &[[u32; 2]]) -> &[Self] {
-        // SAFETY: `AttributeFact` is two `StyleAtomID`s, each a transparent `u32`, laid out as `[u32; 2]`, as the
-        //         asserts above check, and any two `u32`s make a valid one.
-        unsafe { ak::slice_from_raw_parts(raw.as_ptr().cast(), raw.len()) }
-    }
-}
 
 /// The other names one attribute-name atom answers to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
