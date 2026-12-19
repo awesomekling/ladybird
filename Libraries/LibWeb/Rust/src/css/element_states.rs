@@ -244,20 +244,15 @@ fn matches_visited() -> bool {
 }
 
 fn is_default(main_thread: &MainThread<'_>, element: NodeRef) -> bool {
-    if is_form_associated_element(element)
-        && is_submit_button(main_thread, element)
-        && form_owner(element).is_some_and(|form| default_button(form) == Some(element))
-    {
-        return true;
-    }
-    if is(element, NodeClassId::HTMLInputElement) {
-        return facts(type_state(element)) & INPUT_FACT_CHECKED_APPLIES != 0
-            && has(main_thread, element, ak::fly_string_raw!("checked"));
+    if is(element, NodeClassId::HTMLInputElement) && facts(type_state(element)) & INPUT_FACT_CHECKED_APPLIES != 0 {
+        return has(main_thread, element, ak::fly_string_raw!("checked"));
     }
     if is(element, NodeClassId::HTMLOptionElement) {
         return has(main_thread, element, ak::fly_string_raw!("selected"));
     }
-    false
+    is_form_associated_element(element)
+        && form_owner(element)
+            .is_some_and(|form| is_submit_button(main_thread, element) && default_button(form) == Some(element))
 }
 
 fn is_fullscreen(element: NodeRef) -> bool {
