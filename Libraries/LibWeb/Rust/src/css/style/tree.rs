@@ -571,30 +571,34 @@ impl HostTree {
 
     // -- Identity lifecycle ------------------------------------------------------------------
 
-    /// Make the element identity `node`, which the host minted, live. The host mints past every
-    /// identity it minted before, or one this tree released, which no reader can still name.
-    pub fn mint_element(&mut self, node: StyleNodeID) {
-        self.dom_order_version += 1;
-        let index = node.element_index().expect("mint_element requires an element identity");
-        if (index as usize) < self.element_slots {
-            let was_retired = self.retired_elements.set(index as usize, false).0;
-            assert!(was_retired, "minting an element identity that is live");
-            // NB: The unique node id stays: the host may publish it before minting the identity.
-            self.update_element_row(index as usize, |row| {
-                *row = ElementRow {
-                    unique_node_id: row.unique_node_id,
-                    ..ElementRow::default()
-                }
-            });
-        } else {
-            assert_eq!(
-                index as usize, self.element_slots,
-                "the host mints new element identities in order"
-            );
-            self.element_slots += 1;
-            self.elements.grow_to(self.element_slots);
+    /// The host mints the element identities of a subtree together. Reused slots already
+    /// have rows. New slots come in order, so grow the column once for all of them.
+    pub(super) fn mint_elements(&mut self, nodes: &[StyleNodeID]) {
+        for &node in nodes {
+            let index = node
+                .element_index()
+                .expect("mint_elements requires an element identity");
+            if (index as usize) < self.element_slots {
+                let was_retired = self.retired_elements.set(index as usize, false).0;
+                assert!(was_retired, "minting an element identity that is live");
+                // NB: The unique node id stays: the host may publish it before minting the identity.
+                self.update_element_row(index as usize, |row| {
+                    *row = ElementRow {
+                        unique_node_id: row.unique_node_id,
+                        ..ElementRow::default()
+                    }
+                });
+            } else {
+                assert_eq!(
+                    index as usize, self.element_slots,
+                    "the host mints new element identities in order"
+                );
+                self.element_slots += 1;
+            }
         }
-        self.connected_element_count += 1;
+        self.elements.grow_to(self.element_slots);
+        self.dom_order_version += nodes.len() as u64;
+        self.connected_element_count += u32::try_from(nodes.len()).expect("element index space exhausted");
     }
 
     /// Mint an identity from the tree's own space, which stands in for the host's in a test.
@@ -611,7 +615,7 @@ impl HostTree {
     #[cfg(test)]
     pub fn allocate_element(&mut self) -> StyleNodeID {
         let node = self.mint_test_identity(false);
-        self.mint_element(node);
+        self.mint_elements(&[node]);
         node
     }
 
@@ -677,7 +681,8 @@ impl HostTree {
 
     /// Make the text identity `node`, which the host minted, live. Like an element's, it is new or
     /// one this tree released.
-    pub fn mint_text(&mut self, node: StyleNodeID) {
+    #[cfg(test)]
+    pub(super) fn mint_text(&mut self, node: StyleNodeID) {
         let index = self.open_text_slot(node);
         self.text.set_flag(index, TextFlags::LIVE, true);
     }

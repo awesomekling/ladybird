@@ -236,11 +236,7 @@ impl EngineWrite {
                 identity,
                 sampled_over,
             } => engine.set_pseudo_element_custom_property_data(node, pseudo, data, identity, sampled_over),
-            Self::MintStyleNodes(nodes) => {
-                for &node in &nodes {
-                    engine.mint_style_node(node);
-                }
-            }
+            Self::MintStyleNodes(nodes) => engine.mint_style_elements(&nodes),
             Self::ElementUniqueNodeIds(ids) => engine.retained.tree.set_unique_node_ids(&ids),
             Self::DomOrderLinks(links) => engine.link_style_nodes_in_dom_order(&links),
             Self::TextArrivals(texts) => {

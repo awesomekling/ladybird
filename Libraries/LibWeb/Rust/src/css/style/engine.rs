@@ -27,7 +27,7 @@ impl StyleEngine {
     pub fn allocate_style_nodes(&mut self, out: &mut [u32]) {
         for slot in out.iter_mut() {
             let node = self.retained.tree.mint_test_identity(false);
-            self.mint_style_node(node);
+            self.mint_style_elements(&[node]);
             *slot = node.raw();
         }
     }
@@ -37,7 +37,7 @@ impl StyleEngine {
     pub fn allocate_text_style_nodes(&mut self, out: &mut [u32]) {
         for slot in out.iter_mut() {
             let node = self.retained.tree.mint_test_identity(true);
-            self.mint_style_node(node);
+            self.retained.tree.mint_text(node);
             *slot = node.raw();
         }
     }

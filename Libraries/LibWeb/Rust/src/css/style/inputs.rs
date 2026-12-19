@@ -2434,16 +2434,15 @@ impl StyleEngine {
         self.replace_rule_version(rule, version);
     }
 
-    /// Make a node from a batch of newly minted identities live before applying its inputs.
-    pub(super) fn mint_style_node(&mut self, node: StyleNodeID) {
-        if node.text_index().is_some() {
-            self.retained.tree.mint_text(node);
-        } else {
-            self.retained.tree.mint_element(node);
-            #[cfg(test)]
-            self.retained.write_projection_for_test(|writes| writes.mint([node]));
-            self.retained.counters.bump(Counter::StyleNodesAllocated);
-        }
+    /// Make a batch of element identities live before applying its inputs.
+    pub(super) fn mint_style_elements(&mut self, nodes: &[StyleNodeID]) {
+        self.retained.tree.mint_elements(nodes);
+        #[cfg(test)]
+        self.retained
+            .write_projection_for_test(|writes| writes.mint(nodes.iter().copied()));
+        self.retained
+            .counters
+            .add(Counter::StyleNodesAllocated, nodes.len() as u64);
     }
 
     #[cfg(test)]
