@@ -27,6 +27,7 @@ use core::num::NonZeroU32;
 use core::ops::ControlFlow;
 use core::ptr::NonNull;
 
+use ak::fly_string_raw;
 use libgc_api::member::write_barrier;
 use smallvec::SmallVec;
 
@@ -393,12 +394,18 @@ fn body_element(document: NodeRef) -> Option<NodeRef> {
 }
 
 /// https://dom.spec.whatwg.org/#default-passive-value
-fn default_passive_value(event_type: &BorrowedString, event_target: EventTargetRef) -> bool {
+pub(super) fn default_passive_value_of_type(event_type: usize, event_target: EventTargetRef) -> bool {
     // 1. Return true if all of the following are true:
     //    - type is one of "touchstart", "touchmove", "wheel", or "mousewheel".
     //    - eventTarget is a Window object, or is a node whose node document is eventTarget, or is a node whose node
     //      document’s document element is eventTarget, or is a node whose node document’s body element is eventTarget.
-    if is_one_of(event_type, &["touchstart", "touchmove", "wheel", "mousewheel"]) {
+    if matches!(
+        event_type,
+        fly_string_raw!("touchstart")
+            | fly_string_raw!("touchmove")
+            | fly_string_raw!("wheel")
+            | fly_string_raw!("mousewheel")
+    ) {
         if event_target.core().flags() & EVENT_TARGET_IS_WINDOW != 0 {
             return true;
         }
@@ -562,14 +569,6 @@ pub(crate) fn has_event_listener_of_type_in(target: EventTargetRef, types: &[&st
         .is_some_and(|list| (0..list.len()).any(|index| is_one_of(&listener_type(list.get(index).fields()), types)))
 }
 
-/// The default passive value given the event type that is the interned string whose raw word is `type_raw` and
-/// `target`, for a listener added through the bindings.
-/// https://dom.spec.whatwg.org/#default-passive-value
-pub(super) fn default_passive_value_of_type(type_raw: usize, target: EventTargetRef) -> bool {
-    // SAFETY: The caller holds a reference to the interned string for the call.
-    default_passive_value(&unsafe { BorrowedString::from_raw(type_raw) }, target)
-}
-
 /// The identity of the JS object `callback` as the callback of a listener: its compressed pointer, as callbacks are
 /// compared.
 #[inline(always)]
@@ -714,7 +713,7 @@ pub(super) fn add_an_event_listener(
     // 4. If listener’s passive is null, then set it to the default passive value given listener’s type and
     //    eventTarget.
     if fields.passive().is_none() {
-        fields.set_passive(default_passive_value(&listener_type(fields), target));
+        fields.set_passive(default_passive_value_of_type(fields.type_raw(), target));
     }
 
     // 5. If eventTarget’s event listener list does not contain an event listener whose type is listener’s type,
