@@ -1383,22 +1383,12 @@ pub(crate) unsafe fn decide_transitions(
 #[cfg(test)]
 mod hover_replay_tests {
     use super::*;
-    use crate::css::style::bridge::{FfiTreeDelta, FfiTreeRelations, element_adjustment_fact};
+    use crate::css::style::bridge::{TestTreeDelta, element_adjustment_fact};
     use crate::css::style::input_types::TreeRelations;
     use crate::css::style::tests::{
         assert_staged_hover_facts, discard_transaction, staged_hover_pending_shadow_fixture,
         staged_hover_shadow_fixture,
     };
-
-    fn encoded(row: TreeRelations) -> FfiTreeRelations {
-        FfiTreeRelations {
-            parent: row.parent.map_or(0, StyleNodeID::raw),
-            previous_element_sibling: row.previous_element_sibling.map_or(0, StyleNodeID::raw),
-            next_element_sibling: row.next_element_sibling.map_or(0, StyleNodeID::raw),
-            tree_scope: row.tree_scope.0,
-            assigned_slot: row.assigned_slot.map_or(0, StyleNodeID::raw),
-        }
-    }
 
     fn replay(
         engine: &mut StyleEngine,
@@ -1407,12 +1397,10 @@ mod hover_replay_tests {
         after: Option<TreeRelations>,
         hover: Option<Option<StyleNodeID>>,
     ) {
-        let delta = FfiTreeDelta {
-            node: node.raw(),
-            old_connected: true,
-            new_connected: after.is_some(),
-            old_relations: encoded(before),
-            new_relations: encoded(after.unwrap_or(before)),
+        let delta = TestTreeDelta {
+            node,
+            old: Some(before),
+            new: after,
         };
         engine.apply_transaction_batch(&[delta], (&[], &[]), &[], &[], &[], &[]);
         if let Some(target) = hover {
@@ -1520,12 +1508,10 @@ mod hover_replay_tests {
         move_hover(&mut engine, Some(nodes[6]));
         assert_staged_hover_facts(&engine, &nodes, &[1, 2, 4, 5, 6]);
         let before = engine.settled_tree_relations(nodes[1]);
-        let delta = FfiTreeDelta {
-            node: nodes[1].raw(),
-            old_connected: true,
-            new_connected: false,
-            old_relations: encoded(before),
-            new_relations: encoded(before),
+        let delta = TestTreeDelta {
+            node: nodes[1],
+            old: Some(before),
+            new: None,
         };
         engine.apply_transaction_batch(&[delta], (&[], &[]), &[], &[], &[], &[]);
         assert!(engine.retained.projection.written_relations(nodes[1]).is_none());

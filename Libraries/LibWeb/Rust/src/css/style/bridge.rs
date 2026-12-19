@@ -51,6 +51,7 @@ use super::input_types::InputKey;
 #[cfg(test)]
 use super::input_types::InputValue;
 use super::input_types::StateFact;
+#[cfg(test)]
 use super::input_types::TreeRelations;
 use super::instrumentation::Counter;
 use super::pipeline::rule_store::RuleID;
@@ -589,41 +590,6 @@ impl FfiStyleRecordView {
     }
 }
 
-/// The tree relations of one style node on one side of a mutation. Zero means "no such relation".
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiTreeRelations {
-    pub parent: u32,
-    pub previous_element_sibling: u32,
-    pub next_element_sibling: u32,
-    pub tree_scope: u32,
-    pub assigned_slot: u32,
-}
-
-impl FfiTreeRelations {
-    pub(super) fn decode(self) -> TreeRelations {
-        TreeRelations {
-            parent: StyleNodeID::from_raw(self.parent),
-            previous_element_sibling: StyleNodeID::from_raw(self.previous_element_sibling),
-            next_element_sibling: StyleNodeID::from_raw(self.next_element_sibling),
-            tree_scope: TreeScopeID(self.tree_scope),
-            assigned_slot: StyleNodeID::from_raw(self.assigned_slot),
-        }
-    }
-}
-
-/// One structural change. `old_connected` and `new_connected` distinguish insertion, removal, and
-/// movement without needing three record types.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiTreeDelta {
-    pub node: u32,
-    pub old_connected: bool,
-    pub new_connected: bool,
-    pub old_relations: FfiTreeRelations,
-    pub new_relations: FfiTreeRelations,
-}
-
 /// The selector-visible facts an element arrives with that the host gathers, all of which its projection row takes in
 /// one write with those read from the element itself (see `dom_inputs`). Its custom states occupy a shared atom column,
 /// from this row's offset on.
@@ -1093,16 +1059,6 @@ fn decode_feature_value(kind: FfiFeatureValueKind, atom: u32) -> FeatureValue {
 }
 
 impl super::projection_writes::ProjectionWrites<'_> {
-    /// Write the tree delta the host published as `delta`.
-    pub(crate) fn record_ffi_tree_delta(&mut self, delta: &FfiTreeDelta) {
-        let Some(node) = StyleNodeID::from_raw(delta.node) else {
-            return;
-        };
-        let old = delta.old_connected.then(|| delta.old_relations.decode());
-        let new = delta.new_connected.then(|| delta.new_relations.decode());
-        self.record_tree_delta(node, old, new);
-    }
-
     /// Write the arrival a test publishes as `test_arrival`, whose custom states, classes and attribute pairs come next
     /// in `atoms`, the shared atom column.
     #[cfg(test)]
@@ -1166,6 +1122,13 @@ fn decode_element_declaration_kind(kind: FfiElementDeclarationKind) -> ElementDe
     }
 }
 
+#[cfg(test)]
+pub(crate) struct TestTreeDelta {
+    pub node: StyleNodeID,
+    pub old: Option<TreeRelations>,
+    pub new: Option<TreeRelations>,
+}
+
 /// An element's arrival as a test publishes it: what the host gathers, and the facts read from the element itself, whose
 /// classes and attribute pairs follow its custom states in the shared atom column.
 #[cfg(test)]
@@ -1186,9 +1149,9 @@ impl StyleEngine {
     /// arrivals, local facts and states, then its declarations and style inputs.
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub fn apply_transaction_batch(
+    pub(super) fn apply_transaction_batch(
         &mut self,
-        tree_deltas: &[FfiTreeDelta],
+        tree_deltas: &[TestTreeDelta],
         arrival_columns: (&[TestElementArrival], &[u32]),
         local_feature_deltas: &[FfiLocalFeatureDelta],
         state_deltas: &[FfiStateDelta],
@@ -1198,7 +1161,7 @@ impl StyleEngine {
         let (element_arrivals, mut arrival_atoms) = arrival_columns;
         self.retained.write_projection_for_test(|writes| {
             for delta in tree_deltas {
-                writes.record_ffi_tree_delta(delta);
+                writes.record_tree_delta(delta.node, delta.old, delta.new);
             }
             for arrival in element_arrivals {
                 writes.record_test_element_arrival(arrival, &mut arrival_atoms);
@@ -1746,13 +1709,16 @@ mod tests {
         })
     }
 
-    fn no_relations() -> FfiTreeRelations {
-        FfiTreeRelations {
-            parent: 0,
-            previous_element_sibling: 0,
-            next_element_sibling: 0,
-            tree_scope: 0,
-            assigned_slot: 0,
+    fn tree_arrival(node: u32, parent: u32, previous: u32, next: u32) -> TestTreeDelta {
+        TestTreeDelta {
+            node: StyleNodeID::from_raw(node).unwrap(),
+            old: None,
+            new: Some(TreeRelations {
+                parent: StyleNodeID::from_raw(parent),
+                previous_element_sibling: StyleNodeID::from_raw(previous),
+                next_element_sibling: StyleNodeID::from_raw(next),
+                ..TreeRelations::detached(TreeScopeID::DOCUMENT)
+            }),
         }
     }
 
@@ -1763,33 +1729,9 @@ mod tests {
         engine.allocate_style_nodes(&mut nodes);
 
         let initial_tree = [
-            FfiTreeDelta {
-                node: nodes[0],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: no_relations(),
-            },
-            FfiTreeDelta {
-                node: nodes[1],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: FfiTreeRelations {
-                    parent: nodes[0],
-                    ..no_relations()
-                },
-            },
-            FfiTreeDelta {
-                node: nodes[2],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: FfiTreeRelations {
-                    parent: nodes[1],
-                    ..no_relations()
-                },
-            },
+            tree_arrival(nodes[0], 0, 0, 0),
+            tree_arrival(nodes[1], nodes[0], 0, 0),
+            tree_arrival(nodes[2], nodes[1], 0, 0),
         ];
         engine.apply_transaction_batch(&initial_tree, (&[], &[]), &[], &[], &[], &[]);
 
@@ -1809,17 +1751,7 @@ mod tests {
         assert_eq!(engine.counters().get(Counter::RawMutationRecords), 3);
         assert_eq!(engine.counters().get(Counter::TreeDeltas), 3);
 
-        let later_arrival = [FfiTreeDelta {
-            node: nodes[3],
-            old_connected: false,
-            new_connected: true,
-            old_relations: no_relations(),
-            new_relations: FfiTreeRelations {
-                parent: nodes[0],
-                previous_element_sibling: nodes[1],
-                ..no_relations()
-            },
-        }];
+        let later_arrival = [tree_arrival(nodes[3], nodes[0], nodes[1], 0)];
         engine.apply_transaction_batch(&later_arrival, (&[], &[]), &[], &[], &[], &[]);
         let transaction = engine.take_transaction();
         let later = StyleNodeID::from_raw(nodes[3]).unwrap();
@@ -1843,35 +1775,18 @@ mod tests {
             let mut nodes = [0_u32; 4];
             engine.allocate_style_nodes(&mut nodes);
             let root = StyleNodeID::from_raw(nodes[0]).unwrap();
-            engine.apply_transaction_batch(
-                &[FfiTreeDelta {
-                    node: nodes[0],
-                    old_connected: false,
-                    new_connected: true,
-                    old_relations: no_relations(),
-                    new_relations: no_relations(),
-                }],
-                (&[], &[]),
-                &[],
-                &[],
-                &[],
-                &[],
-            );
+            engine.apply_transaction_batch(&[tree_arrival(nodes[0], 0, 0, 0)], (&[], &[]), &[], &[], &[], &[]);
             let transaction = engine.take_transaction();
             engine.release_transaction(transaction);
 
             let arrivals: Vec<_> = (1..nodes.len())
-                .map(|index| FfiTreeDelta {
-                    node: nodes[index],
-                    old_connected: false,
-                    new_connected: true,
-                    old_relations: no_relations(),
-                    new_relations: FfiTreeRelations {
-                        parent: nodes[0],
-                        previous_element_sibling: if index == 1 { 0 } else { nodes[index - 1] },
-                        next_element_sibling: nodes.get(index + 1).copied().unwrap_or(0),
-                        ..no_relations()
-                    },
+                .map(|index| {
+                    tree_arrival(
+                        nodes[index],
+                        nodes[0],
+                        if index == 1 { 0 } else { nodes[index - 1] },
+                        nodes.get(index + 1).copied().unwrap_or(0),
+                    )
                 })
                 .collect();
             let chunk_size = if split_batches { 1 } else { arrivals.len() };
@@ -1898,25 +1813,7 @@ mod tests {
         let mut engine = StyleEngine::new();
         let mut nodes = [0_u32; 2];
         engine.allocate_style_nodes(&mut nodes);
-        let tree = [
-            FfiTreeDelta {
-                node: nodes[0],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: no_relations(),
-            },
-            FfiTreeDelta {
-                node: nodes[1],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: FfiTreeRelations {
-                    parent: nodes[0],
-                    ..no_relations()
-                },
-            },
-        ];
+        let tree = [tree_arrival(nodes[0], 0, 0, 0), tree_arrival(nodes[1], nodes[0], 0, 0)];
         let arrivals = [
             TestElementArrival {
                 arrival: FfiElementArrival {
@@ -2052,40 +1949,12 @@ mod tests {
         // Connect the two elements the batch below reports facts about. An arriving element folds
         // everything it publishes onto its arrival entry, so a state change is only its own input
         // once the element is already there.
-        let arrival = [
-            FfiTreeDelta {
-                node: nodes[0],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: no_relations(),
-            },
-            FfiTreeDelta {
-                node: nodes[1],
-                old_connected: false,
-                new_connected: true,
-                old_relations: no_relations(),
-                new_relations: FfiTreeRelations {
-                    parent: nodes[0],
-                    ..no_relations()
-                },
-            },
-        ];
+        let arrival = [tree_arrival(nodes[0], 0, 0, 0), tree_arrival(nodes[1], nodes[0], 0, 0)];
         engine.apply_transaction_batch(&arrival, (&[], &[]), &[], &[], &[], &[]);
         let settled = engine.take_transaction();
         engine.release_transaction(settled);
 
-        let tree = [FfiTreeDelta {
-            node: nodes[2],
-            old_connected: false,
-            new_connected: true,
-            old_relations: no_relations(),
-            new_relations: FfiTreeRelations {
-                parent: nodes[0],
-                previous_element_sibling: nodes[1],
-                ..no_relations()
-            },
-        }];
+        let tree = [tree_arrival(nodes[2], nodes[0], nodes[1], 0)];
         let features = [FfiLocalFeatureDelta {
             node: nodes[1],
             feature_kind: FfiFeatureKind::Class,
