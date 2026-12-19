@@ -260,16 +260,18 @@ pub(crate) struct InlineContentPreparationBuffers {
 }
 
 impl InlineContentPreparationBuffers {
-    pub(super) fn note_soft_wrap(&mut self, offset: u32) {
+    pub(super) fn note_soft_wraps(&mut self, range: std::ops::Range<u32>) {
+        if range.is_empty() {
+            return;
+        }
         let item = u32::try_from(self.items.len()).expect("item indices fit in 32 bits");
-        // A wrap inside an item always has at least one code unit following it.
         if let Some((last, offsets)) = self.soft_wraps.last_mut()
             && *last == item
-            && offsets.end == offset
+            && offsets.end == range.start
         {
-            offsets.end += 1;
+            offsets.end = range.end;
         } else {
-            self.soft_wraps.push((item, offset..offset + 1));
+            self.soft_wraps.push((item, range));
         }
     }
 
@@ -590,7 +592,7 @@ mod tests {
         let wraps_by_item = [&[2, 3, 4, 8, 10, 11][..], &[12, 13]];
         for (item, wraps) in wraps_by_item.into_iter().enumerate() {
             for &offset in wraps {
-                buffers.note_soft_wrap(offset);
+                buffers.note_soft_wraps(offset..offset + 1);
             }
             buffers.items.push(PreparedItem::text(
                 Node::new(item as u32 + 1, 1),
