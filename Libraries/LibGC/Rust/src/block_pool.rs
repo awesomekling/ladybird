@@ -280,6 +280,27 @@ impl FreeRuns {
         self.by_length.remove(&(run.blocks, run.start));
     }
 
+    /// Takes out at least `count` blocks, or all of them if there are fewer, the ones that were added first if the runs
+    /// are single blocks.
+    fn take_oldest(&mut self, count: usize) -> Vec<Run> {
+        let single_blocks = count.min(self.single_blocks.len());
+        let mut runs: Vec<Run> = self
+            .single_blocks
+            .drain(..single_blocks)
+            .map(|start| Run { start, blocks: 1 })
+            .collect();
+        let mut taken = single_blocks;
+        while taken < count
+            && let Some((&start, &blocks)) = self.by_start.iter().next()
+        {
+            let run = Run { start, blocks };
+            self.remove(run);
+            runs.push(run);
+            taken += blocks;
+        }
+        runs
+    }
+
     /// Takes every run out.
     fn take_all(&mut self) -> Vec<Run> {
         let mut runs: Vec<Run> = core::mem::take(&mut self.single_blocks)
@@ -305,6 +326,9 @@ struct PoolState {
     returned_blocks: FreeRuns,
     /// Blocks that were freed but not discarded yet. They are the first ones to reuse, with no system call at all.
     freshly_freed: FreeRuns,
+    /// How many blocks the pool handed out since the decommit worker last trimmed its freshly freed blocks to this
+    /// many. See trim_freshly_freed().
+    blocks_taken_since_trim: usize,
     /// Whether the pool is one of large cells, which hands out runs of several blocks, and joins its free runs when
     /// they are next to each other. See join_runs().
     joins_runs: bool,
@@ -336,6 +360,7 @@ impl BlockPool {
                 count == 1 || state.joins_runs,
                 "only pools of large cells hand out runs"
             );
+            state.blocks_taken_since_trim += count;
             if let Some(run) = state.freshly_freed.take(count) {
                 (Some(run), false)
             } else if let Some(run) = state.blocks.take(count) {
@@ -372,6 +397,42 @@ impl BlockPool {
         }
     }
 
+    /// Discards the freshly freed blocks beyond as many as the pool handed out since the last trim, the ones freed first.
+    /// A type of cell that keeps allocating takes back about as many blocks in the next cycle as in the last one, and
+    /// the blocks beyond those would only keep their pages for the decommit worker to discard later.
+    fn trim_freshly_freed(&self) {
+        let runs = {
+            let mut state = lock(&self.state);
+            let keep = core::mem::take(&mut state.blocks_taken_since_trim);
+            let excess = state.freshly_freed.block_count().saturating_sub(keep);
+            if excess == 0 {
+                return;
+            }
+            state.freshly_freed.take_oldest(excess)
+        };
+        self.discard(runs);
+    }
+
+    /// Discards the pages of `runs`, which were taken out of the pool's freshly freed blocks, and puts them back with
+    /// the discarded blocks.
+    fn discard(&self, runs: Vec<Run>) {
+        // NB: The system calls happen outside the pool's lock, so that its heaps can go on allocating and freeing, and
+        //     this yields now and then to leave the kernel's memory management to others as well.
+        const BATCH: usize = 64;
+        for (index, &run) in runs.iter().enumerate() {
+            // SAFETY: The blocks are free, so nothing needs their contents.
+            unsafe { os::discard(block_pointer(run.start), run.size()) };
+            if (index + 1) % BATCH == 0 {
+                std::thread::yield_now();
+            }
+        }
+        let mut state = lock(&self.state);
+        let join = state.joins_runs;
+        for run in runs {
+            state.blocks.add(run, join);
+        }
+    }
+
     pub(crate) fn return_freed_blocks_to_system(&self) {
         let runs = {
             let mut state = lock(&self.state);
@@ -404,8 +465,15 @@ struct WorkerState {
     pending: Vec<Arc<BlockPool>>,
     kicked: bool,
     chunk_requested: bool,
+    /// When the pools on the list have their freshly freed blocks discarded, if a kick asked for that.
+    discard_time: Option<Instant>,
     last_return_of_cold_blocks: Instant,
 }
+
+/// How long after a kick the freshly freed blocks that trimming left go too. This gives the thread that kicked the
+/// worker, typically at the end of a sweep, some room before this takes CPU time and system calls, and leaves the blocks
+/// for a heap that is about to reuse them.
+const DISCARD_DELAY: Duration = Duration::from_millis(500);
 
 static DECOMMIT_WORKER: OnceLock<&'static DecommitWorker> = OnceLock::new();
 
@@ -417,6 +485,7 @@ impl DecommitWorker {
                     pending: Vec::new(),
                     kicked: false,
                     chunk_requested: false,
+                    discard_time: None,
                     last_return_of_cold_blocks: Instant::now(),
                 }),
                 condition: Condvar::new(),
@@ -453,20 +522,34 @@ impl DecommitWorker {
 
     fn run(&self) {
         loop {
-            let mut snapshot = Vec::new();
+            let mut to_trim = Vec::new();
+            let mut to_discard = Vec::new();
             let chunk_requested;
             {
                 let mut state = lock(&self.state);
-                while !state.kicked && !state.chunk_requested {
-                    // NB: Collections may never come again, and what is on the list must not wait for one. Each block
-                    //     only takes a few rounds of this, after which the list is empty and this thread sleeps for
-                    //     good.
-                    if state.pending.is_empty() {
+                loop {
+                    if state.kicked || state.chunk_requested {
+                        break;
+                    }
+                    let now = Instant::now();
+                    if let Some(discard_time) = state.discard_time {
+                        if now >= discard_time {
+                            break;
+                        }
+                        state = self
+                            .condition
+                            .wait_timeout(state, discard_time - now)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .0;
+                    } else if state.pending.is_empty() {
                         state = self
                             .condition
                             .wait(state)
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
                     } else {
+                        // NB: Collections may never come again, and what is on the list must not wait for one. Each
+                        //     block only takes a few rounds of this, after which the list is empty and this thread
+                        //     sleeps for good.
                         let (next_state, timeout) = self
                             .condition
                             .wait_timeout(state, cold_block_age())
@@ -478,34 +561,40 @@ impl DecommitWorker {
                     }
                 }
                 chunk_requested = core::mem::replace(&mut state.chunk_requested, false);
+                let now = Instant::now();
                 if core::mem::replace(&mut state.kicked, false) {
-                    snapshot = core::mem::take(&mut state.pending);
+                    to_trim = state.pending.clone();
+                    state.discard_time.get_or_insert(now + DISCARD_DELAY);
+                }
+                if state.discard_time.is_some_and(|discard_time| now >= discard_time) {
+                    state.discard_time = None;
+                    to_discard = core::mem::take(&mut state.pending);
                 }
             }
 
             if chunk_requested {
                 region().prepare_chunk();
             }
-            if snapshot.is_empty() {
+            if !to_discard.is_empty() {
+                let return_cold_blocks = {
+                    let mut state = lock(&self.state);
+                    let now = Instant::now();
+                    if now.duration_since(state.last_return_of_cold_blocks) >= cold_block_age() {
+                        state.last_return_of_cold_blocks = now;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                for pool in to_discard {
+                    self.process_one(pool, return_cold_blocks);
+                }
                 continue;
             }
-
-            // NB: Give the thread that kicked this, typically at the end of a sweep, some room before this takes CPU
-            //     time and system calls, and avoid decommitting blocks that active workloads are about to reuse.
-            std::thread::sleep(Duration::from_millis(500));
-
-            let return_cold_blocks = {
-                let mut state = lock(&self.state);
-                let now = Instant::now();
-                if now.duration_since(state.last_return_of_cold_blocks) >= cold_block_age() {
-                    state.last_return_of_cold_blocks = now;
-                    true
-                } else {
-                    false
-                }
-            };
-            for pool in snapshot {
-                self.process_one(pool, return_cold_blocks);
+            // NB: The blocks that a pool's heaps are likely to take back soon stay until the discard time, and the
+            //     rest go now, so that a heap that collects often does not keep the pages of the blocks it freed.
+            for pool in to_trim {
+                pool.trim_freshly_freed();
             }
         }
     }
