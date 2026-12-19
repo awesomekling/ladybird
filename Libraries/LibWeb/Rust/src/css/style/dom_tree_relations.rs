@@ -7,7 +7,7 @@
 //! How nodes stand in the style engine's tree, as the DOM's cores have it: the engine's tree is the DOM without the
 //! nodes that have not taken their identity yet, so each relation names the nearest node that has.
 
-use super::bridge::FfiTreeRelations;
+use super::input_types::TreeRelations;
 use super::tree::{StyleNodeID, TreeScopeID};
 use crate::dom::element::Element;
 use crate::dom::node::Node;
@@ -70,21 +70,21 @@ pub(super) enum PreviousSiblings {
     Departed,
 }
 
-/// How the element stands in the engine's tree, assigned to the slot whose identity is `assigned_slot`, or zero.
+/// How the element stands in the engine's tree, assigned to the slot whose identity is `assigned_slot`, if any.
 pub(super) fn relations_of(
     element: Element<'_>,
     previous_siblings: PreviousSiblings,
-    assigned_slot: u32,
-) -> FfiTreeRelations {
+    assigned_slot: Option<StyleNodeID>,
+) -> TreeRelations {
     let node = element.node();
-    FfiTreeRelations {
-        parent: raw(style_tree_parent_of(element)),
+    TreeRelations {
+        parent: style_tree_parent_of(element),
         previous_element_sibling: match previous_siblings {
-            PreviousSiblings::Arrived => raw(arrived_element_at_or_before(node.previous_sibling())),
-            PreviousSiblings::Departed => 0,
+            PreviousSiblings::Arrived => arrived_element_at_or_before(node.previous_sibling()),
+            PreviousSiblings::Departed => None,
         },
-        next_element_sibling: raw(arrived_element_at_or_after(node.next_sibling())),
-        tree_scope: tree_scope_of(node.root()).0,
+        next_element_sibling: arrived_element_at_or_after(node.next_sibling()),
+        tree_scope: tree_scope_of(node.root()),
         assigned_slot,
     }
 }
@@ -137,23 +137,27 @@ mod tests {
         identify(middle, 4);
         identify(last, 5);
 
-        let relations = relations_of(middle.as_element().unwrap(), PreviousSiblings::Arrived, 9);
-        assert_eq!(relations.parent, 1);
-        assert_eq!(relations.previous_element_sibling, 2);
-        assert_eq!(relations.next_element_sibling, 5);
-        assert_eq!(relations.tree_scope, TreeScopeID::DOCUMENT.0);
-        assert_eq!(relations.assigned_slot, 9);
+        let relations = relations_of(
+            middle.as_element().unwrap(),
+            PreviousSiblings::Arrived,
+            StyleNodeID::from_raw(9),
+        );
+        assert_eq!(relations.parent, StyleNodeID::from_raw(1));
+        assert_eq!(relations.previous_element_sibling, StyleNodeID::from_raw(2));
+        assert_eq!(relations.next_element_sibling, StyleNodeID::from_raw(5));
+        assert_eq!(relations.tree_scope, TreeScopeID::DOCUMENT);
+        assert_eq!(relations.assigned_slot, StyleNodeID::from_raw(9));
 
-        let departing = relations_of(middle.as_element().unwrap(), PreviousSiblings::Departed, 0);
-        assert_eq!(departing.previous_element_sibling, 0);
-        assert_eq!(departing.next_element_sibling, 5);
+        let departing = relations_of(middle.as_element().unwrap(), PreviousSiblings::Departed, None);
+        assert_eq!(departing.previous_element_sibling, None);
+        assert_eq!(departing.next_element_sibling, StyleNodeID::from_raw(5));
 
-        let first_relations = relations_of(first.as_element().unwrap(), PreviousSiblings::Arrived, 0);
-        assert_eq!(first_relations.previous_element_sibling, 0);
-        assert_eq!(first_relations.next_element_sibling, 4);
-        let last_relations = relations_of(last.as_element().unwrap(), PreviousSiblings::Arrived, 0);
-        assert_eq!(last_relations.previous_element_sibling, 4);
-        assert_eq!(last_relations.next_element_sibling, 0);
+        let first_relations = relations_of(first.as_element().unwrap(), PreviousSiblings::Arrived, None);
+        assert_eq!(first_relations.previous_element_sibling, None);
+        assert_eq!(first_relations.next_element_sibling, StyleNodeID::from_raw(4));
+        let last_relations = relations_of(last.as_element().unwrap(), PreviousSiblings::Arrived, None);
+        assert_eq!(last_relations.previous_element_sibling, StyleNodeID::from_raw(4));
+        assert_eq!(last_relations.next_element_sibling, None);
     }
 
     #[test]
@@ -165,8 +169,8 @@ mod tests {
         identify(document, 1);
         identify(html, 2);
         assert_eq!(
-            relations_of(html.as_element().unwrap(), PreviousSiblings::Arrived, 0).parent,
-            0
+            relations_of(html.as_element().unwrap(), PreviousSiblings::Arrived, None).parent,
+            None
         );
 
         let fragment = node(&main_thread, NodeType::DOCUMENT_FRAGMENT_NODE);
@@ -180,9 +184,9 @@ mod tests {
         append_child(root, in_shadow_tree);
         identify(root, 7);
         set_style_engine_tree_scope(root, TreeScopeID(3));
-        let relations = relations_of(in_shadow_tree.as_element().unwrap(), PreviousSiblings::Arrived, 0);
-        assert_eq!(relations.parent, 7);
-        assert_eq!(relations.tree_scope, 3);
+        let relations = relations_of(in_shadow_tree.as_element().unwrap(), PreviousSiblings::Arrived, None);
+        assert_eq!(relations.parent, StyleNodeID::from_raw(7));
+        assert_eq!(relations.tree_scope, TreeScopeID(3));
     }
 
     #[test]

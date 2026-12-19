@@ -57,8 +57,8 @@ fn record_element_relinked(
     main_thread: &MainThread<'_>,
     host: &DocumentHost,
     element: NodeRef,
-    assigned_slot: u32,
-    old_assigned_slot: u32,
+    assigned_slot: Option<StyleNodeID>,
+    old_assigned_slot: Option<StyleNodeID>,
 ) {
     host.engine_memo()
         .arrivals
@@ -88,7 +88,7 @@ fn record_element_disconnecting(
             }
             identify_style_tree_parent_of(host, assigned);
             let old_assigned_slot = assigned_slot_identity_of(assigned);
-            record_element_relinked(main_thread, host, assigned, 0, old_assigned_slot);
+            record_element_relinked(main_thread, host, assigned, None, old_assigned_slot);
         }
     }
 
@@ -100,7 +100,7 @@ fn record_element_disconnecting(
         .arrivals
         .request_frame_for_first_recorded_input(host, element.document(), true);
     let read = element.read(main_thread).as_element().expect("the node is an element");
-    dom_inputs::stage_element_departure(host, read, previous_siblings, assigned_slot);
+    dom_inputs::stage_element_departure(host, style_node, read, previous_siblings, assigned_slot);
 
     // Dropping the identity is what makes a second removal a no-op rather than a double retirement.
     host.engine_memo().style_nodes.unregister(host, style_node);
@@ -118,7 +118,7 @@ fn record_shadow_root_disconnecting(main_thread: &MainThread<'_>, shadow_root: N
             host.engine_memo()
                 .arrivals
                 .request_frame_for_first_recorded_input(host, shadow_root.document(), true);
-            dom_inputs::stage_shadow_root_departure(host, shadow_root.read(main_thread));
+            dom_inputs::stage_shadow_root_departure(host, style_node, shadow_root.read(main_thread));
         }
         host.engine_memo().style_nodes.unregister(host, style_node);
     }
@@ -467,11 +467,11 @@ pub unsafe extern "C" fn style_engine_record_element_moved(
         parent: node(old_parent).map(|node| node.read(&main_thread)),
         previous_sibling: node(old_previous_sibling).map(|node| node.read(&main_thread)),
         next_sibling: node(old_next_sibling).map(|node| node.read(&main_thread)),
-        assigned_slot: arrival_walk::style_node_of(node(old_assigned_slot)),
+        assigned_slot: node(old_assigned_slot).and_then(NodeRef::style_node_id),
     };
     let read = element.read(&main_thread).as_element().expect("the node is an element");
-    let delta = dom_inputs::element_move(read, assigned_slot_identity_of(element), &old_place);
-    let (previous, relations) = (&delta.old_relations, &delta.new_relations);
+    let node = element.style_node_id().expect("the element has an identified host");
+    let (previous, relations) = dom_inputs::element_move(read, assigned_slot_identity_of(element), &old_place);
     if previous.parent == relations.parent
         && previous.previous_element_sibling == relations.previous_element_sibling
         && previous.next_element_sibling == relations.next_element_sibling
@@ -524,5 +524,5 @@ pub unsafe extern "C" fn style_engine_record_element_moved(
         .projection
         .borrow_mut()
         .writes()
-        .record_ffi_tree_delta(&delta);
+        .record_tree_delta(node, Some(previous), Some(relations));
 }

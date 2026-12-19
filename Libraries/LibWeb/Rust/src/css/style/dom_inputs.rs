@@ -10,7 +10,6 @@
 
 use super::bridge::{
     FfiElementArrival, FfiFeatureKind, FfiFeatureValueKind, FfiLocalFeatureDelta, FfiStateDelta, FfiStateFact,
-    FfiTreeDelta, FfiTreeRelations,
 };
 use super::dom_tree_relations::{
     PreviousSiblings, arrived_element_at_or_after, arrived_element_at_or_before, dom_order_link_of, relations_of,
@@ -19,8 +18,9 @@ use super::dom_tree_relations::{
 use super::engine_calls::EngineWrite;
 use super::host_atoms;
 use super::index::{AttributeFact, StyleAtomID};
+use super::input_types::TreeRelations;
 use super::projection_writes::ElementArrivalFacts;
-use super::tree::StyleNodeID;
+use super::tree::{StyleNodeID, TreeScopeID};
 use crate::dom::element::Element;
 use crate::dom::element_core::ELEMENT_INITIAL_STYLE_FEATURES_PENDING;
 use crate::dom::element_kind_facts;
@@ -54,23 +54,14 @@ pub(crate) fn record_text_data_change(text: Node<'_>) {
     host.queue_change(ArenaChange::Engine(EngineWrite::TextData { node: node.raw(), data }));
 }
 
-/// The relations an element stands in before it stands in none.
-const DETACHED: FfiTreeRelations = FfiTreeRelations {
-    parent: 0,
-    previous_element_sibling: 0,
-    next_element_sibling: 0,
-    tree_scope: 0,
-    assigned_slot: 0,
-};
-
 /// Writes the arrival of each element of an arriving subtree into the host's projection rows in one call, as a tree
 /// delta from standing in no tree, and the unique node ids the document names them by: each element, which has taken
-/// its identity, with its unique node id and the identity of the slot it is assigned to, or zero. The DOM must not
+/// its identity, with its unique node id and the identity of the slot it is assigned to, if any. The DOM must not
 /// change for the call.
 pub(crate) fn stage_element_arrivals(
     host: &DocumentHost,
     main_thread: &MainThread<'_>,
-    elements: &[(NodeRef, u64, u32)],
+    elements: &[(NodeRef, u64, Option<StyleNodeID>)],
 ) {
     let mut ids = Vec::with_capacity(elements.len());
     {
@@ -82,13 +73,8 @@ pub(crate) fn stage_element_arrivals(
                 debug_assert!(false, "an arriving element has no identity");
                 continue;
             };
-            writes.record_ffi_tree_delta(&FfiTreeDelta {
-                node: node.raw(),
-                old_connected: false,
-                new_connected: true,
-                old_relations: DETACHED,
-                new_relations: relations_of(element, PreviousSiblings::Arrived, assigned_slot),
-            });
+            let relations = relations_of(element, PreviousSiblings::Arrived, assigned_slot);
+            writes.record_tree_delta(node, None, Some(relations));
             ids.push((node, unique_node_id.cast_signed()));
         }
     }
@@ -108,112 +94,88 @@ pub(crate) fn link_nodes_in_dom_order(host: &DocumentHost, main_thread: &MainThr
     host.queue_change(ArenaChange::Engine(EngineWrite::DomOrderLinks(links)));
 }
 
-/// Writes the departure of the element `element` from the tree, as a tree delta to standing in no tree from where its
-/// core places it, assigned to the slot whose identity is `assigned_slot`, or zero. Where `previous_siblings_departed`,
-/// its previous siblings have left before it, as below the root of a departing subtree.
+/// Record the links an element leaves behind. Below the root of a departing subtree its previous siblings have
+/// already left the tree.
 pub(super) fn stage_element_departure(
     host: &DocumentHost,
+    node: StyleNodeID,
     element: Element<'_>,
     previous_siblings: PreviousSiblings,
-    assigned_slot: u32,
+    assigned_slot: Option<StyleNodeID>,
 ) {
+    let old = relations_of(element, previous_siblings, assigned_slot);
     host.engine_memo()
         .projection
         .borrow_mut()
         .writes()
-        .record_ffi_tree_delta(&FfiTreeDelta {
-            node: element.node().core().style_node_id().map_or(0, StyleNodeID::raw),
-            old_connected: true,
-            new_connected: false,
-            old_relations: relations_of(element, previous_siblings, assigned_slot),
-            new_relations: DETACHED,
-        });
+        .record_tree_delta(node, Some(old), None);
 }
 
-/// Writes the departure of the shadow root `shadow_root` from the tree, as a tree delta to standing in no tree from
-/// standing in its own scope.
-pub(crate) fn stage_shadow_root_departure(host: &DocumentHost, shadow_root: Node<'_>) {
+/// A shadow root leaving its own tree scope has no element parent or siblings.
+pub(crate) fn stage_shadow_root_departure(host: &DocumentHost, node: StyleNodeID, shadow_root: Node<'_>) {
+    let old = TreeRelations::detached(tree_scope_of(shadow_root));
     host.engine_memo()
         .projection
         .borrow_mut()
         .writes()
-        .record_ffi_tree_delta(&FfiTreeDelta {
-            node: shadow_root.core().style_node_id().map_or(0, StyleNodeID::raw),
-            old_connected: true,
-            new_connected: false,
-            old_relations: FfiTreeRelations {
-                tree_scope: tree_scope_of(shadow_root).0,
-                ..DETACHED
-            },
-            new_relations: DETACHED,
-        });
+        .record_tree_delta(node, Some(old), None);
 }
 
-/// Writes the relinking of the element `element`, which stays in the tree where its core places it, assigned to the
-/// slot whose identity is `assigned_slot`, or zero: before, it was assigned to the slot whose identity is
-/// `old_assigned_slot`, and stood in the tree scope `old_tree_scope` where one is given, and otherwise as it does now.
+/// Record a change to an element's assigned slot or tree scope with its parent and siblings unchanged.
 pub(crate) fn stage_element_relinked(
     host: &DocumentHost,
     element: Element<'_>,
-    assigned_slot: u32,
-    old_assigned_slot: u32,
-    old_tree_scope: Option<u32>,
+    assigned_slot: Option<StyleNodeID>,
+    old_assigned_slot: Option<StyleNodeID>,
+    old_tree_scope: Option<TreeScopeID>,
 ) {
-    let new_relations = relations_of(element, PreviousSiblings::Arrived, assigned_slot);
-    let old_relations = FfiTreeRelations {
+    let Some(node) = element.node().core().style_node_id() else {
+        return;
+    };
+    let new = relations_of(element, PreviousSiblings::Arrived, assigned_slot);
+    let old = TreeRelations {
         assigned_slot: old_assigned_slot,
-        tree_scope: old_tree_scope.unwrap_or(new_relations.tree_scope),
-        ..new_relations
+        tree_scope: old_tree_scope.unwrap_or(new.tree_scope),
+        ..new
     };
     host.engine_memo()
         .projection
         .borrow_mut()
         .writes()
-        .record_ffi_tree_delta(&FfiTreeDelta {
-            node: element.node().core().style_node_id().map_or(0, StyleNodeID::raw),
-            old_connected: true,
-            new_connected: true,
-            old_relations,
-            new_relations,
-        });
+        .record_tree_delta(node, Some(old), Some(new));
 }
 
 /// Where an element stood before a move that kept it in the tree: its parent, and its previous and next siblings, each
-/// as it is now, and the identity of the slot it was assigned to, or zero.
+/// as it is now, and the identity of the slot it was assigned to, if any.
 pub(super) struct OldPlace<'a> {
     pub(super) parent: Option<Node<'a>>,
     pub(super) previous_sibling: Option<Node<'a>>,
     pub(super) next_sibling: Option<Node<'a>>,
-    pub(super) assigned_slot: u32,
+    pub(super) assigned_slot: Option<StyleNodeID>,
 }
 
-/// The relinking of the element `element`, which moved from `old_place` to where its core places it now, assigned to
-/// the slot whose identity is `assigned_slot`, or zero, for the host to stage once it has published what else the move
-/// moves. A sibling relation on either side names the nearest sibling that has an identity, starting at the sibling
-/// itself.
-pub(super) fn element_move(element: Element<'_>, assigned_slot: u32, old_place: &OldPlace<'_>) -> FfiTreeDelta {
-    let raw = |node: Option<StyleNodeID>| node.map_or(0, StyleNodeID::raw);
+/// Capture the old and new relations before publishing the other effects of a move. On each side, find the
+/// nearest sibling with an identity, starting at the sibling itself.
+pub(super) fn element_move(
+    element: Element<'_>,
+    assigned_slot: Option<StyleNodeID>,
+    old_place: &OldPlace<'_>,
+) -> (TreeRelations, TreeRelations) {
     let new_relations = relations_of(element, PreviousSiblings::Arrived, assigned_slot);
     let old_parent = old_place.parent;
     // NB: The parent the element left is a node of the style tree whether or not it is an element: a shadow root is
     //     one, and reporting no parent at all would say the element crossed out of the tree rather than moved inside
     //     it.
-    let old_relations = FfiTreeRelations {
-        parent: raw(old_parent
+    let old_relations = TreeRelations {
+        parent: old_parent
             .filter(|parent| parent.is_element() || parent.is_shadow_root())
-            .and_then(|parent| parent.core().style_node_id())),
-        previous_element_sibling: raw(arrived_element_at_or_before(old_place.previous_sibling)),
-        next_element_sibling: raw(arrived_element_at_or_after(old_place.next_sibling)),
-        tree_scope: old_parent.map_or(new_relations.tree_scope, |parent| tree_scope_of(parent.root()).0),
+            .and_then(|parent| parent.core().style_node_id()),
+        previous_element_sibling: arrived_element_at_or_before(old_place.previous_sibling),
+        next_element_sibling: arrived_element_at_or_after(old_place.next_sibling),
+        tree_scope: old_parent.map_or(new_relations.tree_scope, |parent| tree_scope_of(parent.root())),
         assigned_slot: old_place.assigned_slot,
     };
-    FfiTreeDelta {
-        node: raw(element.node().core().style_node_id()),
-        old_connected: true,
-        new_connected: true,
-        old_relations,
-        new_relations,
-    }
+    (old_relations, new_relations)
 }
 
 /// Stages a change of one local fact of an element, where the element's initial features are published, as they say
@@ -598,13 +560,13 @@ impl<'h> ElementArrivals<'h> {
         node: StyleNodeID,
         mut arrival: FfiElementArrival,
         custom_states: &[u32],
-        arriving: Option<(u64, u32)>,
+        arriving: Option<(u64, Option<StyleNodeID>)>,
     ) {
         let host = self.host;
         let memo = host.engine_memo();
         let relations = arriving.map(|(unique_node_id, assigned_slot)| {
             self.ids.push((node, unique_node_id.cast_signed()));
-            relations_of(element, PreviousSiblings::Arrived, assigned_slot).decode()
+            relations_of(element, PreviousSiblings::Arrived, assigned_slot)
         });
         // Interning a name can itself write the projection. Borrow it only while
         // writing this row, which consumes the slices before the next element.

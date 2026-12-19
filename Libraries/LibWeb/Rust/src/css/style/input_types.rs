@@ -113,7 +113,6 @@ impl TreeRelations {
     /// Relations of a node with no parent, slot, or host: the shape a node has before insertion and
     /// after removal.
     #[must_use]
-    #[cfg(test)]
     pub fn detached(tree_scope: TreeScopeID) -> Self {
         Self {
             parent: None,

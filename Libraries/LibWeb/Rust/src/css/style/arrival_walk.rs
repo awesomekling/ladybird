@@ -133,10 +133,6 @@ impl InitialFeatures {
     }
 }
 
-pub(super) fn style_node_of(node: Option<NodeRef>) -> u32 {
-    node.and_then(NodeRef::style_node_id).map_or(0, StyleNodeID::raw)
-}
-
 /// The host of the engine `element` is recorded into, once it has taken its identity.
 pub(super) fn identified_host(element: &NodeRef) -> Option<&DocumentHost> {
     if !element.is_connected() || element.style_node_id().is_none() {
@@ -239,8 +235,8 @@ pub(crate) fn identify_style_tree_parent_of(host: &DocumentHost, element: NodeRe
     }
 }
 
-pub(super) fn assigned_slot_identity_of(element: NodeRef) -> u32 {
-    style_node_of(element.assigned_slot())
+pub(super) fn assigned_slot_identity_of(element: NodeRef) -> Option<StyleNodeID> {
+    element.assigned_slot().and_then(NodeRef::style_node_id)
 }
 
 pub(super) fn assign_slottables_if_needed(main_thread: &mut MainThread<'_>, slot: NodeRef) {
@@ -495,7 +491,7 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
         &mut self,
         main_thread: &mut MainThread<'_>,
         element: NodeRef,
-        arriving: Option<(u64, u32)>,
+        arriving: Option<(u64, Option<StyleNodeID>)>,
     ) {
         let node = element.style_node_id().expect("a published element has an identity");
 
@@ -687,7 +683,12 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
         self.elements.truncate(0);
     }
 
-    fn publish_arrival(&mut self, main_thread: &mut MainThread<'_>, element: NodeRef, arriving: Option<(u64, u32)>) {
+    fn publish_arrival(
+        &mut self,
+        main_thread: &mut MainThread<'_>,
+        element: NodeRef,
+        arriving: Option<(u64, Option<StyleNodeID>)>,
+    ) {
         self.publish_selector_features(main_thread, element, arriving);
         if self.rows_in_block >= ROWS_PER_BLOCK {
             self.finish_block(main_thread);
@@ -760,7 +761,7 @@ fn record_element_arrivals(
     main_thread: &MainThread<'_>,
     host: &DocumentHost,
     document: NodeRef,
-    elements: &[(NodeRef, u64, u32)],
+    elements: &[(NodeRef, u64, Option<StyleNodeID>)],
 ) {
     if elements.is_empty() {
         return;
@@ -786,7 +787,7 @@ pub(crate) fn record_element_assigned_slot_changed(
     }
     identify_style_tree_parent_of(host, element);
     let assigned_slot = assigned_slot_identity_of(element);
-    let old_assigned_slot = style_node_of(old_slot);
+    let old_assigned_slot = old_slot.and_then(NodeRef::style_node_id);
     if old_assigned_slot == assigned_slot {
         return;
     }
