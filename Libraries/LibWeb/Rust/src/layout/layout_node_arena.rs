@@ -299,17 +299,16 @@ impl IntrinsicMeasurement for IntrinsicBlockSizeMeasurement {
     }
 }
 
+/// The intrinsic sizes measured for the box in a slot, of the slot generation the box has.
 #[derive(Default)]
 struct IntrinsicSizeMaps {
+    generation: u8,
     content_inline_sizes: IntrinsicMeasurements<IntrinsicInlineSizeMeasurement>,
     max_content_block_size: IntrinsicMeasurements<IntrinsicBlockSizeMeasurement>,
 }
 
-#[derive(Default)]
-struct IntrinsicSizeCacheSlot {
-    generation: u8,
-    sizes: Option<Box<IntrinsicSizeMaps>>,
-}
+/// Few boxes have their intrinsic sizes measured, so each slot holds only a pointer to the maps of its box.
+type IntrinsicSizeCacheSlot = Option<Box<IntrinsicSizeMaps>>;
 
 /// The intrinsic sizes layout measured, kept from one pass to the next. Only layout reads or
 /// writes them, so they are the layout stage's scratch; the arena notes the boxes whose sizes
@@ -323,7 +322,7 @@ impl IntrinsicSizeCaches {
     /// The bytes of the slots and of the maps they hold.
     pub(crate) fn heap_size(&self) -> usize {
         self.slots.heap_size(|slot| {
-            slot.sizes.as_ref().map_or(0, |maps| {
+            slot.as_ref().map_or(0, |maps| {
                 size_of::<IntrinsicSizeMaps>()
                     + crate::heap_size::small_vec_bytes(&maps.content_inline_sizes.entries)
                     + crate::heap_size::small_vec_bytes(&maps.max_content_block_size.entries)
@@ -337,18 +336,18 @@ impl IntrinsicSizeCaches {
 
     pub(crate) fn drop_entries_of_slot(&mut self, slot: u32) {
         if let Some(slot) = self.slots.row_mut(slot as usize) {
-            *slot = IntrinsicSizeCacheSlot::default();
+            *slot = None;
         }
     }
 
     /// Answers `answer` from the maps of `node`, where they hold what was measured for it.
     fn with_maps<R>(&self, node: NodeSlotId, answer: impl FnOnce(&IntrinsicSizeMaps) -> Option<R>) -> Option<R> {
         self.slots.with_row(node.slot_index() as usize, |slot| {
-            let slot = slot?;
-            if slot.generation != node.generation() {
+            let maps = slot?.as_deref()?;
+            if maps.generation != node.generation() {
                 return None;
             }
-            answer(slot.sizes.as_ref()?)
+            answer(maps)
         })
     }
 
@@ -362,13 +361,14 @@ impl IntrinsicSizeCaches {
 
     fn with_maps_mut(&self, node: NodeSlotId, callback: impl FnOnce(&mut IntrinsicSizeMaps)) {
         self.slots.with_row_mut(node.slot_index() as usize, |slot| {
-            if slot.generation != node.generation() {
-                *slot = IntrinsicSizeCacheSlot {
+            let maps = slot.get_or_insert_default();
+            if maps.generation != node.generation() {
+                **maps = IntrinsicSizeMaps {
                     generation: node.generation(),
-                    sizes: None,
+                    ..IntrinsicSizeMaps::default()
                 };
             }
-            callback(slot.sizes.get_or_insert_with(Box::default));
+            callback(maps);
         });
     }
 

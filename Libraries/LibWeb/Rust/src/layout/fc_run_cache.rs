@@ -597,9 +597,9 @@ impl StoredEntrySummary {
 
 type EarlierEntriesOfBox = smallvec::SmallVec<[std::sync::Arc<FcRunCacheEntry>; EARLIER_ENTRIES_PER_BOX]>;
 
-// NB: Each slot takes one cache line of its own, so storing a box's entries never dirties the line of a neighbouring
-//     box's slot, which another thread may be reading.
-#[repr(align(64))]
+/// The entries a box holds. Few boxes hold any at a time, so each that does keeps them in an allocation of its own,
+/// which also keeps storing a box's entries from dirtying the cache line of a neighbouring box's entries, which another
+/// thread may be reading.
 #[derive(Clone, Default)]
 struct FcRunCacheSlot {
     latest: Option<std::sync::Arc<FcRunCacheEntry>>,
@@ -609,9 +609,11 @@ struct FcRunCacheSlot {
     earlier: EarlierEntriesOfBox,
 }
 
-const _: () = assert!(size_of::<FcRunCacheSlot>() == 64);
-
 impl FcRunCacheSlot {
+    fn holds_entries(&self) -> bool {
+        self.latest.is_some() || self.committed.is_some() || !self.earlier.is_empty()
+    }
+
     fn refresh_summaries(&mut self) {
         self.committed_summary = StoredEntrySummary::of(self.committed.as_deref());
         self.latest_summary = StoredEntrySummary::of(self.latest.as_deref());
@@ -624,7 +626,7 @@ impl FcRunCacheSlot {
 #[derive(Default)]
 pub(crate) struct FcRunCacheStore {
     /// Written in place, while a fork of the arena reads them as they were when it was made.
-    slots: super::pass_column::ForkSharedRows<FcRunCacheSlot>,
+    slots: super::pass_column::ForkSharedRows<Option<Box<FcRunCacheSlot>>>,
     /// Noted between passes, and only read during one.
     inline_layout_damage: crate::fork_vec::ForkVec<InlineLayoutDamage>,
     queued_for_sweep: super::pass_column::PassFlags,
@@ -638,7 +640,10 @@ impl FcRunCacheStore {
         mut entry: impl FnMut(&FcRunCacheEntry, &mut crate::heap_size::HeapSizer),
     ) -> usize {
         self.slots.heap_size(|slot| {
-            let mut bytes = crate::heap_size::small_vec_bytes(&slot.earlier);
+            let Some(slot) = slot else {
+                return 0;
+            };
+            let mut bytes = size_of::<FcRunCacheSlot>() + crate::heap_size::small_vec_bytes(&slot.earlier);
             for held in [&slot.latest, &slot.committed]
                 .into_iter()
                 .flatten()
@@ -679,16 +684,17 @@ impl FcRunCacheStore {
         store
     }
 
+    fn with_entries<R>(&self, slot: u32, read: impl FnOnce(Option<&FcRunCacheSlot>) -> R) -> R {
+        self.slots
+            .with_row(slot as usize, |entries| read(entries.and_then(Option::as_deref)))
+    }
+
     fn slot_holds_entries(&self, slot: u32) -> bool {
-        self.slots.with_row(slot as usize, |entries| {
-            entries.is_some_and(|entries| {
-                entries.latest.is_some() || entries.committed.is_some() || !entries.earlier.is_empty()
-            })
-        })
+        self.with_entries(slot, |entries| entries.is_some_and(FcRunCacheSlot::holds_entries))
     }
 
     fn entry_is_the_only_one_its_box_holds(&self, slot: u32, entry: &std::sync::Arc<FcRunCacheEntry>) -> bool {
-        self.slots.with_row(slot as usize, |entries| {
+        self.with_entries(slot, |entries| {
             entries.is_some_and(|entries| {
                 entries.committed.is_none()
                     && entries.earlier.is_empty()
@@ -722,7 +728,7 @@ impl FcRunCacheStore {
         summary_allows: impl Fn(StoredEntrySummary) -> bool,
         mut answers: impl FnMut(&FcRunCacheEntry) -> bool,
     ) -> Option<std::sync::Arc<FcRunCacheEntry>> {
-        self.slots.with_row(slot as usize, |entries| {
+        self.with_entries(slot, |entries| {
             let entries = entries?;
             if let Some(entry) = [
                 (&entries.committed, entries.committed_summary),
@@ -745,9 +751,7 @@ impl FcRunCacheStore {
     }
 
     pub(crate) fn remove_entry(&mut self, slot: u32) {
-        self.slots.reset_row_where(slot as usize, |entries| {
-            entries.latest.is_some() || entries.committed.is_some() || !entries.earlier.is_empty()
-        });
+        self.slots.reset_row_where(slot as usize, Option::is_some);
         self.forget_inline_layout_damage(slot);
     }
 
@@ -842,6 +846,7 @@ impl FcRunCacheStore {
         let slot = box_.slot_index();
         entry.structural_epoch_bumps_when_stored = self.structural_epoch_bumps_of(box_);
         let stored = self.slots.with_row_mut(slot as usize, |entries| {
+            let entries = entries.get_or_insert_default();
             entries.earlier.retain(|earlier| earlier.key != entry.key);
             let mut displaced = entries.committed.take_if(|committed| committed.key == entry.key);
             match entries.latest.take() {
@@ -889,7 +894,10 @@ impl FcRunCacheStore {
         } = self;
         queued_for_sweep.retain_raised_flags(|slot| {
             let slot = slot as u32;
-            let Some(entries) = slots.row_mut(slot as usize) else {
+            let Some(row) = slots.row_mut(slot as usize) else {
+                return false;
+            };
+            let Some(entries) = row.as_deref_mut() else {
                 return false;
             };
             let mut earlier = std::mem::take(&mut entries.earlier);
@@ -923,11 +931,11 @@ impl FcRunCacheStore {
                     && entries.latest.as_ref().is_some_and(|latest| latest.holds_fragments()));
             entries.earlier = earlier;
             entries.refresh_summaries();
-            if entries.latest.is_none()
-                && entries.committed.is_none()
-                && let Some(damage) = inline_layout_damage.get_mut(slot as usize)
-            {
-                *damage = InlineLayoutDamage::default();
+            if !entries.holds_entries() {
+                *row = None;
+                if let Some(damage) = inline_layout_damage.get_mut(slot as usize) {
+                    *damage = InlineLayoutDamage::default();
+                }
             }
             may_go_unused
         });
@@ -1290,6 +1298,7 @@ mod tests {
             .slots
             .with_row(slot as usize, |entries| entries.cloned())
             .unwrap()
+            .unwrap()
             .committed
             .as_ref()
             .map(|entry| entry.key.input.available_space.inline_size)
@@ -1394,6 +1403,7 @@ mod tests {
         let committed = store
             .slots
             .with_row(0, |entries| entries.cloned())
+            .unwrap()
             .unwrap()
             .committed
             .clone()
