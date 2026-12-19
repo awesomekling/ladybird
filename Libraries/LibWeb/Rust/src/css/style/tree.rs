@@ -679,49 +679,50 @@ impl HostTree {
         self.pending_reuse.len()
     }
 
-    /// Make the text identity `node`, which the host minted, live. Like an element's, it is new or
-    /// one this tree released.
+    /// Mint a text identity without any initial facts, for a test.
     #[cfg(test)]
     pub(super) fn mint_text(&mut self, node: StyleNodeID) {
-        let index = self.open_text_slot(node);
-        self.text.set_flag(index, TextFlags::LIVE, true);
+        self.mint_text_rows([(node, TextFlags(TextFlags::LIVE), ak::Utf16String::default())]);
     }
 
-    /// The host gives an arriving text its identity and initial contents at once. Set the
-    /// flags together, including liveness, before anything can observe the new identity.
-    pub(super) fn mint_arriving_text(&mut self, text: TextArrival) {
-        let index = self.open_text_slot(text.node) as usize;
-        let mut flags = TextFlags::LIVE | TextFlags::of_data(&text.data);
-        if text.is_password_input {
-            flags |= TextFlags::IS_PASSWORD_INPUT;
-        }
-        if text.is_in_user_agent_shadow_tree {
-            flags |= TextFlags::IS_IN_USER_AGENT_SHADOW_TREE;
-        }
-        self.text.flags.grow_to(index + 1);
-        self.text.flags.set(index, TextFlags(flags));
-        self.text.data.set(index, text.data);
+    /// The host gives the text nodes of a subtree their identities and initial contents at once.
+    pub(super) fn mint_arriving_texts(&mut self, texts: impl IntoIterator<Item = TextArrival>) {
+        self.mint_text_rows(texts.into_iter().map(|text| {
+            let mut flags = TextFlags::LIVE | TextFlags::of_data(&text.data);
+            if text.is_password_input {
+                flags |= TextFlags::IS_PASSWORD_INPUT;
+            }
+            if text.is_in_user_agent_shadow_tree {
+                flags |= TextFlags::IS_IN_USER_AGENT_SHADOW_TREE;
+            }
+            (text.node, TextFlags(flags), text.data)
+        }));
     }
 
-    fn open_text_slot(&mut self, node: StyleNodeID) -> u32 {
-        self.dom_order_version += 1;
-        let index = node.text_index().expect("mint_text requires a text identity");
+    fn mint_text_rows(&mut self, texts: impl IntoIterator<Item = (StyleNodeID, TextFlags, ak::Utf16String)>) {
+        let mut flags = self.text.flags.writer();
+        let mut data = self.text.data.writer();
+        for (node, new_flags, contents) in texts {
+            self.dom_order_version += 1;
+            let index = node.text_index().expect("mint_text_rows requires a text identity") as usize;
+            if index >= self.text.links.len() {
+                assert_eq!(
+                    index,
+                    self.text.links.len(),
+                    "the host mints new text identities in order"
+                );
+                self.text.links.grow_to(index + 1);
+            }
 
-        if (index as usize) < self.text.links.len() {
-            assert!(
-                !self.text.flag(index, TextFlags::LIVE),
-                "minting a text identity that is live"
-            );
-        } else {
-            assert_eq!(
-                index as usize,
-                self.text.links.len(),
-                "the host mints new text identities in order"
-            );
-            self.text.links.grow_to(index as usize + 1);
-            self.text.data.grow_to(index as usize + 1);
+            // The live bit always changes. Leave shared chunks of empty strings alone.
+            let row = flags.row_mut(index);
+            assert!(row.0 & TextFlags::LIVE == 0, "minting a text identity that is live");
+            *row = new_flags;
+            if !contents.is_empty() || data.get(index).is_some_and(|old| !old.is_empty()) {
+                data.set(index, contents);
+            }
         }
-        index
+        self.text.data.grow_to(self.text.links.len());
     }
 
     /// Mint a text identity from the tree's own space, for a test.
@@ -1375,6 +1376,7 @@ impl TextRows {
         }
     }
 
+    #[cfg(test)]
     fn set_flag(&mut self, index: u32, flag: u8, value: bool) {
         let index = index as usize;
         self.flags.grow_to(index + 1);
@@ -1655,22 +1657,22 @@ mod tests {
     fn arriving_text_takes_its_data_and_flags_with_its_identity() {
         let mut tree = HostTree::new();
         let node = tree.mint_test_identity(true);
-        tree.mint_arriving_text(TextArrival {
+        tree.mint_arriving_texts([TextArrival {
             node,
             data: ak::Utf16String::from_utf16(&[u16::from(b'x'), u16::from(b' ')]),
             is_in_user_agent_shadow_tree: true,
             is_password_input: true,
-        });
+        }]);
         let old = tree.clone();
         tree.retire_texts([node]);
         tree.release_retired_identities();
         assert_eq!(tree.mint_test_identity(true), node);
-        tree.mint_arriving_text(TextArrival {
+        tree.mint_arriving_texts([TextArrival {
             node,
             data: ak::Utf16String::default(),
             is_in_user_agent_shadow_tree: false,
             is_password_input: false,
-        });
+        }]);
         assert!(old.is_live(node) && tree.is_live(node));
         assert!(old.text_is_in_user_agent_shadow_tree(node) && old.text_is_password_input(node));
         assert!(!tree.text_is_in_user_agent_shadow_tree(node) && !tree.text_is_password_input(node));
@@ -1679,6 +1681,48 @@ mod tests {
         assert_eq!(tree.text_data_ends(node), (true, false));
         assert!(old.text_data(node).is_some_and(|data| *data == "x "));
         assert!(tree.text_data(node).unwrap().is_empty());
+    }
+
+    #[test]
+    fn text_nodes_arrive_across_the_boundary_of_a_shared_chunk() {
+        let mut tree = HostTree::new();
+        let nodes: Vec<_> = (0..2 * TEXT_DATA_PER_CHUNK)
+            .map(|_| tree.mint_test_identity(true))
+            .collect();
+        let empty = |node| TextArrival {
+            node,
+            data: ak::Utf16String::default(),
+            is_password_input: false,
+            is_in_user_agent_shadow_tree: false,
+        };
+        tree.mint_arriving_texts(nodes.iter().copied().map(empty));
+        let before = tree.clone();
+        let first = nodes[TEXT_DATA_PER_CHUNK - 2];
+        let last = *nodes.last().unwrap();
+        tree.retire_texts([first, last]);
+        tree.release_retired_identities();
+        let reused = [tree.mint_test_identity(true), tree.mint_test_identity(true)];
+        assert_eq!(reused, [last, first]);
+        let fresh = tree.mint_test_identity(true);
+        tree.mint_arriving_texts([
+            TextArrival {
+                data: ak::Utf16String::from_utf16(&[65]),
+                ..empty(last)
+            },
+            TextArrival {
+                is_password_input: true,
+                ..empty(first)
+            },
+            empty(fresh),
+        ]);
+        assert!(!before.is_live(fresh));
+        for node in nodes {
+            assert!(before.text_data(node).unwrap().is_empty());
+            assert!(!before.text_is_password_input(node));
+            assert_eq!(tree.text_is_password_input(node), node == first);
+            assert_eq!(tree.text_data(node).unwrap().is_empty(), node != last);
+        }
+        assert!(tree.text_is_ascii_whitespace(fresh));
     }
 
     #[test]

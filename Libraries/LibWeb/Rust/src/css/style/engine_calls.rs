@@ -239,11 +239,7 @@ impl EngineWrite {
             Self::MintStyleNodes(nodes) => engine.mint_style_elements(&nodes),
             Self::ElementUniqueNodeIds(ids) => engine.retained.tree.set_unique_node_ids(&ids),
             Self::DomOrderLinks(links) => engine.link_style_nodes_in_dom_order(&links),
-            Self::TextArrivals(texts) => {
-                for text in texts {
-                    engine.retained.tree.mint_arriving_text(text);
-                }
-            }
+            Self::TextArrivals(texts) => engine.retained.tree.mint_arriving_texts(texts),
             Self::Publish(publication) => {
                 let HostPublication {
                     projection,
