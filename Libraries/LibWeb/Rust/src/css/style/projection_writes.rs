@@ -13,12 +13,8 @@
 //! about its elements' facts and relations.
 
 use super::bridge::ElementBoxKind;
-use super::bridge::FfiElementArrival;
-use super::element_host_facts::HostFactSet;
-use super::index::AttributeFact;
 use super::index::FeatureValue;
 use super::index::LocalFeatureKey;
-use super::index::StateSet;
 use super::index::StyleAtomID;
 use super::input_types::InputKey;
 use super::input_types::StateFact;
@@ -27,20 +23,6 @@ use super::instrumentation::Counter;
 use super::pipeline::projection::ArrivalFacts;
 use super::pipeline::projection::ProjectionWriter;
 use super::tree::StyleNodeID;
-
-/// The selector-visible facts an element arrives with that are read from the element itself: its name, ID, classes and
-/// attributes, as atoms, and whether a text child keeps it from being `:empty`.
-pub(in crate::css::style) struct ElementArrivalFacts<'a> {
-    pub tag: StyleAtomID,
-    /// The ASCII-lowercase folding of the tag, or the tag itself where folding leaves it as it is.
-    pub folded_tag: StyleAtomID,
-    pub namespace: StyleAtomID,
-    /// The element's ID, or none.
-    pub id: StyleAtomID,
-    pub has_text_content: bool,
-    pub classes: &'a [StyleAtomID],
-    pub attributes: &'a [AttributeFact],
-}
 
 /// The host's writer of a document's projection, with what its writes mean.
 pub(in crate::css::style) struct ProjectionWrites<'a> {
@@ -206,41 +188,11 @@ impl ProjectionWrites<'_> {
 
     /// Write every fact an element arrives with in one edit of its row, those the host gathered and those read from the
     /// element itself, with how it stands in the tree where that arrives with them.
-    pub(in crate::css::style) fn record_element_arrival(
-        &mut self,
-        node: StyleNodeID,
-        arrival: &FfiElementArrival,
-        element: &ElementArrivalFacts<'_>,
-        custom_states: &[u32],
-        relations: Option<TreeRelations>,
-    ) {
-        if relations.is_some() {
-            self.stage_tree_neighbors(node, None, relations);
+    pub(in crate::css::style) fn record_element_arrival(&mut self, node: StyleNodeID, facts: &ArrivalFacts<'_>) {
+        if facts.relations.is_some() {
+            self.stage_tree_neighbors(node, None, facts.relations);
             self.count(InputKey::TreeRelations(node));
         }
-        let facts = ArrivalFacts {
-            host_facts: HostFactSet {
-                adjustment_facts: arrival.adjustment_facts,
-                construction_facts: arrival.construction_facts,
-                box_kind: arrival.box_kind,
-                associated_pseudo_kind_plus_one: arrival.associated_pseudo_kind_plus_one,
-            },
-            relations,
-            tag: element.tag,
-            folded_tag: element.folded_tag,
-            namespace: element.namespace,
-            id: element.id,
-            language: StyleAtomID(arrival.language_atom),
-            directionality: StyleAtomID(arrival.directionality_atom),
-            heading_level: arrival.heading_level,
-            is_slot: arrival.is_slot,
-            has_text_content: element.has_text_content,
-            states: StateSet(arrival.states),
-            classes: element.classes,
-            attributes: element.attributes,
-            custom_states: StyleAtomID::slice_of_raw(custom_states),
-        };
-        // NB: Each fact the arrival carries counts as a delta folded onto it, as each was once published apiece.
         let folded = 2
             + u64::from(!facts.id.is_none())
             + u64::from(!facts.language.is_none())
@@ -252,7 +204,7 @@ impl ProjectionWrites<'_> {
         self.projection.counters.add(Counter::ArrivingNodeFactsFolded, folded);
         self.projection.counters.add(Counter::RawMutationRecords, folded);
         self.projection.counters.add(Counter::LocalFeatureDeltas, folded);
-        self.projection.write_arrival_facts(node, &facts);
+        self.projection.write_arrival_facts(node, facts);
     }
 
     /// Replace the element facts the style computation's adjustments read, answering the bits that moved.
