@@ -451,50 +451,42 @@ pub const LISTENER_LIST_CHANGE_CONNECT_STORAGE: u8 = 1 << 7;
 /// of a listener whose type they watch.
 fn event_listener_list_change_steps(target: EventTargetRef, listener: EventListenerRef, added: bool) -> u8 {
     let flags = target.core().flags();
-    let mut steps = 0;
-    if flags & EVENT_TARGET_HAS_EVENT_LISTENER_LIST_CHANGED_STEPS != 0 {
-        steps |= LISTENER_LIST_CHANGE_CLASS_STEPS;
-    }
+    let class_steps = if flags & EVENT_TARGET_HAS_EVENT_LISTENER_LIST_CHANGED_STEPS != 0 {
+        LISTENER_LIST_CHANGE_CLASS_STEPS
+    } else {
+        0
+    };
     let is_window = flags & EVENT_TARGET_IS_WINDOW != 0;
     if !is_window && target.as_node().is_none() {
-        return steps;
+        return class_steps;
     }
     let fields = listener.fields();
-    let event_type = &listener_type(fields);
-    // NB: The compositor watches keyboard listeners, and wheel listeners that are not passive.
-    if is_one_of(event_type, &["keydown", "keypress"]) {
-        steps |= LISTENER_LIST_CHANGE_KEYBOARD_SCROLL;
-    } else if fields.passive() != Some(true) && is_one_of(event_type, &["wheel", "mousewheel"]) {
-        steps |= LISTENER_LIST_CHANGE_BLOCKING_WHEEL;
-    } else if added
-        && is_one_of(
-            event_type,
-            &[
-                "animationcancel",
-                "animationend",
-                "animationiteration",
-                "animationstart",
-                "webkitAnimationEnd",
-                "webkitAnimationIteration",
-                "webkitAnimationStart",
-            ],
-        )
-    {
-        // NB: An added listener for CSS animation events makes the document observe them, and wakes the animation
-        //     frame pump.
-        steps |= LISTENER_LIST_CHANGE_OBSERVE_CSS_ANIMATION_EVENTS | LISTENER_LIST_CHANGE_WAKE_ANIMATION_FRAME_PUMP;
-    } else if is_window {
-        // NB: The page watches a Window's beforeunload and gamepad listeners, and a storage listener connects its
-        //     storage.
-        if is_one_of(event_type, &["beforeunload"]) {
-            steps |= LISTENER_LIST_CHANGE_BEFOREUNLOAD;
-        } else if added && is_one_of(event_type, &["storage"]) {
-            steps |= LISTENER_LIST_CHANGE_CONNECT_STORAGE;
-        } else if added && is_one_of(event_type, &["gamepadconnected", "gamepaddisconnected"]) {
-            steps |= LISTENER_LIST_CHANGE_GAMEPAD;
+    let type_steps = match fields.type_raw() {
+        fly_string_raw!("keydown") | fly_string_raw!("keypress") => LISTENER_LIST_CHANGE_KEYBOARD_SCROLL,
+        fly_string_raw!("wheel") | fly_string_raw!("mousewheel") if fields.passive() != Some(true) => {
+            LISTENER_LIST_CHANGE_BLOCKING_WHEEL
         }
-    }
-    steps
+        fly_string_raw!("animationcancel")
+        | fly_string_raw!("animationend")
+        | fly_string_raw!("animationiteration")
+        | fly_string_raw!("animationstart")
+        | fly_string_raw!("webkitAnimationEnd")
+        | fly_string_raw!("webkitAnimationIteration")
+        | fly_string_raw!("webkitAnimationStart")
+            if added =>
+        {
+            LISTENER_LIST_CHANGE_OBSERVE_CSS_ANIMATION_EVENTS | LISTENER_LIST_CHANGE_WAKE_ANIMATION_FRAME_PUMP
+        }
+        // The page watches a Window's beforeunload and gamepad listeners,
+        // and a storage listener connects its storage.
+        fly_string_raw!("beforeunload") if is_window => LISTENER_LIST_CHANGE_BEFOREUNLOAD,
+        fly_string_raw!("storage") if is_window && added => LISTENER_LIST_CHANGE_CONNECT_STORAGE,
+        fly_string_raw!("gamepadconnected") | fly_string_raw!("gamepaddisconnected") if is_window && added => {
+            LISTENER_LIST_CHANGE_GAMEPAD
+        }
+        _ => 0,
+    };
+    class_steps | type_steps
 }
 
 /// Runs the steps that follow from adding `listener` to `target`'s event listener list, if `added`, or from removing
@@ -869,10 +861,18 @@ pub unsafe extern "C" fn rust_dom_event_listener_list_has(
                 fields.type_raw() == type_raw && !fields.removed() && fields.passive() != Some(true)
             }
             EventListenerQuery::BlockingKeyboard => {
-                fields.passive() != Some(true) && is_one_of(&listener_type(fields), &["keydown", "keypress"])
+                fields.passive() != Some(true)
+                    && matches!(
+                        fields.type_raw(),
+                        fly_string_raw!("keydown") | fly_string_raw!("keypress")
+                    )
             }
             EventListenerQuery::BlockingWheel => {
-                fields.passive() != Some(true) && is_one_of(&listener_type(fields), &["wheel", "mousewheel"])
+                fields.passive() != Some(true)
+                    && matches!(
+                        fields.type_raw(),
+                        fly_string_raw!("wheel") | fly_string_raw!("mousewheel")
+                    )
             }
         }
     })
