@@ -28,6 +28,7 @@ use super::column::BitColumn;
 use super::column::PagedColumn;
 use super::column::PagedColumnPage;
 use super::column::RemovablePagedColumnPage;
+use super::identities::MintedElements;
 use super::index::StyleAtomID;
 use super::pipeline::projection::Projection;
 use crate::cow_column::CowColumn;
@@ -79,7 +80,7 @@ impl ContainerQueryInputs<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct StyleNodeID(NonZeroU32);
 
-const TEXT_STYLE_NODE_BIT: u32 = 1 << 31;
+pub(super) const TEXT_STYLE_NODE_BIT: u32 = 1 << 31;
 
 impl StyleNodeID {
     /// `index` is a dense element index starting at 1.
@@ -573,50 +574,44 @@ impl HostTree {
 
     /// The host mints the element identities of a subtree together. Reused slots already
     /// have rows. New slots come in order, so grow the column once for all of them.
-    pub(super) fn mint_elements(&mut self, nodes: &[StyleNodeID]) {
-        for &node in nodes {
-            let index = node
-                .element_index()
-                .expect("mint_elements requires an element identity");
-            if (index as usize) < self.element_slots {
-                let was_retired = self.retired_elements.set(index as usize, false).0;
-                assert!(was_retired, "minting an element identity that is live");
-                // NB: The unique node id stays: the host may publish it before minting the identity.
-                self.update_element_row(index as usize, |row| {
-                    *row = ElementRow {
-                        unique_node_id: row.unique_node_id,
-                        ..ElementRow::default()
-                    }
-                });
-            } else {
-                assert_eq!(
-                    index as usize, self.element_slots,
-                    "the host mints new element identities in order"
-                );
-                self.element_slots += 1;
-            }
+    pub(super) fn mint_elements(&mut self, nodes: &MintedElements) {
+        assert_eq!(
+            nodes.fresh.start as usize, self.element_slots,
+            "the host mints new element identities in order"
+        );
+        for &node in &nodes.reused {
+            let index = node.element_slot();
+            let was_retired = self.retired_elements.set(index, false).0;
+            assert!(was_retired, "minting an element identity that is live");
+            // NB: The unique node id stays: the host may publish it before minting the identity.
+            self.update_element_row(index, |row| {
+                *row = ElementRow {
+                    unique_node_id: row.unique_node_id,
+                    ..ElementRow::default()
+                }
+            });
         }
+        self.element_slots = nodes.fresh.end as usize;
         self.elements.grow_to(self.element_slots);
         self.dom_order_version += nodes.len() as u64;
         self.connected_element_count += u32::try_from(nodes.len()).expect("element index space exhausted");
     }
 
-    /// Mint an identity from the tree's own space, which stands in for the host's in a test.
     #[cfg(test)]
-    pub fn mint_test_identity(&mut self, text: bool) -> StyleNodeID {
-        if text {
-            self.test_identities.mint_text()
-        } else {
-            self.test_identities.mint_element()
-        }
+    pub(super) fn mint_test_elements(&mut self, count: usize) -> MintedElements {
+        self.test_identities.mint_elements(count)
     }
 
-    /// Mint an element identity from the tree's own space, for a test.
+    #[cfg(test)]
+    pub(super) fn mint_test_text(&mut self) -> StyleNodeID {
+        self.test_identities.mint_text()
+    }
+
     #[cfg(test)]
     pub fn allocate_element(&mut self) -> StyleNodeID {
-        let node = self.mint_test_identity(false);
-        self.mint_elements(&[node]);
-        node
+        let nodes = self.mint_test_elements(1);
+        self.mint_elements(&nodes);
+        nodes.only()
     }
 
     /// Retire a batch of element identities, accounting once for the capacity they release. Each
@@ -728,7 +723,7 @@ impl HostTree {
     /// Mint a text identity from the tree's own space, for a test.
     #[cfg(test)]
     pub fn allocate_text(&mut self) -> StyleNodeID {
-        let node = self.mint_test_identity(true);
+        let node = self.mint_test_text();
         self.mint_text(node);
         node
     }
@@ -1656,7 +1651,7 @@ mod tests {
     #[test]
     fn arriving_text_takes_its_data_and_flags_with_its_identity() {
         let mut tree = HostTree::new();
-        let node = tree.mint_test_identity(true);
+        let node = tree.mint_test_text();
         tree.mint_arriving_texts([TextArrival {
             node,
             data: ak::Utf16String::from_utf16(&[u16::from(b'x'), u16::from(b' ')]),
@@ -1666,7 +1661,7 @@ mod tests {
         let old = tree.clone();
         tree.retire_texts([node]);
         tree.release_retired_identities();
-        assert_eq!(tree.mint_test_identity(true), node);
+        assert_eq!(tree.mint_test_text(), node);
         tree.mint_arriving_texts([TextArrival {
             node,
             data: ak::Utf16String::default(),
@@ -1686,9 +1681,7 @@ mod tests {
     #[test]
     fn text_nodes_arrive_across_the_boundary_of_a_shared_chunk() {
         let mut tree = HostTree::new();
-        let nodes: Vec<_> = (0..2 * TEXT_DATA_PER_CHUNK)
-            .map(|_| tree.mint_test_identity(true))
-            .collect();
+        let nodes: Vec<_> = (0..2 * TEXT_DATA_PER_CHUNK).map(|_| tree.mint_test_text()).collect();
         let empty = |node| TextArrival {
             node,
             data: ak::Utf16String::default(),
@@ -1701,9 +1694,9 @@ mod tests {
         let last = *nodes.last().unwrap();
         tree.retire_texts([first, last]);
         tree.release_retired_identities();
-        let reused = [tree.mint_test_identity(true), tree.mint_test_identity(true)];
+        let reused = [tree.mint_test_text(), tree.mint_test_text()];
         assert_eq!(reused, [last, first]);
-        let fresh = tree.mint_test_identity(true);
+        let fresh = tree.mint_test_text();
         tree.mint_arriving_texts([
             TextArrival {
                 data: ak::Utf16String::from_utf16(&[65]),

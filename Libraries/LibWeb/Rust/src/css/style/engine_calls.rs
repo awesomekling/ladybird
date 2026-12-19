@@ -17,6 +17,7 @@ use super::bridge::{
     FfiRecordDemand, FfiRecordDemandAnswer, borrow,
 };
 use super::font_resolution::{FontResolverHost, PublishedFontFaces};
+use super::identities::MintedElements;
 use super::inputs::RetainedCustomPropertyData;
 use super::instrumentation::Counter;
 use super::pipeline::projection::ProjectionPublication;
@@ -54,7 +55,7 @@ pub(crate) enum EngineWrite {
         sampled_over: Option<u64>,
     },
     /// The host minted these identities, which the engine's tree makes live ahead of anything recorded about them.
-    MintStyleNodes(smallvec::SmallVec<[StyleNodeID; 1]>),
+    MintStyleNodes(MintedElements),
     /// The unique node ids the document names the elements of an arriving subtree by.
     ElementUniqueNodeIds(Box<[(StyleNodeID, i64)]>),
     /// Newly minted text identities of an arriving subtree, with what each holds.
@@ -172,7 +173,7 @@ impl EngineWrite {
     #[cfg(test)]
     pub(crate) fn mint_element_for_test() -> Self {
         let mut identities = super::identities::StyleNodeIdAllocator::default();
-        Self::MintStyleNodes(identities.mint_elements(1).0)
+        Self::MintStyleNodes(identities.mint_elements(1))
     }
 
     #[cfg(test)]
@@ -440,20 +441,16 @@ pub unsafe extern "C" fn style_engine_set_pseudo_element_custom_property_data(
 /// Mint the identity of the document itself.
 #[unsafe(no_mangle)]
 pub extern "C" fn style_engine_mint_style_node(host: &DocumentHost) -> u32 {
-    mint_style_nodes(host, 1).0[0].raw()
+    mint_style_nodes(host, 1).only().raw()
 }
 
 /// The host publishes the nodes' facts under the same identities it sends the engine.
 /// A shadow root can take its identity alone before any of its descendants arrive.
-pub(super) fn mint_style_nodes(host: &DocumentHost, count: usize) -> (smallvec::SmallVec<[StyleNodeID; 1]>, usize) {
-    let (nodes, reused) = host.engine_memo().identities.borrow_mut().mint_elements(count);
-    host.engine_memo()
-        .projection
-        .borrow_mut()
-        .writes()
-        .mint(nodes.iter().copied());
+pub(super) fn mint_style_nodes(host: &DocumentHost, count: usize) -> MintedElements {
+    let nodes = host.engine_memo().identities.borrow_mut().mint_elements(count);
+    host.engine_memo().projection.borrow_mut().writes().mint(nodes.iter());
     host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes(nodes.clone())));
-    (nodes, reused)
+    nodes
 }
 
 /// Whether the host's projection row of `node` holds the attribute `name`.

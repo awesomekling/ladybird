@@ -2435,11 +2435,11 @@ impl StyleEngine {
     }
 
     /// Make a batch of element identities live before applying its inputs.
-    pub(super) fn mint_style_elements(&mut self, nodes: &[StyleNodeID]) {
+    pub(super) fn mint_style_elements(&mut self, nodes: &super::identities::MintedElements) {
         self.retained.tree.mint_elements(nodes);
         #[cfg(test)]
         self.retained
-            .write_projection_for_test(|writes| writes.mint(nodes.iter().copied()));
+            .write_projection_for_test(|writes| writes.mint(nodes.iter()));
         self.retained
             .counters
             .add(Counter::StyleNodesAllocated, nodes.len() as u64);

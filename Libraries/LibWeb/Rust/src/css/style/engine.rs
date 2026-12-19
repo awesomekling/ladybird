@@ -25,9 +25,9 @@ impl StyleEngine {
     /// Mint `out.len()` element identities from the tree's own space, for a test.
     #[cfg(test)]
     pub fn allocate_style_nodes(&mut self, out: &mut [u32]) {
-        for slot in out.iter_mut() {
-            let node = self.retained.tree.mint_test_identity(false);
-            self.mint_style_elements(&[node]);
+        let nodes = self.retained.tree.mint_test_elements(out.len());
+        self.mint_style_elements(&nodes);
+        for (slot, node) in out.iter_mut().zip(nodes.iter()) {
             *slot = node.raw();
         }
     }
@@ -36,7 +36,7 @@ impl StyleEngine {
     #[cfg(test)]
     pub fn allocate_text_style_nodes(&mut self, out: &mut [u32]) {
         for slot in out.iter_mut() {
-            let node = self.retained.tree.mint_test_identity(true);
+            let node = self.retained.tree.mint_test_text();
             self.retained.tree.mint_text(node);
             *slot = node.raw();
         }
