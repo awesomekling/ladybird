@@ -1130,7 +1130,7 @@ impl RetainedState {
 
     /// Splice nodes into the DOM child sequence, given as `(node, parent, previous sibling)`
     /// triples of raw identities in tree order, so that each previous sibling is linked first.
-    pub fn link_style_nodes_in_dom_order(&mut self, links: &[[u32; 3]]) {
+    pub fn link_style_nodes_in_dom_order(&mut self, links: &[[Option<StyleNodeID>; 3]]) {
         self.tree.link_nodes_in_dom_order(links);
     }
 

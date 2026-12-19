@@ -929,12 +929,12 @@ impl HostTree {
 
     /// Splice the nodes into their parents' child sequences, in tree order, each after its previous sibling or
     /// first where it has none. Keep a writer on each column as a subtree usually writes adjacent rows.
-    pub(super) fn link_nodes_in_dom_order(&mut self, links: &[[u32; 3]]) {
+    pub(super) fn link_nodes_in_dom_order(&mut self, links: &[[Option<StyleNodeID>; 3]]) {
         let is_live = |&node: &StyleNodeID| Self::is_live_in(node, &self.live, &self.text.flags);
         let mut elements = self.elements.writer();
         let mut texts = self.text.links.writer();
         for &[node, parent, previous] in links {
-            let Some(node) = StyleNodeID::from_raw(node) else {
+            let Some(node) = node else {
                 continue;
             };
             self.dom_order_version += 1;
@@ -942,9 +942,8 @@ impl HostTree {
                 continue;
             }
             // A node with no live parent stays unlinked.
-            let parent =
-                StyleNodeID::from_raw(parent).filter(|parent| parent.element_index().is_some() && is_live(parent));
-            let previous = parent.and_then(|_| StyleNodeID::from_raw(previous).filter(is_live));
+            let parent = parent.filter(|parent| parent.element_index().is_some() && is_live(parent));
+            let previous = parent.and(previous).filter(is_live);
 
             // The link that used to point to our next sibling now points to us.
             let next = parent.and_then(|parent| {
@@ -988,11 +987,7 @@ impl HostTree {
         parent: Option<StyleNodeID>,
         previous: Option<StyleNodeID>,
     ) {
-        self.link_nodes_in_dom_order(&[[
-            node.raw(),
-            parent.map_or(0, StyleNodeID::raw),
-            previous.map_or(0, StyleNodeID::raw),
-        ]]);
+        self.link_nodes_in_dom_order(&[[Some(node), parent, previous]]);
     }
 
     /// Take `node` out of the child sequence of `parent`, the parent it was linked under.
@@ -1797,11 +1792,11 @@ mod tests {
             children.push(fixture.tree.allocate_text());
         }
         let fork = fixture.tree.clone();
-        let mut previous = 0;
+        let mut previous = None;
         let mut links = Vec::new();
         for &child in &children {
-            links.push([child.raw(), parent.raw(), previous]);
-            previous = child.raw();
+            links.push([Some(child), Some(parent), previous]);
+            previous = Some(child);
         }
         fixture.tree.link_nodes_in_dom_order(&links);
         children.push(last);

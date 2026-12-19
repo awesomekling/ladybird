@@ -12,10 +12,6 @@ use super::tree::{StyleNodeID, TreeScopeID};
 use crate::dom::element::Element;
 use crate::dom::node::Node;
 
-fn raw(node: Option<StyleNodeID>) -> u32 {
-    node.map_or(0, StyleNodeID::raw)
-}
-
 /// The identity of the node, which only an element, a text node, a shadow root or a document takes.
 fn identity(node: Node<'_>) -> Option<StyleNodeID> {
     node.core().style_node_id()
@@ -94,11 +90,11 @@ pub(super) fn relations_of(
 ///
 /// Only elements, text nodes, shadow roots and documents take identities, so the nodes of a child sequence are the
 /// elements and text nodes that have one, and its parent is an element, a shadow root or a document.
-pub(super) fn dom_order_link_of(node: Node<'_>) -> [u32; 3] {
+pub(super) fn dom_order_link_of(node: Node<'_>) -> [Option<StyleNodeID>; 3] {
     [
-        raw(identity(node)),
-        raw(node.parent().and_then(identity)),
-        raw(core::iter::successors(node.previous_sibling(), |sibling| sibling.previous_sibling()).find_map(identity)),
+        identity(node),
+        node.parent().and_then(identity),
+        core::iter::successors(node.previous_sibling(), |sibling| sibling.previous_sibling()).find_map(identity),
     ]
 }
 
@@ -209,10 +205,16 @@ mod tests {
         identify(text, 3 | (1 << 31));
         identify(body, 4);
 
-        assert_eq!(dom_order_link_of(html), [2, 1, 0]);
-        assert_eq!(dom_order_link_of(text), [3 | (1 << 31), 2, 0]);
-        assert_eq!(dom_order_link_of(body), [4, 2, 3 | (1 << 31)]);
+        assert_eq!(dom_order_link_of(html), [2, 1, 0].map(StyleNodeID::from_raw));
+        assert_eq!(
+            dom_order_link_of(text),
+            [3 | (1 << 31), 2, 0].map(StyleNodeID::from_raw)
+        );
+        assert_eq!(
+            dom_order_link_of(body),
+            [4, 2, 3 | (1 << 31)].map(StyleNodeID::from_raw)
+        );
         identify(text, 0);
-        assert_eq!(dom_order_link_of(body), [4, 2, 0]);
+        assert_eq!(dom_order_link_of(body), [4, 2, 0].map(StyleNodeID::from_raw));
     }
 }
