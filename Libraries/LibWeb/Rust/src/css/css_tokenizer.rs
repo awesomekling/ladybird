@@ -1908,13 +1908,14 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
-fn append_code_point(builder: &mut impl Extend<u16>, code_point: u32) {
+fn append_code_point(builder: &mut TokenString, code_point: u32) {
     if code_point < 0x10000 {
-        builder.extend(std::iter::once(code_point as u16));
+        builder.push(code_point as u16);
         return;
     }
     let value = code_point - 0x10000;
-    builder.extend([0xD800 + (value >> 10) as u16, 0xDC00 + (value & 0x3FF) as u16]);
+    builder.push(0xD800 + (value >> 10) as u16);
+    builder.push(0xDC00 + (value & 0x3FF) as u16);
 }
 
 fn append_ascii_code_point(builder: &mut impl Extend<u8>, code_point: u32) {
