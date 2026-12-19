@@ -2154,12 +2154,6 @@ impl ScratchPayload {
         Self { group_index, pointer }
     }
 
-    fn apply_pokes(&mut self, pokes: &[GroupFieldPoke<'_>]) {
-        // SAFETY: The pokes come from the group's registered descriptors, whose offsets name fields of the right
-        //         type in the group's payload, and nothing else references the scratch payload yet.
-        unsafe { apply_group_field_pokes(self.pointer, pokes) };
-    }
-
     /// The payload as its group's type, which must be `T`.
     fn values_mut<T: StyleGroupPayload>(&mut self) -> &mut T {
         assert_group_payload_type::<T>(self.group_index);
@@ -5637,7 +5631,6 @@ impl<'a> GroupValuesWriter<'a> {
 }
 
 /// One decoded write into a scratch payload, at an offset into it.
-#[derive(Clone, Copy)]
 enum GroupFieldPoke<'a> {
     U8(usize, u8),
     F32(usize, f32),
@@ -5649,24 +5642,18 @@ enum GroupFieldPoke<'a> {
     Data(usize, &'a RetainedStyleValueData),
 }
 
-const MAX_GROUP_FIELD_COUNT: usize = 48;
-
-/// The pokes of one group, which has at most `MAX_GROUP_FIELD_COUNT` fields.
-type GroupFieldPokes<'a> = smallvec::SmallVec<[GroupFieldPoke<'a>; MAX_GROUP_FIELD_COUNT]>;
-
-/// The fields we can set directly from computed values. Some groups need extra work,
-/// for example when a border has a non-default line style. Keep the decoded fields in
-/// that case too, so the specialized builder only has to finish the group.
-pub(super) struct GroupBuilder<'a> {
+/// Build the fields described by the group's table. Where those fields are insufficient,
+/// the specialized builder finishes the same payload.
+pub(super) struct GroupBuilder {
     group_index: usize,
-    pokes: GroupFieldPokes<'a>,
+    scratch: Option<ScratchPayload>,
     pub(super) needs_fill: bool,
 }
 
-impl<'a> GroupBuilder<'a> {
+impl GroupBuilder {
     pub(super) fn from_values(
         group_index: usize,
-        values: &crate::css::table_group_builder::LonghandSource<'a>,
+        values: &crate::css::table_group_builder::LonghandSource<'_>,
         input: &crate::css::color_resolution::ColorResolutionInput,
         used_color_scheme: u8,
     ) -> Option<Self> {
@@ -5677,10 +5664,9 @@ impl<'a> GroupBuilder<'a> {
         use GroupFieldPoke as Poke;
 
         let descriptors = group_field_descriptors(group_index);
-        assert!(descriptors.len() <= MAX_GROUP_FIELD_COUNT);
         let mut builder = Self {
             group_index,
-            pokes: GroupFieldPokes::new(),
+            scratch: None,
             needs_fill: false,
         };
         for descriptor in descriptors {
@@ -5696,7 +5682,7 @@ impl<'a> GroupBuilder<'a> {
                     if let StyleValueData::Keyword { keyword } = data
                         && let Some(code) = keyword_to_code(*keyword)
                     {
-                        builder.pokes.push(Poke::U8(offset, code));
+                        builder.write(Poke::U8(offset, code));
                     } else {
                         builder.needs_fill = true;
                     }
@@ -5705,7 +5691,7 @@ impl<'a> GroupBuilder<'a> {
                     let StyleValueData::Number { value } = data else {
                         return None;
                     };
-                    builder.pokes.push(Poke::F32(offset, *value as f32));
+                    builder.write(Poke::F32(offset, *value as f32));
                 }
                 Kind::PixelLengthF64 => {
                     let length = match data {
@@ -5715,15 +5701,13 @@ impl<'a> GroupBuilder<'a> {
                         }
                         _ => return None,
                     };
-                    builder.pokes.push(Poke::F64(offset, length.max(0.0)));
+                    builder.write(Poke::F64(offset, length.max(0.0)));
                 }
                 Kind::CssPixels => match data {
-                    StyleValueData::Length { value, unit } if *unit == px_length_unit() => {
-                        builder.pokes.push(Poke::I32(
-                            offset,
-                            crate::css::css_pixels::CssPixels::nearest_value_for(*value).raw_value(),
-                        ))
-                    }
+                    StyleValueData::Length { value, unit } if *unit == px_length_unit() => builder.write(Poke::I32(
+                        offset,
+                        crate::css::css_pixels::CssPixels::nearest_value_for(*value).raw_value(),
+                    )),
                     // A value that is not a plain pixel length (the normal keyword, a percentage
                     // against font metrics) stays at the payload default; the Rust group builder owns
                     // the field.
@@ -5736,7 +5720,7 @@ impl<'a> GroupBuilder<'a> {
                     if *unit != px_length_unit() {
                         return None;
                     }
-                    builder.pokes.push(Poke::I32(
+                    builder.write(Poke::I32(
                         offset,
                         crate::css::css_pixels::CssPixels::nearest_value_for(value.max(0.0)).raw_value(),
                     ));
@@ -5750,11 +5734,11 @@ impl<'a> GroupBuilder<'a> {
                         }
                         _ => return None,
                     };
-                    builder.pokes.push(Poke::U64(offset, u64::try_from(value).ok()?));
+                    builder.write(Poke::U64(offset, u64::try_from(value).ok()?));
                 }
                 Kind::Color => {
                     if let Some(color) = resolved_color(input, descriptor.property_id, data) {
-                        builder.pokes.push(Poke::U32(offset, color));
+                        builder.write(Poke::U32(offset, color));
                     } else {
                         builder.needs_fill = true;
                     }
@@ -5767,23 +5751,21 @@ impl<'a> GroupBuilder<'a> {
                     use crate::css::computed_value_types::StyleColor;
                     if matches!(data, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::CURRENTCOLOR)
                     {
-                        builder.pokes.push(Poke::HeldColor(offset, StyleColor::CURRENT_COLOR));
+                        builder.write(Poke::HeldColor(offset, StyleColor::CURRENT_COLOR));
                     } else if let Some(color) = resolved_color(input, descriptor.property_id, data) {
-                        builder.pokes.push(Poke::HeldColor(offset, StyleColor::rgba(color)));
+                        builder.write(Poke::HeldColor(offset, StyleColor::rgba(color)));
                     } else {
                         builder.needs_fill = true;
                     }
                 }
-                Kind::ResolvedF32 => builder
-                    .pokes
-                    .push(Poke::F32(offset, resolved_wrapped_number(data)? as f32)),
-                Kind::ResolvedF64 => builder.pokes.push(Poke::F64(offset, resolved_wrapped_number(data)?)),
-                Kind::ResolvedU8 => builder.pokes.push(Poke::U8(offset, used_color_scheme)),
-                Kind::RetainedData => builder.pokes.push(Poke::Data(offset, handle)),
+                Kind::ResolvedF32 => builder.write(Poke::F32(offset, resolved_wrapped_number(data)? as f32)),
+                Kind::ResolvedF64 => builder.write(Poke::F64(offset, resolved_wrapped_number(data)?)),
+                Kind::ResolvedU8 => builder.write(Poke::U8(offset, used_color_scheme)),
+                Kind::RetainedData => builder.write(Poke::Data(offset, handle)),
                 Kind::KeywordEqualsBool(keyword) => {
                     let is_keyword =
                         matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword);
-                    builder.pokes.push(Poke::U8(offset, is_keyword as u8));
+                    builder.write(Poke::U8(offset, is_keyword as u8));
                 }
                 Kind::RequireKeyword(_) | Kind::RequireZeroPx | Kind::RequireInitialValue if builder.needs_fill => {}
                 Kind::RequireKeyword(keyword) => {
@@ -5816,40 +5798,20 @@ impl<'a> GroupBuilder<'a> {
         Some(builder)
     }
 
-    pub(super) fn finish(self, parent: GroupShares<'_>) -> *const c_void {
-        if self.pokes.is_empty() {
-            return share_default_group_payload(self.group_index, parent);
-        }
-        let mut scratch = ScratchPayload::new_default(self.group_index);
-        scratch.apply_pokes(&self.pokes);
-        share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
+    fn scratch(&mut self) -> &mut ScratchPayload {
+        self.scratch
+            .get_or_insert_with(|| ScratchPayload::new_default(self.group_index))
     }
 
-    pub(super) fn finish_with<T: StyleGroupPayload>(
-        self,
-        fill: impl FnOnce(&mut T),
-        parent: GroupShares<'_>,
-    ) -> *const c_void {
-        let mut scratch = ScratchPayload::new_default(self.group_index);
-        scratch.apply_pokes(&self.pokes);
-        fill(scratch.values_mut::<T>());
-        share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
-    }
-}
+    fn write(&mut self, field: GroupFieldPoke<'_>) {
+        use crate::css::style_value::StyleValueData;
+        use GroupFieldPoke as Poke;
 
-/// Applies decoded field pokes to a default-constructed scratch payload.
-///
-/// # Safety
-/// `scratch` must be a payload of the group whose descriptors produced the
-/// pokes, so every offset names a field of the right type.
-unsafe fn apply_group_field_pokes(scratch: *mut c_void, pokes: &[GroupFieldPoke]) {
-    use crate::css::style_value::StyleValueData;
-    use GroupFieldPoke as Poke;
-
-    unsafe {
-        for poke in pokes {
-            let base = scratch as *mut u8;
-            match *poke {
+        let base = self.scratch().pointer.cast::<u8>();
+        // SAFETY: The field's offset and type come from a descriptor of this group,
+        // and the payload is a fresh, default-constructed value of the group's type.
+        unsafe {
+            match field {
                 Poke::U8(offset, value) => *base.add(offset) = value,
                 Poke::F32(offset, value) => *(base.add(offset) as *mut f32) = value,
                 Poke::F64(offset, value) => *(base.add(offset) as *mut f64) = value,
@@ -5866,13 +5828,25 @@ unsafe fn apply_group_field_pokes(scratch: *mut c_void, pokes: &[GroupFieldPoke]
             }
         }
     }
+
+    pub(super) fn finish(self, parent: GroupShares<'_>) -> *const c_void {
+        // Groups with only satisfied constraints have no fields to write.
+        let Some(scratch) = self.scratch else {
+            return share_default_group_payload(self.group_index, parent);
+        };
+        share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
+    }
+
+    pub(super) fn finish_with<T: StyleGroupPayload>(
+        mut self,
+        fill: impl FnOnce(&mut T),
+        parent: GroupShares<'_>,
+    ) -> *const c_void {
+        fill(self.scratch().values_mut::<T>());
+        self.finish(parent)
+    }
 }
 
-/// Frees a scratch payload that was not published.
-///
-/// # Safety
-/// `scratch` must be a payload of the group, allocated by
-/// `allocate_payload` and not shared.
 unsafe fn free_scratch_payload(group: usize, scratch: *mut c_void) {
     unsafe { destroy_allocation(group, scratch) }
 }
