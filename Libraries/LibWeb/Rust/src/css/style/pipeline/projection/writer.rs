@@ -448,16 +448,11 @@ impl ProjectionWriter {
     }
 
     fn edit_facts(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut ElementFacts)) {
-        let slot = node.element_slot();
-        assert!(node.element_index().is_some(), "only an element has a projection row");
-        self.written.note_row(node, slot);
-        self.rows.grow_to(slot + 1);
-        self.slot_count = self.slot_count.max(slot + 1);
-        let mut row = self.rows.row_mut(slot).expect("the row was just made room for");
-        row.facts.set_flag(ElementFacts::RESIDENT, true);
-        edit(&mut row.facts);
-        row.facts.refresh_dispatch_bloom();
-        drop(row);
+        self.edit(node, |row| {
+            row.facts.set_flag(ElementFacts::RESIDENT, true);
+            edit(&mut row.facts);
+            row.facts.refresh_dispatch_bloom();
+        });
     }
 
     /// Update the assigned slot without changing the element's local facts.
