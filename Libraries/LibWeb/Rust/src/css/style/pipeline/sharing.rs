@@ -220,7 +220,9 @@ pub(super) fn key_of(
         part_exposure: facts.part_exposure(),
         adjustment_facts: state.projection.adjustment_facts(node),
         assigned_slot: facts.assigned_slot(),
-        highlight_parents: {
+        // The pass generates built-in highlights only where the host shows one. A style
+        // read elsewhere computes the highlight on demand, with its own inheritance parent.
+        highlight_parents: if state.highlight_observers.observes_any_kind() {
             let parent_records = records.pseudo_element_records(inheritance_parent);
             super::HIGHLIGHT_KINDS.map(|kind| {
                 parent_records
@@ -228,6 +230,8 @@ pub(super) fn key_of(
                     .find(|(held, _)| *held == super::PseudoElementTarget::of_kind(kind))
                     .map_or(0, |(_, record)| Arc::as_ptr(record) as usize)
             })
+        } else {
+            [0; 4]
         },
         highlight_observers: state.highlight_observers.kinds_of(node),
     })
