@@ -323,7 +323,6 @@ fn prefetch_publication_ahead(index: usize, count: usize, node_at: impl Fn(usize
 struct Inherited {
     directionality: u8,
     language_atom: StyleAtomID,
-    is_in_user_agent_shadow_tree: bool,
 }
 
 const ROWS_PER_BLOCK: usize = 256;
@@ -477,28 +476,7 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
                 .iter()
                 .any(|attribute| attribute.name().local_name().raw_identity() == ak::fly_string_raw!("lang"));
         let parent_or_host = element.parent_or_shadow_host().filter(|parent| parent.is_element());
-        let parent = element.parent();
         let asks_parent = self.pop_to_parent(parent_or_host);
-        let parent_is_in_user_agent_shadow_tree = asks_parent
-            && parent_or_host.is_some_and(|parent| {
-                let root = parent.root();
-                root.is_shadow_root() && root.is_user_agent_internal_shadow_root()
-            });
-        let is_in_user_agent_shadow_tree = if let Some(shadow_root) = parent.filter(|parent| parent.is_shadow_root()) {
-            shadow_root.is_user_agent_internal_shadow_root()
-        } else if parent_or_host.is_some() {
-            if asks_parent {
-                parent_is_in_user_agent_shadow_tree
-            } else {
-                self.inherited
-                    .last()
-                    .expect("the parent's entry")
-                    .is_in_user_agent_shadow_tree
-            }
-        } else {
-            let root = element.root();
-            root.is_shadow_root() && root.is_user_agent_internal_shadow_root()
-        };
 
         let mut asks = 0;
         if self.engine_reads_style_attribute {
@@ -546,7 +524,6 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
                 Inherited {
                     directionality,
                     language_atom,
-                    is_in_user_agent_shadow_tree: parent_is_in_user_agent_shadow_tree,
                 },
             );
         }
@@ -568,7 +545,6 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
             Inherited {
                 directionality,
                 language_atom,
-                is_in_user_agent_shadow_tree,
             },
         );
 
@@ -584,8 +560,7 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
         };
         let adjustment_facts =
             element_facts::open_style_adjustment_facts(main_thread, element, facts.associated_pseudo_kind_plus_one);
-        let construction_facts =
-            element_facts::open_construction_facts(main_thread, element, is_in_user_agent_shadow_tree);
+        let construction_facts = element_facts::open_construction_facts(main_thread, element);
 
         let mut beside_row = 0;
         if facts.answers & ARRIVAL_ANSWERS_HINTS_FROM_CONTEXT != 0
@@ -939,12 +914,10 @@ fn record_subtree_arrivals_with(
                                 ));
                             }
                             register(host, node, text);
-                            let root = text.root();
                             arrivals.push(TextArrival {
                                 node,
                                 data: text.read(main_thread).data().to_utf16_string(),
-                                is_in_user_agent_shadow_tree: root.is_shadow_root()
-                                    && root.is_user_agent_internal_shadow_root(),
+                                is_in_user_agent_shadow_tree: text.root().is_user_agent_internal_shadow_root(),
                                 is_password_input: text.is_password_input_text(),
                             });
                         }
