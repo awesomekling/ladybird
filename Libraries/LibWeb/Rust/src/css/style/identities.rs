@@ -73,15 +73,11 @@ impl StyleNodeIdAllocator {
         StyleNodeID::text(self.texts.mint())
     }
 
-    /// Mints an identity into each slot of `out`: text identities where `text`, otherwise element ones.
-    /// Returns the length of the prefix that reuses identities.
-    pub fn mint(&mut self, text: bool, out: &mut [u32]) -> usize {
-        let released = if text { &self.texts } else { &self.elements }.released.len();
-        let reused = released.min(out.len());
-        for slot in out {
-            *slot = if text { self.mint_text() } else { self.mint_element() }.raw();
-        }
-        reused
+    /// Mint the identities of the elements and shadow roots in an arrival.
+    /// Returns the identities and the length of the prefix that reuses identities.
+    pub(super) fn mint_elements(&mut self, count: usize) -> (smallvec::SmallVec<[StyleNodeID; 1]>, usize) {
+        let reused = self.elements.released.len().min(count);
+        ((0..count).map(|_| self.mint_element()).collect(), reused)
     }
 
     /// Takes back the identities a transaction's finish released, in the order it released them.
@@ -117,12 +113,13 @@ mod tests {
     #[test]
     fn reused_identities_are_a_prefix_of_the_batch() {
         let mut allocator = StyleNodeIdAllocator::default();
-        let mut nodes = [0; 3];
-        assert_eq!(allocator.mint(false, &mut nodes), 0);
-        allocator.release(&nodes);
-        assert_eq!(allocator.mint(false, &mut nodes[..1]), 1);
-        assert_eq!(allocator.mint(false, &mut nodes), 2);
-        assert_eq!(nodes, [2, 1, 4]);
+        let (nodes, reused) = allocator.mint_elements(3);
+        assert_eq!(reused, 0);
+        allocator.release(&nodes.iter().map(|node| node.raw()).collect::<Vec<_>>());
+        assert_eq!(allocator.mint_elements(1).1, 1);
+        let (nodes, reused) = allocator.mint_elements(3);
+        assert_eq!(reused, 2);
+        assert_eq!(nodes.as_slice(), [2, 1, 4].map(StyleNodeID::element));
     }
 
     #[test]
