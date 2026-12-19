@@ -372,12 +372,12 @@ pub(super) mod tests {
             let state = context.state;
             let facts = state.projection.facts(nodes[2]).unwrap();
             let key = super::super::super::sharing::key_of(
-                state,
-                context.index,
+                context,
                 &mut scratch.tested_names,
-                context.records,
                 nodes[2],
                 facts,
+                state.projection.parent(nodes[2]).unwrap(),
+                state.projection.shadow_root_of(nodes[2]),
             )
             .expect("the item can share");
             scratch.sharing = Default::default();

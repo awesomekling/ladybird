@@ -863,10 +863,8 @@ impl<'a> Scratch<'a> {
         self.pseudo_element_cache_hits.clear();
         // The elements of a shadow tree standing for its host's pseudo-elements are styled from
         // the host's matches for them, which no invalidation of theirs follows.
-        let matched_before = state
-            .projection
-            .shadow_root_of(node)
-            .map(|root| (root, context.records.matches_of(node)));
+        let shadow_root = state.projection.shadow_root_of(node);
+        let matched_before = shadow_root.map(|root| (root, context.records.matches_of(node)));
         let facts = state.projection.facts(node);
         // An element standing for its shadow host's pseudo-element is styled from the host's
         // rules, which no other element's style tells.
@@ -903,23 +901,16 @@ impl<'a> Scratch<'a> {
                 }
             }
         }
+        let parent = state.projection.parent(node);
         let key = facts
             .filter(|_| backed.is_none() && context.uses_caches)
             .and_then(|facts| {
-                super::sharing::key_of(
-                    state,
-                    context.index,
-                    &mut self.tested_names,
-                    context.records,
-                    node,
-                    facts,
-                )
+                super::sharing::key_of(context, &mut self.tested_names, node, facts, parent?, shadow_root)
             });
         // A rematched element already has all its matches, including the ones that
         // revalidate for style sharing. Only a fresh match needs the ancestor filter.
         if !rematched {
             // Match against the ancestors in the element's own tree, even when it inherits along the flat tree.
-            let parent = state.projection.parent(node);
             self.ancestors.enter_parent(&state.projection, parent);
             debug_assert!(self.ancestors.nodes().eq(state.projection.ancestors(node)));
         }
