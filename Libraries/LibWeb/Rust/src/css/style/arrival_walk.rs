@@ -554,7 +554,7 @@ impl<'r, 'a, 'b> ElementPublication<'r, 'a, 'b> {
         {
             beside_row |= BESIDE_ROW_HINTS;
         }
-        if element_facts::has_replaced_content(element) {
+        if element_facts::needs_replaced_content_input(element, box_kind) {
             beside_row |= BESIDE_ROW_REPLACED_CONTENT;
         }
         if facts.answers & ARRIVAL_ANSWERS_HAS_INLINE_STYLE != 0
