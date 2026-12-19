@@ -22,7 +22,7 @@
 
 use core::cell::RefCell;
 use core::ffi::c_void;
-use core::hash::{BuildHasher, Hash, Hasher};
+use core::hash::BuildHasher;
 use core::num::NonZeroU32;
 use core::ptr::NonNull;
 use smallvec::SmallVec;
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::RandomState;
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Visitor, Vm};
-use libweb_rust::image_resource_key::ImageResourceSource;
+use libweb_rust::image_resource_key::{ImageResourceKey, ImageResourceSource, ResolvedImage};
 
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::promise::OnceSteps;
@@ -83,55 +83,6 @@ impl ResourceId {
         Self {
             index,
             generation: NonZeroU32::new(generation).expect("a live slot has a generation"),
-        }
-    }
-}
-
-/// What tells the resources of a document apart: the URL the url() value resolves to, and the values of its request
-/// modifiers, which set the mode, credentials mode, integrity metadata and referrer policy of the request. Only url()
-/// values with the same key share a resource, so that each of them gets the checks for its own kind of request.
-struct ResourceKey {
-    /// The serialization of the URL, in UTF-8.
-    url: Box<[u8]>,
-    /// The CSS::CrossOriginModifierValue plus one, or 0 for none.
-    cross_origin: u8,
-    integrity: Option<Box<[u16]>>,
-    /// The CSS::ReferrerPolicyModifierValue plus one, or 0 for none.
-    referrer_policy: u8,
-}
-
-/// A key as C++ lends it for a call.
-#[derive(Clone, Copy)]
-struct BorrowedKey<'a> {
-    url: &'a [u8],
-    cross_origin: u8,
-    integrity: Option<&'a [u16]>,
-    referrer_policy: u8,
-}
-
-impl BorrowedKey<'_> {
-    fn hash_with(self, hasher_builder: &RandomState) -> u64 {
-        let mut hasher = hasher_builder.build_hasher();
-        self.url.hash(&mut hasher);
-        self.cross_origin.hash(&mut hasher);
-        self.integrity.hash(&mut hasher);
-        self.referrer_policy.hash(&mut hasher);
-        hasher.finish()
-    }
-
-    fn matches(self, key: &ResourceKey) -> bool {
-        *self.url == *key.url
-            && self.cross_origin == key.cross_origin
-            && self.integrity == key.integrity.as_deref()
-            && self.referrer_policy == key.referrer_policy
-    }
-
-    fn to_owned(self) -> ResourceKey {
-        ResourceKey {
-            url: self.url.into(),
-            cross_origin: self.cross_origin,
-            integrity: self.integrity.map(Into::into),
-            referrer_policy: self.referrer_policy,
         }
     }
 }
@@ -196,7 +147,7 @@ struct ClientSetSlot {
 }
 
 struct Resource {
-    key: ResourceKey,
+    key: ImageResourceKey,
     hash: u64,
     /// The next resource whose key has the same hash.
     next_with_same_hash: Option<u32>,
@@ -269,14 +220,14 @@ impl CssImageResources {
         (slot.generation == id.generation.get() && slot.resource.is_some()).then_some(id.index as usize)
     }
 
-    fn find(&self, key: BorrowedKey<'_>) -> Option<ResourceId> {
-        let hash = key.hash_with(&self.hasher_builder);
+    fn find(&self, key: &ImageResourceKey) -> Option<ResourceId> {
+        let hash = self.hasher_builder.hash_one(key);
         let slots = self.slots.borrow();
         let mut index = *self.by_hash.borrow().get(&hash)?;
         loop {
             let slot = &slots[index as usize];
             let resource = slot.resource.as_ref().expect("a hash names a live resource");
-            if resource.hash == hash && key.matches(&resource.key) {
+            if resource.hash == hash && *key == resource.key {
                 return Some(ResourceId::new(index, slot.generation));
             }
             index = resource.next_with_same_hash?;
@@ -301,12 +252,12 @@ impl CssImageResources {
         Some(id)
     }
 
-    fn add(&self, vm: &Vm, key: BorrowedKey<'_>, request: RequestRef) -> ResourceId {
+    fn add(&self, vm: &Vm, key: ImageResourceKey, request: RequestRef) -> ResourceId {
         debug_assert!(
-            self.find(key).is_none(),
+            self.find(&key).is_none(),
             "the caller adds only a resource that is not there yet"
         );
-        let hash = key.hash_with(&self.hasher_builder);
+        let hash = self.hasher_builder.hash_one(&key);
         let mut slots = self.slots.borrow_mut(vm);
         let index = self.free_slots.borrow_mut().pop().unwrap_or_else(|| {
             slots.push(Slot {
@@ -319,7 +270,7 @@ impl CssImageResources {
         let slot = &mut slots[index as usize];
         slot.generation = slot.generation.wrapping_add(1).max(1);
         slot.resource = Some(Resource {
-            key: key.to_owned(),
+            key,
             hash,
             next_with_same_hash: by_hash.insert(hash, index),
             request,
@@ -476,7 +427,7 @@ impl CssImageResources {
                 .resource
                 .as_ref()
                 .expect("the resource is live");
-            resource.key.url.to_vec()
+            resource.key.url.as_bytes().to_vec()
         } else {
             Vec::new()
         };
@@ -578,17 +529,11 @@ impl CssImageResources {
         // SAFETY: The resources hold their document, which is live.
         let document = unsafe { CppDocument::from_raw(this.document.as_ptr()) };
         // SAFETY: The caller lends a live style value.
-        let key = unsafe {
+        let ResolvedImage { key, source } = unsafe {
             libweb_rust::image_resource_key::image_resource_key(image, || document.url(), || document.base_url())
         }?;
-        let borrowed = BorrowedKey {
-            url: key.url.as_bytes(),
-            cross_origin: key.cross_origin,
-            integrity: key.integrity.as_deref(),
-            referrer_policy: key.referrer_policy,
-        };
-        if let Some(id) = this.find(borrowed).and_then(|id| this.for_new_user(vm, id)) {
-            *this.last_image.borrow_mut() = key.source.map(|source| (source, id));
+        if let Some(id) = this.find(&key).and_then(|id| this.for_new_user(vm, id)) {
+            *this.last_image.borrow_mut() = source.map(|source| (source, id));
             return Some(id);
         }
         // SAFETY: The document and the style value are live, and the URL is that many bytes.
@@ -596,8 +541,8 @@ impl CssImageResources {
             unsafe { web_css_fetch_style_image(this.document.as_ptr(), image, key.url.as_ptr(), key.url.len()) };
         // SAFETY: The fetch answers a live request.
         let request = unsafe { request_from_cell(request) };
-        let id = this.add(vm, borrowed, request);
-        *this.last_image.borrow_mut() = key.source.map(|source| (source, id));
+        let id = this.add(vm, key, request);
+        *this.last_image.borrow_mut() = source.map(|source| (source, id));
         let on_finish = OnceSteps::new(vm, LoadCaptures { resources: this, id }, |vm, captures| {
             CssImageResources::did_load(captures.resources, vm, captures.id);
         });
