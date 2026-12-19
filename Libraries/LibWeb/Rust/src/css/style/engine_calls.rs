@@ -169,6 +169,22 @@ pub(crate) struct UnpublishedInputs {
 }
 
 impl EngineWrite {
+    #[cfg(test)]
+    pub(crate) fn mint_element_for_test() -> Self {
+        let mut identities = super::identities::StyleNodeIdAllocator::default();
+        Self::MintStyleNodes(identities.mint_elements(1).0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text_arrival_for_test(node: StyleNodeID) -> Self {
+        Self::TextArrivals(Box::new([TextArrival {
+            node,
+            data: ak::Utf16String::default(),
+            is_in_user_agent_shadow_tree: false,
+            is_password_input: false,
+        }]))
+    }
+
     /// Whether the write may move a fact the host knows of the render state. What a text, an attribute name or an
     /// attribute value spells never does: it stages no style input and touches no layout box.
     pub(crate) fn may_move_facts(&self) -> bool {
