@@ -485,9 +485,13 @@ impl CssImageResources {
         unsafe { handler(owner, client.entry, image_data, url.as_ptr(), url.len(), flags) };
     }
 
-    /// Registers the entry `entry` of the client set in the slot `set` with the live resource `id`, and answers what
-    /// the entry is among its clients.
-    fn register_client(this: ResourcesRef, vm: &Vm, id: ResourceId, client: ClientRef) -> u32 {
+    /// Register the entry with the live resource and return its client index and the current image data.
+    fn register_client(
+        this: ResourcesRef,
+        vm: &Vm,
+        id: ResourceId,
+        client: ClientRef,
+    ) -> (u32, Option<NonNull<c_void>>) {
         let index = this.live_index(id).expect("a client registers with a live resource");
         let mut slots = this.slots.borrow_mut(vm);
         let resource = slots[index].resource.as_mut().expect("the slot is live");
@@ -503,7 +507,7 @@ impl CssImageResources {
         };
         resource.client_count += 1;
         Self::register_with_image_data_if_needed(this, vm, id, resource);
-        client_index
+        (client_index, resource.request.image_data())
     }
 
     fn unregister_client(&self, vm: &Vm, id: ResourceId, client_index: u32) {
@@ -692,22 +696,17 @@ pub unsafe extern "C" fn web_rust_css_image_resources_create_client_set(
                         entry.reported_to_paint_timing && entry.registration.map(|(previous_id, _)| previous_id) == id
                     })
             });
-        let registration = id.map(|id| {
+        let (registration, data) = if let Some(id) = id {
             let client = ClientRef {
                 set: set_index,
                 entry: u32::try_from(entry_index).expect("a client set has fewer than 2^32 entries"),
             };
-            (id, CssImageResources::register_client(resources, vm, id, client))
-        });
-        image_data[entry_index] = registration
-            .and_then(|(id, _)| {
-                let slots = resources.slots.borrow();
-                slots[id.index as usize]
-                    .resource
-                    .as_ref()
-                    .and_then(|resource| resource.request.image_data())
-            })
-            .map_or(core::ptr::null_mut(), NonNull::as_ptr);
+            let (index, data) = CssImageResources::register_client(resources, vm, id, client);
+            (Some((id, index)), data)
+        } else {
+            (None, None)
+        };
+        image_data[entry_index] = data.map_or(core::ptr::null_mut(), NonNull::as_ptr);
         entries.push(ClientEntry {
             registration,
             reports_to_paint_timing,
