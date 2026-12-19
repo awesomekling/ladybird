@@ -2548,14 +2548,14 @@ pub extern "C" fn rust_computed_size_absolute_length_px(size: &ComputedSize, pix
 /// at `offset` in the group's payload, or a constraint requiring the value to be one that leaves
 /// the payload's initial value standing.
 #[derive(Clone, Copy)]
-pub(crate) struct GroupFieldDescriptor {
-    pub(crate) property_id: u16,
-    pub(crate) offset: usize,
-    pub(crate) kind: GroupFieldKind,
+struct GroupFieldDescriptor {
+    property_id: u16,
+    offset: usize,
+    kind: GroupFieldKind,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum GroupFieldKind {
+enum GroupFieldKind {
     /// An enum stored as u8: the keyword's code through the converter. A keyword it rejects stays
     /// at the payload default for the Rust group builder to complete.
     EnumKeyword(fn(u16) -> Option<u8>),
@@ -2606,9 +2606,8 @@ fn appearance_without_compat(keyword: u16) -> Option<u8> {
         .filter(|appearance| matches!(*appearance, AUTO | MENULIST_BUTTON | NONE | TEXTFIELD))
 }
 
-/// The fields of each group the generic builder decodes, in the order the gather loop reads their
-/// values. Groups that build through bespoke calls have none.
-pub(crate) fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescriptor] {
+/// The fields and constraints of a style group, in the order the builder reads them.
+fn group_field_descriptors(group: usize) -> &'static [GroupFieldDescriptor] {
     use crate::css::css_enums as enums;
     use crate::css::css_enums::keyword as k;
     use GroupFieldKind::*;
@@ -5637,16 +5636,6 @@ impl<'a> GroupValuesWriter<'a> {
     }
 }
 
-/// One gathered value for the generic group builder: the computed value's
-/// data, plus the resolved raw color for color-kind fields.
-pub(crate) struct GroupValueEntry<'a> {
-    pub(crate) data: &'a RetainedStyleValueData,
-    pub(crate) resolved_color: u32,
-    pub(crate) has_resolved_color: bool,
-    pub(crate) resolved_number: f64,
-    pub(crate) has_resolved_number: bool,
-}
-
 /// One decoded write into a scratch payload, at an offset into it.
 #[derive(Clone, Copy)]
 enum GroupFieldPoke<'a> {
@@ -5660,154 +5649,192 @@ enum GroupFieldPoke<'a> {
     Data(usize, &'a RetainedStyleValueData),
 }
 
-pub(crate) const MAX_GROUP_FIELD_COUNT: usize = 48;
+const MAX_GROUP_FIELD_COUNT: usize = 48;
 
 /// The pokes of one group, which has at most `MAX_GROUP_FIELD_COUNT` fields.
 type GroupFieldPokes<'a> = smallvec::SmallVec<[GroupFieldPoke<'a>; MAX_GROUP_FIELD_COUNT]>;
 
-/// Decodes one group's gathered values against its descriptors into scratch
-/// pokes. Constraint descriptors (the Require kinds) fail the decode when the
-/// value diverges and constraints are enforced. A Rust group builder that
-/// completes complex members itself skips those constraints.
-fn decode_group_field_pokes<'a>(
-    descriptors: &[GroupFieldDescriptor],
-    values: &[GroupValueEntry<'a>],
-    enforce_constraints: bool,
-) -> Option<GroupFieldPokes<'a>> {
-    use crate::css::style_compute::px_length_unit;
-    use crate::css::style_value::StyleValueData;
-    use GroupFieldKind as Kind;
-    use GroupFieldPoke as Poke;
+/// The fields we can set directly from computed values. Some groups need extra work,
+/// for example when a border has a non-default line style. Keep the decoded fields in
+/// that case too, so the specialized builder only has to finish the group.
+pub(super) struct GroupBuilder<'a> {
+    group_index: usize,
+    pokes: GroupFieldPokes<'a>,
+    pub(super) needs_fill: bool,
+}
 
-    assert!(values.len() <= MAX_GROUP_FIELD_COUNT);
-    let mut pokes = GroupFieldPokes::new();
-    for (descriptor, value) in descriptors.iter().zip(values) {
-        let data = value.data.optional_data()?;
-        let offset = descriptor.offset;
-        let resolved_number = || value.has_resolved_number.then_some(value.resolved_number);
-        match descriptor.kind {
-            Kind::EnumKeyword(keyword_to_code) => {
-                match data {
-                    StyleValueData::Keyword { keyword } => match keyword_to_code(*keyword) {
-                        Some(code) => pokes.push(Poke::U8(offset, code)),
-                        // A keyword the converter rejects (the appearance compat keywords) stays
-                        // at the payload default; the Rust group builder owns the field.
-                        None if enforce_constraints => return None,
-                        None => {}
-                    },
-                    _ if enforce_constraints => return None,
-                    _ => {}
-                }
-            }
-            Kind::F32 => {
-                let StyleValueData::Number { value } = data else {
-                    return None;
-                };
-                pokes.push(Poke::F32(offset, *value as f32));
-            }
-            Kind::PixelLengthF64 => {
-                let length = match data {
-                    StyleValueData::Length { value, unit } if *unit == px_length_unit() => *value,
-                    StyleValueData::Calculated { .. } => {
-                        crate::css::calc::resolve_calculated_length_without_context(data, 0.0)?
+impl<'a> GroupBuilder<'a> {
+    pub(super) fn from_values(
+        group_index: usize,
+        values: &crate::css::table_group_builder::LonghandSource<'a>,
+        input: &crate::css::color_resolution::ColorResolutionInput,
+        used_color_scheme: u8,
+    ) -> Option<Self> {
+        use crate::css::style_compute::px_length_unit;
+        use crate::css::style_value::StyleValueData;
+        use crate::css::table_group_builder::{resolved_color, resolved_wrapped_number};
+        use GroupFieldKind as Kind;
+        use GroupFieldPoke as Poke;
+
+        let descriptors = group_field_descriptors(group_index);
+        assert!(descriptors.len() <= MAX_GROUP_FIELD_COUNT);
+        let mut builder = Self {
+            group_index,
+            pokes: GroupFieldPokes::new(),
+            needs_fill: false,
+        };
+        for descriptor in descriptors {
+            let handle = match descriptor.kind {
+                Kind::RetainedData => values.unmapped_handle(descriptor.property_id),
+                _ => values.handle(descriptor.property_id),
+            };
+            let data = handle.optional_data()?;
+            let offset = descriptor.offset;
+            match descriptor.kind {
+                Kind::EnumKeyword(keyword_to_code) => {
+                    // The specialized builder handles e.g. appearance compat keywords.
+                    if let StyleValueData::Keyword { keyword } = data
+                        && let Some(code) = keyword_to_code(*keyword)
+                    {
+                        builder.pokes.push(Poke::U8(offset, code));
+                    } else {
+                        builder.needs_fill = true;
                     }
-                    _ => return None,
-                };
-                pokes.push(Poke::F64(offset, length.max(0.0)));
-            }
-            Kind::CssPixels => match data {
-                StyleValueData::Length { value, unit } if *unit == px_length_unit() => pokes.push(Poke::I32(
-                    offset,
-                    crate::css::css_pixels::CssPixels::nearest_value_for(*value).raw_value(),
-                )),
-                // A value that is not a plain pixel length (the normal keyword, a percentage
-                // against font metrics) stays at the payload default; the Rust group builder owns
-                // the field.
-                _ if enforce_constraints => return None,
-                _ => {}
-            },
-            Kind::CssPixelsNonNegative => {
-                let StyleValueData::Length { value, unit } = data else {
-                    return None;
-                };
-                if *unit != px_length_unit() {
-                    return None;
                 }
-                pokes.push(Poke::I32(
-                    offset,
-                    crate::css::css_pixels::CssPixels::nearest_value_for(value.max(0.0)).raw_value(),
-                ));
-            }
-            Kind::U64 => {
-                // A plain integer, or a calculation that resolves to one without context.
-                let value = match data {
-                    StyleValueData::Integer { value } => *value,
-                    StyleValueData::Calculated { .. } => {
-                        crate::css::calc::resolve_calculated_integer_without_context(data)?
+                Kind::F32 => {
+                    let StyleValueData::Number { value } = data else {
+                        return None;
+                    };
+                    builder.pokes.push(Poke::F32(offset, *value as f32));
+                }
+                Kind::PixelLengthF64 => {
+                    let length = match data {
+                        StyleValueData::Length { value, unit } if *unit == px_length_unit() => *value,
+                        StyleValueData::Calculated { .. } => {
+                            crate::css::calc::resolve_calculated_length_without_context(data, 0.0)?
+                        }
+                        _ => return None,
+                    };
+                    builder.pokes.push(Poke::F64(offset, length.max(0.0)));
+                }
+                Kind::CssPixels => match data {
+                    StyleValueData::Length { value, unit } if *unit == px_length_unit() => {
+                        builder.pokes.push(Poke::I32(
+                            offset,
+                            crate::css::css_pixels::CssPixels::nearest_value_for(*value).raw_value(),
+                        ))
                     }
-                    _ => return None,
-                };
-                pokes.push(Poke::U64(offset, u64::try_from(value).ok()?));
-            }
-            Kind::Color => {
-                if value.has_resolved_color {
-                    pokes.push(Poke::U32(offset, value.resolved_color));
-                } else if enforce_constraints {
-                    return None;
-                }
-                // Otherwise a color the generic decoder cannot resolve stays at the payload
-                // default; the Rust group builder owns the field.
-            }
-            Kind::HeldColorOrKeyword(keyword) if matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword) =>
-                {}
-            Kind::HeldColor | Kind::HeldColorOrKeyword(_) => {
-                use crate::css::computed_value_types::StyleColor;
-                if matches!(data, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::CURRENTCOLOR)
-                {
-                    pokes.push(Poke::HeldColor(offset, StyleColor::CURRENT_COLOR));
-                } else if value.has_resolved_color {
-                    pokes.push(Poke::HeldColor(offset, StyleColor::rgba(value.resolved_color)));
-                } else if enforce_constraints {
-                    return None;
-                }
-            }
-            Kind::ResolvedF32 => pokes.push(Poke::F32(offset, resolved_number()? as f32)),
-            Kind::ResolvedF64 => pokes.push(Poke::F64(offset, resolved_number()?)),
-            Kind::ResolvedU8 => pokes.push(Poke::U8(offset, resolved_number()? as u8)),
-            Kind::RetainedData => pokes.push(Poke::Data(offset, value.data)),
-            Kind::KeywordEqualsBool(keyword) => {
-                let is_keyword =
-                    matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword);
-                pokes.push(Poke::U8(offset, is_keyword as u8));
-            }
-            Kind::RequireKeyword(_) | Kind::RequireZeroPx | Kind::RequireInitialValue if !enforce_constraints => {}
-            Kind::RequireKeyword(keyword) => {
-                // NB: Repeatable-list properties keep even a single computed item in a value list.
-                let data = match data {
-                    StyleValueData::ValueList { values, .. } if values.as_slice().len() == 1 => {
-                        values.as_slice()[0].data()
+                    // A value that is not a plain pixel length (the normal keyword, a percentage
+                    // against font metrics) stays at the payload default; the Rust group builder owns
+                    // the field.
+                    _ => builder.needs_fill = true,
+                },
+                Kind::CssPixelsNonNegative => {
+                    let StyleValueData::Length { value, unit } = data else {
+                        return None;
+                    };
+                    if *unit != px_length_unit() {
+                        return None;
                     }
-                    data => data,
-                };
-                if !matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword) {
-                    return None;
+                    builder.pokes.push(Poke::I32(
+                        offset,
+                        crate::css::css_pixels::CssPixels::nearest_value_for(value.max(0.0)).raw_value(),
+                    ));
                 }
-            }
-            Kind::RequireZeroPx => {
-                if !matches!(data, StyleValueData::Length { value, unit } if *unit == px_length_unit() && *value == 0.0)
-                {
-                    return None;
+                Kind::U64 => {
+                    // A plain integer, or a calculation that resolves to one without context.
+                    let value = match data {
+                        StyleValueData::Integer { value } => *value,
+                        StyleValueData::Calculated { .. } => {
+                            crate::css::calc::resolve_calculated_integer_without_context(data)?
+                        }
+                        _ => return None,
+                    };
+                    builder.pokes.push(Poke::U64(offset, u64::try_from(value).ok()?));
                 }
-            }
-            Kind::RequireInitialValue => {
-                if value.data.pointer() != crate::css::style_compute::initial_value_data(descriptor.property_id).cast()
-                {
-                    return None;
+                Kind::Color => {
+                    if let Some(color) = resolved_color(input, descriptor.property_id, data) {
+                        builder.pokes.push(Poke::U32(offset, color));
+                    } else {
+                        builder.needs_fill = true;
+                    }
+                    // Otherwise a color the generic decoder cannot resolve stays at the payload
+                    // default; the Rust group builder owns the field.
+                }
+                Kind::HeldColorOrKeyword(keyword) if matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword) =>
+                    {}
+                Kind::HeldColor | Kind::HeldColorOrKeyword(_) => {
+                    use crate::css::computed_value_types::StyleColor;
+                    if matches!(data, StyleValueData::Keyword { keyword } if *keyword == crate::css::css_enums::keyword::CURRENTCOLOR)
+                    {
+                        builder.pokes.push(Poke::HeldColor(offset, StyleColor::CURRENT_COLOR));
+                    } else if let Some(color) = resolved_color(input, descriptor.property_id, data) {
+                        builder.pokes.push(Poke::HeldColor(offset, StyleColor::rgba(color)));
+                    } else {
+                        builder.needs_fill = true;
+                    }
+                }
+                Kind::ResolvedF32 => builder
+                    .pokes
+                    .push(Poke::F32(offset, resolved_wrapped_number(data)? as f32)),
+                Kind::ResolvedF64 => builder.pokes.push(Poke::F64(offset, resolved_wrapped_number(data)?)),
+                Kind::ResolvedU8 => builder.pokes.push(Poke::U8(offset, used_color_scheme)),
+                Kind::RetainedData => builder.pokes.push(Poke::Data(offset, handle)),
+                Kind::KeywordEqualsBool(keyword) => {
+                    let is_keyword =
+                        matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword);
+                    builder.pokes.push(Poke::U8(offset, is_keyword as u8));
+                }
+                Kind::RequireKeyword(_) | Kind::RequireZeroPx | Kind::RequireInitialValue if builder.needs_fill => {}
+                Kind::RequireKeyword(keyword) => {
+                    // NB: Repeatable-list properties keep even a single computed item in a value list.
+                    let data = match data {
+                        StyleValueData::ValueList { values, .. } if values.as_slice().len() == 1 => {
+                            values.as_slice()[0].data()
+                        }
+                        data => data,
+                    };
+                    if !matches!(data, StyleValueData::Keyword { keyword: value_keyword } if *value_keyword == keyword)
+                    {
+                        builder.needs_fill = true;
+                    }
+                }
+                Kind::RequireZeroPx => {
+                    if !matches!(data, StyleValueData::Length { value, unit } if *unit == px_length_unit() && *value == 0.0)
+                    {
+                        builder.needs_fill = true;
+                    }
+                }
+                Kind::RequireInitialValue => {
+                    if handle.pointer() != crate::css::style_compute::initial_value_data(descriptor.property_id).cast()
+                    {
+                        builder.needs_fill = true;
+                    }
                 }
             }
         }
+        Some(builder)
     }
-    Some(pokes)
+
+    pub(super) fn finish(self, parent: GroupShares<'_>) -> *const c_void {
+        if self.pokes.is_empty() {
+            return share_default_group_payload(self.group_index, parent);
+        }
+        let mut scratch = ScratchPayload::new_default(self.group_index);
+        scratch.apply_pokes(&self.pokes);
+        share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
+    }
+
+    pub(super) fn finish_with<T: StyleGroupPayload>(
+        self,
+        fill: impl FnOnce(&mut T),
+        parent: GroupShares<'_>,
+    ) -> *const c_void {
+        let mut scratch = ScratchPayload::new_default(self.group_index);
+        scratch.apply_pokes(&self.pokes);
+        fill(scratch.values_mut::<T>());
+        share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
+    }
 }
 
 /// Applies decoded field pokes to a default-constructed scratch payload.
@@ -5850,62 +5877,12 @@ unsafe fn free_scratch_payload(group: usize, scratch: *mut c_void) {
     unsafe { destroy_allocation(group, scratch) }
 }
 
-/// Builds a style group payload generically from its registered field
-/// descriptors: decodes every descriptor's value (returning null for the C++
-/// population path when any value cannot be decoded or a constraint fails),
-/// default-constructs a scratch payload, pokes the simple fields, and shares
-/// the parent or default payload when the result compares equal.
-pub(crate) fn build_style_group(
-    group_index: usize,
-    values: &[GroupValueEntry<'_>],
-    parent: GroupShares<'_>,
-) -> *const c_void {
-    let build_or_reuse_group_payload = || {
-        let descriptors = group_field_descriptors(group_index);
-        if descriptors.len() != values.len() {
-            return None;
-        }
-        let pokes = decode_group_field_pokes(descriptors, values, true)?;
-
-        // A group whose descriptors are all satisfied constraints would
-        // scratch-build an exact copy of the default payload, so skip the
-        // allocation and share directly.
-        if pokes.is_empty() {
-            return Some(share_default_group_payload(group_index, parent));
-        }
-
-        let mut scratch = ScratchPayload::new_default(group_index);
-        scratch.apply_pokes(&pokes);
-        Some(share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish()))
-    };
-    build_or_reuse_group_payload().unwrap_or(std::ptr::null())
-}
-
 /// Shares one group's default payload - or the parent payload when
 /// it equals the default, keeping the identity - for a build whose inputs are
 /// all initial values.
 pub(crate) fn share_default_group_payload(group_index: usize, shares: GroupShares<'_>) -> *const c_void {
     share_matching_group_payload(group_index, shares, |candidate| candidate.equals(shares.default))
         .expect("the default payload equals itself")
-}
-
-/// Builds a Rust-native group whose descriptor-backed fields are completed by
-/// a Rust closure before the normal parent/default sharing checks.
-pub(crate) fn build_group_payload_with_rust_fill<T: StyleGroupPayload>(
-    group_index: usize,
-    values: &[GroupValueEntry<'_>],
-    fill: impl FnOnce(&mut T),
-    parent: GroupShares<'_>,
-) -> *const c_void {
-    let descriptors = group_field_descriptors(group_index);
-    assert_eq!(descriptors.len(), values.len());
-    let pokes = decode_group_field_pokes(descriptors, values, false)
-        .expect("computed values decode for every non-constraint descriptor");
-
-    let mut scratch = ScratchPayload::new_default(group_index);
-    scratch.apply_pokes(&pokes);
-    fill(scratch.values_mut::<T>());
-    share_equal_group_payload(scratch.as_ref(), parent).unwrap_or_else(|| scratch.publish())
 }
 
 impl ComputedSize {
