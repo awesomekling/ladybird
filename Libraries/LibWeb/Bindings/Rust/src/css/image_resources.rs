@@ -379,17 +379,16 @@ impl CssImageResources {
         if flags == 0 {
             return;
         }
-        // NB: The URL is copied only for paint timing, which is told of an image once.
-        let url = if flags & CLIENT_REPORT_TO_PAINT_TIMING != 0 {
+        // A handler can drop a client set. Hold the key until it returns, without borrowing the slots.
+        let key = (flags & CLIENT_REPORT_TO_PAINT_TIMING != 0).then(|| {
             let slots = self.slots.borrow();
             let resource = slots[id.index as usize]
                 .resource
                 .as_ref()
                 .expect("the resource is live");
-            resource.key.url.as_bytes().to_vec()
-        } else {
-            Vec::new()
-        };
+            resource.key.clone()
+        });
+        let url = key.as_ref().map_or(&[][..], |key| key.url.as_bytes());
         let image_data = image_data.map_or(core::ptr::null_mut(), NonNull::as_ptr);
         // SAFETY: The owner of a live set is live, and the image data, if any, is kept alive by the request.
         unsafe { handler(owner, client.entry, image_data, url.as_ptr(), url.len(), flags) };
