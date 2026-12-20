@@ -132,16 +132,9 @@ impl RetainedState {
         Some(self.host_of(parent).unwrap_or(parent))
     }
 
-    /// Whether the text node is in a user agent shadow tree.
     #[must_use]
-    pub fn text_is_in_user_agent_shadow_tree(&self, node: StyleNodeID) -> bool {
-        self.tree.text_is_in_user_agent_shadow_tree(node)
-    }
-
-    /// Whether the text node's data is empty, and whether it ends in white space.
-    #[must_use]
-    pub(crate) fn text_data_ends(&self, node: StyleNodeID) -> (bool, bool) {
-        self.tree.text_data_ends(node)
+    pub(crate) fn text_flags(&self, node: StyleNodeID) -> super::tree::TextFlags {
+        self.tree.text_flags(node)
     }
 
     /// The node's DOM children in order, text nodes included.

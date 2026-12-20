@@ -603,11 +603,7 @@ impl RetainedState {
     #[must_use]
     pub fn element_construction_facts(&self, node: StyleNodeID) -> u32 {
         if node.text_index().is_some() {
-            return if self.tree.text_is_in_user_agent_shadow_tree(node) {
-                super::bridge::element_construction_fact::IS_IN_USER_AGENT_SHADOW_TREE
-            } else {
-                0
-            };
+            return self.text_flags(node).construction_facts();
         }
         self.projection.construction_facts(node)
     }
@@ -903,7 +899,7 @@ impl RetainedState {
     /// Whether the text node's data is nothing but ASCII whitespace.
     #[must_use]
     pub fn text_is_ascii_whitespace(&self, node: StyleNodeID) -> bool {
-        self.tree.text_is_ascii_whitespace(node)
+        self.text_flags(node).is_ascii_whitespace()
     }
 
     /// Everything a text node's box renders from, taken in one borrow of the mirror.
@@ -918,7 +914,7 @@ impl RetainedState {
                 .then(|| self.text_language_tag(node))
                 .filter(|tag| !tag.is_empty())
                 .map(<[u16]>::to_vec),
-            is_password_input: self.tree.text_is_password_input(node),
+            is_password_input: self.text_flags(node).is_password_input(),
         }
     }
 
