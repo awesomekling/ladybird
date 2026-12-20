@@ -29,15 +29,6 @@ fn lang_value<'a>(_: &'a MainThread<'_>, element: NodeRef) -> &'a OptionalString
     unsafe { &*field }
 }
 
-/// The parent of `element` where it is an element, or the host of its parent where that is a shadow root.
-fn parent_or_shadow_host_element(element: NodeRef) -> Option<NodeRef> {
-    let parent = element.parent()?;
-    match parent.is_shadow_root() {
-        true => parent.host(),
-        false => parent.is_element().then_some(parent),
-    }
-}
-
 /// Where the language of an element comes from, as the steps of the language of a node find it.
 enum Source {
     Own(ak::Utf16String),
@@ -78,7 +69,7 @@ fn source_of_language(main_thread: &MainThread<'_>, element: NodeRef) -> Source 
     //      Use the language of that shadow root's host.
     // 4. If the node's parent element is not null
     //      Use the language of that parent element.
-    if let Some(parent) = parent_or_shadow_host_element(element) {
+    if let Some(parent) = element.parent_or_shadow_host_element() {
         return Source::Of(parent);
     }
 
@@ -121,7 +112,7 @@ pub(crate) fn language<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) ->
         while let Some(element) = current.filter(|&element| lang_value(main_thread, element).get().is_none()) {
             // SAFETY: As above.
             unsafe { lang_value(main_thread, element).replace(Some(value.clone())) };
-            current = parent_or_shadow_host_element(element);
+            current = element.parent_or_shadow_host_element();
         }
     }
     // If the resulting value is the empty string, then it must be interpreted as meaning that the language of the node is explicitly unknown.
@@ -143,7 +134,7 @@ pub(crate) fn invalidate_inclusive_ancestors(main_thread: &mut MainThread<'_>, e
             return;
         }
         invalidate(main_thread, element);
-        current = parent_or_shadow_host_element(element);
+        current = element.parent_or_shadow_host_element();
     }
 }
 

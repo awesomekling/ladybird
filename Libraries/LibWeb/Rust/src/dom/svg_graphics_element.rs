@@ -29,18 +29,6 @@ use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
 
-/// The element of the parent of `node`, or the host of the shadow root that is its parent.
-fn parent_or_shadow_host_element(node: NodeRef) -> Option<NodeRef> {
-    let parent = node.parent()?;
-    if parent.is_element() {
-        return Some(parent);
-    }
-    if parent.is_shadow_root() {
-        return parent.host();
-    }
-    None
-}
-
 /// https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement
 pub(crate) fn owner_svg_element(element: NodeRef) -> Option<NodeRef> {
     // The ownerSVGElement IDL attribute represents the nearest ancestor ‘svg’ element.
@@ -64,8 +52,8 @@ pub(crate) fn owner_svg_element(element: NodeRef) -> Option<NodeRef> {
             return None;
         }
     }
-    core::iter::successors(parent_or_shadow_host_element(element), |&element| {
-        parent_or_shadow_host_element(element)
+    core::iter::successors(element.parent_or_shadow_host_element(), |&element| {
+        element.parent_or_shadow_host_element()
     })
     .find(|element| element.class_id().is_a(NodeClassId::SVGSVGElement))
 }

@@ -716,6 +716,19 @@ impl NodeRef {
         )
     }
 
+    /// The parent element, or the host if the parent is a shadow root.
+    #[inline]
+    pub fn parent_or_shadow_host_element(self) -> Option<NodeRef> {
+        let parent = self.parent()?;
+        if parent.is_element() {
+            return Some(parent);
+        }
+        if parent.is_shadow_root() {
+            return parent.host();
+        }
+        None
+    }
+
     /// The parent of the node, or its host where it is a shadow root.
     #[inline(always)]
     pub fn parent_or_shadow_host(self) -> Option<NodeRef> {
