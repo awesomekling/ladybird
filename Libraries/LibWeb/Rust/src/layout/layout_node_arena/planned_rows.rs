@@ -386,9 +386,11 @@ impl LayoutNodeArena {
                 assert!(!metadata.occupied(), "a tree build filled a slot that is live");
                 metadata.generation = slot.generation();
                 metadata.set_occupied(true);
+                if row.slot_generation.get() != slot.generation() {
+                    stale_slot_access(slot, row.slot_generation.get(), "wrote")
+                }
+                // data_mut marks the row and its chunk for publication and advances the identity version.
                 *self.data_mut(index) = row;
-                // NB: A chunk the arena had is not marked for publication as a new one is.
-                self.write_shape(slot).mark_identity();
                 self.adopt_row_columns(slot, columns);
                 if let Some(labels) = labels {
                     self.set_node_pre_order_label(slot, labels.label(columns.pre_order_position));
