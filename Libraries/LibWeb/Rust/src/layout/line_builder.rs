@@ -2117,15 +2117,15 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         // "A sequence of collapsible spaces at the end of a line is removed"
         // NB: That happens before the line is aligned, so that its alignment doesn't count the spaces, and mirroring
         //     uses the retained line width, so that discarded trailing spaces don't become leading gaps.
-        if self.line(line_index).inline_length_before_block_ellipsis.is_none() {
-            self.line_mut(line_index).trim_trailing_whitespace();
+        let mut line = self.line_mut(line_index);
+        if line.inline_length_before_block_ellipsis.is_none() {
+            line.trim_trailing_whitespace();
         }
-        self.line_mut(line_index).reorder_bidi_fragments(self.context());
-        self.line_mut(line_index).measure_hanging_spaces();
+        line.reorder_bidi_fragments(self.context());
+        line.measure_hanging_spaces();
 
-        let current_line_block_size = if self.line(line_index).inline_length_before_block_ellipsis.is_some() {
-            self.line(line_index)
-                .visible_fragments()
+        let current_line_block_size = if line.inline_length_before_block_ellipsis.is_some() {
+            line.visible_fragments()
                 .map(|fragment| {
                     if fragment.is_atomic_inline {
                         fragment.box_cells().margin_box_block_size(false)
@@ -2139,6 +2139,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         } else {
             unclamped_line_block_size
         };
+        drop(line);
         let fitted_height = current_line_block_size.max(self.float_fit_height());
         if self.float_fit_trial && has_fragments {
             let line_before_alignment = self.line(line_index).clone();
