@@ -1424,6 +1424,26 @@ impl<'pass> NodeFacts<'pass> {
                 .is_some_and(|style| style.display().is_inline_outside())
     }
 
+    pub(super) fn participates_in_inline_layout(&self) -> bool {
+        self.is_inline() || self.is_floating_or_absolutely_positioned() || self.is_inline_flow_interrupting_block()
+    }
+
+    /// The child an inline formatting context visits before proceeding to the next sibling.
+    pub(super) fn first_inline_child(&self) -> Node {
+        let child = self.data().first_child.get();
+        if !child.is_invalid()
+            && NodeFacts::new(self.pass, child).participates_in_inline_layout()
+            && self.style().display().is_flow_inside()
+            && !self.is_inline_flow_interrupting_block()
+            && !self.is_atomic_inline()
+            && (!self.is_box() || !self.is_floating_or_absolutely_positioned())
+        {
+            child
+        } else {
+            NodeSlotId::INVALID
+        }
+    }
+
     pub(crate) fn is_atomic_inline(&self) -> bool {
         node_is_atomic_inline(self.data(), self.computed_values_view_if_styled())
     }

@@ -1684,10 +1684,6 @@ impl<'pass> InlineContentPreparer<'pass> {
         NodeFacts::new(self.pass, node)
     }
 
-    fn is_out_of_flow(&self, node: Node) -> bool {
-        self.facts(node).is_floating_or_absolutely_positioned()
-    }
-
     fn compute_is_unidirectional_left_to_right(&mut self) -> bool {
         let containing_block = self.block_container;
         let style = self.style(containing_block);
@@ -1704,7 +1700,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         while !node.is_invalid() {
             let facts = self.facts(node);
             if !facts.is_text_node() {
-                let style = self.style(node);
+                let style = facts.style();
                 if style.direction() == direction::RTL || style.unicode_bidi() != unicode_bidi::NORMAL {
                     return false;
                 }
@@ -1718,7 +1714,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                     break;
                 }
                 let facts = self.facts(node);
-                if facts.is_inline() || self.is_out_of_flow(node) || facts.is_inline_flow_interrupting_block() {
+                if facts.participates_in_inline_layout() {
                     break;
                 }
             }
@@ -1777,7 +1773,7 @@ impl<'pass> InlineContentPreparer<'pass> {
     }
 
     fn next_inline_node_in_pre_order(&mut self, current: Node, stay_within: Node) -> Node {
-        let child = self.skip_svg_resources(bidi::first_inline_child(self.pass, current));
+        let child = self.skip_svg_resources(self.facts(current).first_inline_child());
         if !child.is_invalid() {
             return child;
         }
@@ -1808,7 +1804,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 break;
             }
             let facts = self.facts(self.next_node);
-            if facts.is_inline() || self.is_out_of_flow(self.next_node) || facts.is_inline_flow_interrupting_block() {
+            if facts.participates_in_inline_layout() {
                 break;
             }
         }
@@ -1821,8 +1817,8 @@ impl<'pass> InlineContentPreparer<'pass> {
                 && facts.has_box_model_metrics()
                 && !facts.is_break_node()
                 && !facts.is_word_break_opportunity_node()
-                && self.style(self.next_node).display().is_flow_inside()
-                && !self.is_out_of_flow(self.next_node)
+                && facts.style().display().is_flow_inside()
+                && !facts.is_floating_or_absolutely_positioned()
                 && !facts.is_atomic_inline()
             {
                 self.enter_node_with_box_model_metrics(self.next_node);
@@ -1844,7 +1840,7 @@ impl<'pass> InlineContentPreparer<'pass> {
         facts: NodeFacts<'pass>,
         chunks: &'chunks mut text_chunker::ChunkedText,
     ) -> TextNodeContext<'pass, 'chunks> {
-        let style = self.style(self.pass.parent(text_node));
+        let style = self.style(facts.data().parent.get());
         let content = self.pass.text_content(text_node);
         let should_collapse_whitespace = matches!(
             style.white_space_collapse(),

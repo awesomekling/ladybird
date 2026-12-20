@@ -294,7 +294,7 @@ impl InlineContent {
         while !node.is_invalid() {
             let facts = NodeFacts::new(pass, node);
             if facts.is_text_node() {
-                let style = StyleValues::for_node(pass, pass.parent(node));
+                let style = StyleValues::for_node(pass, facts.data().parent.get());
                 let text = &pass.text_content(node).text;
                 builder.append_text(node, text, style);
             } else if facts.is_floating_or_absolutely_positioned() || facts.is_svg_mask_box() {
@@ -306,14 +306,14 @@ impl InlineContent {
             } else if facts.is_word_break_opportunity_node() {
                 builder.text.push(0x200b); // ZERO WIDTH SPACE
             } else if facts.is_fragmented_inline() {
-                let style = StyleValues::for_node(pass, node);
+                let style = facts.style();
                 builder.enter(node, Controls::for_style(style.unicode_bidi(), style.direction()));
             } else if facts.is_box()
                 && (!facts.is_list_item_marker_box()
                     || facts.list_marker_is_inside()
-                    || NodeFacts::new(pass, pass.parent(node)).is_fragmented_inline())
+                    || NodeFacts::new(pass, facts.data().parent.get()).is_fragmented_inline())
             {
-                let style = StyleValues::for_node(pass, node);
+                let style = facts.style();
                 let character = if replaced_inline_is_strong(facts, style) {
                     if style.direction() == direction::RTL {
                         0x200f
@@ -326,7 +326,7 @@ impl InlineContent {
                 builder.append(node, 0, &[character], false);
             }
 
-            let child = first_inline_child(pass, node);
+            let child = facts.first_inline_child();
             if !child.is_invalid() && !facts.is_svg_mask_box() {
                 node = child;
                 continue;
@@ -346,28 +346,6 @@ impl InlineContent {
             }
         }
         builder.content
-    }
-}
-
-/// The child an inline formatting context visits before proceeding to the next sibling.
-pub(super) fn first_inline_child(pass: &LayoutPass<'_>, node: Node) -> Node {
-    let child = pass.first_child(node);
-    if child.is_invalid() {
-        return child;
-    }
-    let facts = NodeFacts::new(pass, node);
-    let child_facts = NodeFacts::new(pass, child);
-    if (child_facts.is_inline()
-        || child_facts.is_inline_flow_interrupting_block()
-        || child_facts.is_floating_or_absolutely_positioned())
-        && StyleValues::for_node(pass, node).display().is_flow_inside()
-        && !facts.is_inline_flow_interrupting_block()
-        && !facts.is_atomic_inline()
-        && (!facts.is_box() || !facts.is_floating_or_absolutely_positioned())
-    {
-        child
-    } else {
-        NodeSlotId::INVALID
     }
 }
 
