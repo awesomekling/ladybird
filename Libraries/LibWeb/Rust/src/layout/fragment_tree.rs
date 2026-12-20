@@ -1729,18 +1729,27 @@ fn links_moved_to_content_size(
     children
 }
 
-/// The links `children` of a fragment of `node` whose content box has the physical size `content_size`, where the
-/// fragments of the boxes it contains place the links of its other boxes that awaited its size.
-fn place_links_awaiting_size_of(
+/// Place the links that awaited the size of `node`, and note any links this fragment holds for other containing blocks.
+fn place_outer_links(
     pass: &LayoutPass<'_>,
     node: crate::layout::node_data::NodeSlotId,
     content_size: FfiCssPixelSize,
-    mut children: Vec<FragmentLink>,
-) -> Vec<FragmentLink> {
-    for link in &mut children {
-        if link.placement.containing_block != node
-            || link.fragment.outer_links != OuterLinks::AwaitingContainingBlockSize
-        {
+    children: &mut [FragmentLink],
+    awaits_containing_block_size: bool,
+) -> OuterLinks {
+    let mut outer_links = OuterLinks::None;
+    for link in children {
+        if link.placement.containing_block != node {
+            if !link.placement.containing_block.is_invalid() {
+                outer_links = if awaits_containing_block_size {
+                    OuterLinks::AwaitingContainingBlockSize
+                } else {
+                    OuterLinks::Placed
+                };
+            }
+            continue;
+        }
+        if link.fragment.outer_links != OuterLinks::AwaitingContainingBlockSize {
             continue;
         }
         let shift = shift_of_contents(
@@ -1750,7 +1759,7 @@ fn place_links_awaiting_size_of(
         );
         link.fragment = fragment_with_contained_links_moved(pass, &link.fragment, node, shift, OuterLinks::Placed);
     }
-    children
+    outer_links
 }
 
 /// Builds the fragment of `node` around `children`, whose offsets are physical. Where `awaits_containing_block_size`,
@@ -1758,7 +1767,7 @@ fn place_links_awaiting_size_of(
 fn snapshot_fragment(
     pass: &LayoutPass<'_>,
     node: crate::layout::node_data::NodeSlotId,
-    children: Vec<FragmentLink>,
+    mut children: Vec<FragmentLink>,
     geometry: PhysicalFragmentGeometry,
     breaks: BreakFacts,
     payload: PendingPayload,
@@ -1766,7 +1775,13 @@ fn snapshot_fragment(
 ) -> std::sync::Arc<Fragment> {
     let PhysicalFragmentGeometry { sides, line_data } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
-    let mut children = place_links_awaiting_size_of(pass, node, sides.content_size, children);
+    let outer_links = place_outer_links(
+        pass,
+        node,
+        sides.content_size,
+        &mut children,
+        awaits_containing_block_size,
+    );
     if line_clamp.has_line_clamp_point() && !breaks.continues_in_next {
         line_clamp_edge::clip_floats_at_block_end_content_edge(
             pass,
@@ -1776,13 +1791,6 @@ fn snapshot_fragment(
             &mut children,
         );
     }
-    let outer_links = if !fragment_overflow::holds_links_of_outer_containing_blocks(node, &children) {
-        OuterLinks::None
-    } else if awaits_containing_block_size {
-        OuterLinks::AwaitingContainingBlockSize
-    } else {
-        OuterLinks::Placed
-    };
     let mut fragment = Fragment {
         identity: 0,
         node,
