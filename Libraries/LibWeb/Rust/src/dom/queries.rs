@@ -251,12 +251,26 @@ pub unsafe extern "C" fn rust_dom_shadow_including_root(node: &NodeCell) -> &Nod
     unsafe { &*core::ptr::from_ref(shadow_including_root(node).cell()) }
 }
 
+/// The parent in the flat tree for DOM::Node::flat_tree_parent().
+///
+/// # Safety
+///
+/// The node must be live, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_dom_flat_tree_parent(node: &NodeCell) -> Option<&NodeCell> {
+    // SAFETY: Guaranteed by the caller.
+    let (_, node) = unsafe { main_thread_and_node(node) };
+    // SAFETY: The flat tree parent is live as long as the node is.
+    flat_tree_parent(node).map(|parent| unsafe { &*core::ptr::from_ref(parent.cell()) })
+}
+
 /// The parent of `node` in the flat tree, as the flat tree is built from the steps below: the node that appends it to
 /// the pending nodes, if any.
 /// https://drafts.csswg.org/css-shadow-1/#flat-tree
 pub(crate) fn flat_tree_parent(node: NodeRef) -> Option<NodeRef> {
     // AD-HOC: A shadow root is not part of the flat tree, but some walks start at one. Continue them at the host, as its
-    //         shadow-including parent.
+    //         shadow-including parent. Scrolling a text fragment in a shadow tree into view relies on this.
+    //         https://github.com/WICG/scroll-to-text-fragment/issues/190
     if node.is_shadow_root() {
         return node.host();
     }

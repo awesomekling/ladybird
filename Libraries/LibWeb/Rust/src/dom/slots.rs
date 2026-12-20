@@ -1129,18 +1129,6 @@ pub unsafe extern "C" fn rust_dom_find_a_slot(slottable: &NodeCell, open: bool) 
 }
 
 /// Whether finding slottables for `slot` finds any.
-///
-/// # Safety
-///
-/// The slot must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_slot_finds_slottables(slot: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let (_, slot) = unsafe { main_thread_and_node(slot) };
-    slot_finds_slottables(slot)
-}
-
-/// Whether finding slottables for `slot` finds any.
 /// https://dom.spec.whatwg.org/#find-slottables
 pub(crate) fn slot_finds_slottables(slot: NodeRef) -> bool {
     find_slottables(slot, |_| ControlFlow::Break(())).is_break()
