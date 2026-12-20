@@ -208,22 +208,36 @@ impl<T: Clone + Default, const CHUNK: usize> CowColumn<T, CHUNK> {
     /// and the chunk where a snapshot shares them.
     #[inline]
     fn owned_row(&mut self, index: usize) -> Option<&mut T> {
-        let chunk = self.owned_chunk(index / CHUNK)?;
-        // SAFETY: See `owned_chunk`. `&mut self` keeps any other reference into the column from being live.
-        Some(unsafe { &mut (*chunk).0[index % CHUNK] })
+        self.try_edit_row(index, true).ok()
     }
 
-    /// The chunk at `chunk_index`, made the column's own as [`Self::owned_row`] makes a row's. It stays unshared and
+    /// Lends the row in place, or gives the column back for a read if the row is absent
+    /// or its chunk would have to be copied and we have yet to see if the row changes.
+    #[inline]
+    fn try_edit_row(&mut self, index: usize, copy_shared: bool) -> Result<&mut T, &mut Self> {
+        let Some(chunk) = self.owned_chunk(index / CHUNK, copy_shared) else {
+            return Err(self);
+        };
+        // SAFETY: See `owned_chunk`. `&mut self` keeps any other reference into the column from being live.
+        Ok(unsafe { &mut (*chunk).0[index % CHUNK] })
+    }
+
+    /// The column's own chunk at `chunk_index`, or `None` if absent or if the chunk
+    /// would need copying and `copy_shared` is false. It stays unshared and
     /// in place until the column is shared or a chunk is put in its place, neither of which happens through `&self`.
     #[inline]
-    fn owned_chunk(&mut self, chunk_index: usize) -> Option<*mut Chunk<T, CHUNK>> {
+    fn owned_chunk(&mut self, chunk_index: usize, copy_shared: bool) -> Option<*mut Chunk<T, CHUNK>> {
         if chunk_index >= self.chunk_count {
             return None;
         }
-        self.version += 1;
         if !self.names_chunk(chunk_index) {
-            self.make_chunk_own(chunk_index)?;
+            if copy_shared {
+                self.make_chunk_own(chunk_index)?;
+            } else if !self.claim_chunk(chunk_index) {
+                return None;
+            }
         }
+        self.version += 1;
         let chunk = self.spine[chunk_index / GROUP].chunks[chunk_index % GROUP].as_ref()?;
         // NB: The chunk, its group and the spine have not been shared since they were made unique: the chunk names the
         //     column's token, and sharing the column takes a new one.
@@ -245,18 +259,11 @@ impl<T: Clone + Default, const CHUNK: usize> CowColumn<T, CHUNK> {
         Some(())
     }
 
-    /// Whether the row at `index` is in a chunk no snapshot shares, marking the chunk so if it is.
-    /// Returns `None` if the column does not hold the row.
-    fn owns_chunk_of(&mut self, index: usize) -> Option<bool> {
-        let chunk_index = index / CHUNK;
-        if chunk_index >= self.chunk_count {
-            return None;
-        }
-        if self.names_chunk(chunk_index) {
-            return Some(true);
-        }
+    /// Tries to take ownership of the chunk, its group and the spine without copying.
+    #[cold]
+    fn claim_chunk(&mut self, chunk_index: usize) -> bool {
         let edit_token = *self.edit_token.get_mut();
-        let owned = Arc::get_mut(&mut self.spine)
+        Arc::get_mut(&mut self.spine)
             .and_then(|spine| Arc::get_mut(&mut spine[chunk_index / GROUP]))
             .is_some_and(|group| {
                 let unique = group.chunks[chunk_index % GROUP]
@@ -266,11 +273,7 @@ impl<T: Clone + Default, const CHUNK: usize> CowColumn<T, CHUNK> {
                     group.owners[chunk_index % GROUP] = edit_token;
                 }
                 unique
-            });
-        if owned {
-            self.version += 1;
-        }
-        Some(owned)
+            })
     }
 
     /// Grows the column to hold at least `len` rows, the new ones default. A column never
@@ -384,19 +387,22 @@ impl<T: Clone + Default + PartialEq, const CHUNK: usize> CowColumn<T, CHUNK> {
     /// shares only if the row changes, copying the chunk then. `None` if the column does not hold
     /// the row.
     pub(crate) fn set(&mut self, index: usize, value: T) -> Option<()> {
-        if self.owns_chunk_of(index)? || *self.get(index)? != value {
-            *self.owned_row(index)? = value;
-        }
-        Some(())
+        self.replace(index, value).map(drop)
     }
 
     /// Sets the row at `index` as [`Self::set`] does, answering what the row held. `None` if the column does not hold
     /// the row.
     pub(crate) fn replace(&mut self, index: usize, value: T) -> Option<T> {
-        if self.owns_chunk_of(index)? || *self.get(index)? != value {
-            return Some(std::mem::replace(self.owned_row(index)?, value));
-        }
-        Some(value)
+        let row = match self.try_edit_row(index, false) {
+            Ok(row) => row,
+            Err(column) => {
+                if *column.get(index)? == value {
+                    return Some(value);
+                }
+                column.owned_row(index)?
+            }
+        };
+        Some(std::mem::replace(row, value))
     }
 
     /// Stops storing the chunk at `chunk_index` if every row of it is the default, which the rows go on reading as.
@@ -451,7 +457,10 @@ impl<T: Clone + Default + PartialEq, const CHUNK: usize> ColumnWriter<'_, T, CHU
         if chunk_index != self.chunk_index {
             self.column.grow_to(index + 1);
             // NB: Making the row's chunk the column's own advances the version, as a write to it does.
-            self.chunk = self.column.owned_chunk(chunk_index).expect("the column was grown");
+            self.chunk = self
+                .column
+                .owned_chunk(chunk_index, true)
+                .expect("the column was grown");
             self.chunk_index = chunk_index;
         }
         // SAFETY: The chunk is the column's own, and stays unshared and in place while the writer borrows the column
@@ -475,17 +484,19 @@ pub(crate) enum RowMut<'a, T: Clone + Default + PartialEq, const CHUNK: usize> {
 impl<'a, T: Clone + Default + PartialEq, const CHUNK: usize> RowMut<'a, T, CHUNK> {
     /// The row at `index` of `column`. `None` if the column does not hold it.
     pub(crate) fn new(column: &'a mut CowColumn<T, CHUNK>, index: usize) -> Option<Self> {
-        if column.owns_chunk_of(index)? {
-            // Taking the mutable borrow advances the version once for all writes through the guard.
-            // Nothing can publish the column while the guard holds the borrow.
-            return Some(Self::InPlace(column.owned_row(index)?));
+        match column.try_edit_row(index, false) {
+            // Nothing can publish the column while the guard holds the borrow. Taking it
+            // advances the version once for all writes through the guard.
+            Ok(row) => Some(Self::InPlace(row)),
+            Err(column) => {
+                let row = column.get(index)?.clone();
+                Some(Self::Staged {
+                    column,
+                    index,
+                    row: Some(row),
+                })
+            }
         }
-        let row = column.get(index)?.clone();
-        Some(Self::Staged {
-            column,
-            index,
-            row: Some(row),
-        })
     }
 }
 
@@ -887,6 +898,24 @@ mod tests {
         assert!(!Arc::ptr_eq(chunk(&column.spine, 1), chunk(&snapshot.spine, 1)));
         assert_eq!(rows(&snapshot, 8), [1, 2, 3, 4, 5, 6, 7, 8]);
         assert_eq!(rows(&column.publish(), 8), [1, 2, 3, 4, 5, 6, 8, 8]);
+    }
+
+    #[test]
+    fn replacing_a_row_in_a_fork_copies_only_when_needed() {
+        let column = column_of(&[1, 2, 3, 4]);
+        let mut fork = column.clone();
+        let initial_version = fork.version();
+        assert_eq!(fork.replace(4, 9), None);
+        assert_eq!(fork.replace(0, 1), Some(1));
+        assert_eq!(fork.version(), initial_version);
+        assert!(Arc::ptr_eq(&column.spine, &fork.spine));
+
+        assert_eq!(fork.replace(1, 12), Some(2));
+        let copied = Arc::as_ptr(chunk(&fork.spine, 0));
+        assert_eq!(fork.replace(1, 13), Some(12));
+        assert_eq!(Arc::as_ptr(chunk(&fork.spine, 0)), copied);
+        assert_eq!(column.get(1), Some(&2));
+        assert_eq!(fork.get(1), Some(&13));
     }
 
     #[test]
