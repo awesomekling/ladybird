@@ -2593,12 +2593,13 @@ impl RunFragmentBuilder {
             } else {
                 Vec::new()
             };
-            if let Some(pending_fragment) = pending_fragments.get_mut(&placed.slot_index()) {
-                taken.extend(
-                    pending_fragment
-                        .pending_abspos
-                        .extract_if(.., |entry| containing_block_is_owned_and_placed(entry)),
-                );
+            if let Some(fragment) = pending_fragments.get_mut(&placed.slot_index()) {
+                let pending = &mut fragment.pending_abspos;
+                // When all the children are ready together, keep them in the vector we collected them in.
+                if taken.is_empty() && pending.iter().all(containing_block_is_owned_and_placed) {
+                    return std::mem::take(pending);
+                }
+                taken.extend(pending.extract_if(.., |entry| containing_block_is_owned_and_placed(entry)));
             }
             taken
         });
