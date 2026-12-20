@@ -7582,33 +7582,32 @@ impl<'pass> BlockFormattingContext<'pass> {
         //               The siblings that answer are the first of each kind that can be laid out ahead at all: a memo
         //               stands under the stamp of this walk, which a stored run of the child's own shape may outlive.
         // NB: A box built since the last layout was never laid out, but is not marked for layout.
-        let arena = pass.arena();
-        let is_clean = |child| !arena.node_needs_layout_update(child) && pass.has_committed_fragment_link(child);
         let mut kept_by_kind: [Option<bool>; 2] = [None, None];
-        for child in pass
-            .siblings_from(first_child, Node::INVALID)
-            .filter(|&child| is_clean(child))
-        {
-            let kind = &mut kept_by_kind[usize::from(self.keeps_memo_ahead(child))];
-            if kind.is_none() {
-                *kind = match self.plan_of_child_ahead(
-                    child,
-                    block_container,
-                    child_input,
-                    containing_block_position_in_root,
-                ) {
-                    ChildAheadPlan::ReusesStoredLayout => Some(true),
-                    ChildAheadPlan::Job(_) => Some(false),
-                    ChildAheadPlan::NotEligible => None,
-                };
+        let siblings = pass.siblings_from(first_child, Node::INVALID).filter(|&child| {
+            let data = pass.node_data(child);
+            if node_facts::has_flag(data, NodeFlag::NeedsLayoutUpdate)
+                || !node_facts::has_flag(data, NodeFlag::HasCommittedFragmentLink)
+            {
+                return true;
             }
-            if kept_by_kind.iter().all(Option::is_some) {
-                break;
+            let kept = &mut kept_by_kind[usize::from(self.keeps_memo_ahead(child))];
+            if let Some(kept) = *kept {
+                return !kept;
             }
-        }
-        let siblings = pass
-            .siblings_from(first_child, Node::INVALID)
-            .filter(|&child| !is_clean(child) || kept_by_kind[usize::from(self.keeps_memo_ahead(child))] != Some(true));
+            let reuses = match self.plan_of_child_ahead(
+                child,
+                block_container,
+                child_input,
+                containing_block_position_in_root,
+            ) {
+                ChildAheadPlan::ReusesStoredLayout => true,
+                ChildAheadPlan::Job(_) => false,
+                // This child cannot be a job or answer for a later sibling.
+                ChildAheadPlan::NotEligible => return false,
+            };
+            *kept = Some(reuses);
+            !reuses
+        });
         let jobs: Vec<_> = parallel_layout::fork_candidates(&pass, siblings, |child| child)
             .into_iter()
             .filter_map(|child| {
