@@ -408,7 +408,7 @@ impl<T: Clone + Default + PartialEq, const CHUNK: usize> CowColumn<T, CHUNK> {
     }
 
     /// The row at `index`, for writing. See [`RowMut`].
-    pub(crate) fn row_mut(&mut self, index: usize) -> Option<RowMut<&mut Self, T, CHUNK>> {
+    pub(crate) fn row_mut(&mut self, index: usize) -> Option<RowMut<'_, T, CHUNK>> {
         RowMut::new(self, index)
     }
 
@@ -462,25 +462,22 @@ impl<T: Clone + Default + PartialEq, const CHUNK: usize> ColumnWriter<'_, T, CHU
 
 /// A row of a [`CowColumn`], for writing. While a snapshot shares the row's chunk, the writes go
 /// to a copy of the row, and the row is set from it when the guard drops, copying the chunk only if
-/// the row changed. In a chunk the column owns, they go to the row in place. `C` is how the guard
-/// holds the column: `&mut` it, or a `RefMut` of it.
-pub(crate) struct RowMut<C, T, const CHUNK: usize>
+/// the row changed. In a chunk the column owns, they go to the row in place.
+pub(crate) struct RowMut<'a, T, const CHUNK: usize>
 where
-    C: DerefMut<Target = CowColumn<T, CHUNK>>,
     T: Clone + Default + PartialEq,
 {
-    column: C,
+    column: &'a mut CowColumn<T, CHUNK>,
     index: usize,
     staged: Option<T>,
 }
 
-impl<C, T, const CHUNK: usize> RowMut<C, T, CHUNK>
+impl<'a, T, const CHUNK: usize> RowMut<'a, T, CHUNK>
 where
-    C: DerefMut<Target = CowColumn<T, CHUNK>>,
     T: Clone + Default + PartialEq,
 {
-    /// The row at `index` of the column `column` holds. `None` if the column does not hold it.
-    pub(crate) fn new(mut column: C, index: usize) -> Option<Self> {
+    /// The row at `index` of `column`. `None` if the column does not hold it.
+    pub(crate) fn new(column: &'a mut CowColumn<T, CHUNK>, index: usize) -> Option<Self> {
         let staged = if column.owns_chunk_of(index)? {
             None
         } else {
@@ -490,9 +487,8 @@ where
     }
 }
 
-impl<C, T, const CHUNK: usize> Deref for RowMut<C, T, CHUNK>
+impl<T, const CHUNK: usize> Deref for RowMut<'_, T, CHUNK>
 where
-    C: DerefMut<Target = CowColumn<T, CHUNK>>,
     T: Clone + Default + PartialEq,
 {
     type Target = T;
@@ -506,9 +502,8 @@ where
     }
 }
 
-impl<C, T, const CHUNK: usize> DerefMut for RowMut<C, T, CHUNK>
+impl<T, const CHUNK: usize> DerefMut for RowMut<'_, T, CHUNK>
 where
-    C: DerefMut<Target = CowColumn<T, CHUNK>>,
     T: Clone + Default + PartialEq,
 {
     #[inline]
@@ -523,9 +518,8 @@ where
     }
 }
 
-impl<C, T, const CHUNK: usize> Drop for RowMut<C, T, CHUNK>
+impl<T, const CHUNK: usize> Drop for RowMut<'_, T, CHUNK>
 where
-    C: DerefMut<Target = CowColumn<T, CHUNK>>,
     T: Clone + Default + PartialEq,
 {
     fn drop(&mut self) {
