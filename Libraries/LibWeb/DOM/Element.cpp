@@ -2383,14 +2383,17 @@ void Element::update_hover_link()
 
 void Element::set_style_node_id(CSS::StyleNodeID style_node_id)
 {
-    if (m_core.style_node_id == style_node_id)
-        return;
-    if (auto* own = own_published_presentational_hint_properties())
-        own->clear();
-    if (auto* rare_data = element_rare_data(); rare_data && rare_data->additional_data)
-        rare_data->additional_data->published_presentational_hint_properties.clear();
-    forget_published_effect_descriptions();
     auto old_style_node_id = m_core.style_node_id;
+    if (old_style_node_id == style_node_id)
+        return;
+    // Hints and animation effects can only have been published under a style node identity.
+    if (old_style_node_id != 0) {
+        if (auto* own = own_published_presentational_hint_properties())
+            own->clear();
+        if (auto* rare_data = element_rare_data(); rare_data && rare_data->additional_data)
+            rare_data->additional_data->published_presentational_hint_properties.clear();
+        forget_published_effect_descriptions();
+    }
     m_core.style_node_id = style_node_id;
     // The arrival walk clears marks on reused identities when it mints them. Only an element that
     // already had an identity may have bindings to update or box presence to commit.
