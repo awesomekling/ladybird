@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<style>
+    .line { width: 10ch; font: 16px/20px monospace; }
+    span { padding-inline: 5px 2px; }
+</style>
+<div class="line">abc <span><span></span><bdi>אב</bdi><wbr> de</span> <span>fgh</span></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const line = document.querySelector(".line");
+        function fragments(block) {
+            const origin = block.getBoundingClientRect();
+            const boxes = Array.from(block.querySelectorAll("*"));
+            return boxes.map(box => Array.from(box.getClientRects(), rect =>
+                [rect.left - origin.left, rect.top - origin.top, rect.width, rect.height]));
+        }
+
+        function check() {
+            const laidOut = fragments(line);
+            const copy = line.cloneNode(true);
+            line.after(copy);
+            println(JSON.stringify(laidOut) === JSON.stringify(fragments(copy)));
+            copy.remove();
+        }
+
+        check();
+        line.dir = "rtl";
+        check();
+        line.querySelector("bdi").textContent = "abc";
+        line.style.width = "6ch";
+        check();
+        line.dir = "ltr";
+        line.querySelector("bdi").style.position = "absolute";
+        check();
+    });
+</script>

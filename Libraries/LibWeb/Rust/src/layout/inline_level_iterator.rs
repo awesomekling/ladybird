@@ -1441,8 +1441,8 @@ struct InlineContentPreparer<'pass> {
     pass: &'pass LayoutPass<'pass>,
     block_container: Node,
     buffers: InlineContentPreparationBuffers,
-    current_node: Node,
-    next_node: Node,
+    current_node: Option<NodeFacts<'pass>>,
+    next_node: Option<NodeFacts<'pass>>,
     bidi: bidi::InlineContent,
     is_unidirectional_left_to_right: bool,
     walks_within_item: bool,
@@ -1588,8 +1588,8 @@ impl PreparedInlineContent {
             pass,
             block_container,
             buffers: pass.take_inline_content_preparation_buffers(),
-            next_node: pass.first_child(block_container),
-            current_node: NodeSlotId::INVALID,
+            next_node: None,
+            current_node: None,
             bidi: bidi::InlineContent::default(),
             is_unidirectional_left_to_right: false,
             walks_within_item: false,
@@ -1602,7 +1602,7 @@ impl PreparedInlineContent {
             code_unit_before_previous_text: None,
             code_unit_before_text: None,
         };
-        preparer.next_node = preparer.skip_svg_resources(preparer.next_node);
+        preparer.next_node = preparer.skip_svg_resources(pass.first_child(block_container));
         preparer.is_unidirectional_left_to_right = preparer.compute_is_unidirectional_left_to_right();
         if !preparer.is_unidirectional_left_to_right {
             preparer.bidi = bidi::InlineContent::resolve(pass, block_container, inline_basis);
@@ -1696,28 +1696,23 @@ impl<'pass> InlineContentPreparer<'pass> {
             return false;
         }
 
-        let mut node = self.next_node;
-        while !node.is_invalid() {
-            let facts = self.facts(node);
+        let mut next = self.next_node;
+        while let Some(facts) = next {
             if !facts.is_text_node() {
                 let style = facts.style();
                 if style.direction() == direction::RTL || style.unicode_bidi() != unicode_bidi::NORMAL {
                     return false;
                 }
-            } else if self.pass.text_content(node).features.may_require_bidi_processing {
+            } else if self
+                .pass
+                .text_content(facts.node())
+                .features
+                .may_require_bidi_processing
+            {
                 return false;
             }
 
-            loop {
-                node = self.next_inline_node_in_pre_order(node, containing_block);
-                if node.is_invalid() {
-                    break;
-                }
-                let facts = self.facts(node);
-                if facts.participates_in_inline_layout() {
-                    break;
-                }
-            }
+            next = self.next_inline_node(facts);
         }
         true
     }
@@ -1737,18 +1732,18 @@ impl<'pass> InlineContentPreparer<'pass> {
         // The walk looks one node ahead, so a box usually ends while its last item is the current node. An inline box
         // or an empty text node without a caret fragment has no item of its own. Its end edges precede the next item
         // rather than follow that item's content.
-        let before_item = !self.current_node.is_invalid() && {
-            let facts = self.facts(self.current_node);
+        let before_item = self.current_node.is_some_and(|facts| {
             facts.is_fragmented_inline()
                 || (facts.is_text_node()
                     && !facts.produces_line_box_fragment_when_empty()
-                    && self.pass.text_content(self.current_node).text.is_empty())
-        };
+                    && self.pass.text_content(facts.node()).text.is_empty())
+        });
         // NB: A wbr has no item, so a box that ends right after one ends with the item before the wbr instead, and its
         //     end edges stay on the line of that item when the line breaks at the wbr.
         let mut position = self.inline_box_event_position();
-        if !self.current_node.is_invalid()
-            && self.facts(self.current_node).is_word_break_opportunity_node()
+        if self
+            .current_node
+            .is_some_and(|facts| facts.is_word_break_opportunity_node())
             && let Some(previous_item_index) = self.buffers.items.len().checked_sub(1)
         {
             let previous_item_position = InlineBoxEvent::position_at(previous_item_index, false);
@@ -1765,67 +1760,63 @@ impl<'pass> InlineContentPreparer<'pass> {
         self.buffers.box_events.push(event);
     }
 
-    fn skip_svg_resources(&self, mut node: Node) -> Node {
-        while !node.is_invalid() && self.facts(node).is_svg_resource_box() {
-            node = self.pass.next_sibling(node);
+    fn skip_svg_resources(&self, mut node: Node) -> Option<NodeFacts<'pass>> {
+        while !node.is_invalid() {
+            let facts = self.facts(node);
+            if !facts.is_svg_resource_box() {
+                return Some(facts);
+            }
+            node = facts.data().next_sibling.get();
         }
-        node
+        None
     }
 
-    fn next_inline_node_in_pre_order(&mut self, current: Node, stay_within: Node) -> Node {
-        let child = self.skip_svg_resources(self.facts(current).first_inline_child());
-        if !child.is_invalid() {
-            return child;
+    fn next_in_pre_order(&mut self, current: NodeFacts<'pass>) -> Option<NodeFacts<'pass>> {
+        if let Some(child) = self.skip_svg_resources(current.first_inline_child()) {
+            return Some(child);
         }
-
-        let mut node = current;
+        let mut node = current.node();
+        let mut data = current.data();
         loop {
             if self.buffers.box_stack.last().copied() == Some(node) {
                 self.exit_node_with_box_model_metrics();
             }
-            let next = self.skip_svg_resources(self.pass.next_sibling(node));
-            if !next.is_invalid() {
-                return next;
+            if let Some(next) = self.skip_svg_resources(data.next_sibling.get()) {
+                return Some(next);
             }
-            node = self.pass.parent(node);
-            if node.is_invalid() || node == stay_within {
-                return NodeSlotId::INVALID;
+            node = data.parent.get();
+            if node.is_invalid() || node == self.block_container {
+                return None;
             }
+            data = self.pass.node_data(node);
         }
     }
 
-    fn compute_next(&mut self) {
-        if self.next_node.is_invalid() {
-            return;
-        }
+    fn next_inline_node(&mut self, mut current: NodeFacts<'pass>) -> Option<NodeFacts<'pass>> {
         loop {
-            self.next_node = self.next_inline_node_in_pre_order(self.next_node, self.block_container);
-            if self.next_node.is_invalid() {
-                break;
-            }
-            let facts = self.facts(self.next_node);
-            if facts.participates_in_inline_layout() {
-                break;
+            current = self.next_in_pre_order(current)?;
+            if current.participates_in_inline_layout() {
+                return Some(current);
             }
         }
     }
 
     fn skip_to_next(&mut self) {
-        if !self.next_node.is_invalid() {
-            let facts = self.facts(self.next_node);
-            if facts.is_inline()
-                && facts.has_box_model_metrics()
-                && !facts.is_break_node()
-                && !facts.is_word_break_opportunity_node()
-                && facts.style().display().is_flow_inside()
-                && !facts.is_floating_or_absolutely_positioned()
-                && !facts.is_atomic_inline()
-            {
-                self.enter_node_with_box_model_metrics(self.next_node);
-            }
-        }
         self.current_node = self.next_node;
-        self.compute_next();
+        let Some(facts) = self.current_node else {
+            return;
+        };
+        if facts.is_inline()
+            && facts.has_box_model_metrics()
+            && !facts.is_break_node()
+            && !facts.is_word_break_opportunity_node()
+            && facts.style().display().is_flow_inside()
+            && !facts.is_floating_or_absolutely_positioned()
+            && !facts.is_atomic_inline()
+        {
+            self.enter_node_with_box_model_metrics(facts.node());
+        }
+        self.next_node = self.next_inline_node(facts);
     }
 
     fn skip_to_next_within_item(&mut self) {
@@ -2249,9 +2240,8 @@ impl<'pass> InlineContentPreparer<'pass> {
     fn prepare_items(&mut self) {
         let mut chunks = text_chunker::ChunkedText::default();
         let mut follows_collapsible_space = false;
-        while !self.current_node.is_invalid() {
-            let node = self.current_node;
-            let facts = self.facts(node);
+        while let Some(facts) = self.current_node {
+            let node = facts.node();
             if facts.is_text_node() {
                 let mut context = self.enter_text_node(node, facts, &mut chunks);
                 while let Some(mut item) = self.prepare_text_item(node, &mut context) {
