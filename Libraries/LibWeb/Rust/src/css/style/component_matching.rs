@@ -1319,15 +1319,18 @@ impl<S: SelectorSubject> SelectorEvaluator<S> {
     ///
     /// https://drafts.csswg.org/selectors/#child-index
     fn matches_position(&mut self, position: Position<'_>, node: S::Node, context: MatchContext<'_>) -> Answer<S> {
+        let beyond_edge = position.step != 0 || position.offset != 1 || position.of.is_some();
         self.subject.note_structural_read(
             node,
             StructuralRead::Position {
                 from_end: position.from_end,
                 of_type: position.of_type,
-                beyond_edge: position.step != 0 || position.offset != 1 || position.of.is_some(),
+                beyond_edge,
             },
         );
-        if position.of.is_none() {
+        // For :first-child and :last-child the walk below stops at the first sibling.
+        // Building an index could visit the entire list just to check that one link.
+        if position.of.is_none() && (beyond_edge || position.of_type) {
             let remembered = super::selector::NthPosition {
                 step: position.step,
                 offset: position.offset,
