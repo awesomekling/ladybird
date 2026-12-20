@@ -11,7 +11,7 @@ use std::collections::HashSet;
 
 use crate::css::element_states::{
     ValidityState, element_matches_state, element_range_state, elements_that_have_the_focus, focus_within_chain,
-    indicates_focus, user_validity_state, validity_state,
+    indicates_focus, matches_focus_within, user_validity_state, validity_state,
 };
 use crate::css::style::bridge::FfiStateFact;
 use crate::css::style::dom_inputs::record_element_state_changed;
@@ -277,10 +277,16 @@ fn record_states_implied_by_attribute(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn style_engine_republish_focus_within_chain(from: &NodeCell) {
     // SAFETY: Guaranteed by the caller.
-    let (main_thread, from) = unsafe { main_thread_and_node(from) };
+    let (_, from) = unsafe { main_thread_and_node(from) };
+    republish_focus_within(from);
+}
+
+/// Ask the elements on this chain for their current match. A change to a slot
+/// may have taken them off the focused area's chain.
+pub(crate) fn republish_focus_within(from: NodeRef) {
     for node in focus_within_chain(Some(from)) {
         if node.is_element() {
-            record_current_state(&main_thread, node, FfiStateFact::FocusWithin);
+            record_element_state_changed(node, FfiStateFact::FocusWithin, matches_focus_within(node));
         }
     }
 }

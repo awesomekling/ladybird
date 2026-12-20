@@ -307,7 +307,7 @@ pub(super) fn focus_within_chain(start: Option<NodeRef>) -> impl Iterator<Item =
     }))
 }
 
-fn matches_focus_within(element: NodeRef) -> bool {
+pub(super) fn matches_focus_within(element: NodeRef) -> bool {
     focus_within_chain(focused_area(element.document())).any(|node| node == element)
 }
 
