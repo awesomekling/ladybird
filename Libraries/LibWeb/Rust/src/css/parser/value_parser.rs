@@ -6792,9 +6792,9 @@ pub(crate) fn parse_css_value_from_source(
     property_id: u16,
     source: TokenizerInput<'_>,
 ) -> ParseOutcome {
-    match component_values_from_source(source) {
+    match &component_values_from_source(source) {
         Ok(values) => {
-            if property_id == property_id::CUSTOM || contains_arbitrary_substitution_function(&values) {
+            if property_id == property_id::CUSTOM || contains_arbitrary_substitution_function(values) {
                 // NB: Only such a value keeps its text, so only it is tokenized with it.
                 let mut source_utf16 = Vec::with_capacity(source.len());
                 source.append_to(&mut source_utf16);
@@ -6803,7 +6803,7 @@ pub(crate) fn parse_css_value_from_source(
                     Err(()) => ParseOutcome::NotHandled,
                 }
             } else {
-                parse_css_value_after_substitution_scan(context, property_id, &values, &[], Default::default())
+                parse_css_value_after_substitution_scan(context, property_id, values, &[], Default::default())
             }
         }
         Err(()) => ParseOutcome::NotHandled,
