@@ -381,7 +381,11 @@ impl<'tree> Commit<'_, 'tree> {
         for child in &link.fragment.children {
             self.meet(child, &children_holder);
         }
-        self.finish_box(node, children_holder.line_root_changes);
+        // This is the box's only fragment. With no lines, commit_box() left the
+        // row without inline content, so it has no inline boxes to commit.
+        if link.fragment.line_data.is_some() {
+            self.finish_box(node, children_holder.line_root_changes);
+        }
     }
 
     /// Whether `link` is the committed link of its box already, placed the same way, in geometry still current, so
