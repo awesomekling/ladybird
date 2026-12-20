@@ -4320,7 +4320,11 @@ fn prepare_element(
     }
     let mut box_facts = summary.box_facts;
     let display = used_display_of_box(kind, flags, published_display);
-    box_facts = (box_facts & !box_fact::OF_DISPLAY) | box_facts_of_display(display);
+    // The style summary already describes the computed display. Only a box
+    // using a different display needs to replace those facts.
+    if display != summary.display {
+        box_facts = (box_facts & !box_fact::OF_DISPLAY) | box_facts_of_display(display);
+    }
     box_facts |= item_context_facts(kind, flags, display);
     // Leave display adjustments and special construction steps to the builder.
     // Checkboxes and radio buttons take their widget kind and replaced-element
