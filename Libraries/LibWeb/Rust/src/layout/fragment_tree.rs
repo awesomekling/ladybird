@@ -3158,22 +3158,22 @@ impl RunFragmentBuilder {
             self.push_to_top_scope(pass, inner, link);
             return;
         }
-        if let Some(pending_fragment) = inner.pending_fragments.get_mut(&containing_block.slot_index()) {
-            pending_fragment.children.push(link);
-            return;
-        }
-        // NB: A containing block the run placed already is sealed, so the box goes to the top of the run's fragments.
-        if self.is_entry_accumulator || self.with_placements(pass, |placements| placements.is_placed(containing_block))
-        {
-            inner.holds_links_beside_their_sealed_containing_blocks |= !self.is_entry_accumulator;
-            self.push_to_top_scope(pass, inner, link);
-            return;
-        }
-        let mut pending_fragment = PendingFragment::new(containing_block);
+        use std::collections::hash_map::Entry;
+        let pending_fragment = match inner.pending_fragments.entry(containing_block.slot_index()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                // NB: A containing block the run placed already is sealed, so the box goes to the top of the run's fragments.
+                if self.is_entry_accumulator
+                    || self.with_placements(pass, |placements| placements.is_placed(containing_block))
+                {
+                    inner.holds_links_beside_their_sealed_containing_blocks |= !self.is_entry_accumulator;
+                    self.push_to_top_scope(pass, inner, link);
+                    return;
+                }
+                entry.insert(PendingFragment::new(containing_block))
+            }
+        };
         pending_fragment.children.push(link);
-        inner
-            .pending_fragments
-            .insert(containing_block.slot_index(), pending_fragment);
     }
 
     /// Puts `link` at the top of the run's fragments, with the physical content size of its containing block where the
