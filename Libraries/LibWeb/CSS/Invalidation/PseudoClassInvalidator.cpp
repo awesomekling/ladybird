@@ -8,34 +8,20 @@
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
-#include <LibWeb/DOM/ShadowRoot.h>
 
 namespace Web::CSS::Invalidation {
 
 // Only :focus-within needs this walk. The style engine moves :hover with the elements that hold it.
-static bool subtree_holds_focus_within_source(DOM::Node const& subtree, DOM::Node const& source)
-{
-    for (auto const* node = &source; node; node = node->flat_tree_parent()) {
-        if (node == &subtree)
-            return true;
-        if (is<DOM::ShadowRoot>(subtree) && node->parent() == &subtree)
-            return true;
-        if (auto const* element = as_if<DOM::Element>(*node); element && element->rendered_in_top_layer())
-            break;
-    }
-    return false;
-}
-
 bool descendants_hold_a_propagating_state_source(DOM::Node& node)
 {
     auto source = node.document().focused_area();
-    return source && source.ptr() != &node && subtree_holds_focus_within_source(node, *source);
+    return source && source.ptr() != &node && StyleEngineFFI::style_engine_subtree_holds_focus_within_source(&node, source.ptr());
 }
 
 bool holds_a_propagating_state_source(DOM::Node& node)
 {
     auto source = node.document().focused_area();
-    return source && subtree_holds_focus_within_source(node, *source);
+    return source && StyleEngineFFI::style_engine_subtree_holds_focus_within_source(&node, source.ptr());
 }
 
 static void republish_focus_within(GC::Ptr<DOM::Node> from)
@@ -52,7 +38,7 @@ static void republish_focus_within(GC::Ptr<DOM::Node> from)
 void invalidate_style_after_subtree_place_changed(DOM::Node& subtree, GC::Ptr<DOM::Node> old_parent)
 {
     auto source = subtree.document().focused_area();
-    if (!source || !subtree_holds_focus_within_source(subtree, *source))
+    if (!source || !StyleEngineFFI::style_engine_subtree_holds_focus_within_source(&subtree, source.ptr()))
         return;
     republish_focus_within(source);
     republish_focus_within(old_parent);
@@ -69,7 +55,7 @@ void invalidate_style_after_subtree_connecting(DOM::Node& subtree)
     //               can only take the source if its host is outside the subtree.
     if (source->is_connected() && !subtree.is_connected() && !subtree.root().is_shadow_root())
         return;
-    if (subtree_holds_focus_within_source(subtree, *source))
+    if (StyleEngineFFI::style_engine_subtree_holds_focus_within_source(&subtree, source.ptr()))
         republish_focus_within(source);
 }
 

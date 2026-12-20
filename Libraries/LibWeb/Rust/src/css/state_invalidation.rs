@@ -268,6 +268,22 @@ fn record_states_implied_by_attribute(
     }
 }
 
+/// Whether moving `subtree` would move the `:focus-within` chain of `source`.
+/// A shadow root does not itself occur on the path from its children to its host.
+///
+/// # Safety
+///
+/// Both nodes must be live, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn style_engine_subtree_holds_focus_within_source(subtree: &NodeCell, source: &NodeCell) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let (main_thread, subtree) = unsafe { main_thread_and_node(subtree) };
+    // SAFETY: Guaranteed by the caller.
+    let source = unsafe { NodeRef::from_cell(source, &main_thread) };
+    let shadow_root = subtree.is_shadow_root();
+    focus_within_chain(Some(source)).any(|node| node == subtree || (shadow_root && node.parent() == Some(subtree)))
+}
+
 /// Has the style engine hear whether each element `:focus-within` would hold on with `from` as the focused area matches
 /// `:focus-within` now, for C++.
 ///
