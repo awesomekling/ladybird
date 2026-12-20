@@ -911,7 +911,7 @@ impl OwnStep<'_, '_> {
 impl CounterPlan {
     /// Replays the tape once the jobs of the walk ran: what each root's subtree changes of the counters it started
     /// from, and the value of every snapshot's counters, in terms of those the roots started from.
-    pub(crate) fn replay(&mut self, job_plans: &[Option<&CounterPlan>]) {
+    pub(crate) fn replay<'a>(&mut self, job_plan: impl Fn(usize) -> Option<&'a CounterPlan>) {
         let mut values: crate::css::style::fast_hash::FastMap<u32, Value> = Default::default();
         self.entry_values = vec![0; self.entries.len()];
         for root in 0..self.roots.len() {
@@ -937,7 +937,7 @@ impl CounterPlan {
                         *value = value.then(shift);
                     }
                     TapeEntry::Hole { job, root: job_root } => {
-                        let job_plan = job_plans[job as usize].expect("a job ran before its plan is replayed");
+                        let job_plan = job_plan(job as usize).expect("a job ran before its plan is replayed");
                         let job_root_counters = &job_plan.roots[job_root as usize];
                         let start = self.replayed_values.len();
                         for &id in &job_plan.entries[job_root_counters.entries.clone()] {
