@@ -125,10 +125,18 @@ impl RetainedState {
         if node.text_index().is_none() {
             return self.projection.inheritance_parent(node);
         }
+        self.text_inheritance_parent(node, self.text_parent(node))
+    }
+
+    pub(super) fn text_inheritance_parent(
+        &self,
+        node: StyleNodeID,
+        dom_parent: Option<StyleNodeID>,
+    ) -> Option<StyleNodeID> {
         if let Some(slot) = self.assigned_slot_of(node) {
             return Some(slot);
         }
-        let parent = self.text_parent(node)?;
+        let parent = dom_parent?;
         Some(self.host_of(parent).unwrap_or(parent))
     }
 

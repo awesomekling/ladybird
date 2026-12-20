@@ -863,11 +863,15 @@ impl RetainedState {
     /// What the text node's flat-tree parent publishes, for the anonymous inline wrapper a text
     /// under a `display: contents` element needs.
     #[must_use]
-    pub fn text_style_parent_facts(&self, node: StyleNodeID) -> TextStyleParentFacts {
+    pub(crate) fn text_style_parent_facts(
+        &self,
+        node: StyleNodeID,
+        dom_parent: Option<StyleNodeID>,
+    ) -> TextStyleParentFacts {
         let parent = self
             .projection
             .assigned_slot_of(node)
-            .or_else(|| self.tree.text_parent(node))
+            .or(dom_parent)
             .filter(|parent| self.projection.host_of(*parent).is_none() && !self.tree.is_relation_only(*parent));
         let Some(parent) = parent else {
             return TextStyleParentFacts::default();
@@ -888,9 +892,13 @@ impl RetainedState {
     /// Whether the text node collapses its white space, as the element it inherits from publishes: its slot, its
     /// parent, or the host of the shadow root it is a child of. `None` where no element publishes a style for it.
     #[must_use]
-    pub fn text_collapses_white_space(&self, node: StyleNodeID) -> Option<bool> {
+    pub(crate) fn text_collapses_white_space(
+        &self,
+        node: StyleNodeID,
+        dom_parent: Option<StyleNodeID>,
+    ) -> Option<bool> {
         let parent = self
-            .inheritance_parent(node)
+            .text_inheritance_parent(node, dom_parent)
             .filter(|parent| !self.tree.is_relation_only(*parent))?;
         let view = self.published_style_record_view(self.published_element_record(parent))?;
         Some(view.white_space_collapse() == crate::css::css_enums::white_space_collapse::COLLAPSE)
