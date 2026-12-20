@@ -1905,6 +1905,9 @@ fn fragment_of_placed_box(
         return arrived;
     }
     let mut all_children = links_moved_to_content_size(pass, node, &mut arrived, content_size, contents_shift);
+    // The snapshot keeps a boxed slice. Make room for exactly the links still to be placed,
+    // so growing the old slice doesn't leave it to shrink again.
+    all_children.reserve_exact(children.len());
     all_children.extend(placed_children(children));
     snapshot_fragment(
         pass,
