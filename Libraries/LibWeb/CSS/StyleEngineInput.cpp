@@ -454,7 +454,7 @@ void StyleEngineFFI::web_css_publish_dom_paint_facts_of_arrivals(DOM::Node const
             prefetch_node(*nodes[index + nodes_ahead]);
         // A node arriving with a fresh identity has no paint facts yet and no box to mark. Publish
         // only non-default facts for the layout tree builder to pick up when it creates a box.
-        if (auto facts = Layout::Node::dom_paint_facts_of(node.ptr()); facts != 0 && node->style_node_id() != 0) {
+        if (auto facts = style_engine_dom_paint_facts_of(node.ptr()); facts != 0 && node->style_node_id() != 0) {
             auto& owner = node->document();
             owner.set_may_have_dom_paint_facts();
             style_engine_set_node_dom_paint_facts(owner.style_computer().style_engine().host(), node->style_node_id(), facts);

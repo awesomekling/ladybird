@@ -137,14 +137,6 @@ public:
     // https://html.spec.whatwg.org/multipage/rendering.html#the-button-element-2:button-layout-2
     virtual bool uses_button_layout() const { return is_html_button_element(); }
 
-    // https://drafts.csswg.org/css-ui/#devolvable
-    bool is_devolvable_widget() const
-    {
-        if (has_class_category(DOM::RustFFI::HTML_ELEMENT_IS_DEVOLVABLE_WIDGET))
-            return !is_html_button_element() || associated_shadow_host_pseudo_element() != CSS::PseudoElement::WebkitSearchCancelButton;
-        return has_class_category(DOM::RustFFI::HTML_ELEMENT_CATEGORIES_DEPEND_ON_INPUT_TYPE) && input_element_is_devolvable_widget();
-    }
-
     // https://html.spec.whatwg.org/multipage/sections.html#get-an-element's-computed-heading-level
     // NB: libweb_rust works this out, see Rust/src/html/html_element.rs.
     WebIDL::UnsignedLong computed_heading_level() const;
@@ -182,7 +174,6 @@ private:
 
     bool has_class_category(u8 category) const { return ladybird_html_element_categories.data()[to_underlying(node_class_id())] & category; }
     bool input_element_is_labelable() const;
-    bool input_element_is_devolvable_widget() const;
 
     struct RareData;
     virtual OwnPtr<DOM::Node::RareData> create_rare_data() const override;

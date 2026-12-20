@@ -585,48 +585,6 @@ bool HTMLElement::input_element_is_labelable() const
     return static_cast<HTMLInputElement const&>(*this).type_state() != HTMLInputElement::TypeAttributeState::Hidden;
 }
 
-// https://drafts.csswg.org/css-ui/#devolvable
-bool HTMLElement::input_element_is_devolvable_widget() const
-{
-    auto const& input = static_cast<HTMLInputElement const&>(*this);
-    using TypeAttributeState = HTMLInputElement::TypeAttributeState;
-    switch (input.type_state()) {
-    // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget
-    // An input element whose type attribute is in the Text, Telephone, URL, or Email state, is a devolvable widget.
-    case TypeAttributeState::Text:
-    case TypeAttributeState::Telephone:
-    case TypeAttributeState::URL:
-    case TypeAttributeState::Email:
-    // An input element whose type attribute is in the Search state is a devolvable widget.
-    case TypeAttributeState::Search:
-    // An input element whose type attribute is in the Password state is a devolvable widget.
-    case TypeAttributeState::Password:
-    // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-domain-specific-widgets
-    // An input element whose type attribute is in the Date state is a devolvable widget [...]
-    // An input element whose type attribute is in the Month state is a devolvable widget [...]
-    // An input element whose type attribute is in the Week state is a devolvable widget [...]
-    // An input element whose type attribute is in the Time state is a devolvable widget [...]
-    // An input element whose type attribute is in the Local Date and Time state is a devolvable widget [...]
-    // An input element whose type attribute is in the Number state is a devolvable widget [...]
-    case TypeAttributeState::Date:
-    case TypeAttributeState::Month:
-    case TypeAttributeState::Week:
-    case TypeAttributeState::Time:
-    case TypeAttributeState::LocalDateAndTime:
-    case TypeAttributeState::Number:
-        return true;
-    // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-file-upload-control
-    // NB: Only the button of a file upload control uses button layout, so the control itself is not a devolvable
-    //     widget.
-    case TypeAttributeState::FileUpload:
-        return false;
-    default:
-        // https://html.spec.whatwg.org/multipage/rendering.html#button-layout
-        // When an element uses button layout, it is a devolvable widget [...]
-        return input.uses_button_layout();
-    }
-}
-
 Optional<Utf16String> HTMLElement::internal_content_attribute(Utf16FlyString const& name) const
 {
     auto const* rare_data = html_element_rare_data();

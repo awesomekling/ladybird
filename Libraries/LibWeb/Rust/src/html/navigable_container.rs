@@ -200,7 +200,7 @@ pub unsafe extern "C" fn rust_html_for_each_navigable_container(
 }
 
 /// https://html.spec.whatwg.org/multipage/document-sequences.html#content-navigable
-pub(super) fn content_navigable(container: NodeRef) -> Option<NonNull<c_void>> {
+pub(crate) fn content_navigable(container: NodeRef) -> Option<NonNull<c_void>> {
     state(container)?.content_navigable.get()
 }
 

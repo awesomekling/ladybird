@@ -18,12 +18,15 @@ use crate::dom::element_core::{
     INPUT_TYPE_STATE_BUTTON, INPUT_TYPE_STATE_CHECKBOX, INPUT_TYPE_STATE_HIDDEN, INPUT_TYPE_STATE_IMAGE_BUTTON,
     INPUT_TYPE_STATE_RADIO_BUTTON, INPUT_TYPE_STATE_RESET_BUTTON, INPUT_TYPE_STATE_SUBMIT_BUTTON,
 };
-use crate::dom::element_kind_facts::{BOX_TYPE_ADJUSTMENT_FACTS, kind_facts};
+use crate::dom::element_kind_facts::{
+    BOX_TYPE_ADJUSTMENT_FACTS, HTML_ELEMENT_CATEGORIES_DEPEND_ON_INPUT_TYPE, HTML_ELEMENT_IS_DEVOLVABLE_WIDGET,
+    kind_facts, ladybird_html_element_categories,
+};
 use crate::dom::element_steps::element_box_kind;
 use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
-use crate::dom::node_core::NodeType;
+use crate::dom::node_core::{CPP_NODE_INSIDE_BLOCKING_WHEEL_EVENT_HANDLER, NodeType};
 use crate::dom::node_ref::NodeRef;
 use crate::dom::top_layer;
 use crate::html::input_shadow_tree;
@@ -271,6 +274,60 @@ pub(crate) fn open_construction_facts(main_thread: &mut MainThread<'_>, element:
         construction::IS_TEXT_INPUT_INNER_EDITOR,
     );
     facts
+}
+
+/// https://drafts.csswg.org/css-ui/#devolvable
+fn is_devolvable_widget(node: NodeRef) -> bool {
+    let class = node.class_id();
+    let categories = ladybird_html_element_categories[class.index()];
+    if categories & HTML_ELEMENT_IS_DEVOLVABLE_WIDGET != 0 {
+        if !class.is_a(NodeClassId::HTMLButtonElement) {
+            return true;
+        }
+        // SAFETY: The button is live and reading its pseudo-element runs no script.
+        let pseudo = unsafe { web_css_associated_pseudo_kind_plus_one(node.cell()) };
+        return pseudo != crate::css::selector::PseudoElementType::WebkitSearchCancelButton as u8 + 1;
+    }
+    categories & HTML_ELEMENT_CATEGORIES_DEPEND_ON_INPUT_TYPE != 0
+        && input_state::is_devolvable_widget(input_state::type_state(node))
+}
+
+/// What a box built for this node needs from the DOM for painting and hit testing.
+pub(super) fn dom_paint_facts(main_thread: &MainThread<'_>, node: NodeRef) -> u8 {
+    use crate::layout::node_data::DomPaintFact;
+    let mut facts = 0;
+    if crate::html::inertness::is_inert(node) {
+        facts |= DomPaintFact::Inert as u8;
+    }
+    if editability::may_be_editable_or_editing_host(main_thread, node)
+        && editability::is_editable_or_editing_host(main_thread, node)
+    {
+        facts |= DomPaintFact::EditableOrEditingHost as u8;
+    }
+    if node.cpp_flags().has(CPP_NODE_INSIDE_BLOCKING_WHEEL_EVENT_HANDLER) {
+        facts |= DomPaintFact::InsideBlockingWheelEventHandler as u8;
+    }
+    if node.class_id().is_a(NodeClassId::NavigableContainer)
+        && crate::html::navigable_container::content_navigable(node).is_some()
+    {
+        facts |= DomPaintFact::NestedNavigableContainer as u8;
+    }
+    if is_devolvable_widget(node) {
+        facts |= DomPaintFact::DevolvableWidget as u8;
+    }
+    facts
+}
+
+/// The DOM paint facts a box takes from its node.
+///
+/// # Safety
+///
+/// The node must be live, on its document's thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn style_engine_dom_paint_facts_of(node: &NodeCell) -> u8 {
+    // SAFETY: Guaranteed by the caller.
+    let (main_thread, node) = unsafe { main_thread_and_node(node) };
+    dom_paint_facts(&main_thread, node)
 }
 
 fn associated_pseudo_kind_plus_one(element: NodeRef) -> u8 {

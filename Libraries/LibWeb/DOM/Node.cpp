@@ -1149,14 +1149,6 @@ void Node::recompute_editable_subtree_flags_and_repaint()
     CSS::Invalidation::invalidate_style_after_focused_element_keyboard_input_change(document());
 }
 
-bool Node::may_be_editable_or_editing_host() const
-{
-    if (in_editable_subtree())
-        return true;
-    auto const* parent = this->parent();
-    return parent && (parent->in_editable_subtree() || parent->is_document());
-}
-
 // https://w3c.github.io/editing/docs/execCommand/#editable
 bool Node::is_editable() const
 {
@@ -2034,7 +2026,7 @@ void Node::publish_dom_paint_facts()
     if (style_node == 0 && !is_document())
         return;
     auto& document = this->document();
-    auto facts = Layout::Node::dom_paint_facts_of(this);
+    auto facts = CSS::StyleEngineFFI::style_engine_dom_paint_facts_of(this);
     // A document where nothing is ever inert, editable or inside a wheel handler publishes nothing, which keeps a
     // node's arrival free there. The flag is set before the first fact is published, so a later drop back to none is
     // still published.

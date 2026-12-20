@@ -12,7 +12,6 @@
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/HTML/HTMLElement.h>
-#include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
@@ -28,24 +27,6 @@
 #endif
 
 namespace Web::Layout {
-
-u8 Node::dom_paint_facts_of(DOM::Node const* node)
-{
-    if (!node)
-        return 0;
-    u8 facts = 0;
-    if (node->is_inert())
-        facts |= static_cast<u8>(RustFFI::DomPaintFact::Inert);
-    if (node->may_be_editable_or_editing_host() && node->is_editable_or_editing_host())
-        facts |= static_cast<u8>(RustFFI::DomPaintFact::EditableOrEditingHost);
-    if (node->inside_blocking_wheel_event_handler())
-        facts |= static_cast<u8>(RustFFI::DomPaintFact::InsideBlockingWheelEventHandler);
-    if (auto const* navigable_container = as_if<HTML::NavigableContainer>(*node); navigable_container && navigable_container->content_navigable())
-        facts |= static_cast<u8>(RustFFI::DomPaintFact::NestedNavigableContainer);
-    if (auto const* html_element = as_if<HTML::HTMLElement>(*node); html_element && html_element->is_devolvable_widget())
-        facts |= static_cast<u8>(RustFFI::DomPaintFact::DevolvableWidget);
-    return facts;
-}
 
 // The StyleNodeID a row bound to this DOM node records: an element's or a text node's.
 CSS::StyleNodeID Node::style_node_of(DOM::Node const* node)

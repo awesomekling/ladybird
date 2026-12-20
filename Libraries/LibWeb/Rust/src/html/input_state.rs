@@ -266,6 +266,24 @@ pub(crate) fn facts(type_state: u8) -> u32 {
     ladybird_input_type_facts[usize::from(type_state)]
 }
 
+/// https://drafts.csswg.org/css-ui/#devolvable
+pub(crate) fn is_devolvable_widget(type_state: u8) -> bool {
+    use crate::dom::element_core as state;
+    match type_state {
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-text-entry-widget
+        state::INPUT_TYPE_STATE_TEXT | state::INPUT_TYPE_STATE_TELEPHONE | state::INPUT_TYPE_STATE_URL
+        | state::INPUT_TYPE_STATE_EMAIL | state::INPUT_TYPE_STATE_SEARCH | state::INPUT_TYPE_STATE_PASSWORD
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-domain-specific-widgets
+        | state::INPUT_TYPE_STATE_DATE | state::INPUT_TYPE_STATE_MONTH | state::INPUT_TYPE_STATE_WEEK
+        | state::INPUT_TYPE_STATE_TIME | state::INPUT_TYPE_STATE_LOCAL_DATE_AND_TIME | state::INPUT_TYPE_STATE_NUMBER => true,
+        // Only the button of a file upload control uses button layout.
+        // https://html.spec.whatwg.org/multipage/rendering.html#the-input-element-as-a-file-upload-control
+        state::INPUT_TYPE_STATE_FILE_UPLOAD => false,
+        // https://html.spec.whatwg.org/multipage/rendering.html#button-layout
+        _ => facts(type_state) & INPUT_FACT_USES_BUTTON_LAYOUT != 0,
+    }
+}
+
 pub(crate) fn supports_a_picker(main_thread: &MainThread<'_>, input: NodeRef) -> bool {
     let facts = facts(type_state(input));
     facts & INPUT_FACT_SUPPORTS_A_PICKER != 0
