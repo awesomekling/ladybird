@@ -2364,33 +2364,40 @@ impl RunFragmentBuilder {
         })
     }
 
+    /// The fragment to hold a registration in `node`'s coordinate space, or
+    /// none for a registration at the root. The entry accumulator can
+    /// add to an open fragment, but doesn't open one on registration.
+    fn fragment_for_registration<'a>(
+        &self,
+        inner: &'a mut RunFragmentBuilderInner,
+        node: crate::layout::node_data::NodeSlotId,
+    ) -> Option<&'a mut PendingFragment> {
+        if node == self.root_node {
+            return None;
+        }
+        let slot = node.slot_index();
+        if self.is_entry_accumulator {
+            return inner.pending_fragments.get_mut(&slot);
+        }
+        Some(
+            inner
+                .pending_fragments
+                .entry(slot)
+                .or_insert_with(|| PendingFragment::new(node)),
+        )
+    }
+
     pub(crate) fn register_pending_abspos(
         &self,
         coordinate_space_box: crate::layout::node_data::NodeSlotId,
         entry: abspos_inputs::PendingAbsposChild,
     ) {
         let mut inner = self.inner.borrow_mut();
-        if coordinate_space_box == self.root_node {
+        if let Some(fragment) = self.fragment_for_registration(&mut inner, coordinate_space_box) {
+            fragment.pending_abspos.push(entry);
+            inner.holds_pending_abspos_below_root = true;
+        } else {
             inner.pending_abspos_at_root.push(self.root_node, entry);
-            return;
-        }
-        match inner.pending_fragments.get_mut(&coordinate_space_box.slot_index()) {
-            Some(pending_fragment) => {
-                pending_fragment.pending_abspos.push(entry);
-                inner.holds_pending_abspos_below_root = true;
-            }
-            None => {
-                if self.is_entry_accumulator {
-                    inner.pending_abspos_at_root.push(self.root_node, entry);
-                } else {
-                    let mut pending_fragment = PendingFragment::new(coordinate_space_box);
-                    pending_fragment.pending_abspos.push(entry);
-                    inner
-                        .pending_fragments
-                        .insert(coordinate_space_box.slot_index(), pending_fragment);
-                    inner.holds_pending_abspos_below_root = true;
-                }
-            }
         }
     }
 
@@ -2406,23 +2413,10 @@ impl RunFragmentBuilder {
             border_box_rect,
             coordinate_space_box,
         };
-        if coordinate_space_box == self.root_node {
+        if let Some(fragment) = self.fragment_for_registration(&mut inner, coordinate_space_box) {
+            fragment.anchor_candidates.push(candidate);
+        } else {
             inner.anchor_candidates_at_root.push(candidate);
-            return;
-        }
-        match inner.pending_fragments.get_mut(&coordinate_space_box.slot_index()) {
-            Some(pending_fragment) => pending_fragment.anchor_candidates.push(candidate),
-            None => {
-                if self.is_entry_accumulator {
-                    inner.anchor_candidates_at_root.push(candidate);
-                } else {
-                    let mut pending_fragment = PendingFragment::new(coordinate_space_box);
-                    pending_fragment.anchor_candidates.push(candidate);
-                    inner
-                        .pending_fragments
-                        .insert(coordinate_space_box.slot_index(), pending_fragment);
-                }
-            }
         }
     }
 
@@ -2444,23 +2438,10 @@ impl RunFragmentBuilder {
             rect,
             coordinate_space_box,
         };
-        if coordinate_space_box == self.root_node {
+        if let Some(fragment) = self.fragment_for_registration(&mut inner, coordinate_space_box) {
+            fragment.inline_containing_block_rects.push(payload);
+        } else {
             inner.inline_containing_block_rects_at_root.push(payload);
-            return;
-        }
-        match inner.pending_fragments.get_mut(&coordinate_space_box.slot_index()) {
-            Some(pending_fragment) => pending_fragment.inline_containing_block_rects.push(payload),
-            None => {
-                if self.is_entry_accumulator {
-                    inner.inline_containing_block_rects_at_root.push(payload);
-                } else {
-                    let mut pending_fragment = PendingFragment::new(coordinate_space_box);
-                    pending_fragment.inline_containing_block_rects.push(payload);
-                    inner
-                        .pending_fragments
-                        .insert(coordinate_space_box.slot_index(), pending_fragment);
-                }
-            }
         }
     }
 
