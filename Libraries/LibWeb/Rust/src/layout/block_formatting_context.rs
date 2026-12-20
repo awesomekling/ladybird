@@ -1786,7 +1786,8 @@ pub(super) fn measure_fieldset_block_start_border(
         let flow = BlockFormattingContext::new(&run, shape.key.root_cells, None, None);
         let fieldset = flow.root_block_container();
         let available_space = shape.key.input.available_space;
-        let child_input = flow.child_layout_input(fieldset, shape.key.input, available_space);
+        let child_input =
+            flow.child_layout_input(fieldset, shape.key.input.containing_block_constraints, available_space);
         flow.layout_fieldset_legend(fieldset, legend, child_input).1
     })
 }
@@ -4379,7 +4380,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     cells,
                     percentage_block_insets_have_definite_basis: false,
                 },
-                input.clone(),
+                input.containing_block_constraints,
                 space_available_for_contents,
             );
             let content_inline_size = cells.content_inline_size();
@@ -5043,14 +5044,14 @@ impl<'pass> BlockFormattingContext<'pass> {
     fn child_layout_input(
         &self,
         containing_block: BlockContainer,
-        containing_input: LayoutInput,
+        containing_constraints: ContainingBlockConstraints,
         available_space: AvailableSpace,
     ) -> LayoutInput {
         let sizing = self.sizing();
         let containing_block_constraints = sizing.constraints_for_child_context(
             containing_block.node,
             &containing_block.cells,
-            containing_input.containing_block_constraints,
+            containing_constraints,
         );
         let mut available_space = available_space;
         if self.facts(containing_block.node).is_anonymous_button_content_box()
@@ -7681,7 +7682,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             !self.facts(block_container.node).is_table_wrapper(),
             "table wrappers are laid out by layout_table_wrapper_children"
         );
-        let child_input = self.child_layout_input(block_container, input, available_space_for_children);
+        let child_input = self.child_layout_input(
+            block_container,
+            input.containing_block_constraints,
+            available_space_for_children,
+        );
         let saved = self
             .block_offset_of_current_block_container
             .replace(Some(CssPixels::default()));
@@ -8475,7 +8480,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             sizing: RootSizingDirectives::default(),
             participation: ParticipationInParentFormattingContext::Root,
         };
-        let spanner_input = self.child_layout_input(self.root_block_container(), input.clone(), input.available_space);
+        let spanner_input = self.child_layout_input(
+            self.root_block_container(),
+            input.containing_block_constraints,
+            input.available_space,
+        );
         let is_right_to_left = style.direction() == direction::RTL;
         let column_origin = |index: usize, row_block_offset: CssPixels| FfiCssPixelPoint {
             x: geometry.column_inline_offset(index, content_inline_size, is_right_to_left),
@@ -8976,9 +8985,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         // through to the table box unchanged.
         let table_box_input = LayoutInput {
             available_space: available_space_for_children,
-            ..input.clone()
+            ..input
         };
-        let caption_input = self.child_layout_input(wrapper_block_container, input, available_space_for_children);
+        let caption_input = self.child_layout_input(
+            wrapper_block_container,
+            input.containing_block_constraints,
+            available_space_for_children,
+        );
         let saved = self
             .block_offset_of_current_block_container
             .replace(Some(CssPixels::default()));
@@ -9052,7 +9065,11 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> ChildrenSummary {
         let fieldset = fieldset_block_container.node;
         let available_space = input.available_space;
-        let child_input = self.child_layout_input(fieldset_block_container, input, available_space);
+        let child_input = self.child_layout_input(
+            fieldset_block_container,
+            input.containing_block_constraints,
+            available_space,
+        );
         let legend = self.facts(fieldset).rendered_legend();
         assert!(!legend.is_invalid());
 
@@ -9962,7 +9979,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             block_container.cells.has_definite_inline_size,
             "lines are laid out in a block container of definite inline size"
         );
-        let inline_input = self.child_layout_input(block_container, input, available_space_for_children);
+        let inline_input = self.child_layout_input(
+            block_container,
+            input.containing_block_constraints,
+            available_space_for_children,
+        );
         let mut context = inline_formatting_context::InlineFormattingContext::new_with_rust_parent(
             run,
             block_container,
