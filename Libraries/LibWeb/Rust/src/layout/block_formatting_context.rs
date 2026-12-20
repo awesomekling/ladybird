@@ -658,6 +658,19 @@ pub(crate) struct BlockMarginState {
     ignores_quirky_margins: bool,
 }
 
+/// A flow always has the margin state of its innermost block container. It only needs a stack for the
+/// containers whose contents it entered on the way there.
+struct FlowMargins {
+    innermost: BlockMarginState,
+    enclosing: Vec<BlockMarginState>,
+}
+
+impl FlowMargins {
+    fn from_innermost(&self) -> impl Iterator<Item = &BlockMarginState> {
+        std::iter::once(&self.innermost).chain(self.enclosing.iter().rev())
+    }
+}
+
 /// Collapses the block-start margin of a reused child whose contents left `margins_left_by_contents` with the margins in
 /// `margin_state`, as laying the child out does where it is not floated and margins do not collapse through it, and
 /// returns what separates its border box from the flow position.
@@ -1541,7 +1554,7 @@ pub(crate) struct BlockFormattingContext<'pass> {
     /// The last containing block whose block size dependency we computed without a children stamp.
     last_unstamped_container: Cell<Option<(Node, bool)>>,
     /// The margin states of the block containers whose contents this flow is laying out, the innermost last.
-    margin_states: RefCell<Vec<BlockMarginState>>,
+    margin_states: RefCell<FlowMargins>,
     /// The adjustment for the last box we measured, until any margin state changes.
     last_margin_adjustment: Cell<Option<(Node, CssPixels)>>,
     /// The outside markers of the list items whose first line box is yet to be laid out.
@@ -1801,10 +1814,11 @@ impl<'pass> BlockFormattingContext<'pass> {
             children_stamp: Cell::new(None),
             last_unstamped_container: Cell::new(None),
             last_margin_adjustment: Cell::new(None),
-            margin_states: RefCell::new(vec![
-                BlockMarginState::of_flow_root(run.box_)
+            margin_states: RefCell::new(FlowMargins {
+                innermost: BlockMarginState::of_flow_root(run.box_)
                     .ignoring_quirky_margins(facts.ignores_quirky_margins_at_its_edges()),
-            ]),
+                enclosing: Vec::new(),
+            }),
             outside_marker_line: Cell::new(None),
             outside_marker_line_box_block_size_of_root: Cell::new(None),
             floats: RefCell::new(Vec::new()),
@@ -1976,33 +1990,32 @@ impl<'pass> BlockFormattingContext<'pass> {
 
     /// The margin state of the innermost block container whose contents this flow is laying out.
     fn margin_state(&self) -> std::cell::Ref<'_, BlockMarginState> {
-        std::cell::Ref::map(self.margin_states.borrow(), |states| {
-            states.last().expect("the flow of the run's root has a margin state")
-        })
+        std::cell::Ref::map(self.margin_states.borrow(), |states| &states.innermost)
     }
 
-    fn margin_states_mut(&self) -> std::cell::RefMut<'_, Vec<BlockMarginState>> {
+    fn margin_states_mut(&self) -> std::cell::RefMut<'_, FlowMargins> {
         self.last_margin_adjustment.set(None);
         self.margin_states.borrow_mut()
     }
 
     fn margin_state_mut(&self) -> std::cell::RefMut<'_, BlockMarginState> {
-        std::cell::RefMut::map(self.margin_states_mut(), |states| {
-            states
-                .last_mut()
-                .expect("the flow of the run's root has a margin state")
-        })
+        std::cell::RefMut::map(self.margin_states_mut(), |states| &mut states.innermost)
     }
 
     fn enter_margin_state_of_contents(&self, contents: BlockMarginState) {
-        self.margin_states_mut().push(contents);
+        let mut states = self.margin_states_mut();
+        let enclosing = std::mem::replace(&mut states.innermost, contents);
+        states.enclosing.push(enclosing);
     }
 
     /// Leaves the margin state of the contents of `block_container`, and returns what they left in it.
     fn leave_margin_state_of_contents(&self, block_container: Node) -> BlockMarginState {
         let mut states = self.margin_states_mut();
-        assert!(states.len() > 1, "the flow of the run's root keeps its margin state");
-        let contents = states.pop().expect("a block container's contents have a margin state");
+        let enclosing = states
+            .enclosing
+            .pop()
+            .expect("the flow of the run's root keeps its margin state");
+        let contents = std::mem::replace(&mut states.innermost, enclosing);
         debug_assert!(contents.block_container == block_container);
         contents
     }
@@ -2049,10 +2062,11 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// of its block container, and returns it with that margin, collapsed with the margins before the container.
     fn resolve_own_top_margin_group(&self) -> (TopMarginGroup, CssPixels) {
         let mut states = self.margin_states_mut();
-        let [.., enclosing, contents] = states.as_mut_slice() else {
-            panic!("a block container's contents have a margin state of their own");
-        };
-        let group = contents.take_own_top_margin_group();
+        let group = states.innermost.take_own_top_margin_group();
+        let enclosing = states
+            .enclosing
+            .last_mut()
+            .expect("a block container's contents have an enclosing margin state");
         (group, enclosing.block_start_margin_collapsing(group))
     }
 
@@ -4017,7 +4031,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut margins_joining_enclosing_group = CollapsedMargins::default();
         // NB: This runs for many boxes, over the margin states of all their ancestors, so it walks them from the
         //     innermost out with the enclosing one at hand instead of looking that up by index.
-        let mut states_from_innermost = states.iter().rev().peekable();
+        let mut states_from_innermost = states.from_innermost().peekable();
         while let Some(state) = states_from_innermost.next() {
             let margins_of_group_given = margins_of_innermost_group.take();
             let Some(mut group) = state.top_margin_group else {
@@ -4210,8 +4224,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let moved_block_container = self
             .margin_states
             .borrow()
-            .iter()
-            .rev()
+            .from_innermost()
             .find(|state| state.top_margin_group.is_some_and(|group| !group.joins_enclosing_group))
             .map(|state| state.block_container);
         PositionWithoutClearance {
