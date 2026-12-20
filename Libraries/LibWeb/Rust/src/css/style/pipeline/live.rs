@@ -30,9 +30,8 @@ use super::rule_changes::Restyled;
 use super::rule_store::RuleChanges;
 use super::rules::{IndexChanges, RuleIndex};
 use super::traversal::{
-    self, CONTAINERS_MOVED, DIRTY_DESCENDANTS, HintBits, InitialStyle, MATCH_DESCENDANTS, MATCH_SELF, PARENT_CHANGED,
-    PassContext, RECOMPUTE_SELF, RESTYLE_DESCENDANTS, RESTYLE_PSEUDO_ELEMENTS, RESTYLE_SELF, RESTYLES_SELF,
-    STYLES_SOMETHING,
+    self, CONTAINERS_MOVED, DIRTY_DESCENDANTS, HintBits, InitialStyle, MATCH_SELF, PARENT_CHANGED, PassContext,
+    RECOMPUTE_SELF, RESTYLE_DESCENDANTS, RESTYLE_PSEUDO_ELEMENTS, RESTYLE_SELF, RESTYLES_SELF, STYLES_SOMETHING,
 };
 use crate::cow_column::CowColumn;
 use crate::css::style::custom_property_cascade::{
@@ -3136,14 +3135,7 @@ impl Hints {
     /// Note `bits` in the hint of `node`, rematching it, and its descendants where they are
     /// restyled, against the whole rule index.
     fn add(&mut self, node: StyleNodeID, bits: HintBits) {
-        let mut bits = bits;
-        if bits & RESTYLE_SELF != 0 {
-            bits |= MATCH_SELF;
-        }
-        if bits & RESTYLE_DESCENDANTS != 0 {
-            bits |= MATCH_DESCENDANTS;
-        }
-        self.mark(node, bits);
+        self.mark(node, traversal::rematched_in_full(bits));
     }
 
     fn mark(&mut self, node: StyleNodeID, bits: HintBits) {
