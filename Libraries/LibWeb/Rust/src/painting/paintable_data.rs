@@ -186,24 +186,6 @@ impl InlineBoxPieceRecord {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct PaintableSideData {
-    // The filter a recommit cleared, kept so the next assignment can tell whether the box
-    // paints a different selection of fragments than before.
-    pub(crate) fragment_ownership_before_recommit:
-        Option<std::sync::Arc<crate::painting::fragment_ownership::FragmentOwnershipFilter>>,
-}
-
-impl PaintableSideData {
-    pub(crate) fn is_default(&self) -> bool {
-        // NB: Every field is named, so one added later has to say here what its default is.
-        let Self {
-            fragment_ownership_before_recommit,
-        } = self;
-        fragment_ownership_before_recommit.is_none()
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct CommittedBoxFragment {
     pub(crate) link: crate::layout::fragment_tree::FragmentLink,
