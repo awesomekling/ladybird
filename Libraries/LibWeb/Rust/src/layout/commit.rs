@@ -288,7 +288,7 @@ struct Commit<'arena, 'tree> {
     recommitted: Vec<RecommittedBox>,
     broken_boxes: crate::fast_hash::FastMap<u32, BrokenBox<'tree>>,
     broken_box_order: Vec<Node>,
-    out_of_flow_boxes: Vec<(Node, std::sync::Arc<crate::layout::abspos_inputs::AbsposLayoutInputs>)>,
+    out_of_flow_boxes: Vec<(Node, &'tree crate::layout::abspos_inputs::AbsposLayoutInputs)>,
     pass_level_links: Vec<Node>,
     line_roots: Vec<(Node, LineRootChanges)>,
     pieces_only_moved_by_inline_box_slot_index: Vec<bool>,
@@ -355,7 +355,7 @@ impl<'tree> Commit<'_, 'tree> {
             self.pass_level_links.push(node);
         }
         if let Some(inputs) = link.placement.abspos_layout_inputs() {
-            self.out_of_flow_boxes.push((node, inputs.clone()));
+            self.out_of_flow_boxes.push((node, inputs));
         }
         let (containing_block_fragment, line_index_offset) = holder.placement_of(link);
         if link.fragment.breaks.box_is_broken() {
@@ -1373,7 +1373,7 @@ impl<'tree> Commit<'_, 'tree> {
             {
                 continue;
             }
-            self.arena_mut().note_committed_out_of_flow_box(node, &inputs);
+            self.arena_mut().note_committed_out_of_flow_box(node, inputs);
             self.arena_mut()
                 .set_position_option_in_use(node, inputs.position_option);
         }
