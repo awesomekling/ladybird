@@ -2468,7 +2468,7 @@ impl<'a> Planner<'a> {
         }
         // A backdrop is a sibling of its originating top-layer element, placed before it.
         if is_active_top_layer_member {
-            self.plan_pseudo_element(element, GENERATED_FOR_BACKDROP, parent, ChildPosition::Append, None);
+            self.plan_pseudo_element(element, GENERATED_FOR_BACKDROP, parent, ChildPosition::Append);
         }
         // https://drafts.csswg.org/css-tables-3/#fixup-algorithm
         // 3. Generate missing parents:
@@ -2616,26 +2616,25 @@ impl<'a> Planner<'a> {
         let plans_window = self.in_unit_list && self.unit.is_some_and(|unit| unit.window.is_some());
         // NB: A ::marker comes first among its element's pseudo-elements and children in tree order, so its counters
         //     are resolved, and its content made, before theirs, but its box is placed once the children's are.
-        let marker_event = self.events.len();
-        let mut marker_counters = ContentCounters::AfterCommit;
-        let mut marker_quote_step = None;
-        if may_have_pseudo_elements && kind == NodeKind::ListItemBox {
+        let marker = if may_have_pseudo_elements
+            && kind == NodeKind::ListItemBox
+            && !plans_window
+            && let Some(shape) = self.pseudo_element_box_shape(element, GENERATED_FOR_MARKER, node)
+        {
+            let event = self.events.len();
             self.events.push(PlanEvent::Nothing);
             self.events.push(PlanEvent::Nothing);
-            marker_quote_step = Some(self.content.reserve_quote_step());
-            if !self.resolves_counters_after_commit
-                && !plans_window
-                && let Some(shape) = self.pseudo_element_box_shape(element, GENERATED_FOR_MARKER, node)
-            {
-                marker_counters =
-                    self.place_pseudo_element_counters(element, GENERATED_FOR_MARKER, shape.is_list_item_marker);
-            }
-        }
+            let quote_step = self.content.reserve_quote_step();
+            let counters = self.place_pseudo_element_counters(element, GENERATED_FOR_MARKER, shape.is_list_item_marker);
+            Some((shape, event, counters, quote_step))
+        } else {
+            None
+        };
 
         let enclosing_preceding_content_start = self.preceding_content_start;
         self.preceding_content_start = self.preceding_content.len();
         if can_have_generated_children && !plans_window {
-            self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, node, ChildPosition::Prepend, None);
+            self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, node, ChildPosition::Prepend);
         }
 
         // A copy of SVG resource content that only the depth limit empties leaves the boxes of the other copies bound.
@@ -2735,16 +2734,14 @@ impl<'a> Planner<'a> {
         }
         if can_have_children && !children_are_discarded && !self.has_svg_root && !plans_window {
             // Add ::marker and ::after once normal children are complete.
-            if may_have_pseudo_elements && kind == NodeKind::ListItemBox {
-                self.plan_pseudo_element(
+            if let Some((shape, marker_event, counters, quote_step)) = marker {
+                self.plan_pseudo_element_box(
                     element,
                     GENERATED_FOR_MARKER,
                     node,
                     ChildPosition::Prepend,
-                    Some((
-                        marker_counters,
-                        marker_quote_step.expect("a list item's marker has a quote step"),
-                    )),
+                    Some((counters, quote_step)),
+                    shape,
                 );
                 if let Some(&PlanEvent::FillGeneratedContent {
                     generated_for: GENERATED_FOR_MARKER,
@@ -2758,7 +2755,7 @@ impl<'a> Planner<'a> {
                 }
             }
             if can_have_generated_children {
-                self.plan_pseudo_element(element, GENERATED_FOR_AFTER, node, ChildPosition::Append, None);
+                self.plan_pseudo_element(element, GENERATED_FOR_AFTER, node, ChildPosition::Append);
             }
             // NB: The first letter of a box whose child list the walk plans again is split out again once the build
             //     is over, as every child list below the box may have changed.
@@ -2915,7 +2912,7 @@ impl<'a> Planner<'a> {
         }
         let parent = self.current_parent();
         if !content_visibility_hidden {
-            self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, parent, ChildPosition::Append, None);
+            self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, parent, ChildPosition::Append);
             if let Some(shadow_root) = shadow_root {
                 self.plan_dom_children(shadow_root, first_child);
                 self.answer_marks_of_flattened_node(shadow_root);
@@ -2931,7 +2928,7 @@ impl<'a> Planner<'a> {
             }
         }
         if !content_visibility_hidden {
-            self.plan_pseudo_element(element, GENERATED_FOR_AFTER, parent, ChildPosition::Append, None);
+            self.plan_pseudo_element(element, GENERATED_FOR_AFTER, parent, ChildPosition::Append);
         }
         if enters_counter_children {
             self.counters
@@ -3177,12 +3174,11 @@ impl<'a> Planner<'a> {
         generated_for: u8,
         parent: NodeSlotId,
         position: ChildPosition,
-        marker: Option<(ContentCounters, usize)>,
     ) {
         let Some(shape) = self.pseudo_element_box_shape(element, generated_for, parent) else {
             return;
         };
-        self.plan_pseudo_element_box(element, generated_for, parent, position, marker, shape);
+        self.plan_pseudo_element_box(element, generated_for, parent, position, None, shape);
     }
 
     // NB: Kept out of line, as most elements have no pseudo-element box, so that the walk over them stays small.
