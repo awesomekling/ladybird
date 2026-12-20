@@ -2073,7 +2073,7 @@ pub(crate) fn area_has_rendered_associated_image(main_thread: &mut MainThread<'_
             current,
             hooks::FocusStep::MeetsFocusableAreaRenderingRequirements,
         )
-        .0 && !crate::html::focus::is_inert(current)
+        .0 && !crate::html::inertness::is_inert(current)
         {
             return true;
         }

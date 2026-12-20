@@ -11,7 +11,7 @@ use super::node_class::NodeClassId;
 use super::node_core::NodeType;
 use super::node_ref::NodeRef;
 use super::prefix::{CONTENT_EDITABLE_STATE_FALSE, CONTENT_EDITABLE_STATE_PLAINTEXT_ONLY, CONTENT_EDITABLE_STATE_TRUE};
-use crate::html::focus::is_inert;
+use crate::html::inertness::is_inert;
 use crate::stage::MainThread;
 
 /// Whether `node` is in an editable subtree: it is editable or an editing host, or it is a document whose design mode

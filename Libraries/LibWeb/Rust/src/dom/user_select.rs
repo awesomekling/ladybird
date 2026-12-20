@@ -17,7 +17,7 @@ use super::node_ref::NodeRef;
 use super::queries::flat_tree_parent;
 use crate::css::css_enums::user_select;
 use crate::editing::exec_command::is_mutable;
-use crate::html::focus::is_inert;
+use crate::html::inertness::is_inert;
 use crate::layout::node_data::{GENERATED_FOR_AFTER, GENERATED_FOR_BEFORE, NodeFlag, NodeSlotId};
 use crate::layout::row_reads::RowSnapshot;
 use crate::render_state::{BegunRead, DocumentHost};

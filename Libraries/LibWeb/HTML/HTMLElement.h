@@ -153,7 +153,6 @@ public:
     static u8 rust_aria_step(DOM::Node*, DOM::RustFFI::AriaStep);
     static bool rust_offset_parent_step(void const* read, DOM::Node*, DOM::RustFFI::OffsetParentStep);
 
-    static HTMLElement const* blocking_modal_dialog(DOM::Document const&);
     static void rust_inertness_step(DOM::Node*, DOM::RustFFI::InertnessStep);
 
 protected:

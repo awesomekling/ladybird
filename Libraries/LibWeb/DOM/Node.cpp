@@ -80,7 +80,6 @@
 #include <LibWeb/HTML/FormControlInfrastructure.h>
 #include <LibWeb/HTML/HTMLBaseElement.h>
 #include <LibWeb/HTML/HTMLDataListElement.h>
-#include <LibWeb/HTML/HTMLDialogElement.h>
 #include <LibWeb/HTML/HTMLDocument.h>
 #include <LibWeb/HTML/HTMLElement.h>
 #include <LibWeb/HTML/HTMLFieldSetElement.h>
@@ -1942,21 +1941,7 @@ bool Node::is_default_namespace(Optional<Utf16View> namespace_) const
 
 bool Node::is_inert() const
 {
-    if (auto* html_element = as_if<HTML::HTMLElement>(*this))
-        return html_element->is_inert();
-
-    // NB: Inertness passes down the flat tree, so a node that a slot shows takes the inertness of the slot.
-    for (auto const* parent = flat_tree_parent(); parent; parent = parent->flat_tree_parent()) {
-        if (auto const* html_element = as_if<HTML::HTMLElement>(*parent))
-            return html_element->is_inert();
-        // NB: A node connected to a document blocked by a modal dialog is inert, whether or not an HTML element is above
-        //     it, as in a document whose document element is an svg element.
-        if (auto const* document = as_if<Document>(*parent))
-            return HTML::HTMLElement::blocking_modal_dialog(*document);
-    }
-
-    // NB: The flat tree of a slottable that no slot shows ends short of the document, which a modal dialog still blocks.
-    return parent() && is_connected() && HTML::HTMLElement::blocking_modal_dialog(document());
+    return RustFFI::rust_html_node_is_inert(this);
 }
 
 // https://dom.spec.whatwg.org/#in-a-document-tree

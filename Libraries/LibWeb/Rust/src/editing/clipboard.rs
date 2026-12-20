@@ -45,7 +45,7 @@ use crate::editing::replacement::{
     rebalance_whitespace_for_interchange, single_legacy_font_run,
 };
 use crate::editing::visible_position::VisiblePosition;
-use crate::html::focus::is_inert;
+use crate::html::inertness::is_inert;
 use crate::html::offset_parent::flat_tree_parent_element;
 use crate::html::presentational_hints::attribute;
 use crate::layout::node_data::{NodeFlag, NodeKind, NodeSlotId};

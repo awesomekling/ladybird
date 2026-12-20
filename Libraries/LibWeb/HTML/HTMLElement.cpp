@@ -465,18 +465,6 @@ void HTMLElement::disabled_state_may_have_changed()
         CSS::Invalidation::invalidate_style_after_validity_change(*this);
 }
 
-// https://html.spec.whatwg.org/multipage/interactive-elements.html#blocked-by-a-modal-dialog
-// NB: A document is blocked by the topmost modal dialog in its top layer.
-HTMLElement const* HTMLElement::blocking_modal_dialog(DOM::Document const& document)
-{
-    auto elements = document.top_layer_elements();
-    for (size_t i = elements.size(); i > 0; --i) {
-        if (auto const* dialog = as_if<HTMLDialogElement>(elements[i - 1].ptr()); dialog && dialog_is_modal(*dialog))
-            return dialog;
-    }
-    return nullptr;
-}
-
 void HTMLElement::rust_inertness_step(DOM::Node* node, DOM::RustFFI::InertnessStep step)
 {
     switch (step) {

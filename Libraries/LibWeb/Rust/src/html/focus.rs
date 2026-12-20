@@ -27,7 +27,6 @@ use crate::dom::cssom_view::document_element;
 use crate::dom::dispatch::{self, FocusEventAt, FocusEventType};
 use crate::dom::element::as_element;
 use crate::dom::element_core::ELEMENT_EXTRA_RENDERED_IN_TOP_LAYER;
-use crate::dom::element_core::ELEMENT_IS_INERT;
 use crate::dom::element_core::{
     INPUT_TYPE_STATE_BUTTON, INPUT_TYPE_STATE_CHECKBOX, INPUT_TYPE_STATE_COLOR, INPUT_TYPE_STATE_FILE_UPLOAD,
     INPUT_TYPE_STATE_IMAGE_BUTTON, INPUT_TYPE_STATE_RADIO_BUTTON, INPUT_TYPE_STATE_RESET_BUTTON,
@@ -52,9 +51,9 @@ use crate::dom::slots;
 use crate::dom::slots::NodeListField;
 use crate::dom::top_layer;
 use crate::html::date_time_fields;
-use crate::html::dialog;
 use crate::html::form_controls::is_disabled_form_control;
 use crate::html::hyperlink;
+use crate::html::inertness::is_inert;
 use crate::html::input_state::type_state;
 use crate::html::label;
 use crate::html::microsyntaxes::parse_integer_units;
@@ -133,35 +132,6 @@ pub enum SelectionMechanism {
 fn has_attribute(main_thread: &MainThread<'_>, element: NodeRef, name: usize) -> bool {
     let element = as_element(main_thread, element);
     attribute(element, name).is_some()
-}
-
-/// Whether `node` is an HTML element whose inert flag is set.
-fn is_inert_html_element(node: NodeRef) -> bool {
-    node.class_id().is_a(NodeClassId::HTMLElement)
-        && node
-            .element_core()
-            .is_some_and(|core| core.flags() & ELEMENT_IS_INERT != 0)
-}
-
-/// Whether `node` is inert, as DOM::Node::is_inert() works it out: an HTML element is inert where its inert flag is set,
-/// which takes the inert attributes of its ancestors and a modal dialog that blocks the document into account. Any other
-/// node is inert where its nearest flat tree ancestor that is an HTML element is, or, with none, where it is connected to
-/// a document blocked by a modal dialog, as an unassigned slottable whose flat tree ends short of the document is.
-pub(crate) fn is_inert(node: NodeRef) -> bool {
-    if node.class_id().is_a(NodeClassId::HTMLElement) {
-        return is_inert_html_element(node);
-    }
-    let mut current = flat_tree_parent(node);
-    while let Some(node) = current {
-        if node.class_id().is_a(NodeClassId::HTMLElement) {
-            return is_inert_html_element(node);
-        }
-        if node.node_type() == NodeType::DOCUMENT_NODE {
-            return dialog::document_is_blocked_by_a_modal_dialog(node);
-        }
-        current = flat_tree_parent(node);
-    }
-    node.parent().is_some() && node.is_connected() && dialog::document_is_blocked_by_a_modal_dialog(node.document())
 }
 
 /// Whether the shadow root of `element` delegates focus, for an element that is a shadow host.

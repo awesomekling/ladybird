@@ -43,8 +43,44 @@ fn is_html_element(node: NodeRef) -> bool {
     node.class_id().is_a(NodeClassId::HTMLElement)
 }
 
-fn is_inert(element: NodeRef) -> bool {
+fn has_inert_flag(element: NodeRef) -> bool {
     element.element_core().expect("an HTML element is an element").flags() & ELEMENT_IS_INERT != 0
+}
+
+/// Whether a node is inert. HTML elements keep their inertness on the element. Other
+/// nodes take it from the nearest HTML ancestor in the flat tree.
+/// https://html.spec.whatwg.org/multipage/interaction.html#inert-subtrees
+pub(crate) fn is_inert(node: NodeRef) -> bool {
+    if is_html_element(node) {
+        return has_inert_flag(node);
+    }
+
+    let mut current = flat_tree_parent(node);
+    while let Some(parent) = current {
+        if is_html_element(parent) {
+            return has_inert_flag(parent);
+        }
+        // A modal dialog can block a document without an HTML element above the node.
+        if parent.node_type() == NodeType::DOCUMENT_NODE {
+            return dialog::document_is_blocked_by_a_modal_dialog(parent);
+        }
+        current = flat_tree_parent(parent);
+    }
+
+    // An unassigned slottable's flat tree can end short of the document that blocks it.
+    node.parent().is_some() && node.is_connected() && dialog::document_is_blocked_by_a_modal_dialog(node.document())
+}
+
+/// Whether a node is inert, for DOM::Node::is_inert().
+///
+/// # Safety
+///
+/// The node must be live, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_node_is_inert(node: &NodeCell) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let (_, node) = unsafe { main_thread_and_node(node) };
+    is_inert(node)
 }
 
 fn has_inert_attribute(main_thread: &MainThread<'_>, element: NodeRef) -> bool {
@@ -70,7 +106,7 @@ fn inherits_inertness(element: NodeRef, blocking_dialog: impl FnOnce() -> Option
         if is_html_element(current) {
             // NB: The blocking dialog itself escapes inertness. If the parent isn't inert
             //     there is nothing to escape, so we needn't search the top layer.
-            return is_inert(current) && blocking_dialog() != Some(element);
+            return has_inert_flag(current) && blocking_dialog() != Some(element);
         }
         node = flat_tree_parent(current);
     }
@@ -88,7 +124,8 @@ fn inertness_changes_with_parent(
 ) -> bool {
     // NB: An element with the inert attribute stays inert wherever it goes. We only need to
     //     look for the attribute if the new parent would change the element's inertness.
-    is_inert(element) != inherits_inertness(element, blocking_dialog) && !has_inert_attribute(main_thread, element)
+    has_inert_flag(element) != inherits_inertness(element, blocking_dialog)
+        && !has_inert_attribute(main_thread, element)
 }
 
 /// https://html.spec.whatwg.org/multipage/interaction.html#inert-subtrees
@@ -96,7 +133,7 @@ pub(crate) fn nearest_html_element_is_inert(node: NodeRef) -> bool {
     let mut current = Some(node);
     while let Some(node) = current {
         if is_html_element(node) {
-            return is_inert(node);
+            return has_inert_flag(node);
         }
         // NB: A node connected to a document blocked by a modal dialog is inert, whether or not an HTML element is above
         //     it.
@@ -150,7 +187,7 @@ fn update_inertness_where_stale(
         return;
     }
     // OPTIMIZATION: An HTML element whose inertness stays as it is keeps that of its flat tree descendants as it is too.
-    if is_html_element(node) && is_inert(node) == should_be_inert(main_thread, node, blocking_modal_dialog) {
+    if is_html_element(node) && has_inert_flag(node) == should_be_inert(main_thread, node, blocking_modal_dialog) {
         return;
     }
     update_inertness(main_thread, node, blocking_modal_dialog);
@@ -190,7 +227,7 @@ fn update_inertness(main_thread: &mut MainThread<'_>, root: NodeRef, blocking_mo
                     }
                 }
                 let is_inert_now = should_be_inert(main_thread, node, blocking_modal_dialog);
-                if is_inert(node) != is_inert_now {
+                if has_inert_flag(node) != is_inert_now {
                     node.element_core()
                         .expect("an HTML element is an element")
                         .set_flag(ELEMENT_IS_INERT, is_inert_now);
@@ -239,7 +276,7 @@ pub unsafe extern "C" fn rust_html_update_inertness(element: &NodeCell, update: 
         //     it was, or from a modal dialog, which no longer blocks it. The removing steps of the document element find
         //     no HTML element above it either.
         InertnessUpdate::Removed => {
-            is_inert(element)
+            has_inert_flag(element)
                 && !has_inert_attribute(&main_thread, element)
                 && !element
                     .parent_or_shadow_host()

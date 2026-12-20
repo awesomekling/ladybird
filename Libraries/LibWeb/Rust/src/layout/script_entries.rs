@@ -22,7 +22,7 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::queries::is_before;
 use crate::dom::range::{RelativeBoundaryPointPosition, position_of_boundary_point_in_flat_tree};
-use crate::html::focus::is_inert;
+use crate::html::inertness::is_inert;
 use crate::painting::ffi::FfiBoxModelMetrics;
 use crate::painting::host::FfiCaretPaintKind;
 use crate::painting::paint_read::{GeometryRead, PaintRead, PaintSource};
