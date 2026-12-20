@@ -114,11 +114,12 @@ impl Hasher for PropertyIdHasher {
     }
 }
 
+/// The winning value, whether it is important, the slot where the drive can
+/// find a sheet resource context if present, and the value's dependencies.
 pub(crate) type WinningDeclaration<'a> = (
     &'a RetainedStyleValueData,
     bool,
-    u32,
-    bool,
+    Option<u32>,
     crate::css::style_compute::ExternalValueDependencies,
 );
 
@@ -310,8 +311,7 @@ impl CascadedPropertyStore {
             (
                 &entry.value,
                 entry.important,
-                entry.source_slot,
-                entry.has_style_sheet_context,
+                entry.has_style_sheet_context.then_some(entry.source_slot),
                 entry.dependencies(),
             )
         })
