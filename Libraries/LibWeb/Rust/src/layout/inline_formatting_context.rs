@@ -4961,6 +4961,7 @@ impl<'context> InlineFormattingContext<'context> {
         {
             return false;
         }
+        let mut glyph_count = 0;
         for (index, item) in prepared.items.iter().enumerate() {
             if item.type_() != ItemType::Text
                 || item.node() != first.node()
@@ -4973,7 +4974,9 @@ impl<'context> InlineFormattingContext<'context> {
             {
                 return false;
             }
-            let width = CssPixels::nearest_value_for_f32(item.shape().width());
+            let shape = item.shape();
+            glyph_count += shape.glyphs().len();
+            let width = CssPixels::nearest_value_for_f32(shape.width());
             if width < CssPixels::default() || (wraps && width > remaining) {
                 return false;
             }
@@ -4983,7 +4986,7 @@ impl<'context> InlineFormattingContext<'context> {
                 }
             } else {
                 if item.has(PreparedItem::COLLAPSIBLE_WHITESPACE | PreparedItem::TRAILING_WHITESPACE_IS_WHOLE_ITEM)
-                    || item.shape().trailing_whitespace_length_in_code_units() != 0
+                    || shape.trailing_whitespace_length_in_code_units() != 0
                 {
                     return false;
                 }
@@ -5006,7 +5009,7 @@ impl<'context> InlineFormattingContext<'context> {
         }
 
         let mut builder = line_builder::LineBuilder::new(self);
-        builder.append_prepared_line(prepared, style);
+        builder.append_prepared_line(prepared, style, glyph_count);
         self.apply_text_overflow(0);
         builder.update_last_line(false);
         builder.remove_last_line_if_empty();

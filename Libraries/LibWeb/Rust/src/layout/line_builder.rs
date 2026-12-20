@@ -1045,14 +1045,21 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         &mut self,
         prepared: &prepared_inline_content::PreparedInlineContent,
         style: StyleValues,
+        glyph_count: usize,
     ) {
         self.prepare_to_append_inline_content();
         let line_index = self.ensure_last_line_index();
         let mut line = self.line_mut(line_index);
         debug_assert!(prepared.bidi.is_none());
         debug_assert!(!self.may_justify_lines);
-        for text in &prepared.items {
-            let glyphs = prepared.glyph_run(text);
+        for (index, text) in prepared.items.iter().enumerate() {
+            let mut glyphs = prepared.glyph_run(text);
+            // Words and spaces from one text node in one font usually end up in the same fragment.
+            // Leave room for them on the first append. A lone item can keep sharing its shape.
+            if index == 0 && prepared.fonts.len() == 1 && prepared.items.len() > 1 {
+                let additional = glyph_count - glyphs.glyphs.len();
+                glyphs.glyphs.to_mut().reserve(additional);
+            }
             let font = glyphs.font;
             let inline_size = CssPixels::nearest_value_for_f32(glyphs.width);
             line.add_fragment(
