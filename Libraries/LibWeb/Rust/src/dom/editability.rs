@@ -20,6 +20,15 @@ pub(crate) fn is_in_editable_subtree(main_thread: &MainThread<'_>, node: NodeRef
     node.read(main_thread).core().is_in_editable_subtree()
 }
 
+/// Whether the node may be editable or an editing host. A false answer settles
+/// both questions without having to consult the node's kind.
+pub(crate) fn may_be_editable_or_editing_host(main_thread: &MainThread<'_>, node: NodeRef) -> bool {
+    is_in_editable_subtree(main_thread, node)
+        || node.parent().is_some_and(|parent| {
+            is_in_editable_subtree(main_thread, parent) || parent.node_type() == NodeType::DOCUMENT_NODE
+        })
+}
+
 /// https://w3c.github.io/editing/docs/execCommand/#editable
 pub(crate) fn is_editable(main_thread: &MainThread<'_>, node: NodeRef) -> bool {
     // OPTIMIZATION: Nothing below an unedited parent is editable, which answers for nearly every node without asking
