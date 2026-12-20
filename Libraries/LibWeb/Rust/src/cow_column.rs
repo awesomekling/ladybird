@@ -463,68 +463,58 @@ impl<T: Clone + Default + PartialEq, const CHUNK: usize> ColumnWriter<'_, T, CHU
 /// A row of a [`CowColumn`], for writing. While a snapshot shares the row's chunk, the writes go
 /// to a copy of the row, and the row is set from it when the guard drops, copying the chunk only if
 /// the row changed. In a chunk the column owns, they go to the row in place.
-pub(crate) struct RowMut<'a, T, const CHUNK: usize>
-where
-    T: Clone + Default + PartialEq,
-{
-    column: &'a mut CowColumn<T, CHUNK>,
-    index: usize,
-    staged: Option<T>,
+pub(crate) enum RowMut<'a, T: Clone + Default + PartialEq, const CHUNK: usize> {
+    InPlace(&'a mut T),
+    Staged {
+        column: &'a mut CowColumn<T, CHUNK>,
+        index: usize,
+        row: Option<T>,
+    },
 }
 
-impl<'a, T, const CHUNK: usize> RowMut<'a, T, CHUNK>
-where
-    T: Clone + Default + PartialEq,
-{
+impl<'a, T: Clone + Default + PartialEq, const CHUNK: usize> RowMut<'a, T, CHUNK> {
     /// The row at `index` of `column`. `None` if the column does not hold it.
     pub(crate) fn new(column: &'a mut CowColumn<T, CHUNK>, index: usize) -> Option<Self> {
-        let staged = if column.owns_chunk_of(index)? {
-            None
-        } else {
-            column.get(index).cloned()
-        };
-        Some(Self { column, index, staged })
+        if column.owns_chunk_of(index)? {
+            // Taking the mutable borrow advances the version once for all writes through the guard.
+            // Nothing can publish the column while the guard holds the borrow.
+            return Some(Self::InPlace(column.owned_row(index)?));
+        }
+        let row = column.get(index)?.clone();
+        Some(Self::Staged {
+            column,
+            index,
+            row: Some(row),
+        })
     }
 }
 
-impl<T, const CHUNK: usize> Deref for RowMut<'_, T, CHUNK>
-where
-    T: Clone + Default + PartialEq,
-{
+impl<T: Clone + Default + PartialEq, const CHUNK: usize> Deref for RowMut<'_, T, CHUNK> {
     type Target = T;
 
     #[inline]
     fn deref(&self) -> &T {
-        match &self.staged {
-            Some(row) => row,
-            None => self.column.get(self.index).expect("the guard's row is in the column"),
+        match self {
+            Self::InPlace(row) => row,
+            Self::Staged { row, .. } => row.as_ref().expect("only drop takes the staged row"),
         }
     }
 }
 
-impl<T, const CHUNK: usize> DerefMut for RowMut<'_, T, CHUNK>
-where
-    T: Clone + Default + PartialEq,
-{
+impl<T: Clone + Default + PartialEq, const CHUNK: usize> DerefMut for RowMut<'_, T, CHUNK> {
     #[inline]
     fn deref_mut(&mut self) -> &mut T {
-        match &mut self.staged {
-            Some(row) => row,
-            None => self
-                .column
-                .owned_row(self.index)
-                .expect("the guard's row is in the column"),
+        match self {
+            Self::InPlace(row) => row,
+            Self::Staged { row, .. } => row.as_mut().expect("only drop takes the staged row"),
         }
     }
 }
 
-impl<T, const CHUNK: usize> Drop for RowMut<'_, T, CHUNK>
-where
-    T: Clone + Default + PartialEq,
-{
+impl<T: Clone + Default + PartialEq, const CHUNK: usize> Drop for RowMut<'_, T, CHUNK> {
     fn drop(&mut self) {
-        if let Some(row) = self.staged.take() {
-            self.column.set(self.index, row);
+        if let Self::Staged { column, index, row } = self {
+            column.set(*index, row.take().expect("a guard drops once"));
         }
     }
 }
@@ -907,12 +897,37 @@ mod tests {
         let copied = Arc::as_ptr(chunk(&column.spine, 0));
         {
             let mut row = column.row_mut(1).unwrap();
-            assert!(row.staged.is_none());
+            assert!(matches!(row, RowMut::InPlace(_)));
             *row = 20;
         }
         assert_eq!(Arc::as_ptr(chunk(&column.spine, 0)), copied);
         assert_eq!(rows(&snapshot, 4), [1, 2, 3, 4]);
         assert_eq!(rows(&column.publish(), 4), [10, 20, 3, 4]);
+    }
+
+    #[test]
+    fn a_row_guard_publishes_all_its_writes_together() {
+        let mut column = column_of(&[1, 2, 3, 4]);
+        let before = column.publish();
+        let same_version = column.version();
+        {
+            let row = column.row_mut(1).unwrap();
+            assert_eq!(*row, 2);
+        }
+        assert_eq!(column.version(), same_version);
+
+        set(&mut column, 0, 10);
+        let after_copy = column.version();
+        {
+            let mut row = column.row_mut(1).unwrap();
+            *row += 3;
+            *row *= 4;
+            assert_eq!(*row, 20);
+        }
+        assert_ne!(column.version(), after_copy);
+        let after = column.publish();
+        assert_eq!(rows(&before, 4), [1, 2, 3, 4]);
+        assert_eq!(rows(&after, 4), [10, 20, 3, 4]);
     }
 
     #[test]
