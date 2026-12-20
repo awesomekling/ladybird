@@ -5594,12 +5594,17 @@ impl<'pass> BlockFormattingContext<'pass> {
 
         let content_block_offset_before_floats =
             block_offset + margin_top + self.metrics_of(sized_child).border_box_top(false);
-        let containing_block_rect_in_root =
+        let is_list_item_box = facts.is_list_item_box();
+        let marker = facts.list_item_marker();
+
+        let mut containing_block_rect_in_root_now =
             self.containing_block_rect(block_container, containing_block_position_in_root);
-        let mut containing_block_rect_in_root_now = containing_block_rect_in_root.translated(
-            CssPixels::default(),
-            self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node),
-        );
+        // A child in this flow can overlap floats. Only a child laid out in its own
+        // formatting context or an outside marker asks where the float bands are.
+        if has_independent_formatting_context || !marker.is_invalid() {
+            containing_block_rect_in_root_now.y +=
+                self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node);
+        }
 
         let InFlowBlockSizing {
             auto_width_basis,
@@ -5633,9 +5638,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             content_block_offset,
             content_inline_size: content_inline_size_now,
         } = placement;
-
-        let is_list_item_box = facts.is_list_item_box();
-        let marker = facts.list_item_marker();
 
         let mut pending_position = None;
         let mut legend_flow_position = None;
@@ -7185,13 +7187,13 @@ impl<'pass> BlockFormattingContext<'pass> {
         content_offset: FfiCssPixelPoint,
         containing_block_position_in_root: FfiCssPixelPoint,
     ) -> (Option<CssPixels>, SmallVec<[FloatInReach; 2]>) {
+        let Some(block_start_of_reads) = float_reads_of_contents.block_start_in_root else {
+            return (None, SmallVec::new());
+        };
         let border_box_block_start = containing_block_position_in_root.y
             + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node)
             + content_offset.y
             - cells.border_box_top(false);
-        let Some(block_start_of_reads) = float_reads_of_contents.block_start_in_root else {
-            return (None, SmallVec::new());
-        };
         let read_start_from_border_box = block_start_of_reads - border_box_block_start;
         (
             Some(read_start_from_border_box),
