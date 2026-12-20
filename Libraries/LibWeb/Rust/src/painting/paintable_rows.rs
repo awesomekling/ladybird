@@ -751,9 +751,7 @@ impl LayoutNodeArena {
             return;
         }
         let inputs = crate::painting::paint_order_plan::PaintOrderInputs::gather(&self.paintable_rows(), row);
-        if self.update_paint_order_inputs(row, inputs) {
-            self.note_paint_order_changed(row);
-        }
+        self.update_paint_order_inputs(row, inputs);
     }
 
     // A row whose ordering decisions changed is placed differently by its ancestors' plans and
@@ -1006,9 +1004,7 @@ impl LayoutNodeArena {
             .visual_context_records
             .set(id.slot_index() as usize, Some(Box::new(record)));
         if let Some(inputs) = inputs {
-            if self.update_paint_order_inputs(id, inputs) {
-                self.note_paint_order_changed(id);
-            }
+            self.update_paint_order_inputs(id, inputs);
         } else {
             // Some resource paintables are first prepared outside a layout commit.
             self.refresh_paint_order_inputs(id);
@@ -1234,6 +1230,7 @@ impl LayoutNodeArena {
             return false;
         }
         self.committed_side_data_mut(row).order_inputs = inputs;
+        self.note_paint_order_changed(row);
         true
     }
 

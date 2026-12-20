@@ -676,6 +676,11 @@ impl<'tree> Commit<'_, 'tree> {
         }
         // NB: A link can change what orders the painting of a box that keeps its fragment, such as whether collapsed
         //     columns hide it.
+        let inputs = crate::painting::paint_order_plan::PaintOrderInputs::gather_with_link(
+            &self.arena().paintable_rows(),
+            node,
+            Some(link),
+        );
         if new_parent.is_some_and(|parent| {
             !self
                 .arena()
@@ -687,14 +692,9 @@ impl<'tree> Commit<'_, 'tree> {
             // Both the box and its paint parent got new rows with current order stamps,
             // dirty ink overflow and invalidated hit testing. Neither has a line owner
             // or an old positioned subtree to notify.
-            let inputs = crate::painting::paint_order_plan::PaintOrderInputs::gather_with_link(
-                &self.arena().paintable_rows(),
-                node,
-                Some(link),
-            );
-            self.arena_mut().update_paint_order_inputs(node, inputs);
+            self.arena_mut().committed_side_data_mut(node).order_inputs = inputs;
         } else {
-            self.arena_mut().refresh_paint_order_inputs(node);
+            self.arena_mut().update_paint_order_inputs(node, inputs);
         }
         Some(Holder {
             node,
