@@ -894,7 +894,7 @@ impl LayoutNodeArena {
             *dirty = false;
         }
         self.request_ink_overflow_recalculation(layout_node);
-        self.note_hit_test_items_changed();
+        // commit_replacing() already invalidated hit testing for the whole commit.
         self.notify_committed_box_changed(layout_node);
     }
 
