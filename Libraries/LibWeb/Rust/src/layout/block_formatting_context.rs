@@ -2338,7 +2338,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         if child.cells_laid_out_here().is_some() {
             return false;
         }
-        box_avoids_floats_because_it_establishes_formatting_context(&self.run.pass, child.node)
+        box_avoids_floats_because_it_establishes_formatting_context(self.facts(child.node))
     }
 
     /// The definite inline space left for this box after the float bands that intrude at its position are subtracted,
@@ -10263,7 +10263,7 @@ pub(crate) fn is_column_spanner(pass: &LayoutPass<'_>, node: Node) -> bool {
         && facts.style().column_span() == column_span::ALL
 }
 
-pub(crate) fn box_avoids_floats_because_it_establishes_formatting_context(pass: &LayoutPass<'_>, node: Node) -> bool {
+pub(crate) fn box_avoids_floats_because_it_establishes_formatting_context(facts: NodeFacts<'_>) -> bool {
     // https://drafts.csswg.org/css2/#floats
     // The border box of a table, a block-level replaced element, or an element in the normal flow that establishes
     // a new block formatting context (such as an element with 'overflow' other than 'visible') must not overlap the
@@ -10284,7 +10284,6 @@ pub(crate) fn box_avoids_floats_because_it_establishes_formatting_context(pass: 
     // This is the same as establishing an independent block formatting context, except that grid layout is used
     // instead of block layout: floats do not intrude into the grid container, and the grid container’s margins do
     // not collapse with the margins of its contents.
-    let facts = NodeFacts::new(pass, node);
     facts.is_replaced_box()
         || matches!(
             formatting_context::formatting_context_type_created_by_box(facts),
