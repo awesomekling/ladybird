@@ -219,29 +219,9 @@ fn synthetic_bold_outset(facts: &FontFacts, scale: f32) -> f32 {
 #[must_use]
 pub fn glyph_run_bounding_box(font: &FontHandle, glyphs: &GlyphBuffer, scale: f32) -> [f32; 4] {
     let facts = font.facts();
-    let mut has_painted_glyphs = false;
-    let mut min_x = f32::MAX;
-    let mut min_y = f32::MAX;
-    let mut max_x = f32::MIN;
-    let mut max_y = f32::MIN;
-    for placed in glyphs.placed() {
-        if !placed.glyph.should_paint() {
-            continue;
-        }
-        let origin_x = placed.x * scale;
-        let origin_y = (placed.y + facts.ascent) * scale;
-        if !origin_x.is_finite() || !origin_y.is_finite() {
-            return [0.0; 4];
-        }
-        min_x = min_x.min(origin_x);
-        min_y = min_y.min(origin_y);
-        max_x = max_x.max(origin_x);
-        max_y = max_y.max(origin_y);
-        has_painted_glyphs = true;
-    }
-    if !has_painted_glyphs {
+    let Some([min_x, min_y, max_x, max_y]) = glyphs.painted_origins(facts.ascent, scale) else {
         return [0.0; 4];
-    }
+    };
 
     let outset = synthetic_bold_outset(facts, scale);
     let Some(font_bounding_box) = facts.bounding_box_of_all_glyphs else {
@@ -623,6 +603,44 @@ impl GlyphBuffer {
         let placement = self.placements.as_ref()?.as_slice().get(index)?;
         let (x, cluster) = self.placement_origin();
         Some(placement.place(self[index], x, cluster))
+    }
+
+    fn painted_origins(&self, ascent: f32, scale: f32) -> Option<[f32; 4]> {
+        // With derived placements and nonnegative advances, the first and last origins are the
+        // extremes on a common baseline. Advances are exact multiples of 1/64 within the pen limit.
+        if self.placements.is_none()
+            && self.simple_advance > 0.0
+            && scale > 0.0
+            && let [first, .., last] = &self[..]
+            && first.should_paint()
+            && last.should_paint()
+        {
+            let right = (self.simple_advance - last.advance) * scale;
+            let y = (self.baseline_y + ascent) * scale;
+            return (right.is_finite() && y.is_finite()).then_some([0.0, y, right, y]);
+        }
+
+        let mut has_painted_glyphs = false;
+        let mut min_x = f32::MAX;
+        let mut min_y = f32::MAX;
+        let mut max_x = f32::MIN;
+        let mut max_y = f32::MIN;
+        for placed in self.placed() {
+            if !placed.glyph.should_paint() {
+                continue;
+            }
+            let origin_x = placed.x * scale;
+            let origin_y = (placed.y + ascent) * scale;
+            if !origin_x.is_finite() || !origin_y.is_finite() {
+                return None;
+            }
+            min_x = min_x.min(origin_x);
+            min_y = min_y.min(origin_y);
+            max_x = max_x.max(origin_x);
+            max_y = max_y.max(origin_y);
+            has_painted_glyphs = true;
+        }
+        has_painted_glyphs.then_some([min_x, min_y, max_x, max_y])
     }
 
     /// The placements of the glyphs, stored from now on.
@@ -1392,6 +1410,31 @@ mod glyph_buffer_tests {
     fn plain_left_to_right_text_stores_no_placements() {
         assert_stores_placements(&plain_run(), false);
         assert_stores_placements(&[], false);
+    }
+
+    #[test]
+    fn only_painted_origins_set_the_bounds() {
+        let mut shaped = plain_run();
+        let bounds = |shaped: &[ShapedGlyph]| GlyphBuffer::from_shaped(shaped).painted_origins(ASCENT + 0.25, 2.0);
+        assert_eq!(bounds(&shaped), Some([0.0, 0.5, 25.5, 0.5]));
+        shaped[0].should_paint = false;
+        assert_eq!(bounds(&shaped), Some([17.0, 0.5, 25.5, 0.5]));
+        shaped[2].should_paint = false;
+        assert_eq!(bounds(&shaped), Some([17.0, 0.5, 17.0, 0.5]));
+        shaped[1].should_paint = false;
+        assert_eq!(bounds(&shaped), None);
+    }
+
+    #[test]
+    fn stored_placements_override_the_total_advance_for_bounds() {
+        let mut buffer = GlyphBuffer::from_shaped(&plain_run());
+        buffer.update_positions(|_, x, y| {
+            if *x == 8.5 {
+                *x = 32.0;
+                *y += 1.0;
+            }
+        });
+        assert_eq!(buffer.painted_origins(ASCENT, 1.0), Some([0.0, 0.0, 32.0, 1.0]));
     }
 
     #[test]
