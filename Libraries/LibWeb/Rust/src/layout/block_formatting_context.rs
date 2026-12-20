@@ -1148,16 +1148,18 @@ struct OutcomeOfChildLaidOutAhead {
     outgoing_outside_marker_line: Option<OutsideMarkerLine>,
 }
 
-/// An in-flow child to lay out ahead of the walk over its siblings, with what its layout reads from outside its subtree
-/// besides floats.
-struct InFlowChildJob {
-    child: Node,
+/// Inputs that all in-flow children laid out ahead of the same walk read.
+struct InFlowSiblings {
     run_root: Node,
     root_cells: used_values::RootInputCells,
     block_container: BlockContainer,
-    input: LayoutInput,
     containing_block_inline_position_in_root: CssPixels,
     treat_block_axis_percentage_insets_as_auto_beyond_root: bool,
+}
+
+struct InFlowChildJob {
+    child: Node,
+    input: LayoutInput,
     key: in_flow_block_cache::InFlowBlockKey,
     validity: fc_run_cache::FcRunCacheValidity,
 }
@@ -1199,7 +1201,7 @@ impl ChildrenLaidOutAhead {
 enum ChildJobAhead {
     /// A float or a block-level box with a formatting context of its own, whose run goes in the run cache.
     Run(formatting_context::ChildRunShape),
-    InFlow(Box<InFlowChildJob>),
+    InFlow(InFlowChildJob),
 }
 
 impl ChildJobAhead {
@@ -1210,28 +1212,34 @@ impl ChildJobAhead {
         }
     }
 
-    fn lay_out(self, pass: LayoutPass<'_>) -> Option<UncommittedChildLayout> {
+    fn lay_out(self, pass: LayoutPass<'_>, siblings: &InFlowSiblings) -> Option<UncommittedChildLayout> {
         match self {
             Self::Run(shape) => {
                 formatting_context::lay_out_shape_for_its_result(pass, shape);
                 None
             }
-            Self::InFlow(job) => lay_out_in_flow_child_ahead(pass, *job),
+            Self::InFlow(job) => lay_out_in_flow_child_ahead(pass, siblings, job),
         }
     }
 }
 
 /// Lays out an in-flow child in a flow of its own with no floats, at its true inline position and the block position
 /// zero, and leaves it unplaced.
-fn lay_out_in_flow_child_ahead(pass: LayoutPass<'_>, job: InFlowChildJob) -> Option<UncommittedChildLayout> {
-    let InFlowChildJob {
-        child,
+fn lay_out_in_flow_child_ahead(
+    pass: LayoutPass<'_>,
+    siblings: &InFlowSiblings,
+    job: InFlowChildJob,
+) -> Option<UncommittedChildLayout> {
+    let InFlowSiblings {
         run_root,
         root_cells,
         block_container,
-        input,
         containing_block_inline_position_in_root,
         treat_block_axis_percentage_insets_as_auto_beyond_root,
+    } = *siblings;
+    let InFlowChildJob {
+        child,
+        input,
         key,
         validity,
     } = job;
@@ -7524,19 +7532,12 @@ impl<'pass> BlockFormattingContext<'pass> {
                 return ChildAheadPlan::ReusesStoredLayout;
             }
             let validity = fc_run_cache::run_root_validity(pass, child);
-            return ChildAheadPlan::Job(ChildJobAhead::InFlow(Box::new(InFlowChildJob {
+            return ChildAheadPlan::Job(ChildJobAhead::InFlow(InFlowChildJob {
                 child,
-                run_root: self.run.box_,
-                root_cells: self.root_cells,
-                block_container,
                 input,
-                containing_block_inline_position_in_root: containing_block_position_in_root.x,
-                treat_block_axis_percentage_insets_as_auto_beyond_root: self
-                    .run
-                    .treat_block_axis_percentage_insets_as_auto_beyond_root,
                 key,
                 validity,
-            })));
+            }));
         }
         let Some(shape) =
             self.run_shape_of_child_ahead(child, block_container, &input, containing_block_position_in_root)
@@ -7610,9 +7611,18 @@ impl<'pass> BlockFormattingContext<'pass> {
             .collect();
         self.float_reads.set(float_reads);
         let has_in_flow_jobs = jobs.iter().any(|job| matches!(job, ChildJobAhead::InFlow(_)));
-        let Ok(mut tasks) =
-            parallel_layout::lay_out_in_parallel(&pass, jobs, ChildJobAhead::child, |pass, job| job.lay_out(pass))
-        else {
+        let siblings = InFlowSiblings {
+            run_root: self.run.box_,
+            root_cells: self.root_cells,
+            block_container,
+            containing_block_inline_position_in_root: containing_block_position_in_root.x,
+            treat_block_axis_percentage_insets_as_auto_beyond_root: self
+                .run
+                .treat_block_axis_percentage_insets_as_auto_beyond_root,
+        };
+        let Ok(mut tasks) = parallel_layout::lay_out_in_parallel(&pass, jobs, ChildJobAhead::child, |pass, job| {
+            job.lay_out(pass, &siblings)
+        }) else {
             return ChildrenLaidOutAhead::default();
         };
         // The walk will retry any child it cannot place. Keep those retries in order too.
