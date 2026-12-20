@@ -6496,6 +6496,21 @@ fn parse_css_value_after_substitution_scan(
         }
         return ParseOutcome::NotHandled;
     }
+    // These longhands take only keywords. Use the keyword already found
+    // above before trying the parsers that cover groups of properties.
+    if property_id == property_id::DISPLAY {
+        return parse_display_keyword(values, single_keyword);
+    }
+    if property_id == property_id::POSITION {
+        let Some(keyword) = single_keyword else {
+            return ParseOutcome::Invalid;
+        };
+        return if property_accepted_keywords(property_id).binary_search(&keyword).is_ok() {
+            ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword }))
+        } else {
+            ParseOutcome::Invalid
+        };
+    }
     let font_outcome = parse_font_property(context, property_id, values);
     if !matches!(font_outcome, ParseOutcome::NotHandled) {
         return font_outcome;
@@ -6595,16 +6610,6 @@ fn parse_css_value_after_substitution_scan(
     if matches!(property_id, property_id::FILL | property_id::STROKE) {
         return parse_paint_property(context, property_id, values);
     }
-    if property_id == property_id::POSITION {
-        let Some(keyword) = single_keyword else {
-            return ParseOutcome::Invalid;
-        };
-        return if property_accepted_keywords(property_id).binary_search(&keyword).is_ok() {
-            ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword }))
-        } else {
-            ParseOutcome::Invalid
-        };
-    }
     if matches!(property_id, property_id::BACKGROUND_REPEAT | property_id::MASK_REPEAT) {
         return parse_repeat_property(values);
     }
@@ -6657,9 +6662,6 @@ fn parse_css_value_after_substitution_scan(
     let anchor_fit_outcome = parse_anchor_fit_property(context, property_id, values);
     if !matches!(anchor_fit_outcome, ParseOutcome::NotHandled) {
         return anchor_fit_outcome;
-    }
-    if property_id == property_id::DISPLAY {
-        return parse_display_keyword(values, single_keyword);
     }
     let color_outcome = parse_color_property(context, property_id, values);
     if !matches!(color_outcome, ParseOutcome::NotHandled) {
@@ -8052,6 +8054,7 @@ mod tests {
             "inline bogus",
             "inline var",
             "inline 1",
+            "sibling-index()",
         ] {
             assert!(matches!(parse(property_id::DISPLAY, text), ParseOutcome::Invalid));
         }
