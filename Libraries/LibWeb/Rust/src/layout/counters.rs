@@ -970,14 +970,14 @@ pub(crate) fn retained_inherited_counters(
     engine: &RetainedState,
     sets: &CountersSets,
     owner: CounterOwner,
-) -> (Vec<Counter>, usize, Option<CountersSet>) {
+) -> (Option<CountersSet>, usize, Option<CountersSet>) {
     let Some(parent) = parent_element(engine, owner) else {
-        return (Vec::new(), 0, None);
+        return (None, 0, None);
     };
     let inherited = inherited_sets_in_tree(arena, engine, sets, owner, parent);
     let parent_set = inherited.parent.clone();
     let parent_count = parent_set.as_ref().map_or(0, |set| set.len());
-    let counters = inherit_counters(inherited).map_or_else(Vec::new, |set| (*set).clone());
+    let counters = inherit_counters(inherited);
     (counters, parent_count, parent_set)
 }
 

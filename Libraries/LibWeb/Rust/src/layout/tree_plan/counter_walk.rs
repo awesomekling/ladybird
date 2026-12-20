@@ -425,26 +425,19 @@ impl<'a> CounterWalk<'a> {
         }
         let (counters, parent_count, parent_set) =
             crate::layout::counters::retained_inherited_counters(arena, engine, sets, owner);
-        let walk_counters: Vec<WalkCounter> = counters
-            .iter()
-            .map(|counter| WalkCounter {
-                name: counter.name().clone(),
-                creator: counter.originating_element(),
-                reversed: counter.reversed(),
-                id: self.new_id(),
-                scoped: counter.scoped(),
-            })
-            .collect();
+        let counters = counters.as_ref().map_or(&[][..], |set| set.as_slice());
+        let mut walk_counters = counters.iter().map(|counter| WalkCounter {
+            name: counter.name().clone(),
+            creator: counter.originating_element(),
+            reversed: counter.reversed(),
+            id: self.new_id(),
+            scoped: counter.scoped(),
+        });
+        let set = (parent_count != 0).then(|| Arc::new(walk_counters.by_ref().take(parent_count).collect()));
+        let layer = walk_counters.collect();
         let seed = counters.iter().map(Counter::value).collect();
-        let set = (parent_count != 0).then(|| Arc::new(walk_counters[..parent_count].to_vec()));
         // NB: The values are those of the owner immediately before, which the siblings before may have changed.
-        self.start_root_with(
-            set,
-            walk_counters[parent_count..].to_vec(),
-            Some(seed),
-            Vec::new(),
-            true,
-        );
+        self.start_root_with(set, layer, Some(seed), Vec::new(), true);
         self.plan
             .roots
             .last_mut()
