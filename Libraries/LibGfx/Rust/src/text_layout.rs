@@ -790,7 +790,11 @@ impl GlyphBuffer {
             };
             end
         };
-        self.simple_advance = 0.0;
+        self.simple_advance = if self.simple_advance > 0.0 && run.simple_advance > 0.0 {
+            new_end.pen
+        } else {
+            0.0
+        };
         self.glyphs.extend_from_slice(run);
         *end = Some(new_end);
         true
@@ -1620,6 +1624,8 @@ mod glyph_buffer_tests {
 
         assert!(buffer.append_keeping_placements_derived(&mut end, &appended, 20.75, 3));
         assert!(buffer.append_keeping_placements_derived(&mut end, &appended, 41.5, 6));
+        assert_eq!(buffer.simple_advance, 62.25);
+        assert_eq!(buffer.painted_origins(ASCENT, 1.0), Some([0.0, 0.0, 54.25, 0.0]));
         assert!(buffer.placements.is_none());
 
         let mut by_placing_glyphs = GlyphBuffer::from_shaped(&first);
