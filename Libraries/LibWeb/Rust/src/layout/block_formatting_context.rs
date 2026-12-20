@@ -1207,7 +1207,7 @@ struct UncommittedChildLayout {
 /// order, even when jobs run in reverse. The walk can only reach the first remaining result next.
 #[derive(Default)]
 struct ChildrenLaidOutAhead {
-    tasks: std::vec::IntoIter<parallel_layout::ForkedTask<Option<UncommittedChildLayout>>>,
+    tasks: std::vec::IntoIter<Option<UncommittedChildLayout>>,
 }
 
 impl ChildrenLaidOutAhead {
@@ -1215,13 +1215,13 @@ impl ChildrenLaidOutAhead {
         self.tasks
             .as_slice()
             .first()
-            .and_then(|task| task.result.as_ref())
+            .and_then(Option::as_ref)
             .is_some_and(|layout| layout.node == child)
     }
 
     fn take_layout_for(&mut self, child: Node) -> Option<UncommittedChildLayout> {
         if self.has_layout_for(child) {
-            self.tasks.next()?.result
+            self.tasks.next()?
         } else {
             None
         }
@@ -7654,9 +7654,11 @@ impl<'pass> BlockFormattingContext<'pass> {
                 .run
                 .treat_block_axis_percentage_insets_as_auto_beyond_root,
         };
-        let Ok(mut tasks) = parallel_layout::lay_out_in_parallel(&pass, jobs, ChildJobAhead::child, |pass, job| {
-            job.lay_out(pass, &siblings)
-        }) else {
+        let Ok(mut tasks) =
+            parallel_layout::lay_out_speculatively_in_parallel(&pass, jobs, ChildJobAhead::child, |pass, job| {
+                job.lay_out(pass, &siblings)
+            })
+        else {
             return ChildrenLaidOutAhead::default();
         };
         // The walk will retry any child it cannot place. Keep those retries in order too.
@@ -7665,7 +7667,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             return ChildrenLaidOutAhead::default();
         }
         self.can_start_in_flow_jobs.set(false);
-        tasks.retain(|task| task.result.is_some());
+        tasks.retain(Option::is_some);
         ChildrenLaidOutAhead {
             tasks: tasks.into_iter(),
         }
