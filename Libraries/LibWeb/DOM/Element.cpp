@@ -2412,12 +2412,11 @@ void Element::set_style_node_id(CSS::StyleNodeID style_node_id)
     }
     // An element keeps the random base values of its own keys for its whole life: it holds them while it has no style
     // node, and its next one takes them back.
-    auto& style_engine = document().style_computer().style_engine();
     if (style_node_id == 0) {
-        if (auto values = style_engine.park_element_random_base_values(old_style_node_id))
+        if (auto values = document().style_computer().style_engine().park_element_random_base_values(old_style_node_id))
             ensure_element_rare_data().ensure_additional_data().random_base_values_without_style_node = move(values);
     } else if (auto* rare_data = element_rare_data(); rare_data && rare_data->additional_data && rare_data->additional_data->random_base_values_without_style_node) {
-        style_engine.unpark_element_random_base_values(style_node_id, move(rare_data->additional_data->random_base_values_without_style_node));
+        document().style_computer().style_engine().unpark_element_random_base_values(style_node_id, move(rare_data->additional_data->random_base_values_without_style_node));
     }
     // What the element and its pseudo-elements have scrolled to is held against its identity for the rows a build
     // stamps for them, so it arrives with the identity, as the element connects or its identity changes.
