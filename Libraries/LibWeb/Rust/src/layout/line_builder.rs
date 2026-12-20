@@ -2805,9 +2805,8 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
 
     pub(crate) fn recalculate_available_space(&mut self) {
         self.available_inline_size_for_current_line = self.available_space_for_line();
-        if self.line_count() != 0 {
-            let line_index = self.line_count() - 1;
-            self.line_mut(line_index).original_available_inline_size = self.available_inline_size_for_current_line;
+        if let Some(line) = self.context().line_data_mut().line_boxes.last_mut() {
+            line.original_available_inline_size = self.available_inline_size_for_current_line;
         }
     }
 
