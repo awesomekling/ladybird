@@ -7477,19 +7477,6 @@ impl<'pass> BlockFormattingContext<'pass> {
         })
     }
 
-    fn job_of_child_ahead(
-        &self,
-        child: Node,
-        block_container: BlockContainer,
-        child_input: &LayoutInput,
-        containing_block_position_in_root: FfiCssPixelPoint,
-    ) -> Option<ChildJobAhead> {
-        match self.plan_of_child_ahead(child, block_container, child_input, containing_block_position_in_root) {
-            ChildAheadPlan::Job(job) => Some(job),
-            ChildAheadPlan::ReusesStoredLayout | ChildAheadPlan::NotEligible => None,
-        }
-    }
-
     /// Whether the layout `child` keeps, as one laid out ahead, is a memo under the stamp of the walk over its
     /// container's children rather than a stored run of its own.
     fn keeps_memo_ahead(&self, child: Node) -> bool {
@@ -7507,20 +7494,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         block_container: BlockContainer,
         child_input: &LayoutInput,
         containing_block_position_in_root: FfiCssPixelPoint,
+        table_cell_basis: Option<TableCellBasis>,
+        in_flow_key: Option<&in_flow_block_cache::InFlowBlockKey>,
     ) -> ChildAheadPlan {
         let mut input = child_input.clone();
-        self.adjust_table_cell_child_input(child, &block_container, &mut input);
+        if let Some(basis) = table_cell_basis {
+            self.adjust_child_input_for_table_cell(child, basis, &mut input);
+        }
         let pass = &self.run.pass;
         if self.keeps_memo_ahead(child) {
-            if !self.can_start_in_flow_jobs.get() || self.run.fragmentainer.is_some() {
-                return ChildAheadPlan::NotEligible;
-            }
-            // A child laid out ahead of the walk is laid out in a flow of its own, from the block start of the run's
-            // root, where it may leave out quirky margins that its place in the walk keeps.
-            let Some(key) = self.in_flow_block_key_of(
-                block_container.node,
-                NodeFacts::new(pass, self.run.box_).ignores_quirky_margins_at_its_edges(),
-            ) else {
+            let Some(key) = in_flow_key else {
                 return ChildAheadPlan::NotEligible;
             };
             if pass.has_committed_fragment_link(child)
@@ -7535,7 +7518,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             return ChildAheadPlan::Job(ChildJobAhead::InFlow(InFlowChildJob {
                 child,
                 input,
-                key,
+                key: key.clone(),
                 validity,
             }));
         }
@@ -7570,6 +7553,29 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
         // NB: Sizing a child ahead reads floats only to be repeated when the child is laid out in this flow.
         let float_reads = self.float_reads.get();
+        // The container's constraints and the position in the flow are the same for every
+        // sibling we plan here. Placement in the parent starts only after the jobs finish.
+        let table_cell_basis = self.table_cell_basis_of_children_of(&block_container);
+        // Each in-flow job starts at the top of the run's root. The root can ignore
+        // quirky margins that the placement walk here keeps.
+        let in_flow_key = if self.can_start_in_flow_jobs.get() && self.run.fragmentainer.is_none() {
+            self.in_flow_block_key_of(
+                block_container.node,
+                self.facts(self.run.box_).ignores_quirky_margins_at_its_edges(),
+            )
+        } else {
+            None
+        };
+        let plan = |child| {
+            self.plan_of_child_ahead(
+                child,
+                block_container,
+                child_input,
+                containing_block_position_in_root,
+                table_cell_basis,
+                in_flow_key.as_ref(),
+            )
+        };
         // OPTIMIZATION: Where one sibling that is not marked for layout keeps its layout, the container hands its
         //               children what it handed them when they were laid out, so every sibling that is not marked, was
         //               laid out, and finds its kept layout the same way keeps its own. Then only the others are looked
@@ -7589,12 +7595,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             if let Some(kept) = *kept {
                 return !kept;
             }
-            let reuses = match self.plan_of_child_ahead(
-                child,
-                block_container,
-                child_input,
-                containing_block_position_in_root,
-            ) {
+            let reuses = match plan(child) {
                 ChildAheadPlan::ReusesStoredLayout => true,
                 ChildAheadPlan::Job(_) => false,
                 // This child cannot be a job or answer for a later sibling.
@@ -7605,8 +7606,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         });
         let jobs: Vec<_> = parallel_layout::fork_candidates(&pass, siblings, |child| child)
             .into_iter()
-            .filter_map(|child| {
-                self.job_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
+            .filter_map(|child| match plan(child) {
+                ChildAheadPlan::Job(job) => Some(job),
+                ChildAheadPlan::ReusesStoredLayout | ChildAheadPlan::NotEligible => None,
             })
             .collect();
         self.float_reads.set(float_reads);
