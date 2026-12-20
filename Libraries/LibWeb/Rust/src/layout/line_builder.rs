@@ -1790,14 +1790,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         line_box_baseline
     }
 
-    fn line_text_facts(&self, line_index: usize, strut_fragment_start: usize) -> Option<LineTextFacts> {
+    fn line_text_facts(&self, line: &line_box::LineBoxData, strut_fragment_start: usize) -> Option<LineTextFacts> {
         if !self
             .facts(self.context().containing_block)
             .document_in_line_height_quirks_mode()
         {
             return None;
         }
-        let line = self.line(line_index);
         let fragments = &line.fragments[..strut_fragment_start];
         let is_content = |fragment: &line_box_fragment::LineBoxFragmentData| {
             fragment.takes_part_in_line_alignment() && !Self::is_collapsible_whitespace(fragment)
@@ -2066,26 +2065,30 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             return;
         }
         self.last_line_needs_update = false;
-        if self.line_count() == 0 {
+        let lines = self.context.line_data();
+        let Some(line) = lines.line_boxes.last() else {
             return;
-        }
-        let line_index = self.line_count() - 1;
-        if self.line(line_index).has_block_level_box {
+        };
+        let line_index = lines.line_boxes.len() - 1;
+        if line.has_block_level_box {
             self.should_advance_to_last_line_box_block_end = false;
             return;
         }
-        let has_fragments = !self.line(line_index).fragments.is_empty();
+        let has_fragments = !line.fragments.is_empty();
+        let has_content = has_fragments || line.has_forced_break;
+        drop(lines);
         // NB: A line that holds nothing but a forced break is a line box all the same, so the margins before it end
         //     there as they do before any other.
-        if has_fragments || self.line(line_index).has_forced_break {
+        if has_content {
             self.prepare_to_append_inline_content();
         }
-        let text = self.line_text_facts(line_index, self.line(line_index).fragments.len());
+        let lines = self.context.line_data();
+        let line = &lines.line_boxes[line_index];
+        let text = self.line_text_facts(line, line.fragments.len());
         let text = text.as_ref();
-        if self.line(line_index).takes_inline_box_struts() {
-            let strut_count = self.line(line_index).inline_box_struts.len();
-            for strut_index in 0..strut_count {
-                let box_ = self.line(line_index).inline_box_struts[strut_index].box_;
+        if line.takes_inline_box_struts() {
+            for strut in &line.inline_box_struts {
+                let box_ = strut.box_;
                 if !self.strut_brings_line_height(line_index, text, box_) {
                     continue;
                 }
@@ -2093,6 +2096,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
                 self.max_block_size_on_current_line = self.max_block_size_on_current_line.max(block_size);
             }
         }
+        drop(lines);
         let containing_style = self.containing_style;
         // NB: Under the line-height quirk, a line without the strut of the block container is as tall as its content.
         let strut_block_size = if self.line_has_strut_of_block_container(line_index, text) {
@@ -2101,7 +2105,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
             CssPixels::default()
         };
         let unclamped_line_block_size = self.max_block_size_on_current_line.max(strut_block_size);
-        if !self.only_finds_line_breaks && (has_fragments || self.line(line_index).has_forced_break) {
+        if !self.only_finds_line_breaks && has_content {
             self.context().prepare_line_for_line_clamp(
                 line_index,
                 has_immediate_continuation,
@@ -2472,12 +2476,14 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     ) -> LineAlignment {
         let containing_style = self.containing_style();
         let strut_baseline = Self::baseline_for_style(containing_style, containing_style.line_height());
-        let fragment_count = self.line(line_index).fragments.len();
-        let has_line_relative_aligned_subtree = self.line(line_index).fragments.iter().any(|fragment| {
+        let line = self.line(line_index);
+        let fragment_count = line.fragments.len();
+        let has_line_relative_aligned_subtree = line.fragments.iter().any(|fragment| {
             fragment.is_placed_by_line_alignment()
                 && self.line_relative_aligned_subtree_root(fragment.style_source).is_some()
         });
-        let text = self.line_text_facts(line_index, strut_fragment_start);
+        let text = self.line_text_facts(&line, strut_fragment_start);
+        drop(line);
         let text = text.as_ref();
         let line_box_baseline = self.line_box_baseline(line_index, text, has_line_relative_aligned_subtree);
 
