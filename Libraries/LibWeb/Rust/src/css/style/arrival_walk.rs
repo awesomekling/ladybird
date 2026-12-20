@@ -477,7 +477,8 @@ impl<'r, 'a, 'b> ElementPublication<'r, 'a, 'b> {
                 .attributes()
                 .iter()
                 .any(|attribute| attribute.name().local_name().raw_identity() == ak::fly_string_raw!("lang"));
-        let parent = element.parent().filter(|parent| parent.is_element());
+        // Language and directionality both inherit from the host across a shadow root.
+        let parent = element.parent_or_shadow_host_element();
         let asks_parent = self.pop_to_parent(parent);
 
         let mut asks = 0;

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<section id="first" lang="en" dir="ltr"></section>
+<section id="second" lang="ar" dir="rtl"></section>
+<script>
+    test(() => {
+        const host = document.createElement("div");
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = `
+            <style>
+                * { --language: initial; --direction: initial; }
+                :lang(en) { --language: en; }
+                :lang(ar) { --language: ar; }
+                :lang(fr) { --language: fr; }
+                :lang(de) { --language: de; }
+                :dir(ltr) { --direction: ltr; }
+                :dir(rtl) { --direction: rtl; }
+            </style>
+            <span>ordinary</span><span lang="fr" dir="auto">مرحبا</span><span lang="" dir="ltr">empty</span>
+            <div></div><slot></slot>`;
+        const inner = shadow.querySelector("div").attachShadow({ mode: "open" });
+        inner.append(shadow.querySelector("style").cloneNode(true), document.createElement("span"));
+        const nodes = [...shadow.querySelectorAll("span"), inner.querySelector("span")];
+        function printStyles() {
+            println(nodes.map(node => {
+                const style = getComputedStyle(node);
+                const language = style.getPropertyValue("--language").trim();
+                const direction = style.getPropertyValue("--direction").trim();
+                return (language || "-") + "/" + direction;
+            }).join(" "));
+        }
+
+        document.getElementById("first").append(host);
+        printStyles();
+        document.getElementById("second").append(host);
+        printStyles();
+        host.remove();
+        host.lang = "de";
+        host.dir = "auto";
+        host.textContent = "text";
+        document.getElementById("second").append(host);
+        printStyles();
+        const extra = document.createElement("span");
+        shadow.append(extra);
+        nodes.push(extra);
+        printStyles();
+    });
+</script>

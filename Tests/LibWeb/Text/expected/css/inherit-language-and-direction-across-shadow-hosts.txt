@@ -1,0 +1,4 @@
+en/ltr fr/rtl -/ltr en/ltr
+ar/rtl fr/rtl -/ltr ar/rtl
+de/ltr fr/rtl -/ltr de/ltr
+de/ltr fr/rtl -/ltr de/ltr de/ltr
