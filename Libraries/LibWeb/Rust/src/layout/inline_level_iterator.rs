@@ -1504,10 +1504,6 @@ impl PreparedInlineContent {
         }) && has_atomic_box
     }
 
-    pub(super) fn prepare(pass: LayoutPass<'_>, block_container: Node, inline_basis: CssPixels) -> Self {
-        InlineContentPreparer::prepare(&pass, block_container, inline_basis)
-    }
-
     pub(crate) fn resolve_items_for_run(
         self: std::sync::Arc<Self>,
         context: &mut inline_formatting_context::InlineFormattingContext<'_>,
@@ -1581,15 +1577,14 @@ impl PreparedInlineContent {
             prepared: self,
         }
     }
-}
 
-impl<'pass> InlineContentPreparer<'pass> {
-    fn prepare(
-        pass: &'pass LayoutPass<'pass>,
+    pub(super) fn prepare(
+        pass: &LayoutPass<'_>,
         block_container: Node,
         inline_basis: CssPixels,
-    ) -> PreparedInlineContent {
-        let mut preparer = Self {
+        validity: super::fc_run_cache::FcRunCacheValidity,
+    ) -> Self {
+        let mut preparer = InlineContentPreparer {
             pass,
             block_container,
             buffers: pass.take_inline_content_preparation_buffers(),
@@ -1624,9 +1619,7 @@ impl<'pass> InlineContentPreparer<'pass> {
                 .map(|item| preparer.bidi.position(item.node(), item.offset_in_node()))
                 .collect()
         };
-        let mut prepared = preparer
-            .buffers
-            .take_prepared_inline_content(super::fc_run_cache::run_root_validity(pass, block_container));
+        let mut prepared = preparer.buffers.take_prepared_inline_content(validity);
         if !preparer.bidi.paragraphs.is_empty()
             || !preparer.bidi.empty_inline_positions.is_empty()
             || preparer.bidi.inline_edge_basis.is_some()
@@ -1641,7 +1634,9 @@ impl<'pass> InlineContentPreparer<'pass> {
         pass.return_inline_content_preparation_buffers(preparer.buffers);
         prepared
     }
+}
 
+impl<'pass> InlineContentPreparer<'pass> {
     fn style(&self, node: Node) -> StyleValues<'pass> {
         StyleValues::for_node(self.pass, node)
     }

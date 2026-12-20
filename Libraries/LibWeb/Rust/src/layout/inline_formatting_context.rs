@@ -2709,11 +2709,7 @@ impl<'context> InlineFormattingContext<'context> {
 
     pub(crate) fn content_inline_sizes(&mut self) -> sizing_context::ContentInlineSizes {
         let inline_basis = self.input.containing_block_constraints.inline_basis();
-        let prepared = prepared_inline_content::PreparedInlineContent::for_block_container(
-            self.pass,
-            self.containing_block,
-            inline_basis,
-        );
+        let prepared = self.prepare_inline_content();
         let text_indentation = TextIndentation::of(self.style(self.containing_block), inline_basis);
         if let Some(sizes) = self.measure_prepared_text(&prepared, text_indentation) {
             if cfg!(debug_assertions) || run_repeatability::verification_is_enabled() {
@@ -4916,7 +4912,7 @@ impl<'context> InlineFormattingContext<'context> {
     pub(super) fn prepare_inline_content(&self) -> std::sync::Arc<prepared_inline_content::PreparedInlineContent> {
         let inline_basis = self.input.containing_block_constraints.inline_basis();
         prepared_inline_content::PreparedInlineContent::for_block_container(
-            self.pass,
+            &self.pass,
             self.containing_block,
             inline_basis,
         )

@@ -430,23 +430,29 @@ impl PreparedInlineContent {
     }
 
     pub(crate) fn for_block_container(
-        pass: LayoutPass<'_>,
+        pass: &LayoutPass<'_>,
         block_container: Node,
         inline_basis: CssPixels,
     ) -> Arc<Self> {
+        let validity = run_root_validity(pass, block_container);
+        let prepare = || Self::prepare(pass, block_container, inline_basis, validity);
         let Some(memos) = pass
             .prepared_inline_content_memos()
             .filter(|_| !pass.lays_out_with_position_option())
         else {
-            return Arc::new(Self::prepare(pass, block_container, inline_basis));
+            return Arc::new(prepare());
         };
-        if let Some(kept) = memos.kept(block_container, run_root_validity(&pass, block_container), inline_basis) {
-            if cfg!(debug_assertions) || run_repeatability::verification_is_enabled() {
-                kept.verify_against_fresh_preparation(pass, block_container, inline_basis);
+        if let Some(kept) = memos.kept(block_container, validity, inline_basis) {
+            if (cfg!(debug_assertions) || run_repeatability::verification_is_enabled())
+                && let Some(difference) = kept.first_difference_from(&prepare())
+            {
+                panic!(
+                    "the inline content kept for {block_container:?} differs from its fresh preparation in {difference}"
+                );
             }
             return kept;
         }
-        let prepared = Arc::new(Self::prepare(pass, block_container, inline_basis));
+        let prepared = Arc::new(prepare());
         if !prepared.is_empty() {
             memos.keep(block_container, prepared.clone());
         }
@@ -455,15 +461,6 @@ impl PreparedInlineContent {
 
     fn is_empty(&self) -> bool {
         self.items.is_empty() && self.box_events.is_empty()
-    }
-
-    fn verify_against_fresh_preparation(&self, pass: LayoutPass<'_>, block_container: Node, inline_basis: CssPixels) {
-        let fresh = Self::prepare(pass, block_container, inline_basis);
-        if let Some(difference) = self.first_difference_from(&fresh) {
-            panic!(
-                "the inline content kept for {block_container:?} differs from its fresh preparation in {difference}"
-            );
-        }
     }
 
     fn first_difference_from(&self, fresh: &Self) -> Option<String> {
