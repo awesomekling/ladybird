@@ -126,6 +126,24 @@ pub(crate) struct BlockLevelBoxInFlow<'input> {
     pub(crate) input: &'input LayoutInput,
 }
 
+/// What a block container hands to its children before any adjustment for an individual child.
+/// The sizing directives and participation are the same for every child at this point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ChildSpace {
+    available_space: AvailableSpace,
+    pub(super) constraints: ContainingBlockConstraints,
+}
+
+impl ChildSpace {
+    fn layout_input(self) -> LayoutInput {
+        LayoutInput::new(
+            self.available_space,
+            self.constraints,
+            ParticipationInParentFormattingContext::BlockLevel,
+        )
+    }
+}
+
 /// A block container whose children a block formatting context lays out, with the cells the container is laid out with.
 #[derive(Clone, Copy)]
 pub(crate) struct BlockContainer {
@@ -1786,9 +1804,9 @@ pub(super) fn measure_fieldset_block_start_border(
         let flow = BlockFormattingContext::new(&run, shape.key.root_cells, None, None);
         let fieldset = flow.root_block_container();
         let available_space = shape.key.input.available_space;
-        let child_input =
-            flow.child_layout_input(fieldset, shape.key.input.containing_block_constraints, available_space);
-        flow.layout_fieldset_legend(fieldset, legend, child_input).1
+        let child_space = flow.child_space(fieldset, shape.key.input.containing_block_constraints, available_space);
+        flow.layout_fieldset_legend(fieldset, legend, child_space.layout_input())
+            .1
     })
 }
 
@@ -4374,15 +4392,17 @@ impl<'pass> BlockFormattingContext<'pass> {
                 cells.available_inner_space_or_constraints_from(input.available_space)
             };
             // NB: The input of the contents doesn't depend on what their block-axis percentage insets resolve against.
-            let input_of_contents = self.child_layout_input(
-                BlockContainer {
-                    node,
-                    cells,
-                    percentage_block_insets_have_definite_basis: false,
-                },
-                input.containing_block_constraints,
-                space_available_for_contents,
-            );
+            let input_of_contents = self
+                .child_space(
+                    BlockContainer {
+                        node,
+                        cells,
+                        percentage_block_insets_have_definite_basis: false,
+                    },
+                    input.containing_block_constraints,
+                    space_available_for_contents,
+                )
+                .layout_input();
             let content_inline_size = cells.content_inline_size();
             for child in self.children(node) {
                 let child_facts = self.facts(child);
@@ -5041,12 +5061,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         input.available_space.block_size = AvailableSize::definite(basis);
     }
 
-    fn child_layout_input(
+    fn child_space(
         &self,
         containing_block: BlockContainer,
         containing_constraints: ContainingBlockConstraints,
         available_space: AvailableSpace,
-    ) -> LayoutInput {
+    ) -> ChildSpace {
         let sizing = self.sizing();
         let containing_block_constraints = sizing.constraints_for_child_context(
             containing_block.node,
@@ -5061,11 +5081,9 @@ impl<'pass> BlockFormattingContext<'pass> {
             //     intrinsic measurement of the content box itself.
             available_space.block_size = AvailableSize::definite(block_size);
         }
-        LayoutInput {
+        ChildSpace {
             available_space,
-            containing_block_constraints,
-            sizing: RootSizingDirectives::default(),
-            participation: ParticipationInParentFormattingContext::BlockLevel,
+            constraints: containing_block_constraints,
         }
     }
 
@@ -6386,10 +6404,10 @@ impl<'pass> BlockFormattingContext<'pass> {
         self.floats.borrow().is_empty() || !self.margin_state().has_open_top_margin_group()
     }
 
-    /// The stamp of the walk over the children of `block_container` that hands them `child_input`, under which the
+    /// The stamp of the walk over the children of `block_container` that hands them `child_space`, under which the
     /// layouts of the children are kept, if they may be: in a walk that builds fragments, or a column's, with no line
     /// clamp or devtools data, of a container that is not a fieldset.
-    fn children_stamp_of(&self, block_container: BlockContainer, child_input: &LayoutInput) -> Option<ChildrenStamp> {
+    fn children_stamp_of(&self, block_container: BlockContainer, child_space: ChildSpace) -> Option<ChildrenStamp> {
         let store = self.run.pass.in_flow_block_cache_store()?;
         if self.run.pass.first_child(block_container.node).is_invalid() {
             store.forget_children_key(block_container.node.slot_index());
@@ -6405,7 +6423,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let key = in_flow_block_cache::ContainerKey::new(
             &self.run,
             &block_container,
-            child_input.clone(),
+            child_space,
             self.table_cell_basis_of_children_of(&block_container),
             root_lays_out_content_against_its_own_block_size(&self.sizing(), block_container.node),
         );
@@ -7506,12 +7524,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         &self,
         child: Node,
         block_container: BlockContainer,
-        child_input: &LayoutInput,
+        child_space: ChildSpace,
         containing_block_position_in_root: FfiCssPixelPoint,
         table_cell_basis: Option<TableCellBasis>,
         in_flow_key: Option<&in_flow_block_cache::InFlowBlockKey>,
     ) -> ChildAheadPlan {
-        let mut input = child_input.clone();
+        let mut input = child_space.layout_input();
         if let Some(basis) = table_cell_basis {
             self.adjust_child_input_for_table_cell(child, basis, &mut input);
         }
@@ -7554,7 +7572,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         &self,
         first_child: Node,
         block_container: BlockContainer,
-        child_input: &LayoutInput,
+        child_space: ChildSpace,
         containing_block_position_in_root: FfiCssPixelPoint,
     ) -> ChildrenLaidOutAhead {
         let pass = self.run.pass;
@@ -7584,7 +7602,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             self.plan_of_child_ahead(
                 child,
                 block_container,
-                child_input,
+                child_space,
                 containing_block_position_in_root,
                 table_cell_basis,
                 in_flow_key.as_ref(),
@@ -7682,7 +7700,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             !self.facts(block_container.node).is_table_wrapper(),
             "table wrappers are laid out by layout_table_wrapper_children"
         );
-        let child_input = self.child_layout_input(
+        let child_space = self.child_space(
             block_container,
             input.containing_block_constraints,
             available_space_for_children,
@@ -7694,7 +7712,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let saved_unstamped_container = self.last_unstamped_container.take();
         let saved_children_stamp = self
             .children_stamp
-            .replace(self.children_stamp_of(block_container, &child_input));
+            .replace(self.children_stamp_of(block_container, child_space));
         let fragmentainer = self
             .run
             .fragmentainer
@@ -7719,7 +7737,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                     run,
                     child,
                     block_container,
-                    child_input.clone(),
+                    child_space.layout_input(),
                     containing_block_position_in_root,
                     None,
                 );
@@ -7738,7 +7756,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             first_child = inline_formatting_context::InlineFormattingContext::new_with_rust_parent(
                 run,
                 block_container,
-                child_input.clone(),
+                child_space.layout_input(),
                 containing_block_position_in_root,
                 self.run.pass,
                 self,
@@ -7789,7 +7807,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 ahead = self.lay_out_children_ahead_from(
                     child,
                     block_container,
-                    &child_input,
+                    child_space,
                     containing_block_position_in_root,
                 );
             }
@@ -7807,7 +7825,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 run,
                 child,
                 block_container,
-                child_input.clone(),
+                child_space.layout_input(),
                 containing_block_position_in_root,
                 None,
             );
@@ -8480,7 +8498,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             sizing: RootSizingDirectives::default(),
             participation: ParticipationInParentFormattingContext::Root,
         };
-        let spanner_input = self.child_layout_input(
+        let spanner_space = self.child_space(
             self.root_block_container(),
             input.containing_block_constraints,
             input.available_space,
@@ -8627,7 +8645,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 run,
                 spanner,
                 self.root_block_container(),
-                spanner_input.clone(),
+                spanner_space.layout_input(),
                 FfiCssPixelPoint::default(),
                 None,
             );
@@ -8987,7 +9005,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             available_space: available_space_for_children,
             ..input
         };
-        let caption_input = self.child_layout_input(
+        let caption_space = self.child_space(
             wrapper_block_container,
             input.containing_block_constraints,
             available_space_for_children,
@@ -9001,7 +9019,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             let child_input = if self.style(child).display().is_table_inside() {
                 table_box_input.clone()
             } else {
-                caption_input.clone()
+                caption_space.layout_input()
             };
             let invisible = self.line_clamp_reached() && !self.facts(child).is_absolutely_positioned();
             if invisible {
@@ -9065,7 +9083,7 @@ impl<'pass> BlockFormattingContext<'pass> {
     ) -> ChildrenSummary {
         let fieldset = fieldset_block_container.node;
         let available_space = input.available_space;
-        let child_input = self.child_layout_input(
+        let child_space = self.child_space(
             fieldset_block_container,
             input.containing_block_constraints,
             available_space,
@@ -9074,7 +9092,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         assert!(!legend.is_invalid());
 
         let (mut legend_outcome, effective_border) =
-            self.layout_fieldset_legend(fieldset_block_container, legend, child_input.clone());
+            self.layout_fieldset_legend(fieldset_block_container, legend, child_space.layout_input());
         let legend_cells = legend_outcome.cells;
         let extra_top = effective_border - fieldset_block_container.cells.border_top;
 
@@ -9104,7 +9122,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                         run,
                         child,
                         fieldset_block_container,
-                        child_input.clone(),
+                        child_space.layout_input(),
                         FfiCssPixelPoint::default(),
                         None,
                     );
@@ -9979,7 +9997,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             block_container.cells.has_definite_inline_size,
             "lines are laid out in a block container of definite inline size"
         );
-        let inline_input = self.child_layout_input(
+        let inline_space = self.child_space(
             block_container,
             input.containing_block_constraints,
             available_space_for_children,
@@ -9987,7 +10005,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut context = inline_formatting_context::InlineFormattingContext::new_with_rust_parent(
             run,
             block_container,
-            inline_input,
+            inline_space.layout_input(),
             containing_block_position_in_root,
             self.run.pass,
             self,
