@@ -7500,9 +7500,8 @@ impl<'pass> BlockFormattingContext<'pass> {
         child_input: &LayoutInput,
         containing_block_position_in_root: FfiCssPixelPoint,
     ) -> ChildAheadPlan {
-        let mut adjusted_input = child_input.clone();
-        self.adjust_table_cell_child_input(child, &block_container, &mut adjusted_input);
-        let child_input = &adjusted_input;
+        let mut input = child_input.clone();
+        self.adjust_table_cell_child_input(child, &block_container, &mut input);
         let pass = &self.run.pass;
         if self.keeps_memo_ahead(child) {
             if !self.can_start_in_flow_jobs.get() || self.run.fragmentainer.is_some() {
@@ -7530,7 +7529,7 @@ impl<'pass> BlockFormattingContext<'pass> {
                 run_root: self.run.box_,
                 root_cells: self.root_cells,
                 block_container,
-                input: child_input.clone(),
+                input,
                 containing_block_inline_position_in_root: containing_block_position_in_root.x,
                 treat_block_axis_percentage_insets_as_auto_beyond_root: self
                     .run
@@ -7540,7 +7539,7 @@ impl<'pass> BlockFormattingContext<'pass> {
             })));
         }
         let Some(shape) =
-            self.run_shape_of_child_ahead(child, block_container, child_input, containing_block_position_in_root)
+            self.run_shape_of_child_ahead(child, block_container, &input, containing_block_position_in_root)
         else {
             return ChildAheadPlan::NotEligible;
         };
