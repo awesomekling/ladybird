@@ -1067,17 +1067,6 @@ impl<'pass> NodeFacts<'pass> {
     #[inline]
     pub(crate) fn new(pass: &'pass LayoutPass<'pass>, node: Node) -> Self {
         let (data, style) = pass.row_and_style(node);
-        Self::from_lookups(pass, node, data, style)
-    }
-
-    /// The facts of `node`, from the node data and style payloads that [`Self::new`] looked up for it.
-    #[inline]
-    pub(super) fn from_lookups(
-        pass: &'pass LayoutPass<'pass>,
-        node: Node,
-        data: &'pass NodeData,
-        style: Option<ComputedValuesView<'pass>>,
-    ) -> Self {
         Self {
             pass,
             node,
@@ -1092,10 +1081,6 @@ impl<'pass> NodeFacts<'pass> {
 
     pub(super) fn data(&self) -> &'pass NodeData {
         self.data
-    }
-
-    pub(super) fn style_view(&self) -> Option<ComputedValuesView<'pass>> {
-        self.style
     }
 
     pub(super) fn insets_use_anchor_functions(&self) -> bool {

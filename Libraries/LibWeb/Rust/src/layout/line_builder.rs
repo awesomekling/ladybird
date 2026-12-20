@@ -195,9 +195,7 @@ pub(crate) struct LineBuilder<'builder, 'context> {
     containing_style: StyleValues<'context>,
     fragment_facts_cache: Cell<Option<(Node, line_box_fragment::FragmentBuildFacts)>>,
     style_cache: Cell<Option<(Node, StyleValues<'context>)>>,
-    /// The lookups behind the facts last asked for. Keeping the facts themselves copied the pass they
-    /// hold into the cell and back, and the copy of the pass's padded tail stalled the loads after it.
-    facts_cache: Cell<Option<(Node, &'builder NodeData, Option<ComputedValuesView<'builder>>)>>,
+    facts_cache: Cell<Option<NodeFacts<'builder>>>,
 }
 
 impl<'builder, 'context> LineBuilder<'builder, 'context> {
@@ -428,13 +426,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     fn facts(&self, node: Node) -> NodeFacts<'builder> {
-        if let Some((cached_node, data, style_payloads)) = self.facts_cache.get()
-            && cached_node == node
+        if let Some(facts) = self.facts_cache.get()
+            && facts.node() == node
         {
-            return NodeFacts::from_lookups(&self.context.pass, node, data, style_payloads);
+            return facts;
         }
         let facts = NodeFacts::new(&self.context.pass, node);
-        self.facts_cache.set(Some((node, facts.data(), facts.style_view())));
+        self.facts_cache.set(Some(facts));
         facts
     }
 
