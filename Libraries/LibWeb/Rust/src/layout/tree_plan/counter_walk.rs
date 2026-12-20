@@ -1048,21 +1048,21 @@ impl CounterPlan {
     fn resolve_into(
         &self,
         resolved: &mut Vec<(CounterOwner, Option<CountersSet>)>,
-    ) -> (Vec<Option<CountersSet>>, Vec<Option<Option<CountersSet>>>) {
-        let mut snapshot_sets: Vec<Option<CountersSet>> = Vec::with_capacity(self.snapshots.len());
+    ) -> (Vec<CountersSet>, Vec<Option<Option<CountersSet>>>) {
+        let mut snapshot_sets: Vec<CountersSet> = Vec::with_capacity(self.snapshots.len());
         let mut root_sets: Vec<Option<Option<CountersSet>>> = vec![None; self.roots.len()];
         for snapshot in &self.snapshots {
             let values = &self.replayed_values[snapshot.values.clone()];
             let set = self.resolve_set(&snapshot.set, values.iter().copied());
-            let compared: Option<CountersSet> = match snapshot.compare {
-                Compare::Snapshot(index) => snapshot_sets[index as usize].clone(),
+            let compared = match snapshot.compare {
+                Compare::Snapshot(index) => Some(&snapshot_sets[index as usize]),
                 Compare::Root(root) => root_sets[root as usize]
                     .get_or_insert_with(|| self.compare_set_of_root(root as usize))
-                    .clone(),
+                    .as_ref(),
             };
-            let is_parent_set = compared.as_ref().is_some_and(|compared| **compared == *set);
+            let is_parent_set = compared.is_some_and(|compared| **compared == *set);
             resolved.push((snapshot.owner, (!is_parent_set).then(|| set.clone())));
-            snapshot_sets.push(Some(set));
+            snapshot_sets.push(set);
         }
         resolved.extend(self.removals.iter().map(|&owner| (owner, None)));
         (snapshot_sets, root_sets)
@@ -1145,7 +1145,7 @@ fn resolve_plan(
         // NB: The owners at the top of a run compare their sets with that of the owner whose child list it is.
         if let Some(compare) = counters.hole_compares[hole] {
             job_root.resolved_compare_set = Some(match compare {
-                Compare::Snapshot(index) => snapshot_sets[index as usize].clone(),
+                Compare::Snapshot(index) => Some(snapshot_sets[index as usize].clone()),
                 Compare::Root(own_root) => root_sets[own_root as usize]
                     .get_or_insert_with(|| counters.compare_set_of_root(own_root as usize))
                     .clone(),
