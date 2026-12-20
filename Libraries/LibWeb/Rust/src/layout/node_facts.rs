@@ -595,14 +595,12 @@ pub(crate) fn node_can_position_leading_abspos_children(data: &impl NodeShape) -
 
 /// The tree builder can leave inline-level abspos boxes before the first block.
 /// Their markers still form the first line for static positioning and propagation.
-pub(super) fn node_is_leading_static_position_marker(
-    parent: &impl NodeShape,
-    style: Option<ComputedValuesView<'_>>,
-) -> bool {
-    style.is_some_and(|style| {
-        style.is_absolutely_positioned() && style.display_before_box_type_transformation().is_inline_outside()
-    }) && !has_flag(parent, NodeFlag::ChildrenAreInline)
-        && node_can_position_leading_abspos_children(parent)
+pub(super) fn node_positions_leading_static_markers(parent: &impl NodeShape) -> bool {
+    !has_flag(parent, NodeFlag::ChildrenAreInline) && node_can_position_leading_abspos_children(parent)
+}
+
+pub(super) fn style_is_inline_level_abspos(style: ComputedValuesView<'_>) -> bool {
+    style.is_absolutely_positioned() && style.display_before_box_type_transformation().is_inline_outside()
 }
 
 pub(crate) fn node_can_have_children(data: &impl NodeShape) -> bool {
@@ -1407,8 +1405,8 @@ impl<'pass> NodeFacts<'pass> {
     }
 
     pub(super) fn is_leading_static_position_marker(&self) -> bool {
-        self.parent_data()
-            .is_some_and(|parent| node_is_leading_static_position_marker(parent, self.style))
+        self.style.is_some_and(style_is_inline_level_abspos)
+            && self.parent_data().is_some_and(node_positions_leading_static_markers)
     }
 
     pub(crate) fn is_fixed_position(&self) -> bool {
