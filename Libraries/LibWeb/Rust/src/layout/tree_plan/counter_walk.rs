@@ -192,7 +192,7 @@ struct Snapshot {
     set: Arc<Vec<WalkCounter>>,
     compare: Compare,
     /// The values of the counters of `set`, once the job replayed its tape.
-    values: Vec<Value>,
+    values: std::ops::Range<usize>,
 }
 
 /// A box below which a job's walk plans, as far as counters go.
@@ -236,7 +236,8 @@ pub(crate) struct CounterPlan {
     /// The set the owners at the top of the walk of each hole's root compare theirs with, where that root starts a run:
     /// the set of the owner whose child list the walk was in, in the order of the holes.
     hole_compares: Vec<Option<Compare>>,
-    hole_values: Vec<Value>,
+    /// The values saved when replay reaches a snapshot or a hole, in tape order.
+    replayed_values: Vec<Value>,
 }
 
 /// The sets of the owners a build resolved, for the arena to store.
@@ -522,7 +523,7 @@ impl<'a> CounterWalk<'a> {
                 owner,
                 set: set.clone().expect("a snapshot is of a set"),
                 compare: level.compare,
-                values: Vec::new(),
+                values: 0..0,
             });
             self.plan.tape.push(TapeEntry::Snapshot(snapshot));
             Compare::Snapshot(snapshot)
@@ -938,12 +939,12 @@ impl CounterPlan {
                     TapeEntry::Hole { job, root: job_root } => {
                         let job_plan = job_plans[job as usize].expect("a job ran before its plan is replayed");
                         let job_root_counters = &job_plan.roots[job_root as usize];
-                        let start = self.hole_values.len();
+                        let start = self.replayed_values.len();
                         for &id in &job_plan.entries[job_root_counters.entries.clone()] {
                             let value = *values.get(&id).expect("a job starts from counters the walk holds");
-                            self.hole_values.push(value);
+                            self.replayed_values.push(value);
                         }
-                        self.holes.push((job, job_root, start..self.hole_values.len()));
+                        self.holes.push((job, job_root, start..self.replayed_values.len()));
                         for &(id, shift) in &job_root_counters.changes {
                             let value = values.get_mut(&id).expect("a job changes counters the walk holds");
                             *value = value.then(shift);
@@ -954,11 +955,14 @@ impl CounterPlan {
                     }
                     TapeEntry::Snapshot(snapshot) => {
                         let snapshot = &mut self.snapshots[snapshot as usize];
-                        snapshot.values = snapshot
-                            .set
-                            .iter()
-                            .map(|counter| *values.get(&counter.id).expect("a set holds counters the walk holds"))
-                            .collect();
+                        let start = self.replayed_values.len();
+                        self.replayed_values.extend(
+                            snapshot
+                                .set
+                                .iter()
+                                .map(|counter| *values.get(&counter.id).expect("a set holds counters the walk holds")),
+                        );
+                        snapshot.values = start..self.replayed_values.len();
                     }
                 }
             }
@@ -1048,7 +1052,8 @@ impl CounterPlan {
         let mut snapshot_sets: Vec<Option<CountersSet>> = Vec::with_capacity(self.snapshots.len());
         let mut root_sets: Vec<Option<Option<CountersSet>>> = vec![None; self.roots.len()];
         for snapshot in &self.snapshots {
-            let set = self.resolve_set(&snapshot.set, snapshot.values.iter().copied());
+            let values = &self.replayed_values[snapshot.values.clone()];
+            let set = self.resolve_set(&snapshot.set, values.iter().copied());
             let compared: Option<CountersSet> = match snapshot.compare {
                 Compare::Snapshot(index) => snapshot_sets[index as usize].clone(),
                 Compare::Root(root) => root_sets[root as usize]
@@ -1074,7 +1079,7 @@ impl CounterPlan {
                 snapshot
                     .set
                     .iter()
-                    .zip(&snapshot.values)
+                    .zip(&self.replayed_values[snapshot.values.clone()])
                     .filter(|(counter, _)| counter.name.units() == name)
                     .map(|(_, value)| value.resolve(&self.entry_values))
                     .collect()
@@ -1146,7 +1151,7 @@ fn resolve_plan(
                     .clone(),
             });
         }
-        for (offset, value) in counters.hole_values[values.clone()].iter().enumerate() {
+        for (offset, value) in counters.replayed_values[values.clone()].iter().enumerate() {
             job_counters.entry_values[start + offset] = value.resolve(&counters.entry_values);
         }
     }
