@@ -383,21 +383,19 @@ impl<T: Clone> GlyphStorage<T> {
         }
     }
 
-    /// On the first append to a shared buffer, copy the old and new glyphs
-    /// into one allocation. Calling to_mut() first would have made a copy
-    /// with no room to append to it.
-    fn extend_from_slice(&mut self, tail: &[T]) {
-        match self {
-            Self::Owned(items) => items.extend_from_slice(tail),
-            _ => {
-                *self = Self::Owned(self.as_slice().iter().chain(tail).cloned().collect());
-            }
-        }
+    fn to_mut(&mut self) -> &mut Vec<T> {
+        self.to_mut_reserving(0)
     }
 
-    fn to_mut(&mut self) -> &mut Vec<T> {
-        if !matches!(self, Self::Owned(_)) {
-            *self = Self::Owned(self.as_slice().to_vec());
+    /// When we have to copy shared glyphs anyway, leave room for the append in the same allocation.
+    fn to_mut_reserving(&mut self, additional: usize) -> &mut Vec<T> {
+        match self {
+            Self::Owned(items) => items.reserve(additional),
+            Self::Shared(_) | Self::Remainder(_) => {
+                let mut items = Vec::with_capacity(self.as_slice().len() + additional);
+                items.extend_from_slice(self.as_slice());
+                *self = Self::Owned(items);
+            }
         }
         match self {
             Self::Owned(items) => items,
@@ -645,17 +643,23 @@ impl GlyphBuffer {
 
     /// The placements of the glyphs, stored from now on.
     fn placements_mut(&mut self) -> &mut Vec<GlyphPlacement> {
+        self.placements_mut_reserving(0)
+    }
+
+    fn placements_mut_reserving(&mut self, additional: usize) -> &mut Vec<GlyphPlacement> {
         if matches!(self.placements.as_deref(), None | Some(GlyphStorage::Remainder(_))) {
-            let placements = self
-                .placed()
-                .map(|placed| GlyphPlacement::new(placed.x, placed.y, placed.cluster_start, placed.is_rtl))
-                .collect();
+            // Placements kept in a shared range need their origins adjusted as they are copied.
+            let mut placements = Vec::with_capacity(self.len() + additional);
+            placements.extend(
+                self.placed()
+                    .map(|placed| GlyphPlacement::new(placed.x, placed.y, placed.cluster_start, placed.is_rtl)),
+            );
             self.placements = Some(Box::new(GlyphStorage::Owned(placements)));
         }
         self.placements
             .as_mut()
             .expect("the placements were stored above")
-            .to_mut()
+            .to_mut_reserving(additional)
     }
 
     fn glyphs_mut(&mut self) -> &mut Vec<DrawGlyph> {
@@ -664,9 +668,9 @@ impl GlyphBuffer {
     }
 
     pub fn reserve(&mut self, additional_glyphs: usize) {
-        self.glyphs_mut().reserve(additional_glyphs);
+        self.glyphs.to_mut_reserving(additional_glyphs);
         if self.placements.is_some() {
-            self.placements_mut().reserve(additional_glyphs);
+            self.placements_mut_reserving(additional_glyphs);
         }
     }
 
@@ -795,7 +799,7 @@ impl GlyphBuffer {
         } else {
             0.0
         };
-        self.glyphs.extend_from_slice(run);
+        self.glyphs.to_mut_reserving(run.len()).extend_from_slice(run);
         *end = Some(new_end);
         true
     }
@@ -1612,6 +1616,58 @@ mod glyph_buffer_tests {
         let stored = stored.remainder_from(1);
         assert!(stored.placements.is_some());
         assert_places_glyphs_as_shaped(&stored, &expected);
+    }
+
+    #[test]
+    fn reserving_a_remainder_keeps_its_relative_positions() {
+        for rtl in [false, true] {
+            let mut shaped = plain_run();
+            if rtl {
+                for (i, glyph) in shaped.iter_mut().rev().enumerate() {
+                    glyph.is_rtl = true;
+                    glyph.cluster_start = i as u32;
+                    glyph.x += 0.5;
+                }
+            } else {
+                shaped[1].y += 1.0;
+            }
+            let word = GlyphBuffer::from_shaped(&shaped);
+            let mut rest = if rtl {
+                word.remainder_before(2)
+            } else {
+                word.remainder_from(1)
+            };
+            let placed: Vec<_> = rest.placed().collect();
+            rest.reserve(3);
+            assert!(rest.placed().eq(placed.iter().copied()));
+            for (index, glyph) in placed.into_iter().enumerate() {
+                assert_eq!(rest.stored_glyph_at(index), Some(glyph));
+            }
+            assert_places_glyphs_as_shaped(&word, &shaped);
+        }
+    }
+
+    #[test]
+    fn reserving_space_for_more_glyphs_keeps_the_shape() {
+        for positioned in [false, true] {
+            let mut shaped = plain_run();
+            if positioned {
+                shaped[1].y += 1.0;
+            }
+            let original = GlyphBuffer::from_shaped(&shaped);
+            let mut buffer = original.clone();
+            buffer.reserve(9);
+            assert_eq!(buffer.simple_advance, original.simple_advance);
+            assert_places_glyphs_as_shaped(&buffer, &shaped);
+            let at_start = buffer.as_ptr();
+            for glyph in original.placed() {
+                buffer.push_placed(glyph);
+            }
+            assert_eq!(buffer.as_ptr(), at_start);
+            assert_places_glyphs_as_shaped(&original, &shaped);
+            shaped.extend_from_within(..);
+            assert_places_glyphs_as_shaped(&buffer, &shaped);
+        }
     }
 
     #[test]
