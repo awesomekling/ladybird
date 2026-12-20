@@ -6407,9 +6407,14 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// The stamp of the walk over the children of `block_container` that hands them `child_space`, under which the
     /// layouts of the children are kept, if they may be: in a walk that builds fragments, or a column's, with no line
     /// clamp or devtools data, of a container that is not a fieldset.
-    fn children_stamp_of(&self, block_container: BlockContainer, child_space: ChildSpace) -> Option<ChildrenStamp> {
+    fn children_stamp_of(
+        &self,
+        block_container: &BlockContainer,
+        first_child: Node,
+        child_space: ChildSpace,
+    ) -> Option<ChildrenStamp> {
         let store = self.run.pass.in_flow_block_cache_store()?;
-        if self.run.pass.first_child(block_container.node).is_invalid() {
+        if first_child.is_invalid() {
             store.forget_children_key(block_container.node.slot_index());
             return None;
         }
@@ -6422,9 +6427,9 @@ impl<'pass> BlockFormattingContext<'pass> {
         }
         let key = in_flow_block_cache::ContainerKey::new(
             &self.run,
-            &block_container,
+            block_container,
             child_space,
-            self.table_cell_basis_of_children_of(&block_container),
+            self.table_cell_basis_of_children_of(block_container),
             root_lays_out_content_against_its_own_block_size(&self.sizing(), block_container.node),
         );
         Some(ChildrenStamp {
@@ -7712,9 +7717,10 @@ impl<'pass> BlockFormattingContext<'pass> {
             .replace(Some(CssPixels::default()));
         let could_start_in_flow_jobs = self.can_start_in_flow_jobs.get();
         let saved_unstamped_container = self.last_unstamped_container.take();
-        let saved_children_stamp = self
-            .children_stamp
-            .replace(self.children_stamp_of(block_container, child_space));
+        let first_child = self.run.pass.first_child(block_container.node);
+        let saved_children_stamp =
+            self.children_stamp
+                .replace(self.children_stamp_of(&block_container, first_child, child_space));
         let fragmentainer = self
             .run
             .fragmentainer
@@ -7725,7 +7731,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         let mut first_child = fragmentation_state
             .as_ref()
             .and_then(|state| state.resume.as_ref()?.resume_child())
-            .unwrap_or_else(|| self.run.pass.first_child(block_container.node));
+            .unwrap_or(first_child);
         if block_container.node == self.run.box_ {
             self.root_flow_children.borrow_mut().clear();
         }
