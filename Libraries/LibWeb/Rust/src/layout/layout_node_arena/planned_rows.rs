@@ -378,19 +378,20 @@ impl LayoutNodeArena {
             self.pre_order_labels.reserve_log(rows);
         }
         for group in reused {
-            for (offset, &slot) in group.slots.iter().enumerate() {
-                debug_assert_eq!(group.rows.len(), group.slots.len());
+            assert_eq!(group.rows.len(), group.slots.len());
+            assert_eq!(group.rows.len(), group.columns.len());
+            for ((&slot, row), columns) in group.slots.iter().zip(group.rows).zip(&group.columns) {
                 let index = slot.slot_index();
                 let metadata = self.metadata_mut(index);
                 assert!(!metadata.occupied(), "a tree build filled a slot that is live");
                 metadata.generation = slot.generation();
                 metadata.set_occupied(true);
-                *self.data_mut(index) = group.rows[offset].clone();
+                *self.data_mut(index) = row;
                 // NB: A chunk the arena had is not marked for publication as a new one is.
                 self.write_shape(slot).mark_identity();
-                self.adopt_row_columns(slot, &group.columns[offset]);
+                self.adopt_row_columns(slot, columns);
                 if let Some(labels) = labels {
-                    self.set_node_pre_order_label(slot, labels.label(group.columns[offset].pre_order_position));
+                    self.set_node_pre_order_label(slot, labels.label(columns.pre_order_position));
                 }
                 self.note_tree_build_allocation(slot);
             }
