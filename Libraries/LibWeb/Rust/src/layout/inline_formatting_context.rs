@@ -3243,7 +3243,10 @@ impl<'context> InlineFormattingContext<'context> {
         ));
         self.parent.lay_out_float_ahead_of_its_position(
             self.run,
-            block_formatting_context::ChildSizedHere::ahead_of_its_run(node, &cells_of_float_ahead_of_its_layout),
+            block_formatting_context::ChildSizedHere::ahead_of_its_run(
+                &self.parent.facts(node),
+                &cells_of_float_ahead_of_its_layout,
+            ),
             self.block_container,
             self.input.clone(),
             self.containing_block_position_in_bfc_root,

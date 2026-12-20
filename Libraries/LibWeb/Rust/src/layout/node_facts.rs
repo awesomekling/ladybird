@@ -1086,6 +1086,10 @@ impl<'pass> NodeFacts<'pass> {
         }
     }
 
+    pub(super) fn node(&self) -> Node {
+        self.node
+    }
+
     pub(super) fn data(&self) -> &'pass NodeData {
         self.data
     }
