@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<body>
+<script>
+    test(() => {
+        const host = document.createElement("div");
+        const shadow = host.attachShadow({ mode: "open" });
+        shadow.innerHTML = "<div inert><slot></slot></div>";
+        const wrapper = shadow.firstElementChild;
+        const button = document.createElement("button");
+        button.textContent = "Click";
+        host.appendChild(button);
+        document.body.appendChild(host);
+
+        const hit = () => {
+            const rect = button.getBoundingClientRect();
+            const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            println(target === button ? "button" : "outside");
+        };
+
+        hit();
+        wrapper.inert = false;
+        hit();
+
+        host.remove();
+        document.body.appendChild(button);
+        hit();
+        wrapper.inert = true;
+        host.appendChild(button);
+        document.body.appendChild(host);
+        hit();
+        wrapper.inert = false;
+        hit();
+    });
+</script>

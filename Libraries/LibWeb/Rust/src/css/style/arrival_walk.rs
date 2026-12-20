@@ -42,7 +42,7 @@ use crate::dom::rooted_nodes::{RootedNodes, with_rooted_nodes};
 use crate::dom::tree::shadow_including_inclusive_descendants;
 use crate::dom::{slots, top_layer};
 use crate::html::custom_states::with_custom_states;
-use crate::html::{directionality, frameset, html_element, input_shadow_tree, table};
+use crate::html::{directionality, focus, frameset, html_element, input_shadow_tree, table, text_control};
 use crate::render_state::{ArenaChange, BegunRead, DocumentHost};
 use crate::stage::MainThread;
 
@@ -58,8 +58,8 @@ unsafe extern "C" {
     /// Publishes what is published of `element` beside its row: its inline style, and the hints and replaced content
     /// input `publishes` names.
     fn web_css_publish_element_beside_row(element: &NodeCell, publishes: u8);
-    /// Publishes the DOM paint facts of each of `nodes`, which arrived in tree order.
-    fn web_css_publish_dom_paint_facts_of_arrivals(document: &NodeCell, nodes: *const NodeRef, count: usize);
+    /// Notes that the document may now have DOM paint facts to clear.
+    fn web_css_note_dom_paint_facts(document: &NodeCell);
     /// Marks each of `roots` for the layout tree build, and where `took_in`, has the highlights updated.
     fn web_css_finish_subtree_arrivals(document: &NodeCell, roots: *const NodeRef, root_count: usize, took_in: bool);
 }
@@ -791,6 +791,37 @@ fn republish_assigned_slots_of(main_thread: &mut MainThread<'_>, nodes: &[NodeRe
     });
 }
 
+/// The insertion steps could not publish the paint facts until the nodes had identities.
+/// Each node starts with no facts and no box to mark. Send just the nonempty rows,
+/// in tree order, for the layout tree builder to pick up when it builds the boxes.
+fn publish_dom_paint_facts(main_thread: &MainThread<'_>, host: &DocumentHost, document: NodeRef, nodes: &[NodeRef]) {
+    let focused_control = focus::focused_area(document).filter(text_control::is_text_control);
+    let mut rows = Vec::new();
+    for (index, &node) in nodes.iter().enumerate() {
+        if let Some(&ahead) = nodes.get(index + NODES_AHEAD) {
+            prefetch_node(ahead);
+        }
+        let facts = element_facts::dom_paint_facts(main_thread, node);
+        if facts != 0
+            && let Some(id) = node.style_node_id()
+        {
+            debug_assert!(node.document() == document);
+            rows.push((id, facts));
+        }
+        if let Some(control) = focused_control {
+            let root = node.root();
+            if root.is_shadow_root() && root.host() == Some(control) {
+                focus::publish_is_in_focused_text_control(main_thread, node, true);
+            }
+        }
+    }
+    if !rows.is_empty() {
+        // SAFETY: The document is live. Setting the flag runs no script.
+        unsafe { web_css_note_dom_paint_facts(document.cell()) };
+        host.queue_change(ArenaChange::Engine(EngineWrite::DomPaintFacts(rows.into_boxed_slice())));
+    }
+}
+
 /// Every node in the subtrees waiting to arrive, in tree order, takes its identity, and every element records its
 /// arrival. Each identity is assigned before the first arrival is recorded: an arrival names its parent and siblings,
 /// and a sibling that waited in another subtree has arrived by then. With a publication, an element's features arrive
@@ -1003,11 +1034,7 @@ fn record_subtree_arrivals_with(
 
                 republish_assigned_slots_of(main_thread, dom_order);
 
-                // What the insertion steps publish about a node under its identity waited for the identity.
-                // SAFETY: The document is live, and the list roots the nodes.
-                unsafe {
-                    web_css_publish_dom_paint_facts_of_arrivals(document.cell(), dom_order.as_ptr(), dom_order.len());
-                }
+                publish_dom_paint_facts(main_thread, host, document, dom_order);
 
                 // The top layer is published whole, naming only the members that have arrived.
                 if top_layer::top_layer_len(document) != 0

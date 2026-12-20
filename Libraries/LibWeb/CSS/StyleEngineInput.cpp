@@ -101,17 +101,6 @@ TreeScopeID style_engine_tree_scope_for(DOM::Node& document_or_shadow_root)
     return TreeScopeID { StyleEngineFFI::style_engine_tree_scope_of(document_or_shadow_root.document().style_computer().style_engine().host(), &document_or_shadow_root) };
 }
 
-// How many nodes ahead a loop over a big list of nodes asks for their memory.
-static constexpr size_t nodes_ahead = 8;
-
-// Asks for the memory of a node whose kind isn't known yet, which reading its kind would wait for.
-static void prefetch_node(DOM::Node const& node)
-{
-    auto const* bytes = reinterpret_cast<u8 const*>(&node);
-    for (size_t offset = 0; offset < sizeof(DOM::Element); offset += 64)
-        __builtin_prefetch(bytes + offset);
-}
-
 // The document's identity, minted before anything connects under it.
 //
 // The document is not an element and gets no style, but it is the parent the document element's place in the DOM
@@ -443,28 +432,9 @@ void StyleEngineFFI::web_css_publish_element_beside_row(DOM::Node const* element
         publish_element_replaced_content_input(element, element.document().style_computer().style_engine());
 }
 
-void StyleEngineFFI::web_css_publish_dom_paint_facts_of_arrivals(DOM::Node const* document_node, GC::Ref<DOM::Node> const* nodes, size_t count)
+void StyleEngineFFI::web_css_note_dom_paint_facts(DOM::Node const* document_node)
 {
-    auto const& document = as<DOM::Document>(*document_node);
-    auto focused_area = document.focused_area();
-    auto const* focused_text_control = is<HTML::FormAssociatedTextControlElement>(focused_area.ptr()) ? focused_area.ptr() : nullptr;
-    for (size_t index = 0; index < count; ++index) {
-        auto const& node = nodes[index];
-        if (index + nodes_ahead < count)
-            prefetch_node(*nodes[index + nodes_ahead]);
-        // A node arriving with a fresh identity has no paint facts yet and no box to mark. Publish
-        // only non-default facts for the layout tree builder to pick up when it creates a box.
-        if (auto facts = style_engine_dom_paint_facts_of(node.ptr()); facts != 0 && node->style_node_id() != 0) {
-            auto& owner = node->document();
-            owner.set_may_have_dom_paint_facts();
-            style_engine_set_node_dom_paint_facts(owner.style_computer().style_engine().host(), node->style_node_id(), facts);
-        }
-        // The node may also be in the shadow tree of the focused text control.
-        if (focused_text_control) {
-            if (auto* shadow_root = as_if<DOM::ShadowRoot>(node->root()); shadow_root && shadow_root->host() == focused_text_control)
-                DOM::RustFFI::rust_html_publish_is_in_focused_text_control(node.ptr(), true);
-        }
-    }
+    const_cast<DOM::Document&>(as<DOM::Document>(*document_node)).set_may_have_dom_paint_facts();
 }
 
 void StyleEngineFFI::web_css_finish_subtree_arrivals(DOM::Node const* document_node, GC::Ref<DOM::Node> const* roots, size_t root_count, bool took_in)

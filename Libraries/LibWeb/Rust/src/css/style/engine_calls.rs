@@ -63,6 +63,8 @@ pub(crate) enum EngineWrite {
     /// Elements and text nodes take their places in their parents' child sequences, as (node, parent, previous
     /// sibling) triples in tree order, each previous sibling taking its place first.
     DomOrderLinks(Box<[[Option<StyleNodeID>; 3]]>),
+    /// The nonempty DOM paint facts of newly arrived nodes.
+    DomPaintFacts(Box<[(StyleNodeID, u8)]>),
     /// The host ended the style update it took last: the engine lets go of the records it pinned for the host's
     /// layout, and releases the identities no reader can name any more, which the job that applies it pays the host
     /// to mint again.
@@ -240,6 +242,11 @@ impl EngineWrite {
             Self::MintStyleNodes(nodes) => engine.mint_style_elements(&nodes),
             Self::ElementUniqueNodeIds(ids) => engine.retained.tree.set_unique_node_ids(&ids),
             Self::DomOrderLinks(links) => engine.link_style_nodes_in_dom_order(&links),
+            Self::DomPaintFacts(rows) => {
+                for &(node, facts) in &rows {
+                    engine.set_node_dom_paint_facts(node, facts);
+                }
+            }
             Self::TextArrivals(texts) => engine.retained.tree.mint_arriving_texts(texts),
             Self::Publish(publication) => {
                 let HostPublication {

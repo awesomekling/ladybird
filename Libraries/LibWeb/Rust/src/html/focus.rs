@@ -2949,7 +2949,11 @@ pub unsafe extern "C" fn rust_html_publish_is_in_focused_text_control(
 }
 
 /// See [`rust_html_publish_is_in_focused_text_control`].
-fn publish_is_in_focused_text_control(main_thread: &MainThread<'_>, node: NodeRef, is_in_focused_text_control: bool) {
+pub(crate) fn publish_is_in_focused_text_control(
+    main_thread: &MainThread<'_>,
+    node: NodeRef,
+    is_in_focused_text_control: bool,
+) {
     let read = node.read(main_thread);
     let (Some(style_node), Some(host)) = (read.core().style_node_id(), read.document_core().style_engine_host()) else {
         return;

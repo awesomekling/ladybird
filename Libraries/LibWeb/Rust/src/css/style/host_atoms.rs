@@ -606,6 +606,7 @@ pub(crate) fn note_attr_names_read_by_change(host: &DocumentHost, change: &Arena
             | Engine::ElementUniqueNodeIds(_)
             | Engine::TextArrivals(_)
             | Engine::DomOrderLinks(_)
+            | Engine::DomPaintFacts(_)
             | Engine::EndStyleUpdate { .. }
             | Engine::Publish(_)
             | Engine::MoveHover(_)
