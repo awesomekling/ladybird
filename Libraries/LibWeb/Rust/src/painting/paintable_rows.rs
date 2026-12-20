@@ -833,9 +833,6 @@ impl LayoutNodeArena {
     }
 
     pub(crate) fn populate_paintable_row(&mut self, layout_node: NodeSlotId) {
-        let overflow_style = self
-            .node_style_if_live(layout_node)
-            .map(crate::painting::scrollable_overflow::OverflowStyle::new);
         let store = &mut self.paintable_rows;
         let index = layout_node.slot_index() as usize;
         // All six columns grow here in chunks of PAINTABLE_SLOTS_PER_CHUNK.
@@ -866,10 +863,6 @@ impl LayoutNodeArena {
                 ..PaintableData::default()
             },
         );
-        store.side_data[index] = PaintableSideData {
-            overflow_style,
-            ..Default::default()
-        };
         store.paint_change_stamps.set(
             index,
             PaintChangeStamps::of_a_row_new_to_the_document(store.paint_generations.generation_writes_stamp_with()),
@@ -1234,11 +1227,6 @@ impl LayoutNodeArena {
         debug_assert!(self.paintable_row_is_populated(id));
         RowMut::new(&mut self.paintable_rows.committed_side_data, id.slot_index() as usize)
             .expect("a populated row has side data")
-    }
-
-    pub(crate) fn paintable_side_data(&self, id: NodeSlotId) -> &PaintableSideData {
-        debug_assert!(self.paintable_row_is_populated(id));
-        &self.paintable_rows.side_data[id.slot_index() as usize]
     }
 
     pub(crate) fn paintable_side_data_mut(&mut self, id: NodeSlotId) -> &mut PaintableSideData {
