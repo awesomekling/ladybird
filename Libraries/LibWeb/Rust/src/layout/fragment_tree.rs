@@ -1628,11 +1628,17 @@ pub(crate) struct FragmentGeometry {
     pub(crate) line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
 }
 
+struct PhysicalFragmentGeometry {
+    sides: BoxSides,
+    line_data: Option<std::sync::Arc<inline_content::InlineContent>>,
+}
+
 impl FragmentGeometry {
-    /// Whether `fragment` shows the box as these cells, which `frame` holds, and lines do.
-    pub(crate) fn shows_box_of_fragment(&self, fragment: &Fragment, frame: geometry::Frame) -> bool {
-        fragment.sides == self.cells.box_sides().in_frame(frame, geometry::Frame::PHYSICAL)
-            && same_allocation(self.line_data.as_ref(), fragment.line_data.as_ref())
+    fn into_physical(self, frame: geometry::Frame) -> PhysicalFragmentGeometry {
+        PhysicalFragmentGeometry {
+            sides: self.cells.box_sides().in_frame(frame, geometry::Frame::PHYSICAL),
+            line_data: self.line_data,
+        }
     }
 }
 
@@ -1753,14 +1759,13 @@ fn snapshot_fragment(
     pass: &LayoutPass<'_>,
     node: crate::layout::node_data::NodeSlotId,
     children: Vec<FragmentLink>,
-    geometry: FragmentGeometry,
+    geometry: PhysicalFragmentGeometry,
     breaks: BreakFacts,
     payload: PendingPayload,
     awaits_containing_block_size: bool,
 ) -> std::sync::Arc<Fragment> {
-    let FragmentGeometry { cells, line_data } = geometry;
+    let PhysicalFragmentGeometry { sides, line_data } = geometry;
     let PendingPayload { payload, line_clamp } = payload;
-    let sides = cells.box_sides().in_frame(pass.frame, geometry::Frame::PHYSICAL);
     let mut children = place_links_awaiting_size_of(pass, node, sides.content_size, children);
     if line_clamp.has_line_clamp_point() && !breaks.continues_in_next {
         line_clamp_edge::clip_floats_at_block_end_content_edge(
@@ -1865,11 +1870,8 @@ fn fragment_of_placed_box(
     payload: PendingPayload,
     contents_shift: FfiCssPixelPoint,
 ) -> std::sync::Arc<Fragment> {
-    let content_size = geometry
-        .cells
-        .box_sides()
-        .in_frame(pass.frame, geometry::Frame::PHYSICAL)
-        .content_size;
+    let geometry = geometry.into_physical(pass.frame);
+    let content_size = geometry.sides.content_size;
     let placed_children = |children: Vec<PendingLink>| {
         children.into_iter().map(move |child| {
             debug_assert!(
@@ -1888,7 +1890,8 @@ fn fragment_of_placed_box(
     };
     let shows_box_as_placed = children.is_empty()
         && contents_shift == FfiCssPixelPoint::default()
-        && geometry.shows_box_of_fragment(&arrived, pass.frame)
+        && geometry.sides == arrived.sides
+        && same_allocation(geometry.line_data.as_ref(), arrived.line_data.as_ref())
         && arrived.breaks == breaks;
     if shows_box_as_placed {
         return arrived;
@@ -1976,11 +1979,8 @@ impl RunContents {
             holds_links_beside_their_sealed_containing_blocks,
             payloads_past_run,
         } = self;
-        let content_size = geometry
-            .cells
-            .box_sides()
-            .in_frame(pass.frame, geometry::Frame::PHYSICAL)
-            .content_size;
+        let geometry = geometry.into_physical(pass.frame);
+        let content_size = geometry.sides.content_size;
         let mut awaits_containing_block_size = false;
         // OPTIMIZATION: Collected into an allocation of their exact count rather than in place, as the fragment keeps
         //               them for as long as it lives, and the pending links are larger.
