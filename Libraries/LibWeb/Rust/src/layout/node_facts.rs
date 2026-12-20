@@ -1461,10 +1461,12 @@ impl<'pass> NodeFacts<'pass> {
             return false;
         }
         let data = self.data();
-        let Some(parent) = self.parent_data() else {
+        let parent = data.parent.get();
+        if parent.is_invalid() {
             return false;
-        };
-        let parent_is_inline_flow = self.parent_computed_values_view_if_styled().is_some_and(|style| {
+        }
+        let (parent, parent_style) = self.pass.row_and_style(parent);
+        let parent_is_inline_flow = parent_style.is_some_and(|style| {
             let display = style.display();
             display.is_inline_outside() && display.is_flow_inside()
         });
