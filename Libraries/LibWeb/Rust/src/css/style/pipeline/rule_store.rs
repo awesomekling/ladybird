@@ -409,6 +409,10 @@ impl PartialEq for RuleDeclarations {
     }
 }
 
+/// The sheets in a single tree scope, in cascade order. A shadow tree's sheets
+/// usually fit in the space of the vector itself.
+pub(in crate::css::style) type ScopeSheets = smallvec::SmallVec<[SheetID; 4]>;
+
 /// The document's stylesheet program: identities, versions, order, and attachment.
 #[derive(Clone, Default)]
 pub struct RuleStore {
@@ -432,7 +436,7 @@ pub struct RuleStore {
     ///
     /// A constructed sheet commonly has thousands of attachments. Recovering one scope's sheets
     /// by scanning every sheet and every attachment would make adding those scopes quadratic.
-    sheets_by_scope: Column<Vec<SheetID>>,
+    sheets_by_scope: Column<ScopeSheets>,
     /// Qualified layer-name ranks in each tree scope. Important declarations reverse the rank
     /// through the cascade-priority operator rather than maintaining a second order.
     layer_ranks: Column<Option<HashMap<CascadeLayerID, u32>>>,
@@ -545,8 +549,12 @@ impl RuleStore {
                 .flatten()
                 .map(OrderMaintenance::heap_size)
                 .sum::<usize>();
-        let sheets_by_scope =
-            self.sheets_by_scope.heap_size() + self.sheets_by_scope.iter().map(vec_bytes).sum::<usize>();
+        let sheets_by_scope = self.sheets_by_scope.heap_size()
+            + self
+                .sheets_by_scope
+                .iter()
+                .map(crate::heap_size::small_vec_bytes)
+                .sum::<usize>();
         let layer_ranks =
             self.layer_ranks.heap_size() + self.layer_ranks.iter().flatten().map(map_bytes).sum::<usize>();
         sheets
@@ -728,7 +736,7 @@ impl RuleStore {
     pub fn sheets_in_scope(&self, tree_scope: TreeScopeID) -> &[SheetID] {
         self.sheets_by_scope
             .get(tree_scope.0 as usize)
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], ScopeSheets::as_slice)
     }
 
     /// The tree scopes with sheets attached, the document first.
@@ -740,7 +748,7 @@ impl RuleStore {
             .map(|(index, _)| TreeScopeID(u32::try_from(index).expect("tree scope identity space exhausted")))
     }
 
-    pub(crate) fn set_sheets_in_scope(&mut self, tree_scope: TreeScopeID, sheets: Vec<SheetID>) {
+    pub(crate) fn set_sheets_in_scope(&mut self, tree_scope: TreeScopeID, sheets: ScopeSheets) {
         let index = tree_scope.0 as usize;
         self.sheet_order.ensure(index);
         self.sheets_by_scope.ensure(index);
