@@ -5008,6 +5008,8 @@ impl<'context> InlineFormattingContext<'context> {
             remaining -= width;
         }
 
+        // The text fits on one line. Avoid allocating the initial four line boxes of a growing vector.
+        self.line_data_mut().line_boxes.reserve_exact(1);
         let mut builder = line_builder::LineBuilder::new(self);
         builder.append_prepared_line(prepared, style, glyph_count);
         self.apply_text_overflow(0);
