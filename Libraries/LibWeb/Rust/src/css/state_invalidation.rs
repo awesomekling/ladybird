@@ -23,6 +23,7 @@ use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::rooted_nodes::{RootedNodes, with_rooted_nodes};
+use crate::dom::slots::is_slot;
 use crate::html::form_owner::is_form_associated_custom_element;
 use crate::html::input::InputRangeState;
 use crate::html::input_state::{INPUT_FACT_CHECKED_APPLIES, INPUT_FACT_READONLY_APPLIES, facts, type_state};
@@ -280,6 +281,11 @@ pub unsafe extern "C" fn style_engine_subtree_holds_focus_within_source(subtree:
     let (main_thread, subtree) = unsafe { main_thread_and_node(subtree) };
     // SAFETY: Guaranteed by the caller.
     let source = unsafe { NodeRef::from_cell(source, &main_thread) };
+    // A slot can acquire assigned nodes and a host can take the children of its shadow root.
+    // No other childless node can be above the source in the flat tree.
+    if subtree.first_child().is_none() && subtree.shadow_root().is_none() && !is_slot(subtree) {
+        return subtree == source;
+    }
     let shadow_root = subtree.is_shadow_root();
     focus_within_chain(Some(source)).any(|node| node == subtree || (shadow_root && node.parent() == Some(subtree)))
 }
