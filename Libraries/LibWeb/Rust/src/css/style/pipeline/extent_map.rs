@@ -188,9 +188,10 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> std::ops::Index<&K> for ExtentMap<
     }
 }
 
-/// An extent map that no longer changes, which holds a key, where its list starts and how long it
-/// is, in that order, and finds them by a table of one word per slot: the slot's tag rejects other
-/// keys without reading them, so a lookup that misses touches the table alone, and a hit one record.
+/// An extent map that no longer changes, which holds each key and where its list starts, in the
+/// order of the lists, so that a list ends where the next one starts, and finds them by a table of
+/// one word per slot: the slot's tag rejects other keys without reading them, so a lookup that
+/// misses touches the table alone, and a hit one record and the start of the next.
 #[derive(Clone)]
 pub(super) struct FrozenExtentMap<K, V> {
     /// A record's number plus one in the low bits, none being zero, under the high bits of its
@@ -204,7 +205,6 @@ pub(super) struct FrozenExtentMap<K, V> {
 struct FrozenRecord<K> {
     key: K,
     start: u32,
-    len: u32,
 }
 
 const FROZEN_TAG_SHIFT: u32 = 24;
@@ -233,13 +233,14 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> FrozenExtentMap<K, V> {
         map.shrink_to_fit();
         let count = map.extents.len();
         assert!(count < FROZEN_RECORD_MASK as usize, "extent map space exhausted");
-        let records: Box<[FrozenRecord<K>]> = map
-            .extents
-            .iter()
-            .map(|(&key, extent)| FrozenRecord {
+        let mut extents: Vec<(K, Extent)> = map.extents.iter().map(|(&key, &extent)| (key, extent)).collect();
+        // NB: The lists are packed, so each ends where the next one starts, an empty one where it does itself.
+        extents.sort_unstable_by_key(|(_, extent)| (extent.start, extent.len));
+        let records: Box<[FrozenRecord<K>]> = extents
+            .into_iter()
+            .map(|(key, extent)| FrozenRecord {
                 key,
                 start: extent.start,
-                len: extent.len,
             })
             .collect();
         let length = match count {
@@ -284,10 +285,14 @@ impl<K: Copy + Eq + std::hash::Hash, V: Copy> FrozenExtentMap<K, V> {
                 return None;
             }
             if held >> FROZEN_TAG_SHIFT == tag {
-                let record = &self.records[(held & FROZEN_RECORD_MASK) as usize - 1];
+                let number = (held & FROZEN_RECORD_MASK) as usize - 1;
+                let record = &self.records[number];
                 if record.key == *key {
-                    let start = record.start as usize;
-                    return Some(&self.backing[start..start + record.len as usize]);
+                    let end = self
+                        .records
+                        .get(number + 1)
+                        .map_or(self.backing.len(), |next| next.start as usize);
+                    return Some(&self.backing[record.start as usize..end]);
                 }
             }
             slot = (slot + 1) & mask;
