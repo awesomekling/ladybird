@@ -178,3 +178,44 @@ test("repeated JSON records preserve indexed and nested properties", () => {
             expect(fresh[0].a).not.toBe(old[0].a);
     }
 });
+
+test("JSON record reuse respects changed rows, array boundaries and delimiters", () => {
+    const rows = Array.from({ length: 12 }, (_, i) => JSON.stringify({ key: i, value: '}, {"key":' }));
+    const text = () => "[ " + rows.join(" ,\n ") + " ]";
+    const original = JSON.parse(text());
+    const derived = Object.create(original[0]);
+    Object.freeze(original[0]);
+    Object.setPrototypeOf(original[2], null);
+    original[1].key = 42;
+    rows[3] = '{"key":-0,"value":"changed"}';
+    rows[7] = '{"key":75,"value":"私"}';
+    rows.pop();
+    const changed = JSON.parse(text());
+    expect(changed).toHaveLength(11);
+    expect(Object.getPrototypeOf(derived)).not.toBe(changed[0]);
+    expect(Object.isFrozen(changed[0])).toBeFalse();
+    expect(Object.getPrototypeOf(changed[2])).toBe(Object.prototype);
+    expect(changed[1]).not.toBe(original[1]);
+    expect(changed[1].key).toBe(1);
+    expect(changed[3].key).toBe(-0);
+    expect(changed[7].value).toBe("私");
+    expect(changed[8].key).toBe(8);
+    rows.push('{"key":100,"value":null}');
+    const grown = collectGarbageOnEveryAllocation(() => JSON.parse(text()));
+    expect(grown[7].value).toBe("私");
+    expect(grown[11].key).toBe(100);
+    JSON.parse(text());
+    const removed = rows.shift();
+    const shifted = JSON.parse(text());
+    expect(shifted[0].key).toBe(1);
+    expect(shifted[2].key).toBe(-0);
+    expect(shifted[6].value).toBe("私");
+    expect(shifted[10].key).toBe(100);
+    rows.unshift(removed);
+    JSON.parse(text());
+    expect(() => JSON.parse(text().replace(" ,", " !"))).toThrow(SyntaxError);
+    rows[1] = "[1]";
+    expect(JSON.parse(text())[1]).toEqual([1]);
+    rows[4] = '{"key":}';
+    expect(() => JSON.parse(text())).toThrow(SyntaxError);
+});

@@ -242,6 +242,8 @@ pub struct JsonParseCache {
 #[derive(Default)]
 struct RecordArray {
     text: Utf16String,
+    /// The source of each whole object in the array, excluding separators.
+    ranges: Vec<(u16, u16)>,
     shape: Option<Gc<Shape>>,
     values: Vec<Value>,
 }
@@ -286,6 +288,8 @@ struct JsonParseTables {
     shapes: ShapeCache,
     /// The keys of the properties of the objects that are being parsed.
     property_keys: Vec<NonSymbolPropertyKey>,
+    /// Scratch space for the ranges of the next array of records.
+    record_ranges: Vec<(u16, u16)>,
 }
 
 /// Parses `text` as a JSON text, and returns the value of its parse node as ParseJSON does, or throws a SyntaxError
@@ -854,28 +858,37 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         (object, None)
     }
 
-    // Storage and messaging APIs often supply the same JSON more than once. Compare
-    // the whole array, including its closing bracket, before skipping any parsing.
-    fn try_reuse_record_array(&mut self, first_value: usize) -> bool {
+    // Compare the entire array first. If it changed, an object at the same
+    // position may still match. Only skip complete objects, braces included.
+    fn try_reuse_records(&mut self, start: usize, first_value: usize, row: Option<usize>) -> bool {
         let records = self.vm.json_parse_cache().records.borrow();
         let Some(shape) = records.shape else {
             return false;
         };
+        let width = shape.property_count() as usize;
         let text = Utf16View::of_string(&records.text);
-        let Some(input) = self.units[self.position..].get(..text.length_in_code_units()) else {
+        let (text, slots) = if let Some(index) = row {
+            let Some(&(start, end)) = records.ranges.get(index) else {
+                return false;
+            };
+            let text = text.substring_view(start as usize, (end - start) as usize);
+            (text, &records.values[index * width..(index + 1) * width])
+        } else {
+            (text, records.values.as_slice())
+        };
+        let Some(input) = self.units[start..].get(..text.length_in_code_units()) else {
             return false;
         };
         if shape.realm() != self.realm || !C::equals_utf16_view(input, text) {
             return false;
         }
-        self.position += input.len();
+        self.position = start + input.len();
 
         // The first allocation can collect and discard the snapshot. Put the
         // values on the parser's traced stack first, then replace each row
         // with its new object, overwriting only values we have already used.
-        let width = shape.property_count() as usize;
-        let count = records.values.len() / width;
-        self.values.borrow_mut().extend_from_slice(&records.values);
+        let count = slots.len() / width;
+        self.values.borrow_mut().extend_from_slice(slots);
         drop(records);
         for index in 0..count {
             let object = Object::create_with_premade_shape(self.vm, shape);
@@ -888,7 +901,7 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         true
     }
 
-    fn remember_record_array(&self, start: usize, first_value: usize) {
+    fn remember_record_array(&self, start: usize, first_value: usize, ranges: &mut Vec<(u16, u16)>) {
         let input = &self.units[start..self.position];
         let values = self.values.borrow();
         let elements = &values[first_value..];
@@ -898,10 +911,14 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         // Only the ordinary, non-indexed properties of a predicted shape can
         // be reproduced by copying the slots into fresh objects.
         let slot = self.object_depth & (PREDICTED_OBJECT_SLOTS - 1);
-        let Some(predicted) = &self.predicted_objects[slot] else {
+        // If every row was reused, the parser made no new prediction.
+        let Some(shape) = self.predicted_objects[slot]
+            .as_ref()
+            .map(|predicted| predicted.shape)
+            .or_else(|| self.vm.json_parse_cache().records.borrow().shape)
+        else {
             return;
         };
-        let shape = predicted.shape;
         let width = shape.property_count();
         if width == 0 || elements.len() * width as usize > 4096 {
             return;
@@ -926,8 +943,68 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
                 records.values.push(value);
             }
         }
+        debug_assert_eq!(ranges.len(), elements.len());
+        std::mem::swap(&mut records.ranges, ranges);
         records.text = C::copy_text(input);
         records.shape = Some(shape);
+    }
+
+    fn has_more_array_elements(&mut self) -> ThrowCompletionOr<bool> {
+        self.skip_whitespace();
+        let more = match self.peek() {
+            Some(0x2C) => true,
+            Some(0x5D) => false,
+            _ => return json_malformed(self.vm),
+        };
+        self.position += 1;
+        Ok(more)
+    }
+
+    fn parse_records(&mut self, start: usize, first_value: usize) -> ThrowCompletionOr<()> {
+        if self.try_reuse_records(start, first_value, None) {
+            return Ok(());
+        }
+        let mut ranges = std::mem::take(&mut self.tables.record_ranges);
+        let mut recording = true;
+        let mut next_record = 0;
+        loop {
+            let row_start = self.position;
+            let reused = recording && {
+                let slot = first_value + ranges.len();
+                let index = next_record;
+                next_record += 1;
+                // Deleting an object can shift the entire suffix by one.
+                if self.try_reuse_records(row_start, slot, Some(index)) {
+                    true
+                } else if self.try_reuse_records(row_start, slot, Some(index + 1)) {
+                    next_record += 1;
+                    true
+                } else {
+                    false
+                }
+            };
+            if !reused {
+                let value = self.parse_value()?;
+                self.values.borrow_mut().push(value);
+                recording &= value.is_object();
+            }
+            if recording {
+                if self.position - start <= 16 * 1024 && ranges.len() < 4096 {
+                    ranges.push(((row_start - start) as u16, (self.position - start) as u16));
+                } else {
+                    recording = false;
+                }
+            }
+            if !self.has_more_array_elements()? {
+                break;
+            }
+        }
+        if recording {
+            self.remember_record_array(start, first_value, &mut ranges);
+        }
+        ranges.clear();
+        self.tables.record_ranges = ranges;
+        Ok(())
     }
 
     fn parse_array(&mut self) -> ThrowCompletionOr<Value> {
@@ -940,33 +1017,25 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
 
         let start = self.position;
         let first_value = self.values.borrow().len();
-        if !self.try_reuse_record_array(first_value) {
+        self.position += 1;
+        self.skip_whitespace();
+        if self.peek() == Some(0x5D) {
             self.position += 1;
-            self.skip_whitespace();
-            if self.peek() == Some(0x5D) {
-                self.position += 1;
-                return Ok(Value::from_object(Array::create(self.vm, self.realm, 0, None).must()));
-            }
+            return Ok(Value::from_object(Array::create(self.vm, self.realm, 0, None).must()));
+        }
+        if self.peek() == Some(0x7B) {
+            self.parse_records(start, first_value)?;
+        } else {
             loop {
                 let value = self.parse_value()?;
                 self.values.borrow_mut().push(value);
-                self.skip_whitespace();
-                match self.peek() {
-                    Some(0x2C) => {
-                        self.position += 1;
-                    }
-                    Some(0x5D) => {
-                        self.position += 1;
-                        break;
-                    }
-                    _ => return json_malformed(self.vm),
+                if !self.has_more_array_elements()? {
+                    break;
                 }
             }
-
-            // NB: The elements become the packed indexed storage of the array in one step.
-            self.remember_record_array(start, first_value);
         }
 
+        // NB: The elements become the packed indexed storage of the array in one step.
         let array = Array::create(self.vm, self.realm, 0, None).must();
         array.set_packed_indexed_property_elements(&self.values.borrow()[first_value..]);
         self.values.borrow_mut().truncate(first_value);
