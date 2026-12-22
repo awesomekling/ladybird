@@ -146,7 +146,7 @@ impl<'a> ExactMatcher<'a> {
                 if !version.kind.matches_elements() {
                     continue;
                 }
-                let Some(selectors) = self.program.selectors_of(sheet, version) else {
+                let Some(selectors) = self.program.selectors_of(sheet, &version) else {
                     continue;
                 };
                 let scope = self.program.scope_chain(version.scope).map(|chain| &**chain);

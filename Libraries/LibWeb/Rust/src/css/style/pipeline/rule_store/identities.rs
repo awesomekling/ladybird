@@ -154,16 +154,12 @@ pub struct RuleVersion {
     /// The name a rule declares, for the rules that reach their consumers by name rather than by
     /// matching anything: the animation a `@keyframes` describes, the custom property an `@property`
     /// registers, or `NONE`. Which index the name is looked up in is decided by the rule's kind.
-    declared_name: StyleAtomID,
+    pub(super) declared_name: StyleAtomID,
     pub selectors: SheetListStart,
     pub declaration_block: Option<DeclarationBlockID>,
     pub layer: CascadeLayerID,
     pub scope: StyleScopeID,
 }
-
-// NB: Every rule of every sheet a document attaches has one, at the rule's own number, which it
-//     therefore does not name.
-const _: () = assert!(size_of::<RuleVersion>() == 24);
 
 impl RuleVersion {
     #[must_use]

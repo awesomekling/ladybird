@@ -477,7 +477,7 @@ impl StyleEngine {
         self.host
             .program_staging
             .rule_versions
-            .current(rule, || self.retained.rules.rule_version(rule).clone())
+            .current(rule, || self.retained.rules.rule_version(rule))
     }
 
     pub(in crate::css::style) fn stage_rule_version(&mut self, rule: RuleID, contents: RuleVersion) {
@@ -502,11 +502,10 @@ impl StyleEngine {
         {
             self.retained.rules.release_scope(superseded);
         }
-        self.host.program_staging.rule_versions.stage(
-            rule,
-            || self.retained.rules.rule_version(rule).clone(),
-            contents,
-        );
+        self.host
+            .program_staging
+            .rule_versions
+            .stage(rule, || self.retained.rules.rule_version(rule), contents);
     }
 
     pub(in crate::css::style) fn current_rule_is_gated_by_container_query(&self, rule: RuleID) -> bool {

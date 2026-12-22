@@ -3722,7 +3722,7 @@ mod tests {
     /// Append a style rule with the selectors `text` writes to `sheet`.
     fn add_rule(program: &mut RuleStore, sheet: SheetID, text: &str) -> RuleID {
         let rule = program.append_rule(sheet, None, RuleKind::Style);
-        let mut version = program.rule_version(rule).clone();
+        let mut version = program.rule_version(rule);
         version.selectors = program.start_of_selectors(sheet, &sourced(text));
         program.replace_rule_version(rule, version);
         rule
@@ -3743,7 +3743,7 @@ mod tests {
         process.publish_user_agent_sheet(source, |engine, sheet| {
             for &selectors in selectors {
                 let rule = engine.rules.append_rule(sheet, None, RuleKind::Style);
-                let mut version = engine.rules.rule_version(rule).clone();
+                let mut version = engine.rules.rule_version(rule);
                 version.selectors = engine.rules.start_of_selectors(sheet, selectors);
                 engine.rules.replace_rule_version(rule, version);
             }
@@ -4051,7 +4051,7 @@ mod tests {
             program.attach_sheet(sheet, TreeScopeID::DOCUMENT);
             for selectors in &programs {
                 let id = program.append_rule(sheet, None, RuleKind::Style);
-                let mut version = program.rule_version(id).clone();
+                let mut version = program.rule_version(id);
                 version.selectors = program.start_of_selectors(sheet, selectors);
                 program.replace_rule_version(id, version);
             }

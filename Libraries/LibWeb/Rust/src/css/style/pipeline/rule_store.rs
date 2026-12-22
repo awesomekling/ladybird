@@ -586,7 +586,7 @@ impl RuleStore {
                 visited += 1;
                 atoms.insert(declaration.name);
             }
-            let version = &self.rule_versions[id];
+            let version = self.rule_versions.get(id);
             if let Some(name) = version.declared_name() {
                 atoms.insert(name);
             }
@@ -939,10 +939,10 @@ impl RuleStore {
 
     #[inline]
     #[must_use]
-    pub fn rule_version(&self, rule: RuleID) -> &RuleVersion {
+    pub fn rule_version(&self, rule: RuleID) -> RuleVersion {
         match rule.in_user_agent_rules() {
-            Some(rule) => &self.user_agent_binding().store().rule_versions[rule.0 as usize],
-            None => &self.rule_versions[rule.0 as usize],
+            Some(rule) => self.user_agent_binding().store().rule_versions.get(rule.0 as usize),
+            None => self.rule_versions.get(rule.0 as usize),
         }
     }
 
@@ -963,7 +963,7 @@ impl RuleStore {
     /// The selectors of `rule`.
     #[must_use]
     pub(in crate::css::style) fn rule_selectors(&self, rule: RuleID) -> Option<crate::css::selector::SelectorListRef> {
-        self.selectors_of(self.rule_sheet(rule), self.rule_version(rule))
+        self.selectors_of(self.rule_sheet(rule), &self.rule_version(rule))
     }
 
     /// Where `list` starts among the selectors of `sheet`, which a version of one of its rules
@@ -992,7 +992,7 @@ impl RuleStore {
             if !self.sheets[rule.sheet.0 as usize].selectors.wants_letting_go() {
                 continue;
             }
-            let start = self.rule_versions[id].selectors;
+            let start = self.rule_versions.get(id).selectors;
             if start != SheetListStart::NONE {
                 named.entry(rule.sheet).or_default().push(start);
             }
@@ -1020,7 +1020,7 @@ impl RuleStore {
     }
 
     fn set_rule_version(&mut self, rule: RuleID, contents: RuleVersion) {
-        let previous = self.rule_versions[rule.0 as usize].scope;
+        let previous = self.rule_versions.get(rule.0 as usize).scope;
         if previous != contents.scope {
             self.release_scope(previous);
         }
@@ -1085,11 +1085,8 @@ impl RuleStore {
             // A rule that left its sheet never decides again, so its selectors and the `@scope`
             // levels it is inside are let go with it rather than kept alive, and their names, for
             // nothing.
-            let slot = id.0 as usize;
-            if self.rule_versions[slot].selectors != SheetListStart::NONE
-                || self.rule_versions[slot].scope != StyleScopeID::NONE
-            {
-                let mut version = self.rule_versions[slot].clone();
+            let mut version = self.rule_versions.get(id.0 as usize);
+            if version.selectors != SheetListStart::NONE || version.scope != StyleScopeID::NONE {
                 version.selectors = SheetListStart::NONE;
                 version.scope = StyleScopeID::NONE;
                 self.set_rule_version(id, version);
@@ -1671,19 +1668,19 @@ mod tests {
         let (mut program, sheet) = program_with_sheet();
         let rule = program.append_rule(sheet, None, RuleKind::Style);
 
-        let mut contents = program.rule_version(rule).clone();
+        let mut contents = program.rule_version(rule);
         contents.selectors = program.start_of_selectors(sheet, &list(".c"));
         contents.declaration_block = Some(DeclarationBlockID::new(1));
         program.replace_rule_version(rule, contents.clone());
-        let first = program.rule_version(rule).clone();
+        let first = program.rule_version(rule);
 
         contents.declaration_block = Some(DeclarationBlockID::new(2));
         program.replace_rule_version(rule, contents);
-        let second = program.rule_version(rule).clone();
+        let second = program.rule_version(rule);
 
         assert_ne!(first, second, "a declaration edit creates a new rule version");
         assert_eq!(first.selectors, second.selectors, "and leaves the selectors alone");
-        assert_eq!(*program.rule_version(rule), second);
+        assert_eq!(program.rule_version(rule), second);
     }
 
     #[test]
@@ -1691,7 +1688,7 @@ mod tests {
         let (mut program, sheet) = program_with_sheet();
         let rule = program.append_rule(sheet, None, RuleKind::Style);
 
-        let mut contents = program.rule_version(rule).clone();
+        let mut contents = program.rule_version(rule);
         contents.selectors = program.start_of_selectors(sheet, &list(".c"));
         contents.declaration_block = Some(DeclarationBlockID::new(5));
         program.replace_rule_version(rule, contents.clone());
@@ -1712,7 +1709,7 @@ mod tests {
 
         let selector_lists = [list(".a"), list(".b")];
         for index in 0..128_u32 {
-            let mut contents = program.rule_version(rule).clone();
+            let mut contents = program.rule_version(rule);
             contents.selectors = program.start_of_selectors(sheet, &selector_lists[index as usize % 2]);
             contents.declaration_block = Some(DeclarationBlockID::new(index % 2 + 1));
             program.replace_rule_version(rule, contents);
@@ -1726,7 +1723,7 @@ mod tests {
         let lists: Vec<_> = (0..16).map(|index| list(&format!(".c{index}"))).collect();
         let mut starts = Vec::new();
         for selectors in &lists {
-            let mut contents = program.rule_version(rule).clone();
+            let mut contents = program.rule_version(rule);
             contents.selectors = program.start_of_selectors(sheet, selectors);
             starts.push(contents.selectors);
             program.replace_rule_version(rule, contents);
@@ -1750,14 +1747,14 @@ mod tests {
         let (mut program, sheet) = program_with_sheet();
         let first = program.append_rule(sheet, None, RuleKind::Style);
         let last = program.append_rule(sheet, None, RuleKind::Style);
-        let first_version = program.rule_version(first).clone();
-        let last_version = program.rule_version(last).clone();
+        let first_version = program.rule_version(first);
+        let last_version = program.rule_version(last);
 
         let middle = program.insert_rule_before(last, RuleKind::Style);
 
         assert_eq!(program.rules_in_sheet(sheet), vec![first, middle, last]);
-        assert_eq!(*program.rule_version(first), first_version);
-        assert_eq!(*program.rule_version(last), last_version);
+        assert_eq!(program.rule_version(first), first_version);
+        assert_eq!(program.rule_version(last), last_version);
     }
 
     #[test]
@@ -1786,17 +1783,13 @@ mod tests {
         program.attach_sheet(first, TreeScopeID::DOCUMENT);
         let second_attachment = program.attach_sheet(second, TreeScopeID::DOCUMENT);
         let rule = program.append_rule(first, None, RuleKind::Style);
-        let version = program.rule_version(rule).clone();
+        let version = program.rule_version(rule);
 
         assert_eq!(program.sheets_in_scope(TreeScopeID::DOCUMENT), vec![first, second]);
         program.move_sheet_before(first, second_attachment);
 
         assert_eq!(program.sheets_in_scope(TreeScopeID::DOCUMENT), vec![first, second]);
-        assert_eq!(
-            *program.rule_version(rule),
-            version,
-            "rules reference the sheet's token"
-        );
+        assert_eq!(program.rule_version(rule), version, "rules reference the sheet's token");
     }
 
     #[test]

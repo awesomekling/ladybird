@@ -716,7 +716,7 @@ fn authoring_engine() -> (StyleEngine, SheetID, RuleID) {
     let sheet = engine.add_sheet(CascadeOrigin::Author);
     engine.attach_sheet(sheet, TreeScopeID::DOCUMENT);
     let rule = engine.append_rule(sheet, None, RuleKind::Style);
-    let mut contents = engine.rules().rule_version(rule).clone();
+    let mut contents = engine.rules().rule_version(rule);
     contents.selectors = engine.retained.rules.start_of_selectors(sheet, &test_selectors(".c"));
     contents.declaration_block = Some(DeclarationBlockID::new(1));
     engine.replace_rule_version(rule, contents);
@@ -727,7 +727,7 @@ fn authoring_engine() -> (StyleEngine, SheetID, RuleID) {
 #[test]
 fn a_declaration_edit_changes_only_its_rule() {
     let (mut engine, _, rule) = authoring_engine();
-    let mut contents = engine.rules().rule_version(rule).clone();
+    let mut contents = engine.rules().rule_version(rule);
     contents.declaration_block = Some(DeclarationBlockID::new(2));
     engine.replace_rule_version(rule, contents);
 
@@ -745,7 +745,7 @@ fn a_selector_edit_changes_its_rule() {
     let first = engine.rules().rule_version(rule).selectors;
     let second = engine.retained.rules.start_of_selectors(sheet, &test_selectors(".d"));
     assert_ne!(first, second);
-    let mut contents = engine.rules().rule_version(rule).clone();
+    let mut contents = engine.rules().rule_version(rule);
     contents.selectors = second;
     engine.replace_rule_version(rule, contents);
     assert_eq!(engine.rules().rule_version(rule).selectors, first);
@@ -980,7 +980,7 @@ fn an_arena_keeps_the_qualified_attribute_names_it_tests_live_across_a_sweep() {
     let sheet = engine.add_sheet(CascadeOrigin::Author);
     engine.attach_sheet(sheet, TreeScopeID::DOCUMENT);
     let rule = engine.append_rule(sheet, None, RuleKind::Style);
-    let mut contents = engine.rules().rule_version(rule).clone();
+    let mut contents = engine.rules().rule_version(rule);
     contents.selectors = engine.retained.rules.start_of_selectors(sheet, &selectors);
     contents.declaration_block = Some(DeclarationBlockID::new(1));
     engine.replace_rule_version(rule, contents);
@@ -1037,7 +1037,7 @@ fn a_sweep_keeps_the_names_a_rule_tests_in_any_namespace() {
     let sheet = engine.add_sheet(CascadeOrigin::Author);
     engine.attach_sheet(sheet, TreeScopeID::DOCUMENT);
     let rule = engine.append_rule(sheet, None, RuleKind::Style);
-    let mut contents = engine.rules().rule_version(rule).clone();
+    let mut contents = engine.rules().rule_version(rule);
     contents.selectors = engine.retained.rules.start_of_selectors(sheet, &selectors);
     contents.declaration_block = Some(DeclarationBlockID::new(1));
     engine.replace_rule_version(rule, contents);
