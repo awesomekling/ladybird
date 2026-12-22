@@ -89,7 +89,7 @@ namespace Parser {
 extern "C" {
 
 // Defined in Rust/src/html/fragment_fast_path.rs.
-bool rust_html_try_parse_document_fast(DOM::Document&, RustFfiHtmlUtf16View input);
+bool rust_html_try_parse_document_fast(DOM::Document&, DOM::Document& cache_owner, RustFfiHtmlUtf16View input);
 
 // Defined in Rust/src/html/parser.rs.
 HTMLParser* rust_html_parser_create(DOM::Document&, ParserScriptingMode, FlatPtr input, EncodingConfidence);
@@ -468,7 +468,10 @@ bool HTMLParser::try_parse_document_fast(DOM::Document& document, Utf16View inpu
 {
     if (document.parser_cannot_change_the_mode())
         return false;
-    return Parser::rust_html_try_parse_document_fast(document, utf16_view_to_ffi(input));
+    // DOMParser and Document.parseHTMLUnsafe create a fresh document for each call.
+    // Keep the scanner's tape with the window's document so the next call can use it.
+    auto& cache_owner = relevant_window(document).associated_document();
+    return Parser::rust_html_try_parse_document_fast(document, cache_owner, utf16_view_to_ffi(input));
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments

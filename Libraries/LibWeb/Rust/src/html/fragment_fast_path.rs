@@ -7,6 +7,7 @@
 //! The nodes of the fragment fast path, which the scanner in the parser crate wrote down the operations for.
 
 use crate::dom::entry_node::EntryNode;
+use crate::dom::entry_node::LentNode;
 use core::cell::OnceCell;
 use core::ptr::NonNull;
 
@@ -228,22 +229,32 @@ pub(crate) struct PreparedFragment {
 }
 
 impl PreparedFragment {
-    fn scan(main_thread: &mut MainThread<'_>, document: NodeRef, input: Utf16View<'_>) -> Option<Self> {
-        if !ScannedFragment::can_reuse_prefix(input) || !saw_fragment_prefix(main_thread, document, input) {
+    fn scan<const REUSE_ATTRIBUTES: bool>(
+        main_thread: &mut MainThread<'_>,
+        cache_owner: NodeRef,
+        input: Utf16View<'_>,
+    ) -> Option<Self> {
+        if !ScannedFragment::can_reuse_prefix(input) || !saw_fragment_prefix(main_thread, cache_owner, input) {
             return Some(Self {
                 scan: ScannedFragment::scan(input)?,
                 lists: Vec::new(),
             });
         }
         let mut lists = Vec::new();
-        let previous = exchange_scanned_fragment(document, None).map(|previous| {
+        let previous = exchange_scanned_fragment(cache_owner, None).map(|previous| {
             lists = previous.lists;
             previous.scan
         });
         let scan = ScannedFragment::scan_with_previous(input, previous);
         // Discard the replaced suffix even when it happens to have the same number
         // of attributes. A failed scan has no reusable prefix.
-        let keep = scan.as_ref().map_or(0, ScannedFragment::reused_attribute_count);
+        // The tape describes ranges in the input, but attribute lists can hold inline
+        // declarations parsed for their document. Never take those across documents.
+        let keep = if REUSE_ATTRIBUTES {
+            scan.as_ref().map_or(0, ScannedFragment::reused_attribute_count)
+        } else {
+            0
+        };
         for list in lists.drain(keep.min(lists.len())..).flatten() {
             list.release(main_thread);
         }
@@ -255,6 +266,16 @@ impl PreparedFragment {
             lists.resize_with(keep.min(MAX_CACHED_ATTRIBUTES), || None);
         }
         Some(Self { scan, lists })
+    }
+
+    fn finish(self, main_thread: &mut MainThread<'_>, cache_owner: NodeRef) {
+        if self.scan.has_reusable_prefix() {
+            if let Some(previous) = exchange_scanned_fragment(cache_owner, Some(self)) {
+                previous.release(main_thread);
+            }
+        } else {
+            self.release(main_thread);
+        }
     }
 
     pub(crate) fn release(self, main_thread: &mut MainThread<'_>) {
@@ -519,7 +540,7 @@ fn try_parse_into_detached_nodes(
         return false;
     }
     let document = context.document();
-    let Some(mut fragment) = PreparedFragment::scan(main_thread, document, input) else {
+    let Some(mut fragment) = PreparedFragment::scan::<true>(main_thread, document, input) else {
         return false;
     };
     let registry = ElementRegistry::look_up(document, context);
@@ -532,13 +553,7 @@ fn try_parse_into_detached_nodes(
         None,
         top_level_nodes,
     );
-    if fragment.scan.has_reusable_prefix() {
-        if let Some(previous) = exchange_scanned_fragment(document, Some(fragment)) {
-            previous.release(main_thread);
-        }
-    } else {
-        fragment.release(main_thread);
-    }
+    fragment.finish(main_thread, document);
     true
 }
 
@@ -589,7 +604,12 @@ fn without_leading_whitespace(input: Utf16View<'_>) -> Utf16View<'_> {
     }
 }
 
-fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input: Utf16View<'_>) -> bool {
+fn try_parse_document(
+    main_thread: &mut MainThread<'_>,
+    document: NodeRef,
+    cache_owner: NodeRef,
+    input: Utf16View<'_>,
+) -> bool {
     // OPTIMIZATION: Markup without a doctype whose content is in the fragment fast path's subset of in-body markup,
     //               such as a template given to DOMParser, gets the same document as from the tree builder: the
     //               document is in quirks mode, leading whitespace is dropped, and an html element holds an empty head
@@ -610,7 +630,7 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
     // NB: The tree builder drops whitespace before the html element, and leaves carriage returns to the scanner,
     //     which rejects them.
     let content = without_leading_whitespace(input);
-    let Some(fragment) = ScannedFragment::scan(content) else {
+    let Some(mut fragment) = PreparedFragment::scan::<false>(main_thread, cache_owner, content) else {
         return false;
     };
 
@@ -633,10 +653,6 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
     let registry = ElementRegistry::look_up(document, body);
     with_rooted_nodes(main_thread, |main_thread, nodes| {
         nodes.push(body);
-        let mut fragment = PreparedFragment {
-            scan: fragment,
-            lists: Vec::new(),
-        };
         build(
             main_thread,
             &mut fragment,
@@ -651,6 +667,7 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
         insert(main_thread, body, &[body], html, None, false);
     });
 
+    fragment.finish(main_thread, cache_owner);
     run_the_end_without_an_html_parser(document.cell());
     true
 }
@@ -660,14 +677,18 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
 ///
 /// # Safety
 ///
-/// `document` must be a live document, `input` must name as many live code units as its length says, and the call must
-/// be made on the main thread.
+/// `document` and `cache_owner` must be live documents, `input` must name as many live code units as its length says,
+/// and the call must be made on the main thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_try_parse_document_fast(
     document: EntryNode<'_>,
+    cache_owner: &LentNode,
     input: RustFfiHtmlUtf16View,
 ) -> bool {
     let (mut main_thread, document) = document.enter();
+    let cache_owner = cache_owner.hold(&main_thread);
     // SAFETY: Guaranteed by the caller.
-    try_parse_document(&mut main_thread, document, unsafe { utf16_view_from_ffi(input) })
+    try_parse_document(&mut main_thread, document, cache_owner, unsafe {
+        utf16_view_from_ffi(input)
+    })
 }

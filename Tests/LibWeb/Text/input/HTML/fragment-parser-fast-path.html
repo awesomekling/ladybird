@@ -185,6 +185,28 @@ test(() => {
         host.children[44].firstChild.value !== 'new' || host.children[45].dataset.index !== '45')
         throw new Error('Reused attributes must be independent of earlier nodes and the replaced suffix');
 
+    const rows = rowMarkup.join('') + '<div style="width: 17">x</div>'.repeat(6);
+    for (let i = 0; i < 3; ++i)
+        host.innerHTML = rows;
+    const standardWidth = host.lastChild.style.width;
+    const quirksWidth = new DOMParser().parseFromString('<!--fallback-->' + rows, 'text/html').body.lastChild.style.width;
+    const parsed = new DOMParser().parseFromString('  ' + rows, 'text/html');
+    parsed.body.children[23].className = 'old';
+    parsed.body.children[23].firstChild.checked = false;
+    internals.gc();
+    const another = new DOMParser().parseFromString(rows + '<strong>last</strong>', 'text/html');
+    host.innerHTML = rows;
+    if (parsed.body.lastChild.style.width !== quirksWidth || host.lastChild.style.width !== standardWidth)
+        throw new Error('Each parse must use its own document mode for inline styles');
+    if (another.body.firstChild !== another.body.firstElementChild || another.body.lastChild.textContent !== 'last' ||
+        another.body.children[23].ownerDocument !== another || another.body.children[23].className !== 'row' ||
+        !another.body.children[23].firstChild.checked || !host.children[23].firstChild.checked ||
+        host.children[23].ownerDocument !== document || parsed.body.children[23].className !== 'old')
+        throw new Error('Parsing repeated markup must keep each document independent');
+    const fallback = new DOMParser().parseFromString(rows + '<div>&amp;</div>', 'text/html');
+    if (fallback.body.lastChild.textContent !== '&')
+        throw new Error('A repeated document prefix must still allow fallback to the general parser');
+
     class CustomInput extends HTMLInputElement {}
     customElements.define('fragment-parser-input', CustomInput, { extends: 'input' });
     host.innerHTML = '<input is="fragment-parser-input" value="custom">';
