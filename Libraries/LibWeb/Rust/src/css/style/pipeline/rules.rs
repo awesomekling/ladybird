@@ -332,28 +332,23 @@ pub(super) enum EntryView<'a> {
     /// An entry a bound segment holds.
     Bound {
         bound: &'a BoundSegment,
-        entry: &'a SegmentEntry,
+        entry: &'a PackedEntry,
         /// Whether the entry died for the index binding the segment, which the segment knows nothing of.
         dead: bool,
     },
-}
-
-/// What `entry`, held by the document or by a segment, says alike in both of its shapes.
-macro_rules! of_either_entry {
-    ($view:expr, $entry:ident => $read:expr) => {
-        match $view {
-            EntryView::Held { entry: $entry, .. } => $read,
-            EntryView::Bound { entry: $entry, .. } => $read,
-        }
-    };
 }
 
 impl EntryView<'_> {
     fn flags(&self) -> EntryFlags {
         match self {
             Self::Held { entry, .. } => entry.flags(),
-            Self::Bound { entry, dead: false, .. } => entry.flags,
-            Self::Bound { entry, dead: true, .. } => EntryFlags(entry.flags.0 & !EntryFlags::LIVE),
+            Self::Bound { entry, dead, .. } => {
+                let flags = entry.traits.flags;
+                match dead {
+                    false => flags,
+                    true => EntryFlags(flags.0 & !EntryFlags::LIVE),
+                }
+            }
         }
     }
 
@@ -361,17 +356,23 @@ impl EntryView<'_> {
     pub(super) fn pseudo_kind(&self) -> u8 {
         match self {
             Self::Held { entry, .. } => entry.pseudo_kind(),
-            Self::Bound { entry, .. } => entry.pseudo_kind,
+            Self::Bound { entry, .. } => entry.traits.pseudo_kind,
         }
     }
 
     pub(super) fn rule_rank(&self) -> u64 {
-        of_either_entry!(self, entry => entry.rule_rank)
+        match self {
+            Self::Held { entry, .. } => entry.rule_rank,
+            Self::Bound { bound, entry, .. } => bound.segment.rank_of(entry),
+        }
     }
 
     /// The entry's selector, in the space of the index or segment holding the entry.
     pub(super) fn selector(&self) -> SelectorRef {
-        of_either_entry!(self, entry => entry.selector)
+        match self {
+            Self::Held { entry, .. } => entry.selector,
+            Self::Bound { entry, .. } => entry.selector,
+        }
     }
 
     fn rule(&self) -> EntryRule {
@@ -384,7 +385,7 @@ impl EntryView<'_> {
     pub(super) fn specificity(&self) -> Specificity {
         match self {
             Self::Held { entry, .. } => entry.specificity().unpacked(),
-            Self::Bound { entry, .. } => entry.specificity.unpacked(),
+            Self::Bound { entry, .. } => entry.traits.specificity.unpacked(),
         }
     }
 
@@ -422,15 +423,18 @@ impl EntryView<'_> {
     fn indexed(&self) -> IndexedEntry {
         match *self {
             Self::Held { entry, .. } => *entry,
-            Self::Bound { bound, entry, .. } => IndexedEntry::new(
-                self.rule(),
-                bound.placements[usize::from(entry.placement)],
-                entry.selector,
-                entry.specificity,
-                entry.rule_rank,
-                entry.pseudo_kind,
-                self.flags(),
-            ),
+            Self::Bound { bound, entry, .. } => {
+                let traits = entry.traits;
+                IndexedEntry::new(
+                    self.rule(),
+                    bound.placements[usize::from(traits.placement)],
+                    entry.selector,
+                    traits.specificity,
+                    self.rule_rank(),
+                    traits.pseudo_kind,
+                    self.flags(),
+                )
+            }
         }
     }
 }
@@ -1192,7 +1196,7 @@ impl IndexEntries {
                     .placements[entry.placement().0 as usize]
             }
             EntryView::Bound { bound, entry, .. } => {
-                &self.placements[bound.placements[usize::from(entry.placement)].0 as usize]
+                &self.placements[bound.placements[usize::from(entry.traits.placement)].0 as usize]
             }
         }
     }
@@ -1437,26 +1441,87 @@ impl UserAgentIndex {
 /// document's own buckets save.
 pub(super) const SEGMENT_MIN_ENTRIES: usize = 64;
 
-/// One entry of a sheet segment, which every document binding the segment shares: what the entry
-/// is relative to its sheet. The binding says the rest: the rule the offsets count from, and the
-/// placement of each slot.
+/// One entry of a sheet segment, which every document binding the segment shares, as a document asks
+/// for it: what the entry is relative to its sheet. The binding says the rest: the rule the offsets
+/// count from, and the placement of each slot. The segment holds it as a [`PackedEntry`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct SegmentEntry {
     /// The entry's rule, as an offset from the binding's first rule.
     rule: u32,
-    /// The entry's selector, in the segment's space.
-    selector: SelectorRef,
-    specificity: PackedSpecificity,
-    /// The slot of the entry's placement among the binding's placements.
-    placement: u16,
-    pseudo_kind: u8,
-    flags: EntryFlags,
+    traits: EntryTraits,
     /// The rank of the entry's rule in its sheet, which the documents sharing the sheet's rule
     /// order share.
     rule_rank: u64,
 }
 
-const _: () = assert!(size_of::<SegmentEntry>() == 24);
+/// What many entries of a segment have in common.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct EntryTraits {
+    specificity: PackedSpecificity,
+    /// The slot of the entry's placement among the binding's placements.
+    placement: u16,
+    pseudo_kind: u8,
+    flags: EntryFlags,
+}
+
+/// A [`SegmentEntry`] as the segment holds it, whose rank the segment's [`PackedRanks`] say.
+#[derive(Clone, Copy)]
+pub(super) struct PackedEntry {
+    /// The entry's rule, as an offset from the binding's first rule.
+    rule: u32,
+    /// The entry's selector, in the segment's space.
+    selector: SelectorRef,
+    traits: EntryTraits,
+}
+
+const _: () = assert!(size_of::<PackedEntry>() == 16);
+
+/// The ranks of the rules of a segment's entries. The rules of a sheet that was only added to at its
+/// end are numbered as they are ranked, evenly, so that a rule's rank follows from its number.
+enum PackedRanks {
+    /// The rank of the rule numbered zero, and how far each is from the one before.
+    Even { first: u64, step: u64 },
+    /// The rank of the rule of each entry.
+    Written(Box<[u64]>),
+}
+
+impl PackedRanks {
+    /// The ranks of the entries whose rules and ranks `ranks` gives.
+    fn of(ranks: impl Iterator<Item = (u32, u64)> + Clone) -> Self {
+        let mut others = ranks.clone();
+        let (first_rule, first_rank) = others.next().unwrap_or_default();
+        let step = others
+            .find(|&(rule, _)| rule != first_rule)
+            .and_then(|(rule, rank)| {
+                let (rules, distance) = (rule.checked_sub(first_rule)?, rank.checked_sub(first_rank)?);
+                Some(distance / u64::from(rules))
+            })
+            .unwrap_or(0);
+        // NB: The rank of the rule numbered zero may be no rank an order would give, which none of the entries asks for.
+        let first = first_rank.wrapping_sub(step.wrapping_mul(u64::from(first_rule)));
+        let even = Self::Even { first, step };
+        match ranks.clone().all(|(rule, rank)| even.get(rule, || 0) == rank) {
+            true => even,
+            false => Self::Written(ranks.map(|(_, rank)| rank).collect()),
+        }
+    }
+
+    /// The rank of the rule numbered `rule` of the entry `entry` gives the number of.
+    #[inline(always)]
+    fn get(&self, rule: u32, entry: impl FnOnce() -> usize) -> u64 {
+        match self {
+            Self::Even { first, step } => first.wrapping_add(step.wrapping_mul(u64::from(rule))),
+            Self::Written(ranks) => ranks[entry()],
+        }
+    }
+
+    fn heap_size(&self) -> usize {
+        match self {
+            Self::Even { .. } => 0,
+            Self::Written(ranks) => size_of_val::<[u64]>(ranks),
+        }
+    }
+}
 
 /// What a document asks a segment to hold for one entry: the entry relative to its sheet, where its
 /// selector is, and the `@scope` levels its rule is inside, if any.
@@ -1468,29 +1533,14 @@ struct HeldEntry {
 
 /// What tells a segment entry from another for as long as the process lives: the entry but for its
 /// selector, the selector by its arena's serial and offset, and the address of its scope chain.
-type HeldIdentity = (
-    (u32, PackedSpecificity, u16, u8, EntryFlags, u64),
-    crate::css::selector_arena::SelectorKey,
-    usize,
-);
+type HeldIdentity = (SegmentEntry, crate::css::selector_arena::SelectorKey, usize);
 
 fn held_identity(
-    entry: &SegmentEntry,
+    entry: SegmentEntry,
     selector: crate::css::selector_arena::SelectorKey,
     scope: Option<&Arc<super::super::bridge::BoundScopeChain>>,
 ) -> HeldIdentity {
-    (
-        (
-            entry.rule,
-            entry.specificity,
-            entry.placement,
-            entry.pseudo_kind,
-            entry.flags,
-            entry.rule_rank,
-        ),
-        selector,
-        scope.map_or(0, |scope| Arc::as_ptr(scope) as usize),
-    )
+    (entry, selector, scope.map_or(0, |scope| Arc::as_ptr(scope) as usize))
 }
 
 impl HeldEntry {
@@ -1499,7 +1549,7 @@ impl HeldEntry {
     }
 
     fn identity(&self) -> HeldIdentity {
-        held_identity(&self.entry, self.source.identity(), self.scope.as_ref())
+        held_identity(self.entry, self.source.identity(), self.scope.as_ref())
     }
 }
 
@@ -1513,7 +1563,8 @@ impl HeldEntry {
 ///     in turn.
 pub(in crate::css::style) struct SheetSegment {
     /// Each entry, in the order of their numbers.
-    entries: Box<[SegmentEntry]>,
+    entries: Box<[PackedEntry]>,
+    ranks: PackedRanks,
     /// The `@scope` levels of the rules of the entries inside any, by entry, in the order of the
     /// entries.
     scopes: Box<[(u32, Arc<super::super::bridge::BoundScopeChain>)]>,
@@ -1531,6 +1582,7 @@ impl SheetSegment {
         let mut index = ScopeIndex::default();
         let mut selector_space = SelectorSpace::default();
         let mut entries = Vec::with_capacity(held.len());
+        let ranks = PackedRanks::of(held.iter().map(|held| (held.entry.rule, held.entry.rule_rank)));
         let mut scopes = Vec::new();
         for (number, held) in held.iter().enumerate() {
             let number = u32::try_from(number).expect("rule entry space exhausted");
@@ -1540,7 +1592,11 @@ impl SheetSegment {
             let slot = BucketEntry::new(entry_selector.selector, number, selector, held.scope.is_some());
             let (keys, families) = placement_in_buckets(entry_selector.selector, facts);
             index.insert(slot, &keys, families);
-            entries.push(SegmentEntry { selector, ..held.entry });
+            entries.push(PackedEntry {
+                rule: held.entry.rule,
+                selector,
+                traits: held.entry.traits,
+            });
             if let Some(scope) = &held.scope {
                 scopes.push((number, Arc::clone(scope)));
             }
@@ -1567,6 +1623,7 @@ impl SheetSegment {
         invalidation.freeze();
         Self {
             entries: entries.into(),
+            ranks,
             scopes: scopes.into(),
             selector_space,
             index,
@@ -1576,6 +1633,23 @@ impl SheetSegment {
 
     pub(super) fn len(&self) -> u32 {
         self.entries.len() as u32
+    }
+
+    /// The rank of the rule of `entry`, which is one of the segment's.
+    #[inline]
+    fn rank_of(&self, entry: &PackedEntry) -> u64 {
+        self.ranks.get(entry.rule, || {
+            (std::ptr::from_ref(entry).addr() - self.entries.as_ptr().addr()) / size_of::<PackedEntry>()
+        })
+    }
+
+    /// The entry `entry` of the segment, as a document asks for it.
+    fn asked_for(&self, entry: &PackedEntry) -> SegmentEntry {
+        SegmentEntry {
+            rule: entry.rule,
+            traits: entry.traits,
+            rule_rank: self.rank_of(entry),
+        }
     }
 
     /// The selector of entry `entry` of the segment.
@@ -1626,7 +1700,7 @@ impl SheetSegment {
                 .all(|(number, (entry, other))| {
                     let number = number as u32;
                     held_identity(
-                        entry,
+                        self.asked_for(entry),
                         self.selector_space.resolve(entry.selector).key(),
                         self.scope_of(number),
                     ) == other.identity()
@@ -1636,7 +1710,8 @@ impl SheetSegment {
     /// The bytes of the segment, which the documents binding it reach through it.
     fn heap_size(&self) -> usize {
         let buckets = |buckets: &Buckets| buckets.heap_size();
-        size_of_val::<[SegmentEntry]>(&self.entries)
+        size_of_val::<[PackedEntry]>(&self.entries)
+            + self.ranks.heap_size()
             + size_of_val::<[(u32, Arc<super::super::bridge::BoundScopeChain>)]>(&self.scopes)
             + [
                 &self.index.own,
@@ -1738,11 +1813,12 @@ impl<'a> BucketSource<'a> {
         match self.bound {
             Some(bound) => {
                 let entry = &bound.segment.entries[(id - bound.first) as usize];
+                let traits = entry.traits;
                 MatchedEntry {
                     rule: RuleID(bound.first_rule.0 + entry.rule),
                     group: bound.group,
-                    specificity: entry.specificity.unpacked(),
-                    pseudo_kind: entry.pseudo_kind,
+                    specificity: traits.specificity.unpacked(),
+                    pseudo_kind: traits.pseudo_kind,
                 }
             }
             None => {
@@ -2757,11 +2833,12 @@ impl RuleIndex {
                 HeldEntry {
                     entry: SegmentEntry {
                         rule: entry.rule.0 - first_rule,
-                        selector: SelectorRef(0),
-                        specificity: entry.specificity(),
-                        placement: u16::try_from(placement).expect("entry placement space exhausted"),
-                        pseudo_kind: entry.pseudo_kind(),
-                        flags: entry.flags(),
+                        traits: EntryTraits {
+                            specificity: entry.specificity(),
+                            placement: u16::try_from(placement).expect("entry placement space exhausted"),
+                            pseudo_kind: entry.pseudo_kind(),
+                            flags: entry.flags(),
+                        },
                         rule_rank: entry.rule_rank,
                     },
                     source: self.selectors.source(entry.selector),
@@ -3814,6 +3891,36 @@ mod tests {
         assert_eq!(changes.died().len(), 3);
         assert_eq!(changes.scopes, [scopes[1]]);
         assert_eq!(index.groups.len(), 1);
+    }
+
+    #[test]
+    fn packed_ranks_are_the_ranks_they_were_made_of() {
+        let mut order = crate::css::style::order::OrderMaintenance::new();
+        let mut tokens: Vec<_> = (0..1000).map(|_| order.insert_last()).collect();
+        let ranks = |order: &crate::css::style::order::OrderMaintenance, tokens: &[_]| -> Vec<(u32, u64)> {
+            let rank = |(rule, &token)| [(rule as u32, order.rank(token)); 2];
+            tokens.iter().enumerate().flat_map(rank).collect()
+        };
+        let appended = ranks(&order, &tokens);
+        tokens.push(order.insert_before(tokens[500]));
+        let inserted = ranks(&order, &tokens);
+        for (ranks, even) in [
+            (&appended[..], true),
+            (&appended[6..], true),
+            (&inserted, false),
+            (&[], true),
+            (&[(7, 0)], true),
+            (&[(7, u64::MAX), (7, u64::MAX)], true),
+            (&[(3, 10), (5, 13)], false),
+            (&[(3, 10), (4, 9), (5, 11)], false),
+            (&[(5, 0), (6, u64::MAX)], true),
+        ] {
+            let held = PackedRanks::of(ranks.iter().copied());
+            assert_eq!(matches!(held, PackedRanks::Even { .. }), even);
+            for (entry, &(rule, rank)) in ranks.iter().enumerate() {
+                assert_eq!(held.get(rule, || entry), rank);
+            }
+        }
     }
 
     #[test]
