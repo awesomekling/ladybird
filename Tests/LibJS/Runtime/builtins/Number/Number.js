@@ -160,3 +160,18 @@ test("short decimal strings and the boundary of exact integer conversion", () =>
     expect(Number("12:")).toBeNaN();
     expect(Object.is(Number("-0"), -0)).toBeTrue();
 });
+
+test("repeated conversions of the same string across collections", () => {
+    const values = " -0 ,+5.25e1,0xF,\u200315,\u02C10,Infinity".split(",");
+    for (let i = 0; i < 3; ++i) {
+        expect(Object.is(+values[0], -0)).toBeTrue();
+        expect(Object.is(Number(values[0]), -0)).toBeTrue();
+        expect(+values[1]).toBe(52.5);
+        expect(values[1] * 2).toBe(105);
+        expect(+values[2]).toBe(15);
+        expect(+values[3]).toBe(15);
+        expect(+values[4]).toBeNaN();
+        expect(+values[5]).toBe(Infinity);
+        gc();
+    }
+});

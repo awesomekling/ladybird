@@ -568,11 +568,21 @@ impl Value {
             // 5. If argument is true, return 1𝔽.
             nan_box::BOOLEAN_TAG => Ok(Value::from_i32(i32::from(self.as_bool()))),
             // 6. If argument is a String, return StringToNumber(argument).
-            nan_box::STRING_TAG => Ok(Value::from_f64(
-                self.as_string()
-                    .utf16_string_view()
-                    .with_utf16_code_units(string_to_number),
-            )),
+            nan_box::STRING_TAG => {
+                // OPTIMIZATION: Arithmetic on data read as text often converts the same string repeatedly.
+                //               Strings are immutable, so the result depends only on the string itself.
+                let string = self.as_string();
+                //               Neither resolving the string nor parsing the number can collect garbage.
+                let address = string.as_ptr().addr();
+                let slot = vm.string_to_number_cache_slot(address);
+                let (cached, number) = slot.get();
+                if cached == address {
+                    return Ok(Value::from_f64(number));
+                }
+                let number = string.utf16_string_view().with_utf16_code_units(string_to_number);
+                slot.set((address, number));
+                Ok(Value::from_f64(number))
+            }
             // 7. Assert: argument is an Object.
             nan_box::OBJECT_TAG => {
                 // 8. Let primValue be ? ToPrimitive(argument, number).

@@ -564,6 +564,9 @@ pub(crate) fn default_host_enqueue_finalization_registry_cleanup_job(
 /// LibJS/Runtime/VM.h says.
 pub const MINIMUM_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
 
+const STRING_TO_NUMBER_CACHE_SIZE: usize = 256;
+type StringToNumberCache = [Cell<(usize, f64)>; STRING_TO_NUMBER_CACHE_SIZE];
+
 pub const STRING_TO_ATOM_CACHE_SIZE: usize = 256;
 pub const CHARACTERS_TO_ATOM_CACHE_SIZE: usize = 256;
 pub const KEY_CONCATENATION_CACHE_SIZE: usize = 256;
@@ -812,6 +815,9 @@ pub struct Vm {
     host_classes: RefCell<HostClassRegistry>,
     pub jit: JitState,
     pub code_flushing: CodeFlushing,
+    /// StringToNumber by PrimitiveString address. Zero is empty. Every collection clears all the keys
+    /// before the addresses of dead or moved strings can be reused.
+    string_to_number_cache: OnceCell<Box<StringToNumberCache>>,
     string_replacements: OnceCell<Box<[StringReplacementSlot]>>,
 }
 
@@ -987,6 +993,7 @@ impl Vm {
             host_classes: RefCell::new(HostClassRegistry::default()),
             jit: JitState::new(JitOptions::from_environment()),
             code_flushing: CodeFlushing::new(CodeFlushingOptions::from_environment()),
+            string_to_number_cache: OnceCell::new(),
             string_replacements: OnceCell::new(),
         };
         // SAFETY: The caller provides storage for a Vm.
@@ -2048,6 +2055,11 @@ impl Vm {
                 slot.0.set(None);
             }
         }
+        if let Some(cache) = self.string_to_number_cache.get() {
+            for entry in cache.iter() {
+                entry.set((0, 0.0));
+            }
+        }
         for entry in self.key_concatenation_cache.iter() {
             entry.lhs.set(0);
             entry.rhs.set(0);
@@ -2437,6 +2449,14 @@ impl Vm {
             .loaded_modules
             .get()
             .expect("the VM allocates its list of loaded modules")
+    }
+
+    pub(crate) fn string_to_number_cache_slot(&self, address: usize) -> &Cell<(usize, f64)> {
+        let cache = self
+            .string_to_number_cache
+            .get_or_init(|| Box::new([const { Cell::new((0, 0.0)) }; STRING_TO_NUMBER_CACHE_SIZE]));
+        let hash = crate::runtime::primitive_string::u64_hash(address as u64);
+        &cache[hash as usize & (STRING_TO_NUMBER_CACHE_SIZE - 1)]
     }
 
     pub fn string_to_atom_cache(&self) -> &RefCell<Box<[StringToAtomCacheEntry; STRING_TO_ATOM_CACHE_SIZE]>> {
