@@ -170,7 +170,7 @@ mod tests {
         };
         let first = make_program();
         let mut second = make_program();
-        assert!(!second.set_rule_live(RuleID(0), first.rules[0].live));
+        assert!(!second.set_rule_live(RuleID(0), first.rule_is_live(RuleID(0))));
         for (left, right) in first.rules.pages.iter().zip(&second.rules.pages) {
             assert!(Arc::ptr_eq(left, right));
         }

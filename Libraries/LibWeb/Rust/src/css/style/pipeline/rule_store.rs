@@ -173,42 +173,87 @@ impl SheetSelectors {
 #[derive(Clone)]
 struct Rule {
     sheet: SheetID,
-    /// Whether the conditions of the groups this rule sits inside currently hold. A rule behind an
-    /// `@media` that does not match keeps its identity, its position and its selectors; it
-    /// simply decides nothing, which is the same shape a disabled sheet has.
-    conditions_hold: bool,
-    parent: Option<RuleID>,
-    children_slot: Option<NonZeroU32>,
+    /// The number of the rule this one is inside, or [`Self::NO_PARENT`].
+    parent: u32,
     nested_order: OrderToken,
-    live: bool,
-    gated_by_container_query: bool,
+    /// The flags of the rule, and past them which child list it has, from one on, or zero.
+    flags_and_children: NonZeroU32,
     /// The rule's declaration block, which holds what the cascade reads of it.
     declarations: Option<SharedDeclarationBlock>,
 }
 
-// NB: Every rule of every sheet a document attaches has one.
-const _: () = assert!(size_of::<Rule>() == 32);
+// NB: Every rule of every sheet a document attaches has one, in a slot that may be empty.
+const _: () = assert!(size_of::<Option<Rule>>() == 24);
 
 impl Rule {
+    const NO_PARENT: u32 = u32::MAX;
+
+    /// Set of every rule, so that an empty slot is told from one.
+    const IS_RULE: NonZeroU32 = NonZeroU32::new(1 << 0).unwrap();
+    const LIVE: u32 = 1 << 1;
+    /// Whether the conditions of the groups the rule sits inside currently hold. A rule behind an
+    /// `@media` that does not match keeps its identity, its position and its selectors; it
+    /// simply decides nothing, which is the same shape a disabled sheet has.
+    const CONDITIONS_HOLD: u32 = 1 << 2;
+    const GATED_BY_CONTAINER_QUERY: u32 = 1 << 3;
+    const CHILDREN_SHIFT: u32 = 4;
+
+    /// A rule whose conditions hold, without children or declarations.
+    fn new(sheet: SheetID, parent: Option<RuleID>, nested_order: OrderToken, live: bool) -> Self {
+        let mut rule = Self {
+            sheet,
+            parent: parent.map_or(Self::NO_PARENT, |parent| parent.0),
+            nested_order,
+            flags_and_children: Self::IS_RULE | Self::CONDITIONS_HOLD,
+            declarations: None,
+        };
+        rule.set_flag(Self::LIVE, live);
+        rule
+    }
+
+    #[inline]
+    fn has_flag(&self, flag: u32) -> bool {
+        self.flags_and_children.get() & flag != 0
+    }
+
+    fn set_flag(&mut self, flag: u32, set: bool) {
+        let others = self.flags_and_children.get() & !flag;
+        self.flags_and_children = Self::IS_RULE | others | if set { flag } else { 0 };
+    }
+
+    fn parent(&self) -> Option<RuleID> {
+        (self.parent != Self::NO_PARENT).then_some(RuleID(self.parent))
+    }
+
+    /// Which child list of the store the rule has, if any.
+    fn child_list(&self) -> Option<usize> {
+        (self.flags_and_children.get() >> Self::CHILDREN_SHIFT)
+            .checked_sub(1)
+            .map(|list| list as usize)
+    }
+
+    fn set_child_list(&mut self, list: usize) {
+        debug_assert!(self.child_list().is_none());
+        let number = u32::try_from(list + 1)
+            .ok()
+            .filter(|&number| number <= u32::MAX >> Self::CHILDREN_SHIFT)
+            .expect("rule children space exhausted");
+        self.flags_and_children |= number << Self::CHILDREN_SHIFT;
+    }
+
     fn sharing_key(&self) -> impl Eq + Hash + '_ {
         let Self {
             sheet,
-            conditions_hold,
             parent,
-            children_slot,
             nested_order,
-            live,
-            gated_by_container_query,
+            flags_and_children,
             declarations,
         } = self;
         (
             sheet,
-            conditions_hold,
             parent,
-            children_slot,
             nested_order,
-            live,
-            gated_by_container_query,
+            flags_and_children,
             declarations.as_ref().map(SharedDeclarationBlock::as_ptr),
         )
     }
@@ -578,7 +623,7 @@ impl RuleStore {
     pub(in crate::css::style) fn collect_atoms(&self, atoms: &mut HashSet<StyleAtomID>) -> u64 {
         let mut visited = 0_u64;
         for (id, rule) in self.rules.iter().enumerate() {
-            if !rule.live {
+            if !rule.has_flag(Rule::LIVE) {
                 continue;
             }
             visited += 1;
@@ -696,10 +741,10 @@ impl RuleStore {
                 .user_agent_binding_mut()
                 .set_rule_conditions_hold(rule, conditions_hold);
         }
-        if self.rules[rule.0 as usize].conditions_hold == conditions_hold {
+        if self.rules[rule.0 as usize].has_flag(Rule::CONDITIONS_HOLD) == conditions_hold {
             return false;
         }
-        self.rules[rule.0 as usize].conditions_hold = conditions_hold;
+        self.rules[rule.0 as usize].set_flag(Rule::CONDITIONS_HOLD, conditions_hold);
         true
     }
 
@@ -708,7 +753,7 @@ impl RuleStore {
         if rule.in_user_agent_rules().is_some() {
             return self.user_agent_binding().rule_conditions_hold(rule);
         }
-        self.rules[rule.0 as usize].conditions_hold
+        self.rules[rule.0 as usize].has_flag(Rule::CONDITIONS_HOLD)
     }
 
     #[must_use]
@@ -836,7 +881,7 @@ impl RuleStore {
 
     pub(crate) fn reserve_rule_before(&mut self, before: RuleID, kind: RuleKind) -> RuleID {
         let sheet = self.rules[before.0 as usize].sheet;
-        let parent = self.rules[before.0 as usize].parent;
+        let parent = self.rules[before.0 as usize].parent();
         let sibling_order = self.rules[before.0 as usize].nested_order;
         let order_axis = self.rule_order_mut(sheet);
 
@@ -859,21 +904,12 @@ impl RuleStore {
         self.rule_versions.push(RuleVersion::new(kind));
         debug_assert_eq!(self.rule_versions.len(), self.rules.len() + 1);
 
-        self.rules.push(Rule {
-            sheet,
-            conditions_hold: true,
-            parent,
-            children_slot: None,
-            nested_order: order,
-            live,
-            gated_by_container_query: false,
-            declarations: None,
-        });
+        self.rules.push(Rule::new(sheet, parent, order, live));
 
         let siblings = match parent {
             Some(parent) => {
-                let slot = self.ensure_rule_children_slot(parent);
-                &mut self.rule_children[slot]
+                let list = self.ensure_child_list(parent);
+                &mut self.rule_children[list]
             }
             None => self.top_level_rules_mut(sheet),
         };
@@ -909,32 +945,23 @@ impl RuleStore {
             "a user agent rule's children are the process's"
         );
         self.rules[rule.0 as usize]
-            .children_slot
-            .map_or(&[], |slot| self.rule_children[(slot.get() - 1) as usize].as_slice())
+            .child_list()
+            .map_or(&[], |list| self.rule_children[list].as_slice())
     }
 
-    fn ensure_rule_children_slot(&mut self, rule: RuleID) -> usize {
-        if let Some(slot) = self.rules[rule.0 as usize].children_slot {
-            return (slot.get() - 1) as usize;
+    fn ensure_child_list(&mut self, rule: RuleID) -> usize {
+        if let Some(list) = self.rules[rule.0 as usize].child_list() {
+            return list;
         }
-        let index = self.rule_children.len();
-        let slot = NonZeroU32::new(
-            u32::try_from(index)
-                .expect("rule children space exhausted")
-                .checked_add(1)
-                .expect("rule children space exhausted"),
-        )
-        .unwrap();
-
+        let list = self.rule_children.len();
+        self.rules[rule.0 as usize].set_child_list(list);
         self.rule_children.push(Vec::new());
-
-        self.rules[rule.0 as usize].children_slot = Some(slot);
-        index
+        list
     }
 
     #[must_use]
     pub fn rule_is_live(&self, rule: RuleID) -> bool {
-        self.record(rule).live
+        self.record(rule).has_flag(Rule::LIVE)
     }
 
     #[inline]
@@ -1038,7 +1065,7 @@ impl RuleStore {
             .collect();
         for &root in &departing {
             if self.rules[root.0 as usize]
-                .parent
+                .parent()
                 .is_some_and(|parent| departing.contains(&parent))
             {
                 continue;
@@ -1048,7 +1075,7 @@ impl RuleStore {
     }
 
     fn set_rule_live(&mut self, rule: RuleID, live: bool) -> bool {
-        if self.rules[rule.0 as usize].live == live {
+        if self.rules[rule.0 as usize].has_flag(Rule::LIVE) == live {
             return false;
         }
         let entry = &mut self.rules[rule.0 as usize];
@@ -1059,19 +1086,19 @@ impl RuleStore {
                 self.rules_declaring_custom_properties -= 1;
             }
         }
-        entry.live = live;
+        entry.set_flag(Rule::LIVE, live);
         true
     }
 
     fn detach_rule_subtree(&mut self, rule: RuleID) -> Vec<RuleID> {
         let sheet = self.rules[rule.0 as usize].sheet;
-        let parent = self.rules[rule.0 as usize].parent;
+        let parent = self.rules[rule.0 as usize].parent();
         let siblings = match parent {
             Some(parent) => {
-                let slot = self.rules[parent.0 as usize]
-                    .children_slot
+                let list = self.rules[parent.0 as usize]
+                    .child_list()
                     .expect("a parent has a child list");
-                &mut self.rule_children[(slot.get() - 1) as usize]
+                &mut self.rule_children[list]
             }
             None => self.top_level_rules_mut(sheet),
         };
@@ -1152,7 +1179,7 @@ impl RuleStore {
             return top_level_rules
                 .iter()
                 .copied()
-                .filter(|rule| self.rules[rule.0 as usize].live)
+                .filter(|rule| self.rules[rule.0 as usize].has_flag(Rule::LIVE))
                 .collect();
         }
 
@@ -1169,7 +1196,7 @@ impl RuleStore {
     }
 
     fn collect_live_subtree(&self, rule: RuleID, out: &mut Vec<RuleID>) {
-        if !self.rules[rule.0 as usize].live {
+        if !self.rules[rule.0 as usize].has_flag(Rule::LIVE) {
             return;
         }
         out.push(rule);
@@ -1260,12 +1287,12 @@ impl RuleStore {
     /// can disagree about it. Until the style-layout coordinator can answer it, matching reports
     /// the rule and the consumer applies the query, which is what the matcher already does.
     pub fn set_rule_gated_by_container_query(&mut self, rule: RuleID, gated: bool) {
-        self.rules[rule.0 as usize].gated_by_container_query = gated;
+        self.rules[rule.0 as usize].set_flag(Rule::GATED_BY_CONTAINER_QUERY, gated);
     }
 
     #[must_use]
     pub fn rule_is_gated_by_container_query(&self, rule: RuleID) -> bool {
-        self.record(rule).gated_by_container_query
+        self.record(rule).has_flag(Rule::GATED_BY_CONTAINER_QUERY)
     }
 
     /// Record the declarations a rule declares.
@@ -1274,7 +1301,7 @@ impl RuleStore {
             block,
             custom_declarations,
         } = declarations;
-        let live = self.rules[rule.0 as usize].live;
+        let live = self.rules[rule.0 as usize].has_flag(Rule::LIVE);
         self.rules[rule.0 as usize].declarations = block;
         let declared_custom_properties_before = live && self.custom_declarations.contains_key(&rule);
         if custom_declarations.is_empty() {
@@ -1552,7 +1579,7 @@ impl RuleStore {
     /// nor rematched: the new rule takes an order token between its neighbors.
     pub fn insert_rule_before(&mut self, before: RuleID, kind: RuleKind) -> RuleID {
         let sheet = self.rules[before.0 as usize].sheet;
-        let parent = self.rules[before.0 as usize].parent;
+        let parent = self.rules[before.0 as usize].parent();
         let sibling_order = self.rules[before.0 as usize].nested_order;
         let order_axis = self.rule_order_mut(sheet);
 
