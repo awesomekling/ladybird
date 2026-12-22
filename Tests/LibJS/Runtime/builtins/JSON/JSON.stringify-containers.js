@@ -191,3 +191,60 @@ test("a cycle after a long string", () => {
     array.push(array);
     expect(() => JSON.stringify(array)).toThrow(TypeError);
 });
+
+test("serializing edited records reuses only rows with unchanged primitive values", () => {
+    const row = (id, value) => ({ id, value });
+    const data = Array.from({ length: 10 }, (_, i) => row(i, "a"));
+    const check = () => {
+        const expected = "[" + data.map(({ id, value }) =>
+            '{"id":' + id + ',"value":' + JSON.stringify(value) + "}"
+        ).join(",") + "]";
+        expect(JSON.stringify(data)).toBe(expected);
+        expect(JSON.stringify({ label: "list", data })).toBe('{"label":"list","data":' + expected + "}");
+        expect(JSON.stringify([data, data])).toBe("[" + expected + "," + expected + "]");
+    };
+    check();
+    check();
+    data[2].value = 'a"\n☀';
+    data[7].value = -0;
+    data[9].value = false;
+    check();
+    data.splice(4, 1);
+    check();
+    data.push(row(11, null));
+    check();
+    gc();
+    check();
+    check();
+    const before = JSON.stringify(data);
+    expect(collectGarbageOnEveryAllocation(() => JSON.stringify(data))).toBe(before);
+    expect(JSON.stringify(data, ["id"])).toBe(JSON.stringify(data.map(({ id }) => ({ id }))));
+    expect(JSON.stringify(data, null, 2).includes("\n  {")).toBeTrue();
+    expect(JSON.stringify(data)).toBe(before);
+});
+
+test("a cached record still observes accessors, toJSON and cycles", () => {
+    const row = x => ({ x });
+    const data = Array.from({ length: 10 }, (_, i) => row(i));
+    JSON.stringify(data);
+    JSON.stringify(data);
+    let calls = 0;
+    Object.defineProperty(data[7], "x", {
+        get() {
+            ++calls;
+            data[8].x = 42;
+            return 21;
+        },
+    });
+    const text = JSON.stringify(data);
+    expect(calls).toBe(1);
+    expect(text.includes('{"x":21},{"x":42}')).toBeTrue();
+    data[7] = row(7);
+    JSON.stringify(data);
+    data[3].x = { toJSON: key => key };
+    expect(JSON.stringify(data).includes('{"x":"x"}')).toBeTrue();
+    data[3].x = data;
+    expect(() => JSON.stringify(data)).toThrow(TypeError);
+    data[3].x = 1n;
+    expect(() => JSON.stringify(data)).toThrow(TypeError);
+});

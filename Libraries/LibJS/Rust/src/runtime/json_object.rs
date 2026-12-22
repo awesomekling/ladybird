@@ -17,7 +17,7 @@ use crate::gc::class::{GcCell, class_of, define_cell};
 use crate::gc::gc_ref_cell::ref_cell_for_trace;
 use crate::gc::root::MarkedVec;
 use crate::gc::visitor::Visitor;
-use crate::gc::weak::GcWeak;
+use crate::gc::weak::{GcWeak, SweptAfterCollection};
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
@@ -407,11 +407,30 @@ struct StringifyShapeCacheEntry {
     info: Rc<StringifyShapeInfo>,
 }
 
+/// The text of the last compact array of plain records, with the primitive
+/// values that produced each row. Objects themselves can change between calls.
+#[derive(Default)]
+struct SerializedRecords {
+    shape: Option<Gc<Shape>>,
+    values: Vec<Value>,
+    ranges: Vec<(u16, u16)>,
+    text: Utf16String,
+}
+
+// SAFETY: JsonStringifyCache::remove_dead_entries drops the entire snapshot
+// before any cell can move or its address be reused.
+unsafe impl SweptAfterCollection for SerializedRecords {}
+
+struct StringifyEntries {
+    shapes: [Option<StringifyShapeCacheEntry>; JsonStringifyCache::ENTRY_COUNT],
+    records: SerializedRecords,
+}
+
 /// What JSON.stringify keeps between the values it serializes: the properties of the shapes of the objects it
 /// serialized last, in a small table indexed by a hash of the shape. The shapes are weak, so that the table never keeps
 /// a realm alive.
 pub struct JsonStringifyCache {
-    entries: RefCell<Box<[Option<StringifyShapeCacheEntry>; JsonStringifyCache::ENTRY_COUNT]>>,
+    entries: RefCell<Box<StringifyEntries>>,
     /// The objects that are being serialized, which the VM keeps alive.
     objects: RefCell<Vec<Gc<Object>>>,
     /// The length of the last JSON text, which the next one likely has too.
@@ -427,7 +446,10 @@ impl JsonStringifyCache {
     )]
     pub(crate) fn new() -> Self {
         Self {
-            entries: RefCell::new(Box::new([const { None }; JsonStringifyCache::ENTRY_COUNT])),
+            entries: RefCell::new(Box::new(StringifyEntries {
+                shapes: [const { None }; JsonStringifyCache::ENTRY_COUNT],
+                records: SerializedRecords::default(),
+            })),
             objects: RefCell::new(Vec::new()),
             last_text_length: Cell::new(0),
             last_was_utf16: Cell::new(false),
@@ -435,7 +457,7 @@ impl JsonStringifyCache {
     }
 }
 
-// SAFETY: The objects being serialized are the only cells the cache keeps alive; its shapes are weak.
+// SAFETY: The objects being serialized are the only cells the cache keeps alive; its shapes and record values are weak.
 unsafe impl Trace for JsonStringifyCache {
     fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         // SAFETY: Nothing writes the objects while a collection traces them.
@@ -455,23 +477,108 @@ impl JsonStringifyCache {
 
     /// Once the shape dies, its cached keys and their quoted spellings can never be used again.
     pub(crate) fn remove_dead_entries(&self) {
-        for entry in self.entries.borrow_mut().iter_mut() {
+        let mut entries = self.entries.borrow_mut();
+        entries.records = SerializedRecords::default();
+        for entry in &mut entries.shapes {
             if entry.as_ref().is_some_and(|entry| entry.shape.get().is_none()) {
                 *entry = None;
             }
         }
     }
 
+    /// Reuse a row of a packed array when its shape and all the values
+    /// that contributed to its JSON text are unchanged. Only direct reads
+    /// and primitive serialization are allowed while the cache is borrowed.
+    fn serialize_records(&self, builder: &mut StringifyBuilder, elements: &[Value]) -> Option<()> {
+        if !elements[0].is_object() {
+            return None;
+        }
+        let shape = elements[0].as_object().shape();
+        let entries = &mut **self.entries.borrow_mut();
+        let entry = entries.shapes[Self::slot(shape)].as_ref()?;
+        if entry.shape.get() != Some(shape) {
+            return None;
+        }
+        let properties = &entry.info.properties;
+        let width = properties.len();
+        if width == 0 || elements.len() > 4096 / width {
+            return None;
+        }
+
+        let records = &mut entries.records;
+        // A partially rewritten snapshot must never be reused after a fallback.
+        let reuse = records.shape.take() == Some(shape);
+        let old_length = records.ranges.len();
+        let text = Utf16View::of_string(&records.text);
+        records.values.resize(elements.len() * width, Value::UNDEFINED);
+        records.ranges.resize(elements.len(), (0, 0));
+        let array_start = builder.len();
+        builder.append_ascii("[");
+        for (index, &element) in elements.iter().enumerate() {
+            if !element.is_object() {
+                return None;
+            }
+            let object = element.as_object();
+            if object.shape() != shape || !is_fast_plain_json_object(object) {
+                return None;
+            }
+            if index != 0 {
+                builder.append_ascii(",");
+            }
+            let start = builder.len();
+            let slots = &mut records.values[index * width..(index + 1) * width];
+            if reuse
+                && index < old_length
+                && properties
+                    .iter()
+                    .zip(slots.iter())
+                    .all(|(property, &value)| object.get_direct(property.offset) == value)
+            {
+                let (offset, length) = records.ranges[index];
+                builder.append(text.substring_view(offset as usize, length as usize));
+            } else {
+                builder.append_ascii("{");
+                for (column, (property, slot)) in properties.iter().zip(slots).enumerate() {
+                    let value = object.get_direct(property.offset);
+                    property.append_serialized_key(builder, column == 0);
+                    if value.is_undefined() || !append_json_primitive(builder, value) {
+                        return None;
+                    }
+                    *slot = value;
+                }
+                builder.append_ascii("}");
+            }
+            if builder.overflowed || builder.len() - array_start > 16 * 1024 {
+                return None;
+            }
+            records.ranges[index] = (
+                u16::try_from(start - array_start).ok()?,
+                u16::try_from(builder.len() - start).ok()?,
+            );
+        }
+        builder.append_ascii("]");
+        if builder.overflowed {
+            return None;
+        }
+        records.text = builder
+            .text
+            .as_view()
+            .substring_view(array_start, builder.len() - array_start)
+            .to_utf16_string();
+        records.shape = Some(shape);
+        Some(())
+    }
+
     /// What JSON.stringify knows of the objects of `shape`.
     fn info(&self, vm: &Vm, shape: Gc<Shape>) -> Rc<StringifyShapeInfo> {
         let slot = Self::slot(shape);
-        if let Some(entry) = &self.entries.borrow()[slot]
+        if let Some(entry) = &self.entries.borrow().shapes[slot]
             && entry.shape.get() == Some(shape)
         {
             return entry.info.clone();
         }
         let info = Rc::new(StringifyShapeInfo::new(shape));
-        self.entries.borrow_mut()[slot] = Some(StringifyShapeCacheEntry {
+        self.entries.borrow_mut().shapes[slot] = Some(StringifyShapeCacheEntry {
             shape: GcWeak::new(vm.heap(), shape),
             info: info.clone(),
         });
@@ -1992,6 +2099,34 @@ impl JSONObject {
             Some(array) => u64::from(array.indexed_array_like_size()),
             None => length_of_array_like(vm, &object)?,
         };
+
+        // A record containing only primitives cannot be on the cycle stack
+        // unless script has run and changed what an ancestor contains.
+        if let Some(array) = simple_array
+            && length >= 8
+            && array.indexed_packed_elements_span_size() == array.indexed_array_like_size()
+            && state.replacer_function.is_none()
+            && state.property_list.is_none()
+            && !state.has_gap
+            && !state.object_stack.code_may_have_run
+            && !state.builder.overflowed
+        {
+            let mark = state.builder.len();
+            // SAFETY: Direct reads and primitive serialization run no script
+            // and cannot mutate the array's packed storage.
+            let written = unsafe {
+                array.with_indexed_packed_elements_from(0, |elements| {
+                    vm.json_stringify_cache()
+                        .serialize_records(&mut state.builder, elements)
+                })
+            };
+            if written.is_some() {
+                state.indent_depth -= 1;
+                state.object_stack.pop();
+                return Ok(());
+            }
+            state.builder.truncate(mark);
+        }
 
         state.builder.append_ascii("[");
 
