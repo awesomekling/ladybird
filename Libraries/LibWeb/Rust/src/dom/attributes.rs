@@ -1478,8 +1478,8 @@ impl SharedAttributeSteps {
     }
 }
 
-/// A shared attribute list for one tag in one scanned fragment. The parser holds a reference until it finishes
-/// building the fragment, even if a different list takes this one's place in the document's cache.
+/// A shared attribute list for one nonempty run on a fragment tape. It lives as long as
+/// the parser keeps the run, even if the document's cache has since evicted the list.
 pub(crate) struct RepeatedAttributes {
     start: u32,
     class: NodeClassId,
@@ -1784,8 +1784,11 @@ pub unsafe extern "C" fn rust_dom_shared_element_data_cache_destroy(shared_lists
     // SAFETY: Guaranteed by the caller.
     let mut main_thread = unsafe { main_thread() };
     // SAFETY: Guaranteed by the caller.
-    let SharedElementDataCache { entries, .. } =
+    let SharedElementDataCache { entries, fragment, .. } =
         *unsafe { Box::from_raw(shared_lists.cast::<SharedElementDataCache>()) };
+    if let Some(fragment) = fragment {
+        fragment.release(&mut main_thread);
+    }
     for entry in entries {
         if let Some(list) = entry.list {
             list.release(&mut main_thread);
@@ -1796,13 +1799,17 @@ pub unsafe extern "C" fn rust_dom_shared_element_data_cache_destroy(shared_lists
 /// Shared initial attribute lists, indexed by a hash of the names and values of their attributes.
 struct SharedElementDataCache {
     entries: [SharedElementDataEntry; SHARED_ELEMENT_DATA_COUNT],
-    fragment: Option<libweb_html_tokenizer::fragment::ScannedFragment>,
+    fragment: Option<crate::html::fragment_fast_path::PreparedFragment>,
     fragment_prefix: Option<u64>,
 }
 
 /// Only keep a scan after seeing two fragments that start alike. The hash decides
 /// whether to keep the tape. Reusing any of it still requires comparing the text.
-pub(crate) fn saw_fragment_prefix(document: NodeRef, input: ak::Utf16View<'_>) -> bool {
+pub(crate) fn saw_fragment_prefix(
+    main_thread: &mut MainThread<'_>,
+    document: NodeRef,
+    input: ak::Utf16View<'_>,
+) -> bool {
     let cache = super::document::shared_element_data_cache(document).cast::<SharedElementDataCache>();
     // SAFETY: The live document owns the cache. Nothing else borrows it here.
     let Some(cache) = (unsafe { cache.as_mut() }) else {
@@ -1816,20 +1823,25 @@ pub(crate) fn saw_fragment_prefix(document: NodeRef, input: ak::Utf16View<'_>) -
     if cache.fragment_prefix.replace(key) == Some(key) {
         return true;
     }
-    cache.fragment = None;
+    if let Some(previous) = cache.fragment.take() {
+        previous.release(main_thread);
+    }
     false
 }
 
 /// The document keeps the last large fragment alongside its initial attributes, so both
-/// are released together after the parser goes idle.
+/// are released together after the parser goes idle. Return any displaced fragment
+/// to the caller to release, including the new one if the cache has gone away.
 pub(crate) fn exchange_scanned_fragment(
     document: NodeRef,
-    fragment: Option<libweb_html_tokenizer::fragment::ScannedFragment>,
-) -> Option<libweb_html_tokenizer::fragment::ScannedFragment> {
+    fragment: Option<crate::html::fragment_fast_path::PreparedFragment>,
+) -> Option<crate::html::fragment_fast_path::PreparedFragment> {
     let cache = super::document::shared_element_data_cache(document).cast::<SharedElementDataCache>();
     // SAFETY: The live document owns the cache. Nothing borrows it across a call to the scanner.
-    let cache = unsafe { cache.as_mut() }?;
-    core::mem::replace(&mut cache.fragment, fragment)
+    match unsafe { cache.as_mut() } {
+        Some(cache) => core::mem::replace(&mut cache.fragment, fragment),
+        None => fragment,
+    }
 }
 
 /// The number of attribute lists that are kept for new elements to share.

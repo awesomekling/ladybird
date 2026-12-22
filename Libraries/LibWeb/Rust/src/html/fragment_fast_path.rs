@@ -219,12 +219,57 @@ struct KnownAttributeName {
 // NB: Markup with more names than this is rare, and its other names are found for each attribute.
 const MAX_KNOWN_ATTRIBUTE_NAMES: usize = 16;
 
+/// Attribute lists for a prefix that the scanner has already compared in full.
+/// A start index identifies an entire nonempty run of attributes on this tape.
+/// Keep only lists the document already allowed elements to share.
+pub(crate) struct PreparedFragment {
+    scan: ScannedFragment,
+    lists: Vec<Option<RepeatedAttributes>>,
+}
+
+impl PreparedFragment {
+    fn scan(main_thread: &mut MainThread<'_>, document: NodeRef, input: Utf16View<'_>) -> Option<Self> {
+        if !ScannedFragment::can_reuse_prefix(input) || !saw_fragment_prefix(main_thread, document, input) {
+            return Some(Self {
+                scan: ScannedFragment::scan(input)?,
+                lists: Vec::new(),
+            });
+        }
+        let mut lists = Vec::new();
+        let previous = exchange_scanned_fragment(document, None).map(|previous| {
+            lists = previous.lists;
+            previous.scan
+        });
+        let scan = ScannedFragment::scan_with_previous(input, previous);
+        // Discard the replaced suffix even when it happens to have the same number
+        // of attributes. A failed scan has no reusable prefix.
+        let keep = scan.as_ref().map_or(0, ScannedFragment::reused_attribute_count);
+        for list in lists.drain(keep.min(lists.len())..).flatten() {
+            list.release(main_thread);
+        }
+        let scan = scan?;
+        if scan.has_reusable_prefix() {
+            // Hold lists only after the markup has actually repeated. New attributes in the
+            // suffix may be replaced again on the very next parse.
+            const MAX_CACHED_ATTRIBUTES: usize = 512;
+            lists.resize_with(keep.min(MAX_CACHED_ATTRIBUTES), || None);
+        }
+        Some(Self { scan, lists })
+    }
+
+    pub(crate) fn release(self, main_thread: &mut MainThread<'_>) {
+        for list in self.lists.into_iter().flatten() {
+            list.release(main_thread);
+        }
+    }
+}
+
 /// Builds the nodes of `fragment`, scanned from `input`, with the node document `document` and the custom element
 /// registry `registry`. The top-level nodes are collected in `top_level_nodes` or appended to the
 /// detached `initial_parent` that `top_level_nodes` already holds.
 fn build(
     main_thread: &mut MainThread<'_>,
-    fragment: &ScannedFragment,
+    prepared: &mut PreparedFragment,
     input: Utf16View<'_>,
     document: NodeRef,
     registry: ElementRegistry,
@@ -260,6 +305,7 @@ fn build(
 
     // Every tag name on the tape belongs to an element we will make, and the scanner
     // numbers them in order of appearance. Resolve them in that order once.
+    let PreparedFragment { scan: fragment, lists } = prepared;
     let mut tag_interfaces = Vec::with_capacity(fragment.tag_names().len());
     for &tag_name in fragment.tag_names() {
         // NB: The name is held until the nodes are built.
@@ -299,8 +345,10 @@ fn build(
                     }
                     // OPTIMIZATION: The scanner only reuses a nonempty run on the tape for identical attributes.
                     //               If we kept the shared list for that run, skip making the names and values again.
-                    if !tag_interface
-                        .repeated_attributes
+                    let repeated = lists
+                        .get_mut(operation.start as usize)
+                        .unwrap_or(&mut tag_interface.repeated_attributes);
+                    if !repeated
                         .as_ref()
                         .is_some_and(|run| run.try_adopt(main_thread, element, operation.start))
                     {
@@ -360,7 +408,7 @@ fn build(
                                 element,
                                 &element_attributes,
                                 shared_lists,
-                                Some((operation.start, &mut tag_interface.repeated_attributes)),
+                                Some((operation.start, repeated)),
                             );
                         }
                         // NB: The element holds references of its own to the names.
@@ -471,18 +519,25 @@ fn try_parse_into_detached_nodes(
         return false;
     }
     let document = context.document();
-    let fragment = if ScannedFragment::can_reuse_prefix(input) && saw_fragment_prefix(document, input) {
-        ScannedFragment::scan_with_previous(input, exchange_scanned_fragment(document, None))
-    } else {
-        ScannedFragment::scan(input)
-    };
-    let Some(fragment) = fragment else {
+    let Some(mut fragment) = PreparedFragment::scan(main_thread, document, input) else {
         return false;
     };
     let registry = ElementRegistry::look_up(document, context);
-    build(main_thread, &fragment, input, document, registry, None, top_level_nodes);
-    if fragment.has_reusable_prefix() {
-        exchange_scanned_fragment(document, Some(fragment));
+    build(
+        main_thread,
+        &mut fragment,
+        input,
+        document,
+        registry,
+        None,
+        top_level_nodes,
+    );
+    if fragment.scan.has_reusable_prefix() {
+        if let Some(previous) = exchange_scanned_fragment(document, Some(fragment)) {
+            previous.release(main_thread);
+        }
+    } else {
+        fragment.release(main_thread);
     }
     true
 }
@@ -578,7 +633,19 @@ fn try_parse_document(main_thread: &mut MainThread<'_>, document: NodeRef, input
     let registry = ElementRegistry::look_up(document, body);
     with_rooted_nodes(main_thread, |main_thread, nodes| {
         nodes.push(body);
-        build(main_thread, &fragment, content, document, registry, Some(body), nodes);
+        let mut fragment = PreparedFragment {
+            scan: fragment,
+            lists: Vec::new(),
+        };
+        build(
+            main_thread,
+            &mut fragment,
+            content,
+            document,
+            registry,
+            Some(body),
+            nodes,
+        );
         // OPTIMIZATION: Use the DOM insertion path to share the checks for the whole connecting
         //               subtree. The html element needs no parser-specific handling of its children.
         insert(main_thread, body, &[body], html, None, false);

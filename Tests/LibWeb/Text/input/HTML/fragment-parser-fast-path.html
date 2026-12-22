@@ -165,6 +165,26 @@ test(() => {
             throw new Error('A repeated prefix must still allow fallback to the general parser');
     }
 
+    const rowMarkup = Array.from({ length: 60 }, (_, i) =>
+        '<div class="row" data-index="' + i + '"><input type="checkbox" checked value="v' + i + '"></div>');
+    for (let i = 0; i < 4; ++i)
+        host.innerHTML = rowMarkup.join('');
+    const row = host.children[23];
+    const attr = row.getAttributeNode('data-index');
+    attr.value = 'changed';
+    row.classList.add('modified');
+    row.firstChild.removeAttribute('checked');
+    row.firstChild.value = 'edited';
+    internals.gc();
+    rowMarkup[44] = '<div class="different" data-index="new"><input type="text" value="new"></div>';
+    host.innerHTML = rowMarkup.join('');
+    const fresh = host.children[23];
+    if (attr.ownerElement !== row || fresh.dataset.index !== '23' || fresh.className !== 'row' ||
+        fresh.getAttributeNode('data-index') === attr || !fresh.firstChild.checked || fresh.firstChild.value !== 'v23' ||
+        host.children[44].dataset.index !== 'new' || host.children[44].firstChild.type !== 'text' ||
+        host.children[44].firstChild.value !== 'new' || host.children[45].dataset.index !== '45')
+        throw new Error('Reused attributes must be independent of earlier nodes and the replaced suffix');
+
     class CustomInput extends HTMLInputElement {}
     customElements.define('fragment-parser-input', CustomInput, { extends: 'input' });
     host.innerHTML = '<input is="fragment-parser-input" value="custom">';

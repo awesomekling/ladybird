@@ -132,6 +132,7 @@ fn keep_as_spare_tape(tape: Box<RustHtmlFragmentTape>) {
 pub struct ScannedFragment {
     tape: Option<Box<RustHtmlFragmentTape>>,
     source: Option<Source>,
+    reused_attributes: u32,
 }
 
 impl ScannedFragment {
@@ -190,7 +191,14 @@ impl ScannedFragment {
         Some(Self {
             tape: Some(tape),
             source,
+            reused_attributes: boundary.attributes,
         })
+    }
+
+    /// The number of attributes at the start of the tape that still refer to the
+    /// same names and values at the same offsets in both inputs.
+    pub fn reused_attribute_count(&self) -> usize {
+        self.reused_attributes as usize
     }
 
     pub fn has_reusable_prefix(&self) -> bool {
@@ -772,7 +780,7 @@ mod tests {
 
     #[test]
     fn reusing_a_prefix_rescans_the_suffix_and_forgets_its_names() {
-        let prefix = "<div><span>one</span></div>".repeat(100);
+        let prefix = "<div><span class='word'>one</span></div>".repeat(100);
         let old = format!("{prefix}<div id='old'><label>two</label></div>tail");
         let new = format!("{prefix}<div id='new'><strong>three</strong></div>tail");
         let previous = ScannedFragment::scan_with_previous(Utf16View::Latin1(old.as_bytes()), None).unwrap();
@@ -783,6 +791,10 @@ mod tests {
         let input = Utf16View::Latin1(new.as_bytes());
         let reused = ScannedFragment::scan_with_previous(input, Some(previous)).unwrap();
         let fresh = ScannedFragment::scan(input).unwrap();
+        // Each span refers to the same run on the tape. The id in the final div
+        // has the same position in both scans but a different value.
+        assert_eq!(reused.reused_attribute_count(), 1);
+        assert_eq!(fresh.reused_attribute_count(), 0);
         assert_eq!(reused.operations(), fresh.operations());
         assert_eq!(reused.attributes(), fresh.attributes());
         assert_eq!(reused.tag_names(), fresh.tag_names());
