@@ -135,59 +135,126 @@ struct HeldCompound {
     entry: u32,
     /// Where the compound starts, in the arena of the entry's selector.
     offset: ComponentOffset,
+    /// The number of the compound's own tests among the part's `own_tests`, which every compound of
+    /// the part testing the same facts alike has, as [`Selector::own_tests`] says. Answers of them
+    /// are shared under it where the compound is `SHARES_OWN_TESTS`. The combinator left of the
+    /// compound is in the bits above, a descendant combinator's where it has none.
+    tests_and_combinator: u32,
+    /// The number of the selector to the left of the compound, including the combinator.
+    /// Compounds with different tests of their own can share this answer. `NO_CHAIN` if
+    /// the chain cannot be shared or there is nothing to its left. The
+    /// `HeldCompound::REACHES_EVERY_SUBJECT` and the other flags are in the bits above.
+    chain_and_flags: u32,
+}
+
+/// What the part holds once for every compound with the same tests of its own.
+#[derive(Clone)]
+struct OwnTests {
     /// A key every element matching the compound carries, where it has one.
     required_key: Option<DispatchKey>,
-    /// The number the part gives the compound's own tests, alike for every compound of the part
-    /// testing the same facts alike, as [`Selector::own_tests`] says, under which answers of them
-    /// are shared, or `NO_SHAPE`.
-    shape: u32,
-    /// The number of the selector to the left of the compound, including the combinator.
-    /// Compounds with different tests of their own can share this answer. `NO_SHAPE` if
-    /// the chain cannot be shared or there is nothing to its left.
-    chain: u32,
     /// Where the names the compound tests start in the part's `operand_names`, where it tests
     /// nothing else and they are more than one, or the one it tests, which an element's facts answer
     /// for without the compound being read.
     operand_names: u32,
-    /// How many names the compound tests, or zero where it tests something else. A lone name is
-    /// held in place of the place of the names, with what kind of name it is in `flags`.
+    /// How many names the compound tests, or zero where it tests something else.
     operand_name_count: u8,
-    /// The combinator left of the compound, a descendant combinator's where it has none.
-    combinator: ReachCombinator,
-    /// The `HeldCompound::REACHES_EVERY_SUBJECT` and the other flags.
-    flags: u16,
+    /// What a lone name is, which is held in place of the place of the names.
+    lone_name: LoneName,
+}
+
+const _: () = assert!(size_of::<OwnTests>() == 16);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoneName {
+    Class,
+    Id,
+    Tag,
 }
 
 impl HeldCompound {
     /// Every element matches the compound, which is the subject's.
-    const REACHES_EVERY_SUBJECT: u16 = 1 << 0;
+    const REACHES_EVERY_SUBJECT: u32 = 1 << PART_SHIFT;
     /// The compound evaluates a `:has()`, or a compound left of it does.
-    const READS_RELATIVE: u16 = 1 << 1;
+    const READS_RELATIVE: u32 = 1 << (PART_SHIFT + 1);
     /// The entry's rule is inside `@scope`, whose levels its selector is matched with.
-    const SCOPED: u16 = 1 << 2;
-    /// The lone name the compound tests is a class's.
-    const LONE_CLASS: u16 = 1 << 3;
-    /// The lone name the compound tests is an id's. It is a type's where this and the above are not set.
-    const LONE_ID: u16 = 1 << 4;
+    const SCOPED: u32 = 1 << (PART_SHIFT + 2);
+    /// Answers of the compound's own tests are shared with the compounds of the same number.
+    const SHARES_OWN_TESTS: u32 = 1 << (PART_SHIFT + 3);
     /// The compound is of a bound of the entry's `@scope` levels, which can be in another arena
     /// than the entry's selector.
-    const IN_BOUND: u16 = 1 << 5;
+    const IN_BOUND: u32 = 1 << (PART_SHIFT + 4);
     /// There is a compound left of the combinator left of this one, which the part numbers next.
-    const HAS_LEFT: u16 = 1 << 6;
+    const HAS_LEFT: u32 = 1 << (PART_SHIFT + 5);
     /// The compound right of this one is the one the part numbered before it.
-    const NEXT_IS_PREVIOUS: u16 = 1 << 7;
+    const NEXT_IS_PREVIOUS: u32 = 1 << (PART_SHIFT + 6);
     /// The compound right of this one is another, which the part's `far_nexts` say.
-    const HAS_FAR_NEXT: u16 = 1 << 8;
-    const NO_SHAPE: u32 = u32::MAX;
+    const HAS_FAR_NEXT: u32 = 1 << (PART_SHIFT + 7);
+    const NO_CHAIN: u32 = LOCAL_MASK;
     /// The chain of a compound the entry being collected took, which is numbered once the entry is.
-    const CHAIN_PENDING: u32 = u32::MAX - 1;
+    const CHAIN_PENDING: u32 = LOCAL_MASK - 1;
 
-    fn has(&self, flag: u16) -> bool {
-        self.flags & flag != 0
+    fn new(
+        entry: u32,
+        offset: ComponentOffset,
+        own_tests: u32,
+        combinator: ReachCombinator,
+        chain: u32,
+        flags: u32,
+    ) -> Self {
+        assert!(own_tests <= LOCAL_MASK, "invalidation map space exhausted");
+        debug_assert!(chain <= LOCAL_MASK && flags & LOCAL_MASK == 0);
+        Self {
+            entry,
+            offset,
+            tests_and_combinator: own_tests | (combinator as u32) << PART_SHIFT,
+            chain_and_flags: chain | flags,
+        }
+    }
+
+    #[inline(always)]
+    fn has(&self, flag: u32) -> bool {
+        self.chain_and_flags & flag != 0
+    }
+
+    #[inline(always)]
+    fn own_tests(&self) -> u32 {
+        self.tests_and_combinator & LOCAL_MASK
+    }
+
+    #[inline(always)]
+    fn combinator(&self) -> ReachCombinator {
+        ReachCombinator::ALL[(self.tests_and_combinator >> PART_SHIFT) as usize]
+    }
+
+    #[inline(always)]
+    fn chain(&self) -> u32 {
+        self.chain_and_flags & LOCAL_MASK
+    }
+
+    fn set_chain(&mut self, chain: u32) {
+        assert!(chain != Self::CHAIN_PENDING, "invalidation map space exhausted");
+        self.chain_and_flags = self.chain_and_flags & !LOCAL_MASK | chain;
     }
 }
 
-const _: () = assert!(size_of::<HeldCompound>() == 32);
+const _: () = assert!(size_of::<HeldCompound>() == 16);
+
+impl ReachCombinator {
+    /// The combinators, in the order of their numbers.
+    const ALL: [Self; 11] = [
+        Self::Child,
+        Self::Descendant,
+        Self::NextSibling,
+        Self::LaterSibling,
+        Self::ShadowChild,
+        Self::ShadowDescendant,
+        Self::AssignedElements,
+        Self::PartsOfHost,
+        Self::HostOfBackingElement,
+        Self::Subtree,
+        Self::ParentSubtree,
+    ];
+}
 
 /// The names a compound tests, where it tests nothing else.
 pub(super) enum OperandNames<'a> {
@@ -358,7 +425,10 @@ impl InvalidationMap {
             Some(DispatchKey::TagName(tag)) => facts.tag() == tag || facts.folded_tag() == tag,
             _ => true,
         };
-        carried(self.held(dependency).required_key) && compound_carried(self.resolve(dependency, index).1, facts)
+        let (part, local) = split(dependency.compound.0);
+        let (map, _) = self.part(part);
+        let required_key = map.own_tests[map.compounds[local as usize].own_tests() as usize].required_key;
+        carried(required_key) && compound_carried(self.resolve(dependency, index).1, facts)
     }
 }
 
@@ -935,10 +1005,10 @@ pub(super) struct InvalidationPart {
     /// The compounds whose compound right of them is not the one numbered before them, by their
     /// numbers, which these run up in, with the number of that compound.
     far_nexts: SharedPrefixVec<(u32, u32)>,
-    /// The names of the compounds testing names alone, each compound's in a run of its own.
+    /// The kinds of own tests the compounds the map holds have.
+    own_tests: SharedPrefixVec<OwnTests>,
+    /// The names of the own tests of names alone, each one's in a run of its own.
     operand_names: SharedPrefixVec<OperandName>,
-    /// How many kinds of own tests the compounds the map holds have.
-    shape_count: u32,
     /// How many chains the compounds the map holds have.
     chain_count: u32,
     /// The compound each [`ChainEnd`] names, by its number, once a chain ends so.
@@ -1101,8 +1171,8 @@ impl InvalidationMap {
         let mut query_slots = SmallVec::new();
         let mut queries = 0u32;
         let compound_count: u32 = self.parts().map(|(_, map, _)| map.compounds.len() as u32).sum();
-        let shape_count: u32 = self.parts().map(|(_, map, _)| map.shape_count).sum();
-        let (mut compounds, mut shapes, mut chains) = (0u32, compound_count, compound_count + shape_count);
+        let own_tests_count: u32 = self.parts().map(|(_, map, _)| map.own_tests.len() as u32).sum();
+        let (mut compounds, mut own_tests, mut chains) = (0u32, compound_count, compound_count + own_tests_count);
         let mut memo_starts = SmallVec::new();
         let (mut arrival_bits, mut every_query_needs_an_arrival_key) = (0, true);
         for (_, map, _) in self.parts() {
@@ -1114,9 +1184,9 @@ impl InvalidationMap {
                 every_query_needs_an_arrival_key &=
                     !(query.reads_positions || query.reads_emptiness || query.nested_reaches_out);
             }
-            memo_starts.push((compounds, shapes, chains));
+            memo_starts.push((compounds, own_tests, chains));
             compounds += map.compounds.len() as u32;
-            shapes += map.shape_count;
+            own_tests += map.own_tests.len() as u32;
             chains += map.chain_count;
         }
         self.memo_starts = memo_starts;
@@ -1183,13 +1253,14 @@ impl InvalidationMap {
 
     /// The step left of the compound `link`, as the map worked it out.
     pub(super) fn step(&self, link: Dependency) -> Step {
+        let (map, _) = self.part(split(link.compound.0).0);
         let held = self.held(link);
         Step {
             entry: link.entry,
-            combinator: held.combinator,
+            combinator: held.combinator(),
             next: self.right_of_held(link, held),
             reaches_every_subject: held.has(HeldCompound::REACHES_EVERY_SUBJECT),
-            required_key: held.required_key,
+            required_key: map.own_tests[held.own_tests() as usize].required_key,
         }
     }
 
@@ -1208,7 +1279,7 @@ impl InvalidationMap {
                 entry: dependency.entry,
                 compound: CompoundID(dependency.compound.0 + 1),
             };
-            (held.combinator, left)
+            (held.combinator(), left)
         })
     }
 
@@ -1223,16 +1294,16 @@ impl InvalidationMap {
     /// keep both answers in the compound's own slot.
     pub(super) fn memo_slots(&self, dependency: Dependency, share: bool) -> (u32, Option<u32>) {
         let (part, local) = split(dependency.compound.0);
-        let (compounds, shapes, chains) = self.memo_starts[part];
+        let (compounds, own_tests, chains) = self.memo_starts[part];
         let fallback = compounds + local;
         let held = self.held(dependency);
-        let own = if share && held.shape != HeldCompound::NO_SHAPE {
-            shapes + held.shape
+        let own = if share && held.has(HeldCompound::SHARES_OWN_TESTS) {
+            own_tests + held.own_tests()
         } else {
             fallback
         };
-        let leftwards = if share && held.chain != HeldCompound::NO_SHAPE {
-            chains + held.chain
+        let leftwards = if share && held.chain() != HeldCompound::NO_CHAIN {
+            chains + held.chain()
         } else {
             fallback
         };
@@ -1243,16 +1314,16 @@ impl InvalidationMap {
     pub(super) fn operand_names(&self, dependency: Dependency) -> OperandNames<'_> {
         let (part, local) = split(dependency.compound.0);
         let (map, _) = self.part(part);
-        let held = &map.compounds[local as usize];
-        let start = held.operand_names as usize;
-        match held.operand_name_count {
+        let own_tests = &map.own_tests[map.compounds[local as usize].own_tests() as usize];
+        let start = own_tests.operand_names as usize;
+        match own_tests.operand_name_count {
             0 => OperandNames::None,
             1 => {
-                let name = StyleAtomID(held.operand_names);
-                OperandNames::One(match () {
-                    _ if held.has(HeldCompound::LONE_CLASS) => OperandName::Class(name),
-                    _ if held.has(HeldCompound::LONE_ID) => OperandName::Id(name),
-                    _ => OperandName::Tag(name),
+                let name = StyleAtomID(own_tests.operand_names);
+                OperandNames::One(match own_tests.lone_name {
+                    LoneName::Class => OperandName::Class(name),
+                    LoneName::Id => OperandName::Id(name),
+                    LoneName::Tag => OperandName::Tag(name),
                 })
             }
             count => OperandNames::Many(&map.operand_names[start..start + usize::from(count)]),
@@ -1831,6 +1902,7 @@ impl InvalidationPart {
             + self.ancestor_keys.heap_size()
             + self.compounds.heap_size()
             + self.far_nexts.heap_size()
+            + self.own_tests.heap_size()
             + self.operand_names.heap_size()
             + self.relative.heap_size()
             + map_bytes(&self.in_relative_argument)
@@ -1848,6 +1920,7 @@ impl InvalidationPart {
             + self.ancestor_keys.shared_heap_size()
             + self.compounds.shared_heap_size()
             + self.far_nexts.shared_heap_size()
+            + self.own_tests.shared_heap_size()
             + self.operand_names.shared_heap_size()
             + self.relative.shared_heap_size()
     }
@@ -1868,6 +1941,7 @@ impl InvalidationPart {
         self.ancestor_keys.freeze();
         self.compounds.freeze();
         self.far_nexts.freeze();
+        self.own_tests.freeze();
         self.operand_names.freeze();
         self.relative.freeze();
         self.dependencies = 0;
@@ -1883,6 +1957,7 @@ impl InvalidationPart {
         self.ancestor_keys.shrink_to_fit();
         self.compounds.shrink_to_fit();
         self.far_nexts.shrink_to_fit();
+        self.own_tests.shrink_to_fit();
         self.operand_names.shrink_to_fit();
         self.relative.shrink_to_fit();
         self.in_relative_argument.shrink_to_fit();
@@ -2054,7 +2129,7 @@ struct PartBuilder<'a> {
     interned: HashMap<ComponentOffset, u32>,
     /// The number of each kind of own tests of the compounds the extension took: the kinds of one
     /// arena's compounds are no other arena's.
-    shapes: HashMap<(crate::css::selector_arena::SelectorArenaSerial, u32), u32>,
+    own_tests: HashMap<(crate::css::selector_arena::SelectorArenaSerial, u32), u32>,
     /// Each chain is a step left, the tests of the compound it reaches and any further steps.
     chains: HashMap<(ReachCombinator, u32, Option<u32>), u32>,
     /// The number of each set of keys the dependencies the extension took require of ancestors.
@@ -2082,7 +2157,7 @@ impl<'a> PartBuilder<'a> {
         Self {
             part,
             interned: HashMap::default(),
-            shapes: HashMap::default(),
+            own_tests: HashMap::default(),
             chains: HashMap::default(),
             ancestor_keys: HashMap::default(),
             entry_escapes_namespace: false,
@@ -2169,20 +2244,19 @@ impl<'a> PartBuilder<'a> {
         assert!(local <= LOCAL_MASK, "invalidation map space exhausted");
         self.part.chain_ends[end as usize] = Some(local);
         // NB: No fact names the compound, whose place is read by none.
-        self.part.compounds.push(HeldCompound {
-            entry: self.collecting,
+        let own_tests = self.add_own_tests(None, &[]);
+        let combinator = match end {
+            ChainEnd::Subtree => ReachCombinator::Subtree,
+            ChainEnd::ParentSubtree => ReachCombinator::ParentSubtree,
+        };
+        self.part.compounds.push(HeldCompound::new(
+            self.collecting,
             offset,
-            required_key: None,
-            shape: HeldCompound::NO_SHAPE,
-            chain: HeldCompound::NO_SHAPE,
-            operand_names: 0,
-            operand_name_count: 0,
-            combinator: match end {
-                ChainEnd::Subtree => ReachCombinator::Subtree,
-                ChainEnd::ParentSubtree => ReachCombinator::ParentSubtree,
-            },
-            flags: 0,
-        });
+            own_tests,
+            combinator,
+            HeldCompound::NO_CHAIN,
+            0,
+        ));
         Some(local)
     }
 
@@ -2215,6 +2289,31 @@ impl<'a> PartBuilder<'a> {
         self.part.by_trigger.push(trigger, held);
     }
 
+    /// Have the part hold own tests requiring `required_key` and testing `names` alone, where there
+    /// are any, and answer their number.
+    fn add_own_tests(&mut self, required_key: Option<DispatchKey>, names: &[OperandName]) -> u32 {
+        let (operand_names, lone_name) = match *names {
+            [OperandName::Class(name)] => (name.0, LoneName::Class),
+            [OperandName::Id(name)] => (name.0, LoneName::Id),
+            [OperandName::Tag(name)] => (name.0, LoneName::Tag),
+            _ => {
+                let start = u32::try_from(self.part.operand_names.len()).expect("invalidation map space exhausted");
+                for &name in names {
+                    self.part.operand_names.push(name);
+                }
+                (start, LoneName::Class)
+            }
+        };
+        let number = u32::try_from(self.part.own_tests.len()).expect("invalidation map space exhausted");
+        self.part.own_tests.push(OwnTests {
+            required_key,
+            operand_names,
+            operand_name_count: u8::try_from(names.len()).expect("a compound holds few enough names"),
+            lone_name,
+        });
+        number
+    }
+
     /// The number the part gives the set `keys` of ancestor keys, from one up, or zero for none, and
     /// for a set past those a dependency can number, which rejects nothing then.
     fn number_ancestor_keys(&mut self, keys: super::bloom::AncestorHashes) -> u32 {
@@ -2237,24 +2336,24 @@ impl<'a> PartBuilder<'a> {
     /// the whole chain. The absence of a further step simply ends it.
     fn number_chain(&mut self, local: u32) -> u32 {
         let held = &self.part.compounds[local as usize];
-        if held.chain != HeldCompound::CHAIN_PENDING {
-            return held.chain;
+        if held.chain() != HeldCompound::CHAIN_PENDING {
+            return held.chain();
         }
-        let combinator = held.combinator;
+        let combinator = held.combinator();
         // NB: A chain is pending only where there is a compound to the left.
         let left = local + 1;
         let first = &self.part.compounds[left as usize];
-        let shape = first.shape;
+        let (own_tests, shares_own_tests) = (first.own_tests(), first.has(HeldCompound::SHARES_OWN_TESTS));
         let rest = first.has(HeldCompound::HAS_LEFT).then(|| self.number_chain(left));
-        let chain = if shape == HeldCompound::NO_SHAPE || rest == Some(HeldCompound::NO_SHAPE) {
-            HeldCompound::NO_SHAPE
+        let chain = if !shares_own_tests || rest == Some(HeldCompound::NO_CHAIN) {
+            HeldCompound::NO_CHAIN
         } else {
-            *self.chains.entry((combinator, shape, rest)).or_insert_with(|| {
+            *self.chains.entry((combinator, own_tests, rest)).or_insert_with(|| {
                 self.part.chain_count += 1;
                 self.part.chain_count - 1
             })
         };
-        self.part.compounds[local as usize].chain = chain;
+        self.part.compounds[local as usize].set_chain(chain);
         chain
     }
 
@@ -2311,55 +2410,37 @@ impl<'a> PartBuilder<'a> {
             }
             None => {}
         }
-        let required_key = required_key(&first).filter(is_probed);
         // A selector with ::part() or ::slotted() can match an implied universal outside
         // the default namespace. Keep its answers separate from ordinary selectors.
-        let shape = if self.entry_escapes_namespace {
-            HeldCompound::NO_SHAPE
-        } else {
-            compound.own_tests().map_or(HeldCompound::NO_SHAPE, |own_tests| {
-                *self.shapes.entry(own_tests).or_insert_with(|| {
-                    self.part.shape_count += 1;
-                    self.part.shape_count - 1
-                })
-            })
-        };
-        let names = OperandName::all_of(&first, compound.namespaces().default.is_some()).unwrap_or_default();
-        let operand_name_count = u8::try_from(names.len()).expect("a compound holds few enough names");
-        let operand_names = match names[..] {
-            [OperandName::Class(name)] => {
-                flags |= HeldCompound::LONE_CLASS;
-                name.0
-            }
-            [OperandName::Id(name)] => {
-                flags |= HeldCompound::LONE_ID;
-                name.0
-            }
-            [OperandName::Tag(name)] => name.0,
-            _ => {
-                let start = u32::try_from(self.part.operand_names.len()).expect("invalidation map space exhausted");
-                for name in names {
-                    self.part.operand_names.push(name);
+        let kind = compound.own_tests().filter(|_| !self.entry_escapes_namespace);
+        if kind.is_some() {
+            flags |= HeldCompound::SHARES_OWN_TESTS;
+        }
+        let own_tests = match kind.and_then(|kind| self.own_tests.get(&kind).copied()) {
+            Some(own_tests) => own_tests,
+            None => {
+                let names = OperandName::all_of(&first, compound.namespaces().default.is_some()).unwrap_or_default();
+                let own_tests = self.add_own_tests(required_key(&first).filter(is_probed), &names);
+                if let Some(kind) = kind {
+                    self.own_tests.insert(kind, own_tests);
                 }
-                start
+                own_tests
             }
         };
-        self.part.compounds.push(HeldCompound {
-            entry: self.collecting,
+        // NB: The compounds of a `@scope` bound share no chains.
+        let chain = if scoped || self.entry_escapes_namespace || left.is_none() {
+            HeldCompound::NO_CHAIN
+        } else {
+            HeldCompound::CHAIN_PENDING
+        };
+        self.part.compounds.push(HeldCompound::new(
+            self.collecting,
             offset,
-            required_key,
-            shape,
-            // NB: The compounds of a `@scope` bound leave the interned ones before chains are numbered, and share none.
-            chain: if scoped || self.entry_escapes_namespace || left.is_none() {
-                HeldCompound::NO_SHAPE
-            } else {
-                HeldCompound::CHAIN_PENDING
-            },
-            operand_names,
-            operand_name_count,
-            combinator: left.map_or(ReachCombinator::Descendant, |(combinator, _)| combinator),
+            own_tests,
+            left.map_or(ReachCombinator::Descendant, |(combinator, _)| combinator),
+            chain,
             flags,
-        });
+        ));
         self.interned.insert(offset, local);
         if let Some((_, left)) = left {
             // NB: A compound another way led to first is taken again, to stand after this one.
@@ -2650,5 +2731,26 @@ mod tests {
             assert!(!held.tests_any_of(1 << place) || bloom & (1 << place) != 0);
         }
         assert_eq!((held.compound(), held.ancestor_keys()), (CompoundID(5), 3));
+    }
+
+    #[test]
+    fn a_held_compound_says_what_it_was_made_with() {
+        for (number, combinator) in ReachCombinator::ALL.into_iter().enumerate() {
+            assert_eq!(combinator as usize, number);
+            let mut held = HeldCompound::new(
+                7,
+                ComponentOffset::default(),
+                LOCAL_MASK - number as u32,
+                combinator,
+                HeldCompound::CHAIN_PENDING,
+                HeldCompound::HAS_LEFT | HeldCompound::HAS_FAR_NEXT,
+            );
+            held.set_chain(number as u32);
+            assert_eq!((held.entry, held.own_tests()), (7, LOCAL_MASK - number as u32));
+            assert!(held.combinator() == combinator);
+            assert_eq!(held.chain(), number as u32);
+            assert!(held.has(HeldCompound::HAS_LEFT) && held.has(HeldCompound::HAS_FAR_NEXT));
+            assert!(!held.has(HeldCompound::REACHES_EVERY_SUBJECT) && !held.has(HeldCompound::NEXT_IS_PREVIOUS));
+        }
     }
 }

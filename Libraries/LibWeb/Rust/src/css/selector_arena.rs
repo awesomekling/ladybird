@@ -57,7 +57,7 @@ impl SelectorArenaSerial {
 pub struct ListStart(pub u32);
 
 /// A component's position in its arena.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ComponentOffset(u32);
 
 impl ComponentOffset {
