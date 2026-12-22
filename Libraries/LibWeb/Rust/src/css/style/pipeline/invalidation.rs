@@ -131,9 +131,8 @@ pub(super) struct CompoundID(u32);
 /// the entry nor the selector's components to find them.
 #[derive(Clone)]
 struct HeldCompound {
-    /// The selector of the compound's entry, in the space of the part of the rule index holding the entry, whose
-    /// arena holds the compound.
-    selector: super::rules::SelectorRef,
+    /// The compound's entry, as the part numbers it, whose selector's arena holds the compound.
+    entry: u32,
     /// Where the compound starts, in the arena of the entry's selector.
     offset: ComponentOffset,
     /// The compound right of this one, by its number in the part, or `NO_COMPOUND` for the
@@ -259,31 +258,74 @@ impl OperandName {
 
 const _: () = assert!(size_of::<Dependency>() == 8);
 
-/// A dependency as the map holds it, with the keys some ancestor of an element matching its compound,
-/// with what is left of it, carries, which the map works out once as it takes the dependency, so
-/// that following a change rejects it on the ancestor filter without reading the selector.
+/// A dependency with the keys some ancestor of an element matching its compound, with what is left
+/// of it, carries.
 #[derive(Clone, Copy)]
 pub(super) struct HeldDependency {
     pub(super) dependency: Dependency,
     pub(super) ancestor_hashes: super::bloom::AncestorHashes,
-    /// The dispatch bloom bits of the ids and classes the compound tests, stored as two words to
-    /// keep 4-byte alignment.
-    compound_bloom: [u32; 2],
 }
 
-impl HeldDependency {
-    #[inline(always)]
-    pub(super) fn compound_bloom(&self) -> u64 {
-        u64::from(self.compound_bloom[0]) | (u64::from(self.compound_bloom[1]) << 32)
+/// A dependency as the map holds it, which names its compound alone, whose entry the compound says.
+/// Beside it stands what following a change rejects the dependency on without reading the compound:
+/// where the dispatch bloom bits of the ids and classes the compound tests are, and which of the
+/// part's `ancestor_keys` an ancestor has to carry.
+///
+/// NB: The filter may reject less than the compound would, but never more: the bits past the first
+///     [`Self::BLOOM_BITS`] are left out, as are ancestor keys past those the word can number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PackedDependency(u64);
+
+const _: () = assert!(size_of::<PackedDependency>() == 8);
+
+impl PackedDependency {
+    /// How many bits of the compound's bloom the word holds, each by its place in six bits, from
+    /// `BLOOM_SHIFT` up. A bloom of fewer has its last one again.
+    const BLOOM_BITS: u32 = 4;
+    const BLOOM_SHIFT: u32 = PART_SHIFT;
+    const HAS_BLOOM_SHIFT: u32 = Self::BLOOM_SHIFT + 6 * Self::BLOOM_BITS;
+    const ANCESTOR_KEYS_SHIFT: u32 = Self::HAS_BLOOM_SHIFT + 1;
+    /// The most sets of ancestor keys the word can number, zero standing for none.
+    const MAX_ANCESTOR_KEYS: u32 = u32::MAX >> (Self::ANCESTOR_KEYS_SHIFT - 32);
+
+    fn new(compound: CompoundID, bloom: u64, ancestor_keys: u32) -> Self {
+        debug_assert!(compound.0 <= LOCAL_MASK && ancestor_keys <= Self::MAX_ANCESTOR_KEYS);
+        let mut word = u64::from(compound.0) | u64::from(ancestor_keys) << Self::ANCESTOR_KEYS_SHIFT;
+        if bloom != 0 {
+            word |= 1 << Self::HAS_BLOOM_SHIFT;
+            let mut left = bloom;
+            let mut place = 0;
+            for slot in 0..Self::BLOOM_BITS {
+                if left != 0 {
+                    place = left.trailing_zeros();
+                    left &= left - 1;
+                }
+                word |= u64::from(place) << (Self::BLOOM_SHIFT + 6 * slot);
+            }
+        }
+        Self(word)
     }
 
+    /// The compound, as the part holding the dependency numbers it.
     #[inline(always)]
-    fn pack_bloom(bloom: u64) -> [u32; 2] {
-        [bloom as u32, (bloom >> 32) as u32]
+    fn compound(self) -> CompoundID {
+        CompoundID(self.0 as u32 & LOCAL_MASK)
+    }
+
+    /// Whether the compound tests an id or a class of one of the bits `missing_bloom`.
+    #[inline(always)]
+    fn tests_any_of(self, missing_bloom: u64) -> bool {
+        let place = |slot: u32| missing_bloom >> ((self.0 >> (Self::BLOOM_SHIFT + 6 * slot)) & 63);
+        (place(0) | place(1) | place(2) | place(3)) & (self.0 >> Self::HAS_BLOOM_SHIFT) & 1 != 0
+    }
+
+    /// The number of the set of keys the ancestors have to carry, among those of the part from one
+    /// up, or zero where they need none.
+    #[inline(always)]
+    fn ancestor_keys(self) -> u32 {
+        (self.0 >> Self::ANCESTOR_KEYS_SHIFT) as u32
     }
 }
-
-const _: () = assert!(size_of::<HeldDependency>() == 28);
 
 /// The combinator left of a compound of an entry's selector, as the components say, which a walk
 /// follows from an element matching the compound left of it to test what it reaches against the
@@ -790,11 +832,11 @@ impl AcquiredNames {
 /// What collecting a compound's simple selectors adds its dependencies with.
 #[derive(Clone, Copy)]
 struct Collecting {
-    dependency: Dependency,
+    compound: CompoundID,
     /// The keys some ancestor of an element matching the compound, with what is left of it, carries.
     ancestor_hashes: super::bloom::AncestorHashes,
     /// The dispatch bloom bits of the ids and classes the compound tests.
-    compound_bloom: [u32; 2],
+    compound_bloom: u64,
     /// Whether the combinator right of the compound is a sibling combinator's.
     follows_siblings: bool,
     /// What every element matching the compound carries, for the positions it reads.
@@ -876,10 +918,10 @@ fn bound_of(entry: EntrySelector<'_>, place: u16) -> Selector<'_> {
 #[derive(Clone, Default)]
 pub(super) struct InvalidationPart {
     /// The compounds testing each fact of an element, whose match a change to it can flip.
-    pub(super) by_trigger: SharedExtentMap<Trigger, HeldDependency>,
+    pub(super) by_trigger: SharedExtentMap<Trigger, PackedDependency>,
     /// The dependencies of each fact whose combinator right of them is a sibling combinator's,
     /// again, which an element arriving or leaving follows.
-    pub(super) sibling_by_trigger: SharedExtentMap<Trigger, HeldDependency>,
+    pub(super) sibling_by_trigger: SharedExtentMap<Trigger, PackedDependency>,
     /// The entries whose whole selector is the one name each fact is of, written in ASCII lowercase,
     /// which a change to the fact restyles the element for by name: no compound is held for them,
     /// nothing being left of the name, right of it or else in it.
@@ -887,6 +929,8 @@ pub(super) struct InvalidationPart {
     /// Whether the buckets of the map's entries tell those entries, as the bucket of a name holds
     /// each entry it proves, so that the map need not list them: those of a sheet segment do.
     lone_entries_in_buckets: bool,
+    /// The sets of keys the dependencies require of ancestors, which they number from one.
+    ancestor_keys: SharedPrefixVec<super::bloom::AncestorHashes>,
     /// The compounds the map holds, by their numbers, with those they lead to and from.
     compounds: SharedPrefixVec<HeldCompound>,
     /// The names of the compounds testing names alone, each compound's in a run of its own.
@@ -933,12 +977,10 @@ fn tag(part: usize, local: u32) -> u32 {
     (part as u32) << PART_SHIFT | local
 }
 
-/// What a part of the map collects of one entry: its selector, the arena holding it, and where it is in the space of
-/// the part of the rule index holding the entry.
+/// What a part of the map collects of one entry: its selector, and the arena holding it.
 pub(super) struct CollectedEntry<'a> {
     pub(super) selector: EntrySelector<'a>,
     pub(super) selectors: &'a crate::css::selector::SelectorListRef,
-    pub(super) in_space: super::rules::SelectorRef,
 }
 
 impl<'a> CollectedEntry<'a> {
@@ -946,7 +988,6 @@ impl<'a> CollectedEntry<'a> {
         Self {
             selector: index.entry_selector(entry),
             selectors: index.arena_of_entry(entry),
-            in_space: index.entries.view(entry as usize).selector(),
         }
     }
 }
@@ -1217,11 +1258,12 @@ impl InvalidationMap {
         let (map, _) = self.part(part);
         let held = &map.compounds[local as usize];
         if !held.has(HeldCompound::SCOPED) {
-            let space = match part {
-                0 => index.space_outside_segments(dependency.entry),
-                _ => self.segments[part - 1].segment.selector_space(),
+            let selector = match part {
+                0 => index
+                    .space_outside_segments(held.entry)
+                    .resolve(index.entries.view(held.entry as usize).selector()),
+                _ => self.segments[part - 1].segment.selector_of(held.entry),
             };
-            let selector = space.resolve(held.selector);
             return (EntrySelector::unscoped(selector), selector.at_compound(held.offset));
         }
         let entry = index.entry_selector(dependency.entry);
@@ -1237,7 +1279,13 @@ impl InvalidationMap {
 
     /// What a change to `trigger` can restyle: the compounds testing it.
     pub(super) fn effects(&self, trigger: &Trigger) -> impl Iterator<Item = Dependency> + Clone + '_ {
-        self.held_effects(trigger).map(|held| held.dependency)
+        let trigger = *trigger;
+        self.parts().flat_map(move |(part, map, first_entry)| {
+            local_trigger(trigger, part)
+                .into_iter()
+                .flat_map(move |local| map.by_trigger.values(&local))
+                .map(move |held| map.rebased(*held, part, first_entry))
+        })
     }
 
     /// Calls `visit` with each rebased `Dependency` testing `trigger` whose bloom and ancestor
@@ -1256,14 +1304,14 @@ impl InvalidationMap {
             let Some(local) = local_trigger(trigger, part) else {
                 continue;
             };
-            for held in map.by_trigger.values(&local) {
-                if held.compound_bloom() & missing_bloom != 0 {
+            for &held in map.by_trigger.values(&local) {
+                if held.tests_any_of(missing_bloom) {
                     continue;
                 }
-                if !ancestors.might_contain_all(&held.ancestor_hashes) {
+                if held.ancestor_keys() != 0 && !ancestors.might_contain_all(&map.ancestor_keys_of(held)) {
                     continue;
                 }
-                visit(rebased(&held.dependency, part, first_entry));
+                visit(map.rebased(held, part, first_entry));
             }
         }
     }
@@ -1282,32 +1330,16 @@ impl InvalidationMap {
             let Some(local) = local_trigger(trigger, part) else {
                 continue;
             };
-            for held in map.sibling_by_trigger.values(&local) {
-                if held.compound_bloom() & missing_bloom != 0 {
+            for &held in map.sibling_by_trigger.values(&local) {
+                if held.tests_any_of(missing_bloom) {
                     continue;
                 }
                 visit(HeldDependency {
-                    dependency: rebased(&held.dependency, part, first_entry),
-                    ancestor_hashes: held.ancestor_hashes,
-                    compound_bloom: held.compound_bloom,
+                    dependency: map.rebased(held, part, first_entry),
+                    ancestor_hashes: map.ancestor_keys_of(held),
                 });
             }
         }
-    }
-
-    /// The compounds testing `trigger`, with the keys some ancestor of an element matching each carries.
-    pub(super) fn held_effects(&self, trigger: &Trigger) -> impl Iterator<Item = HeldDependency> + Clone + '_ {
-        let trigger = *trigger;
-        self.parts().flat_map(move |(part, map, first_entry)| {
-            local_trigger(trigger, part)
-                .into_iter()
-                .flat_map(move |local| map.by_trigger.values(&local))
-                .map(move |held| HeldDependency {
-                    dependency: rebased(&held.dependency, part, first_entry),
-                    ancestor_hashes: held.ancestor_hashes,
-                    compound_bloom: held.compound_bloom,
-                })
-        })
     }
 
     /// The entries whose whole selector is the name `trigger` is of.
@@ -1436,13 +1468,6 @@ fn local_trigger(trigger: Trigger, part: usize) -> Option<Trigger> {
             (of == part).then_some(Trigger::Relative(local))
         }
         trigger => Some(trigger),
-    }
-}
-
-fn rebased(dependency: &Dependency, part: usize, first_entry: u32) -> Dependency {
-    Dependency {
-        entry: dependency.entry + first_entry,
-        compound: CompoundID(tag(part, dependency.compound.0)),
     }
 }
 
@@ -1786,6 +1811,7 @@ impl InvalidationPart {
         self.by_trigger.heap_size()
             + self.sibling_by_trigger.heap_size()
             + self.lone_by_trigger.heap_size()
+            + self.ancestor_keys.heap_size()
             + self.compounds.heap_size()
             + self.operand_names.heap_size()
             + self.relative.heap_size()
@@ -1801,6 +1827,7 @@ impl InvalidationPart {
         self.by_trigger.shared_heap_size()
             + self.sibling_by_trigger.shared_heap_size()
             + self.lone_by_trigger.shared_heap_size()
+            + self.ancestor_keys.shared_heap_size()
             + self.compounds.shared_heap_size()
             + self.operand_names.shared_heap_size()
             + self.relative.shared_heap_size()
@@ -1819,6 +1846,7 @@ impl InvalidationPart {
         self.by_trigger.freeze();
         self.sibling_by_trigger.freeze();
         self.lone_by_trigger.freeze();
+        self.ancestor_keys.freeze();
         self.compounds.freeze();
         self.operand_names.freeze();
         self.relative.freeze();
@@ -1832,6 +1860,7 @@ impl InvalidationPart {
         self.by_trigger.shrink_to_fit();
         self.sibling_by_trigger.shrink_to_fit();
         self.lone_by_trigger.shrink_to_fit();
+        self.ancestor_keys.shrink_to_fit();
         self.compounds.shrink_to_fit();
         self.operand_names.shrink_to_fit();
         self.relative.shrink_to_fit();
@@ -1868,7 +1897,7 @@ impl InvalidationPart {
         let touched: HashSet<Trigger> = touched.into_iter().collect();
         for trigger in &touched {
             for map in [&mut self.by_trigger, &mut self.sibling_by_trigger] {
-                map.sort_and_dedup_own_by_key(trigger, |held| held.dependency);
+                map.sort_and_dedup_own_by_key(trigger, |held| held.compound());
             }
             self.lone_by_trigger.sort_and_dedup_own_by_key(trigger, |&entry| entry);
         }
@@ -1933,17 +1962,14 @@ impl InvalidationPart {
             .filter(|trigger| !matches!(trigger, Trigger::Relative(_)))
             .copied()
             .chain(dead_queries.iter().map(|&query| Trigger::Relative(query)));
+        let compounds = &self.compounds;
+        let is_kept = |held: &PackedDependency| !is_dead(compounds[held.compound().0 as usize].entry);
         for trigger in triggers {
             // NB: The entries of the map this one starts from die only with it.
-            let Some(left) = self
-                .by_trigger
-                .retain_own(&trigger, |held| !is_dead(held.dependency.entry))
-            else {
+            let Some(left) = self.by_trigger.retain_own(&trigger, is_kept) else {
                 continue;
             };
-            let sibling_left = self
-                .sibling_by_trigger
-                .retain_own(&trigger, |held| !is_dead(held.dependency.entry));
+            let sibling_left = self.sibling_by_trigger.retain_own(&trigger, is_kept);
             if sibling_left == Some(0) {
                 self.sibling_by_trigger.remove_own(&trigger);
             }
@@ -1966,6 +1992,26 @@ impl InvalidationPart {
         }
     }
 
+    /// The dependency `held` of the map, which is `part` of a document's and whose entries the
+    /// document numbers from `first_entry`.
+    #[inline(always)]
+    fn rebased(&self, held: PackedDependency, part: usize, first_entry: u32) -> Dependency {
+        let compound = held.compound().0;
+        Dependency {
+            entry: self.compounds[compound as usize].entry + first_entry,
+            compound: CompoundID(tag(part, compound)),
+        }
+    }
+
+    /// The keys some ancestor of an element matching the compound of `held` carries.
+    #[inline(always)]
+    fn ancestor_keys_of(&self, held: PackedDependency) -> super::bloom::AncestorHashes {
+        match held.ancestor_keys() {
+            0 => super::bloom::AncestorHashes::default(),
+            number => self.ancestor_keys[number as usize - 1],
+        }
+    }
+
     /// Whether a selector tests `trigger` itself.
     fn has_effects(&self, trigger: &Trigger) -> bool {
         self.by_trigger.contains_key(trigger) || self.lone_by_trigger.contains_key(trigger)
@@ -1982,8 +2028,8 @@ struct PartBuilder<'a> {
     shapes: HashMap<(crate::css::selector_arena::SelectorArenaSerial, u32), u32>,
     /// Each chain is a step left, the tests of the compound it reaches and any further steps.
     chains: HashMap<(ReachCombinator, u32, Option<u32>), u32>,
-    /// The selector of the entry being collected, in the space of the part of the rule index holding it.
-    collecting_entry_selector: Option<super::rules::SelectorRef>,
+    /// The number of each set of keys the dependencies the extension took require of ancestors.
+    ancestor_keys: HashMap<super::bloom::AncestorHashes, u32>,
     /// Nested selectors such as an nth-child() of-list match in the namespace context of the entry.
     entry_escapes_namespace: bool,
     /// The selector being collected, from the compound it ends in, with whether its rule is inside
@@ -2009,7 +2055,7 @@ impl<'a> PartBuilder<'a> {
             interned: HashMap::default(),
             shapes: HashMap::default(),
             chains: HashMap::default(),
-            collecting_entry_selector: None,
+            ancestor_keys: HashMap::default(),
             entry_escapes_namespace: false,
             collecting_selector: None,
             collecting_end: None,
@@ -2022,16 +2068,11 @@ impl<'a> PartBuilder<'a> {
 
     /// Collect the selector of `entry`, and the `@scope` levels of its rule.
     fn collect_entry(&mut self, entry: u32, collected: CollectedEntry<'_>) {
-        let CollectedEntry {
-            selector,
-            selectors,
-            in_space,
-        } = collected;
+        let CollectedEntry { selector, selectors } = collected;
         self.collecting = entry;
         self.interned.clear();
         let scoped = selector.scope().is_some();
         let selector_ref = selectors.selector_ref_at(selector.selector.offset());
-        self.collecting_entry_selector = Some(in_space);
         self.entry_escapes_namespace =
             selector.selector.namespaces().default.is_some() && selector.selector.escapes_its_namespace();
         // https://drafts.csswg.org/css-cascade-6/#scope-atrule
@@ -2102,9 +2143,7 @@ impl<'a> PartBuilder<'a> {
         self.part.chain_ends[end as usize] = Some(local);
         // NB: No fact names the compound, whose place is read by none.
         self.part.compounds.push(HeldCompound {
-            selector: self
-                .collecting_entry_selector
-                .expect("a compound is taken while its entry is collected"),
+            entry: self.collecting,
             offset,
             next: NO_COMPOUND,
             left: NO_COMPOUND,
@@ -2143,15 +2182,30 @@ impl<'a> PartBuilder<'a> {
     fn add(&mut self, trigger: Trigger, collecting: Collecting) {
         self.touched.push(trigger);
         self.part.dependencies += 1;
-        let held = HeldDependency {
-            dependency: collecting.dependency,
-            ancestor_hashes: collecting.ancestor_hashes,
-            compound_bloom: collecting.compound_bloom,
-        };
+        let ancestor_keys = self.number_ancestor_keys(collecting.ancestor_hashes);
+        let held = PackedDependency::new(collecting.compound, collecting.compound_bloom, ancestor_keys);
         if collecting.follows_siblings {
             self.part.sibling_by_trigger.push(trigger, held);
         }
         self.part.by_trigger.push(trigger, held);
+    }
+
+    /// The number the part gives the set `keys` of ancestor keys, from one up, or zero for none, and
+    /// for a set past those a dependency can number, which rejects nothing then.
+    fn number_ancestor_keys(&mut self, keys: super::bloom::AncestorHashes) -> u32 {
+        if keys.is_empty() {
+            return 0;
+        }
+        if let Some(&number) = self.ancestor_keys.get(&keys) {
+            return number;
+        }
+        let number = u32::try_from(self.part.ancestor_keys.len() + 1).expect("invalidation map space exhausted");
+        if number > PackedDependency::MAX_ANCESTOR_KEYS {
+            return 0;
+        }
+        self.part.ancestor_keys.push(keys);
+        self.ancestor_keys.insert(keys, number);
+        number
     }
 
     /// Number the chain to the left of `local`. An unshareable step prevents sharing
@@ -2242,9 +2296,7 @@ impl<'a> PartBuilder<'a> {
             }
         };
         self.part.compounds.push(HeldCompound {
-            selector: self
-                .collecting_entry_selector
-                .expect("a compound is taken while its entry is collected"),
+            entry: self.collecting,
             offset,
             next: NO_COMPOUND,
             left: NO_COMPOUND,
@@ -2286,12 +2338,9 @@ impl<'a> PartBuilder<'a> {
             let first = compound.first_compound();
             if !is_transparent(&first) {
                 let collecting = Collecting {
-                    dependency: Dependency {
-                        entry,
-                        compound: self.intern(compound.offset()),
-                    },
+                    compound: self.intern(compound.offset()),
                     ancestor_hashes: super::bloom::AncestorHashes::required_left_of(compound),
-                    compound_bloom: HeldDependency::pack_bloom(compound.required_dispatch_bloom()),
+                    compound_bloom: compound.required_dispatch_bloom(),
                     follows_siblings,
                     position_key: match required_key(&first) {
                         Some(DispatchKey::Class(class)) => PositionKey::Class(class),
@@ -2510,5 +2559,50 @@ impl<'a> PartBuilder<'a> {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_packed_dependency_holds_its_compound_and_its_filters() {
+        let bits = |places: &[u32]| places.iter().fold(0_u64, |bits, place| bits | 1 << place);
+        for bloom in [
+            0,
+            bits(&[0]),
+            bits(&[63]),
+            bits(&[0, 63]),
+            bits(&[1, 2, 40]),
+            bits(&[0, 7, 31, 32]),
+        ] {
+            for (compound, keys) in [
+                (0, 0),
+                (LOCAL_MASK, 0),
+                (0, PackedDependency::MAX_ANCESTOR_KEYS),
+                (LOCAL_MASK, 1),
+            ] {
+                let held = PackedDependency::new(CompoundID(compound), bloom, keys);
+                assert_eq!(held.compound(), CompoundID(compound));
+                assert_eq!(held.ancestor_keys(), keys);
+                assert!(!held.tests_any_of(0));
+                assert!(!held.tests_any_of(!bloom));
+                for place in 0..64 {
+                    assert_eq!(held.tests_any_of(1 << place), bloom & (1 << place) != 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_packed_dependency_rejects_no_more_than_its_whole_bloom_does() {
+        let bloom = 0x8000_0400_0020_0109_u64;
+        assert!(bloom.count_ones() > PackedDependency::BLOOM_BITS);
+        let held = PackedDependency::new(CompoundID(5), bloom, 3);
+        for place in 0..64 {
+            assert!(!held.tests_any_of(1 << place) || bloom & (1 << place) != 0);
+        }
+        assert_eq!((held.compound(), held.ancestor_keys()), (CompoundID(5), 3));
     }
 }

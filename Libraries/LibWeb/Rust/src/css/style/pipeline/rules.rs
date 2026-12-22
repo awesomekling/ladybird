@@ -1452,11 +1452,6 @@ pub(in crate::css::style) struct SheetSegment {
 }
 
 impl SheetSegment {
-    /// The space the entries' and the buckets' selectors are in.
-    pub(super) fn selector_space(&self) -> &SelectorSpace {
-        &self.selector_space
-    }
-
     fn build(held: Vec<HeldEntry>) -> Self {
         let mut index = ScopeIndex::default();
         let mut selector_space = SelectorSpace::default();
@@ -1492,7 +1487,6 @@ impl SheetSegment {
             Some(super::invalidation::CollectedEntry {
                 selector: held[entry as usize].selector(),
                 selectors: &held[entry as usize].source.selectors,
-                in_space: entries[entry as usize].selector,
             })
         });
         invalidation.freeze();
@@ -1507,6 +1501,11 @@ impl SheetSegment {
 
     pub(super) fn len(&self) -> u32 {
         self.entries.len() as u32
+    }
+
+    /// The selector of entry `entry` of the segment.
+    pub(super) fn selector_of(&self, entry: u32) -> crate::css::selector::Selector<'_> {
+        self.selector_space.resolve(self.entries[entry as usize].selector)
     }
 
     /// The entries of the segment the bucket of `key` holds that its key proves.

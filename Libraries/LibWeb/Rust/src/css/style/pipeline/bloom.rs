@@ -55,7 +55,7 @@ pub(super) fn attribute_hash(atom: StyleAtomID) -> u32 {
 /// The ancestor keys a selector entry requires, as filter hashes, in a fixed number of slots so a
 /// rule bucket holds them inline: three in the low bits of the words, and the fourth spread over
 /// their high bytes. An unused slot is zero.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct AncestorHashes {
     packed: [u32; 3],
 }
