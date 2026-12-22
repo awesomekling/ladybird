@@ -1479,30 +1479,71 @@ const _: () = assert!(size_of::<PackedEntry>() == 16);
 /// The ranks of the rules of a segment's entries. The rules of a sheet that was only added to at its
 /// end are numbered as they are ranked, evenly, so that a rule's rank follows from its number.
 enum PackedRanks {
-    /// The rank of the rule numbered zero, and how far each is from the one before.
-    Even { first: u64, step: u64 },
+    Even(EvenRanks),
+    /// Stretches of entries with even ranks, each with its first entry, in the order of the entries: a sheet that was
+    /// added to after other sheets were has a gap in the numbers of its rules, and none in their ranks.
+    Stretches(Box<[(u32, EvenRanks)]>),
     /// The rank of the rule of each entry.
     Written(Box<[u64]>),
 }
 
-impl PackedRanks {
-    /// The ranks of the entries whose rules and ranks `ranks` gives.
-    fn of(ranks: impl Iterator<Item = (u32, u64)> + Clone) -> Self {
-        let mut others = ranks.clone();
-        let (first_rule, first_rank) = others.next().unwrap_or_default();
-        let step = others
+/// The rank of the rule numbered zero, which may be no rank an order would give where no entry asks
+/// for it, and how far the rank of each rule is from that of the one numbered before it.
+#[derive(Clone, Copy)]
+struct EvenRanks {
+    first: u64,
+    step: u64,
+}
+
+impl EvenRanks {
+    /// The even ranks the first rules of `ranks` have.
+    fn starting(mut ranks: impl Iterator<Item = (u32, u64)>) -> Self {
+        let (first_rule, first_rank) = ranks.next().unwrap_or_default();
+        let step = ranks
             .find(|&(rule, _)| rule != first_rule)
             .and_then(|(rule, rank)| {
                 let (rules, distance) = (rule.checked_sub(first_rule)?, rank.checked_sub(first_rank)?);
                 Some(distance / u64::from(rules))
             })
             .unwrap_or(0);
-        // NB: The rank of the rule numbered zero may be no rank an order would give, which none of the entries asks for.
-        let first = first_rank.wrapping_sub(step.wrapping_mul(u64::from(first_rule)));
-        let even = Self::Even { first, step };
-        match ranks.clone().all(|(rule, rank)| even.get(rule, || 0) == rank) {
-            true => even,
-            false => Self::Written(ranks.map(|(_, rank)| rank).collect()),
+        Self {
+            first: first_rank.wrapping_sub(step.wrapping_mul(u64::from(first_rule))),
+            step,
+        }
+    }
+
+    #[inline(always)]
+    fn get(self, rule: u32) -> u64 {
+        self.first.wrapping_add(self.step.wrapping_mul(u64::from(rule)))
+    }
+}
+
+impl PackedRanks {
+    /// The ranks of the entries whose rules and ranks `ranks` gives.
+    fn of(ranks: impl ExactSizeIterator<Item = (u32, u64)> + Clone) -> Self {
+        let written_size = ranks.len() * size_of::<u64>();
+        let mut stretches: Vec<(u32, EvenRanks)> = Vec::new();
+        let mut rest = ranks.clone();
+        let mut entry = 0;
+        loop {
+            let even = EvenRanks::starting(rest.clone());
+            stretches.push((entry, even));
+            while let Some((rule, rank)) = rest.clone().next()
+                && even.get(rule) == rank
+            {
+                rest.next();
+                entry += 1;
+            }
+            if rest.len() == 0 {
+                break;
+            }
+            if (stretches.len() + 1) * size_of::<(u32, EvenRanks)>() > written_size {
+                return Self::Written(ranks.map(|(_, rank)| rank).collect());
+            }
+        }
+        match stretches[..] {
+            [(_, even)] => Self::Even(even),
+            _ => Self::Stretches(stretches.into()),
         }
     }
 
@@ -1510,14 +1551,20 @@ impl PackedRanks {
     #[inline(always)]
     fn get(&self, rule: u32, entry: impl FnOnce() -> usize) -> u64 {
         match self {
-            Self::Even { first, step } => first.wrapping_add(step.wrapping_mul(u64::from(rule))),
+            Self::Even(even) => even.get(rule),
+            Self::Stretches(stretches) => {
+                let entry = entry();
+                let after = stretches.partition_point(|&(first, _)| first as usize <= entry);
+                stretches[after - 1].1.get(rule)
+            }
             Self::Written(ranks) => ranks[entry()],
         }
     }
 
     fn heap_size(&self) -> usize {
         match self {
-            Self::Even { .. } => 0,
+            Self::Even(_) => 0,
+            Self::Stretches(stretches) => size_of_val::<[(u32, EvenRanks)]>(stretches),
             Self::Written(ranks) => size_of_val::<[u64]>(ranks),
         }
     }
@@ -3896,27 +3943,38 @@ mod tests {
     #[test]
     fn packed_ranks_are_the_ranks_they_were_made_of() {
         let mut order = crate::css::style::order::OrderMaintenance::new();
-        let mut tokens: Vec<_> = (0..1000).map(|_| order.insert_last()).collect();
-        let ranks = |order: &crate::css::style::order::OrderMaintenance, tokens: &[_]| -> Vec<(u32, u64)> {
-            let rank = |(rule, &token)| [(rule as u32, order.rank(token)); 2];
-            tokens.iter().enumerate().flat_map(rank).collect()
+        let tokens: Vec<_> = (0..1000).map(|_| order.insert_last()).collect();
+        // Every rule has two entries.
+        let ranks = |order: &crate::css::style::order::OrderMaintenance, rules: &[(u32, _)]| -> Vec<(u32, u64)> {
+            let rank = |&(rule, token)| [(rule, order.rank(token)); 2];
+            rules.iter().flat_map(rank).collect()
         };
-        let appended = ranks(&order, &tokens);
-        tokens.push(order.insert_before(tokens[500]));
-        let inserted = ranks(&order, &tokens);
-        for (ranks, even) in [
-            (&appended[..], true),
-            (&appended[6..], true),
-            (&inserted, false),
-            (&[], true),
-            (&[(7, 0)], true),
-            (&[(7, u64::MAX), (7, u64::MAX)], true),
-            (&[(3, 10), (5, 13)], false),
-            (&[(3, 10), (4, 9), (5, 11)], false),
-            (&[(5, 0), (6, u64::MAX)], true),
+        let mut rules: Vec<(u32, _)> = (0..).zip(tokens.iter().copied()).collect();
+        let appended = ranks(&order, &rules);
+        // Another sheet took rule numbers before the last rules of this one arrived, twice.
+        for (from, gap) in [(500, 300), (900, 7)] {
+            rules[from..].iter_mut().for_each(|(rule, _)| *rule += gap);
+        }
+        let with_gaps = ranks(&order, &rules);
+        rules.insert(400, (9000, order.insert_before(tokens[400])));
+        let inserted = ranks(&order, &rules);
+        let scrambled: Vec<(u32, u64)> = (0..100).map(|rule| (rule, u64::from(rule * rule))).collect();
+        let entry_size = |ranks: &[(u32, u64)]| std::mem::size_of_val(ranks) / 2;
+        for (ranks, most_bytes) in [
+            (&appended[..], 0),
+            (&appended[7..], 0),
+            (&with_gaps, 5 * 24),
+            (&inserted, 9 * 24),
+            (&scrambled, entry_size(&scrambled)),
+            (&[], 0),
+            (&[(7, 0)], 0),
+            (&[(7, u64::MAX), (7, u64::MAX)], 0),
+            (&[(3, 10), (5, 13)], 16),
+            (&[(3, 10), (4, 9), (5, 11)], 24),
+            (&[(5, 0), (6, u64::MAX)], 0),
         ] {
             let held = PackedRanks::of(ranks.iter().copied());
-            assert_eq!(matches!(held, PackedRanks::Even { .. }), even);
+            assert!(held.heap_size() <= most_bytes, "{} > {most_bytes}", held.heap_size());
             for (entry, &(rule, rank)) in ranks.iter().enumerate() {
                 assert_eq!(held.get(rule, || entry), rank);
             }
