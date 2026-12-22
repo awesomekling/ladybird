@@ -20,7 +20,9 @@ use libweb_html_tokenizer::fragment::ScannedFragment;
 use crate::dom::attributes::ParserAttribute;
 use crate::dom::attributes::RepeatedAttributes;
 use crate::dom::attributes::append_initial_attributes;
+use crate::dom::attributes::exchange_scanned_fragment;
 use crate::dom::attributes::release_qualified_name;
+use crate::dom::attributes::saw_fragment_prefix;
 use crate::dom::element_factory::ElementRegistry;
 use crate::dom::element_factory::create_an_uncustomized_element;
 use crate::dom::element_factory::create_element_in_html_namespace;
@@ -468,12 +470,20 @@ fn try_parse_into_detached_nodes(
     if !can_parse_in_context(context) {
         return false;
     }
-    let Some(fragment) = ScannedFragment::scan(input) else {
+    let document = context.document();
+    let fragment = if ScannedFragment::can_reuse_prefix(input) && saw_fragment_prefix(document, input) {
+        ScannedFragment::scan_with_previous(input, exchange_scanned_fragment(document, None))
+    } else {
+        ScannedFragment::scan(input)
+    };
+    let Some(fragment) = fragment else {
         return false;
     };
-    let document = context.document();
     let registry = ElementRegistry::look_up(document, context);
     build(main_thread, &fragment, input, document, registry, None, top_level_nodes);
+    if fragment.has_reusable_prefix() {
+        exchange_scanned_fragment(document, Some(fragment));
+    }
     true
 }
 

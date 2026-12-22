@@ -1784,7 +1784,8 @@ pub unsafe extern "C" fn rust_dom_shared_element_data_cache_destroy(shared_lists
     // SAFETY: Guaranteed by the caller.
     let mut main_thread = unsafe { main_thread() };
     // SAFETY: Guaranteed by the caller.
-    let SharedElementDataCache { entries } = *unsafe { Box::from_raw(shared_lists.cast::<SharedElementDataCache>()) };
+    let SharedElementDataCache { entries, .. } =
+        *unsafe { Box::from_raw(shared_lists.cast::<SharedElementDataCache>()) };
     for entry in entries {
         if let Some(list) = entry.list {
             list.release(&mut main_thread);
@@ -1795,6 +1796,40 @@ pub unsafe extern "C" fn rust_dom_shared_element_data_cache_destroy(shared_lists
 /// Shared initial attribute lists, indexed by a hash of the names and values of their attributes.
 struct SharedElementDataCache {
     entries: [SharedElementDataEntry; SHARED_ELEMENT_DATA_COUNT],
+    fragment: Option<libweb_html_tokenizer::fragment::ScannedFragment>,
+    fragment_prefix: Option<u64>,
+}
+
+/// Only keep a scan after seeing two fragments that start alike. The hash decides
+/// whether to keep the tape. Reusing any of it still requires comparing the text.
+pub(crate) fn saw_fragment_prefix(document: NodeRef, input: ak::Utf16View<'_>) -> bool {
+    let cache = super::document::shared_element_data_cache(document).cast::<SharedElementDataCache>();
+    // SAFETY: The live document owns the cache. Nothing else borrows it here.
+    let Some(cache) = (unsafe { cache.as_mut() }) else {
+        return false;
+    };
+    let prefix = match input {
+        ak::Utf16View::Latin1(units) => Utf16StringUnits::Latin1(&units[..128]),
+        ak::Utf16View::Utf16(units) => Utf16StringUnits::Utf16(&units[..128]),
+    };
+    let key = units_key_hash(prefix);
+    if cache.fragment_prefix.replace(key) == Some(key) {
+        return true;
+    }
+    cache.fragment = None;
+    false
+}
+
+/// The document keeps the last large fragment alongside its initial attributes, so both
+/// are released together after the parser goes idle.
+pub(crate) fn exchange_scanned_fragment(
+    document: NodeRef,
+    fragment: Option<libweb_html_tokenizer::fragment::ScannedFragment>,
+) -> Option<libweb_html_tokenizer::fragment::ScannedFragment> {
+    let cache = super::document::shared_element_data_cache(document).cast::<SharedElementDataCache>();
+    // SAFETY: The live document owns the cache. Nothing borrows it across a call to the scanner.
+    let cache = unsafe { cache.as_mut() }?;
+    core::mem::replace(&mut cache.fragment, fragment)
 }
 
 /// The number of attribute lists that are kept for new elements to share.
@@ -1829,6 +1864,8 @@ struct SharedElementDataEntry {
 impl SharedElementDataCache {
     const fn new() -> Self {
         Self {
+            fragment: None,
+            fragment_prefix: None,
             entries: [const {
                 SharedElementDataEntry {
                     key: 0,

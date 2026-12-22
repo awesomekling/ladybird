@@ -66,6 +66,24 @@ struct RustHtmlFragmentTape {
     tag_names: Vec<usize>,
     /// One more than the tag slot of each tag in `tags`, by tag id, and 0 for every other tag.
     tag_slots: Vec<u8>,
+    boundaries: Vec<Boundary>,
+}
+
+/// At the end of a top-level element nothing is open and the next text starts a new node.
+/// These are the lengths of the input and the tape at such a point.
+#[derive(Clone, Copy, Default)]
+struct Boundary {
+    offset: u32,
+    operations: u32,
+    attributes: u32,
+    tags: u8,
+}
+
+const REUSABLE_LENGTHS: std::ops::RangeInclusive<usize> = 2048..=65536;
+
+enum Source {
+    Latin1(Box<[u8]>),
+    Utf16(Box<[u16]>),
 }
 
 struct ScannedTag {
@@ -113,21 +131,70 @@ fn keep_as_spare_tape(tape: Box<RustHtmlFragmentTape>) {
 /// the input it was scanned from.
 pub struct ScannedFragment {
     tape: Option<Box<RustHtmlFragmentTape>>,
+    source: Option<Source>,
 }
 
 impl ScannedFragment {
     /// Scans `input`, which gives nothing if it has anything in it that needs the general parser.
     pub fn scan(input: Utf16View<'_>) -> Option<Self> {
-        let mut tape = SPARE_TAPE.take().unwrap_or_default();
+        Self::scan_impl(input, None, false)
+    }
+
+    /// Keep a bounded amount of markup for lists that are rebuilt with a different suffix.
+    pub fn can_reuse_prefix(input: Utf16View<'_>) -> bool {
+        REUSABLE_LENGTHS.contains(&input.len())
+    }
+
+    /// Reuse only complete top-level elements whose input is identical. The document may
+    /// retain the last successful scan. It never keeps DOM nodes or their attribute lists here.
+    pub fn scan_with_previous(input: Utf16View<'_>, previous: Option<Self>) -> Option<Self> {
+        Self::scan_impl(input, previous, Self::can_reuse_prefix(input))
+    }
+
+    fn scan_impl(input: Utf16View<'_>, mut previous: Option<Self>, cache: bool) -> Option<Self> {
+        let mut tape = previous
+            .as_mut()
+            .and_then(|previous| previous.tape.take())
+            .or_else(|| SPARE_TAPE.take())
+            .unwrap_or_default();
+        let source = previous.and_then(|mut previous| previous.source.take());
+        let boundary = match (input, &source) {
+            (Utf16View::Latin1(input), Some(Source::Latin1(old))) => tape.common_prefix(input, old),
+            (Utf16View::Utf16(input), Some(Source::Utf16(old))) => tape.common_prefix(input, old),
+            _ => Boundary::default(),
+        };
         let accepted = match input {
-            Utf16View::Latin1(code_units) => scan(code_units, &mut tape),
-            Utf16View::Utf16(code_units) => scan(code_units, &mut tape),
+            Utf16View::Latin1(code_units) => scan_from(code_units, &mut tape, boundary, cache),
+            Utf16View::Utf16(code_units) => scan_from(code_units, &mut tape, boundary, cache),
         };
         if !accepted {
             keep_as_spare_tape(tape);
             return None;
         }
-        Some(Self { tape: Some(tape) })
+        let source = (cache
+            && !tape.boundaries.is_empty()
+            && tape.operations.capacity() <= MAX_SPARE_TAPE_OPERATIONS
+            && tape.attributes.capacity() <= MAX_SPARE_TAPE_ATTRIBUTES
+            && tape.operations.capacity() * size_of::<RustFfiHtmlFragmentOperation>()
+                + tape.attributes.capacity() * size_of::<RustFfiHtmlFragmentAttribute>()
+                + tape.boundaries.capacity() * size_of::<Boundary>()
+                + match input {
+                    Utf16View::Latin1(units) => size_of_val(units),
+                    Utf16View::Utf16(units) => size_of_val(units),
+                }
+                <= 128 * 1024)
+            .then(|| match input {
+                Utf16View::Latin1(units) => Source::Latin1(units.into()),
+                Utf16View::Utf16(units) => Source::Utf16(units.into()),
+            });
+        Some(Self {
+            tape: Some(tape),
+            source,
+        })
+    }
+
+    pub fn has_reusable_prefix(&self) -> bool {
+        self.source.is_some()
     }
 
     fn tape(&self) -> &RustHtmlFragmentTape {
@@ -238,14 +305,49 @@ fn runs_are_equal<T: CodeUnit>(input: &[T], first: usize, second: usize, length:
     input[first..first + length] == input[second..second + length]
 }
 
+impl RustHtmlFragmentTape {
+    fn common_prefix<T: CodeUnit>(&self, input: &[T], previous: &[T]) -> Boundary {
+        let mut matched = Boundary::default();
+        for &boundary in &self.boundaries {
+            let range = matched.offset as usize..boundary.offset as usize;
+            if input.get(range.clone()) != Some(&previous[range]) {
+                break;
+            }
+            matched = boundary;
+        }
+        matched
+    }
+}
+
+#[cfg(test)]
 fn scan<T: CodeUnit>(input: &[T], tape: &mut RustHtmlFragmentTape) -> bool {
-    tape.operations.clear();
-    tape.attributes.clear();
+    scan_from(input, tape, Boundary::default(), false)
+}
+
+fn scan_from<T: CodeUnit>(
+    input: &[T],
+    tape: &mut RustHtmlFragmentTape,
+    boundary: Boundary,
+    keep_boundaries: bool,
+) -> bool {
+    tape.operations.truncate(boundary.operations as usize);
+    tape.attributes.truncate(boundary.attributes as usize);
     tape.open_elements.clear();
-    for ScannedTag { tag, .. } in tape.tags.drain(..) {
+    for ScannedTag { tag, .. } in tape.tags.drain(usize::from(boundary.tags)..) {
         tape.tag_slots[tag.index()] = 0;
     }
-    tape.tag_names.clear();
+    tape.tag_names.truncate(usize::from(boundary.tags));
+    // A tag in the prefix may have had its first attributes in the part being replaced.
+    for tag in &mut tape.tags {
+        if tag
+            .first_attributes
+            .as_ref()
+            .is_some_and(|run| run.start >= boundary.attributes)
+        {
+            tag.first_attributes = None;
+        }
+    }
+    tape.boundaries.retain(|end| end.offset <= boundary.offset);
     if tape.tag_slots.is_empty() {
         tape.tag_slots.resize(TAG_ID_COUNT, 0);
     }
@@ -255,7 +357,8 @@ fn scan<T: CodeUnit>(input: &[T], tape: &mut RustHtmlFragmentTape) -> bool {
     }
     Scanner {
         input,
-        offset: 0,
+        offset: boundary.offset as usize,
+        keep_boundaries,
         #[cfg(not(test))]
         tag_names: tag_names(),
         tape,
@@ -266,6 +369,7 @@ fn scan<T: CodeUnit>(input: &[T], tape: &mut RustHtmlFragmentTape) -> bool {
 struct Scanner<'a, T> {
     input: &'a [T],
     offset: usize,
+    keep_boundaries: bool,
     #[cfg(not(test))]
     tag_names: &'static [usize; TAG_ID_COUNT],
     tape: &'a mut RustHtmlFragmentTape,
@@ -359,6 +463,14 @@ impl<'a, T: CodeUnit> Scanner<'a, T> {
             .last_mut()
             .expect("an open element is on the tape")
             .close_count += 1;
+        if self.keep_boundaries && self.tape.open_elements.is_empty() {
+            self.tape.boundaries.push(Boundary {
+                offset: self.offset as u32,
+                operations: self.tape.operations.len() as u32,
+                attributes: self.tape.attributes.len() as u32,
+                tags: self.tape.tags.len() as u8,
+            });
+        }
         true
     }
 
@@ -657,6 +769,27 @@ fn known_attribute_name_identity<T: CodeUnit>(name: &[T]) -> usize {
 mod tests {
     use super::RustFfiHtmlFragmentOperationKind::*;
     use super::*;
+
+    #[test]
+    fn reusing_a_prefix_rescans_the_suffix_and_forgets_its_names() {
+        let prefix = "<div><span>one</span></div>".repeat(100);
+        let old = format!("{prefix}<div id='old'><label>two</label></div>tail");
+        let new = format!("{prefix}<div id='new'><strong>three</strong></div>tail");
+        let previous = ScannedFragment::scan_with_previous(Utf16View::Latin1(old.as_bytes()), None).unwrap();
+        assert_eq!(
+            previous.tape().common_prefix(new.as_bytes(), old.as_bytes()).offset as usize,
+            prefix.len()
+        );
+        let input = Utf16View::Latin1(new.as_bytes());
+        let reused = ScannedFragment::scan_with_previous(input, Some(previous)).unwrap();
+        let fresh = ScannedFragment::scan(input).unwrap();
+        assert_eq!(reused.operations(), fresh.operations());
+        assert_eq!(reused.attributes(), fresh.attributes());
+        assert_eq!(reused.tag_names(), fresh.tag_names());
+
+        let invalid = format!("{prefix}<div><b></div>");
+        assert!(ScannedFragment::scan_with_previous(Utf16View::Latin1(invalid.as_bytes()), Some(reused)).is_none());
+    }
 
     /// What the scanner makes of `input`, in tree order with the matching end tags, or `None` if it turns the input down.
     fn scan_to_text<T: CodeUnit>(input: &[T]) -> Option<String> {

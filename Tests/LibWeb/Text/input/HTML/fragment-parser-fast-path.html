@@ -145,6 +145,26 @@ test(() => {
     );
     println("Repeated rows after GC: " + repeated.childElementCount + ", " + intact);
 
+    for (const word of ['alpha', '桜']) {
+        const prefix = ('<div><span>' + word + '</span></div>').repeat(100);
+        host.innerHTML = prefix;
+        host.innerHTML = prefix + '<div id="old"><label>old</label></div>tail';
+        const first = host.firstChild;
+        first.firstChild.textContent = 'modified';
+        observer.observe(host, { childList: true });
+        host.innerHTML = prefix + '<div title="new"><strong>new</strong></div>more';
+        const replacements = observer.takeRecords();
+        observer.disconnect();
+        if (replacements.length !== 1 || replacements[0].removedNodes[0] !== first ||
+            replacements[0].addedNodes[0] !== host.firstChild || first === host.firstChild ||
+            first.isConnected || host.firstChild.textContent !== word || host.lastElementChild.title !== 'new' ||
+            host.lastElementChild.hasAttribute('id') || host.lastChild.data !== 'more')
+            throw new Error('Replacing a repeated prefix must create new nodes and parse the changed suffix');
+        host.innerHTML = prefix + '<div>&amp;</div>';
+        if (host.lastChild.textContent !== '&')
+            throw new Error('A repeated prefix must still allow fallback to the general parser');
+    }
+
     class CustomInput extends HTMLInputElement {}
     customElements.define('fragment-parser-input', CustomInput, { extends: 'input' });
     host.innerHTML = '<input is="fragment-parser-input" value="custom">';
