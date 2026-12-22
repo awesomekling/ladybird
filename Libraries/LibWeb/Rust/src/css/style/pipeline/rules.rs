@@ -481,6 +481,10 @@ impl BucketEntry {
     const SUBJECT_COVERED: u32 = 1 << 26;
     /// [`Self::SUBJECT_COVERED`], where the element's tag is its own ASCII-lowercase form.
     const SUBJECT_COVERED_FOR_A_LOWERCASE_TAG: u32 = 1 << 25;
+    /// The slot has a tail, whose words are otherwise all zero. Only the words of a bucket say so, not the entry on
+    /// its way into one.
+    const HAS_TAIL: u32 = 1 << Self::HAS_TAIL_SHIFT;
+    const HAS_TAIL_SHIFT: u32 = 24;
     /// The bucket's key proves the selector for an element whose tag is its own ASCII-lowercase
     /// form in the required namespace. The selector is a type selector alone, written in ASCII lowercase.
     const COVERED_FOR_A_LOWERCASE_TAG: u32 = 1 << 27;
@@ -490,7 +494,8 @@ impl BucketEntry {
         | Self::HAS_SIBLING_KEY
         | Self::COVERED_FOR_A_LOWERCASE_TAG
         | Self::SUBJECT_COVERED
-        | Self::SUBJECT_COVERED_FOR_A_LOWERCASE_TAG;
+        | Self::SUBJECT_COVERED_FOR_A_LOWERCASE_TAG
+        | Self::HAS_TAIL;
 
     /// The slot of the entry `entry` of `selector`, inside `@scope` where `scoped`.
     fn new(selector: crate::css::selector::Selector<'_>, entry: u32, selector_ref: SelectorRef, scoped: bool) -> Self {
@@ -539,10 +544,14 @@ impl BucketEntry {
 /// The entries reached by each dispatch key.
 ///
 /// A slot is one word for an entry its key proves, its number and flags, which no element reaching
-/// it is rejected from. Any other is [`BUCKET_SLOT_WORDS`] words at fixed places, so a scan rejecting
-/// candidates reads what it rejects on with nothing to decode.
+/// it is rejected from. Any other has a head of [`BUCKET_SLOT_HEAD_WORDS`] words at fixed places, and
+/// a tail of as many, which says the keys of an ancestor or an earlier sibling and the namespace it
+/// requires, so a scan rejecting candidates reads what it rejects on with nothing to decode.
 ///
-/// NB: The buckets of a sheet segment never change once it is built, and take the smaller shape.
+/// NB: The buckets of a sheet segment never change once it is built, and take the smaller shape,
+///     which leaves out the tails saying nothing. The others stand at the end of their bucket, that
+///     of the first slot last, so that a scan steps from head to head by the same distance whatever
+///     has a tail.
 #[derive(Clone)]
 enum BucketsStorage {
     Growing(ExtentMap<DispatchKey, u32>),
@@ -575,7 +584,15 @@ impl Buckets {
             BucketsStorage::Growing(map) => map.get(key),
             BucketsStorage::Frozen(map) => map.get(key),
         };
-        words.map(|words| BucketSlots { words })
+        words.map(|words| self.slots_of(words))
+    }
+
+    #[inline(always)]
+    fn slots_of<'a>(&self, words: &'a [u32]) -> BucketSlots<'a> {
+        BucketSlots {
+            words,
+            tails_at_end: matches!(self.storage, BucketsStorage::Frozen(_)),
+        }
     }
 
     /// The hash [`Self::get_hashed`] takes for `key`.
@@ -591,7 +608,7 @@ impl Buckets {
             BucketsStorage::Growing(map) => map.get(key),
             BucketsStorage::Frozen(map) => map.get_hashed(key, hash),
         };
-        words.map(|words| BucketSlots { words })
+        words.map(|words| self.slots_of(words))
     }
 
     #[cfg(test)]
@@ -618,8 +635,42 @@ impl Buckets {
     fn freeze(&mut self) {
         if let BucketsStorage::Growing(map) = &mut self.storage {
             let taken = std::mem::take(map);
-            self.key_bits = taken.keys().fold(0, |bits, key| bits | dispatch_bloom_bit(*key));
-            self.storage = BucketsStorage::Frozen(FrozenExtentMap::of(taken));
+            let mut bits = 0;
+            let mut packed = ExtentMap::default();
+            let mut tails = Vec::new();
+            for key in taken.keys() {
+                bits |= dispatch_bloom_bit(*key);
+                let words = taken.get(key).unwrap_or_default();
+                let slots = BucketSlots {
+                    words,
+                    tails_at_end: false,
+                };
+                for slot in slots {
+                    if slot.entry & BucketEntry::COVERED != 0 {
+                        packed.push(*key, slot.entry);
+                        continue;
+                    }
+                    let has_tail = *slot.tail != NO_BUCKET_SLOT_TAIL;
+                    if has_tail {
+                        tails.push(*slot.tail);
+                    }
+                    let [first, head @ ..] = *slot.head;
+                    packed.push(
+                        *key,
+                        if has_tail {
+                            first
+                        } else {
+                            first & !BucketEntry::HAS_TAIL
+                        },
+                    );
+                    head.into_iter().for_each(|word| packed.push(*key, word));
+                }
+                for word in tails.drain(..).rev().flatten() {
+                    packed.push(*key, word);
+                }
+            }
+            self.key_bits = bits;
+            self.storage = BucketsStorage::Frozen(FrozenExtentMap::of(packed));
         }
     }
 
@@ -647,16 +698,14 @@ impl Buckets {
             false => slot.subject_bloom,
         };
         let [first_hash, second_hash, third_hash] = slot.ancestor_hashes.packed_words();
-        for word in [
-            slot.entry,
+        let head: BucketSlotWords = [
+            slot.entry | BucketEntry::HAS_TAIL,
             slot.selector.0,
             subject_bloom as u32,
             (subject_bloom >> 32) as u32,
-            first_hash,
-            second_hash,
-            third_hash,
-            slot.sibling_key_or_namespace,
-        ] {
+        ];
+        let tail: BucketSlotWords = [first_hash, second_hash, third_hash, slot.sibling_key_or_namespace];
+        for word in head.into_iter().chain(tail) {
             words.push(key, word);
         }
     }
@@ -684,18 +733,25 @@ impl Buckets {
     }
 }
 
-/// How many words a slot of an entry its key does not prove takes, and where it holds what.
-const BUCKET_SLOT_WORDS: usize = 8;
+/// How many words the head of a slot of an entry its key does not prove takes, as its tail does
+/// where it has one, and where the two hold what.
+const BUCKET_SLOT_HEAD_WORDS: usize = 4;
 const BUCKET_SLOT_SELECTOR: usize = 1;
 const BUCKET_SLOT_BLOOM_LOW: usize = 2;
 const BUCKET_SLOT_BLOOM_HIGH: usize = 3;
-const BUCKET_SLOT_HASHES: usize = 4;
-const BUCKET_SLOT_SIBLING_KEY_OR_NAMESPACE: usize = 7;
+const BUCKET_SLOT_TAIL_SIBLING_KEY_OR_NAMESPACE: usize = 3;
+
+type BucketSlotWords = [u32; BUCKET_SLOT_HEAD_WORDS];
+
+/// The tail of a slot that has none.
+const NO_BUCKET_SLOT_TAIL: BucketSlotWords = [0; BUCKET_SLOT_HEAD_WORDS];
 
 /// The slots of one bucket, as [`Buckets`] holds them.
 #[derive(Clone)]
 pub(super) struct BucketSlots<'a> {
     words: &'a [u32],
+    /// Whether the tails stand at the end of the words, rather than each after its head.
+    tails_at_end: bool,
 }
 
 impl<'a> Iterator for BucketSlots<'a> {
@@ -710,15 +766,27 @@ impl<'a> Iterator for BucketSlots<'a> {
             //     of its ancestors or earlier siblings.
             return Some(BucketSlot {
                 entry: first,
-                words: &[0; BUCKET_SLOT_WORDS],
+                head: &NO_BUCKET_SLOT_TAIL,
+                tail: &NO_BUCKET_SLOT_TAIL,
             });
         }
-        let (words, rest) = self
-            .words
-            .split_first_chunk::<BUCKET_SLOT_WORDS>()
-            .expect("a slot holds the words of a slot");
-        self.words = rest;
-        Some(BucketSlot { entry: first, words })
+        let words = "a slot holds the words of a slot";
+        let (head, rest) = self.words.split_first_chunk().expect(words);
+        let tail;
+        if self.tails_at_end {
+            // NB: Which slots have a tail follows no pattern a branch could be predicted by, and most candidates are
+            //     rejected on their heads: the last words are named without asking whether they are this slot's tail.
+            tail = self.words.last_chunk().expect(words);
+            let tails = ((first >> BucketEntry::HAS_TAIL_SHIFT) & 1) as usize;
+            self.words = &rest[..rest.len() - tails * BUCKET_SLOT_HEAD_WORDS];
+        } else {
+            (tail, self.words) = rest.split_first_chunk().expect(words);
+        }
+        Some(BucketSlot {
+            entry: first,
+            head,
+            tail,
+        })
     }
 }
 
@@ -727,30 +795,37 @@ impl<'a> Iterator for BucketSlots<'a> {
 #[derive(Clone, Copy)]
 pub(super) struct BucketSlot<'a> {
     entry: u32,
-    words: &'a [u32; BUCKET_SLOT_WORDS],
+    head: &'a BucketSlotWords,
+    /// The tail of the slot, where the entry says it has one, or else any words.
+    tail: &'a BucketSlotWords,
 }
 
 impl BucketSlot<'_> {
+    #[inline(always)]
+    fn tail(&self) -> &BucketSlotWords {
+        match self.entry & BucketEntry::HAS_TAIL {
+            0 => &NO_BUCKET_SLOT_TAIL,
+            _ => self.tail,
+        }
+    }
+
     /// The Bloom bits an element has to carry to match the subject compound.
     #[inline(always)]
     pub(super) fn subject_bloom(&self) -> u64 {
-        u64::from(self.words[BUCKET_SLOT_BLOOM_LOW]) | u64::from(self.words[BUCKET_SLOT_BLOOM_HIGH]) << 32
+        u64::from(self.head[BUCKET_SLOT_BLOOM_LOW]) | u64::from(self.head[BUCKET_SLOT_BLOOM_HIGH]) << 32
     }
 
     /// The keys some ancestor of a matching subject necessarily carries.
     #[inline(always)]
     pub(super) fn ancestor_hashes(&self) -> AncestorHashes {
-        AncestorHashes::from_packed_words([
-            self.words[BUCKET_SLOT_HASHES],
-            self.words[BUCKET_SLOT_HASHES + 1],
-            self.words[BUCKET_SLOT_HASHES + 2],
-        ])
+        let &[first, second, third, _] = self.tail();
+        AncestorHashes::from_packed_words([first, second, third])
     }
 
     /// The entry's selector, in the space of the buckets' part, where the entry is not [`Self::covered`].
     #[inline(always)]
     pub(super) fn selector(&self) -> SelectorRef {
-        SelectorRef(self.words[BUCKET_SLOT_SELECTOR])
+        SelectorRef(self.head[BUCKET_SLOT_SELECTOR])
     }
 
     /// The entry's number, from the first of the segment where the buckets are a segment's.
@@ -776,7 +851,7 @@ impl BucketSlot<'_> {
         self.entry & BucketEntry::COVERED != 0
             || (self.entry & BucketEntry::COVERED_FOR_A_LOWERCASE_TAG != 0
                 && lowercase_tag_namespace.is_some_and(|namespace| {
-                    let required = StyleAtomID(self.words[BUCKET_SLOT_SIBLING_KEY_OR_NAMESPACE]);
+                    let required = StyleAtomID(self.tail()[BUCKET_SLOT_TAIL_SIBLING_KEY_OR_NAMESPACE]);
                     required.is_none() || required == namespace
                 }))
     }
@@ -793,16 +868,16 @@ impl BucketSlot<'_> {
     #[inline(always)]
     pub(super) fn sibling_key(&self) -> Option<SiblingKey> {
         (self.entry & BucketEntry::HAS_SIBLING_KEY != 0)
-            .then(|| SiblingKey::from_packed(self.words[BUCKET_SLOT_SIBLING_KEY_OR_NAMESPACE]))
+            .then(|| SiblingKey::from_packed(self.tail()[BUCKET_SLOT_TAIL_SIBLING_KEY_OR_NAMESPACE]))
     }
 
     /// The entry as [`Buckets`] takes it.
     fn entry_to_hold(&self) -> BucketEntry {
         BucketEntry {
             ancestor_hashes: self.ancestor_hashes(),
-            entry: self.entry,
+            entry: self.entry & !BucketEntry::HAS_TAIL,
             selector: self.selector(),
-            sibling_key_or_namespace: self.words[BUCKET_SLOT_SIBLING_KEY_OR_NAMESPACE],
+            sibling_key_or_namespace: self.tail()[BUCKET_SLOT_TAIL_SIBLING_KEY_OR_NAMESPACE],
             subject_bloom: self.subject_bloom(),
         }
     }
@@ -3739,6 +3814,46 @@ mod tests {
         assert_eq!(changes.died().len(), 3);
         assert_eq!(changes.scopes, [scopes[1]]);
         assert_eq!(index.groups.len(), 1);
+    }
+
+    #[test]
+    fn frozen_buckets_hold_the_slots_they_were_made_of() {
+        let entry = |number: u32| BucketEntry {
+            // Some of the slots require nothing past their heads, and some are proven by their key.
+            ancestor_hashes: AncestorHashes::from_packed_words([number % 3, 0, 0]),
+            entry: number | if number % 5 == 4 { BucketEntry::COVERED } else { 0 },
+            selector: SelectorRef(number + 1000),
+            sibling_key_or_namespace: number % 2,
+            subject_bloom: u64::from(number) << 30,
+        };
+        let key = |number: u32| DispatchKey::Class(StyleAtomID(1 + number % 4));
+        let mut buckets = Buckets::default();
+        for number in 0..200 {
+            buckets.push(key(number), &entry(number));
+        }
+        buckets.remove(&key(8), 8);
+        let slots = |buckets: &Buckets| -> Vec<_> {
+            (0..4)
+                .flat_map(|number| buckets.get(&key(number)).expect("the key has a bucket"))
+                .map(|slot| {
+                    let held = slot.entry_to_hold();
+                    let hashes = held.ancestor_hashes.packed_words();
+                    (
+                        held.entry,
+                        held.selector,
+                        held.subject_bloom,
+                        hashes,
+                        held.sibling_key_or_namespace,
+                    )
+                })
+                .collect()
+        };
+        let growing = slots(&buckets);
+        assert_eq!(growing.len(), 199);
+        let size = buckets.heap_size();
+        buckets.freeze();
+        assert_eq!(slots(&buckets), growing);
+        assert!(buckets.heap_size() < size);
     }
 
     #[test]
