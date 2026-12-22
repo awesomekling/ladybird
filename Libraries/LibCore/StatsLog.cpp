@@ -6,6 +6,7 @@
 
 #include <AK/AllocationTrace.h>
 #include <AK/LexicalPath.h>
+#include <AK/Platform.h>
 #include <AK/StringBuilder.h>
 #include <AK/Time.h>
 #include <LibCore/Directory.h>
@@ -25,7 +26,7 @@
 namespace Core {
 
 // NB: Not a static data member, since a thread-local member of a DLL-exported class cannot be exported.
-static constinit thread_local StatsLog* s_instance = nullptr;
+AK_TLS_INITIAL_EXEC static constinit thread_local StatsLog* s_instance = nullptr;
 
 StatsLog* StatsLog::the()
 {
