@@ -63,6 +63,14 @@ impl<T: Clone> SharedPrefixVec<T> {
         base.own.is_empty() && Arc::ptr_eq(&self.shared, &base.shared)
     }
 
+    /// How many elements `is_before` holds for, all of which stand before those it does not.
+    pub(super) fn partition_point(&self, mut is_before: impl FnMut(&T) -> bool) -> usize {
+        match self.shared.last().is_none_or(&mut is_before) {
+            true => self.shared.len() + self.own.partition_point(is_before),
+            false => self.shared.partition_point(is_before),
+        }
+    }
+
     /// The bytes of the vector's own elements.
     pub(super) fn heap_size(&self) -> usize {
         crate::heap_size::vec_bytes(&self.own)
@@ -132,5 +140,7 @@ mod tests {
         document[4] = 7;
         assert_eq!(document.iter().copied().collect::<Vec<_>>(), [1, 2, 3, 6, 7]);
         assert_eq!(base.len(), 3);
+        let below = |bound| document.partition_point(|&value| value < bound);
+        assert_eq!([below(1), below(3), below(4), below(7), below(8)], [0, 2, 3, 4, 5]);
     }
 }

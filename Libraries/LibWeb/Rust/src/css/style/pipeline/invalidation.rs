@@ -135,11 +135,6 @@ struct HeldCompound {
     entry: u32,
     /// Where the compound starts, in the arena of the entry's selector.
     offset: ComponentOffset,
-    /// The compound right of this one, by its number in the part, or `NO_COMPOUND` for the
-    /// subject's.
-    next: u32,
-    /// The compound left of the combinator left of this one, or `NO_COMPOUND`.
-    left: u32,
     /// A key every element matching the compound carries, where it has one.
     required_key: Option<DispatchKey>,
     /// The number the part gives the compound's own tests, alike for every compound of the part
@@ -160,35 +155,39 @@ struct HeldCompound {
     /// The combinator left of the compound, a descendant combinator's where it has none.
     combinator: ReachCombinator,
     /// The `HeldCompound::REACHES_EVERY_SUBJECT` and the other flags.
-    flags: u8,
+    flags: u16,
 }
 
 impl HeldCompound {
     /// Every element matches the compound, which is the subject's.
-    const REACHES_EVERY_SUBJECT: u8 = 1 << 0;
+    const REACHES_EVERY_SUBJECT: u16 = 1 << 0;
     /// The compound evaluates a `:has()`, or a compound left of it does.
-    const READS_RELATIVE: u8 = 1 << 1;
+    const READS_RELATIVE: u16 = 1 << 1;
     /// The entry's rule is inside `@scope`, whose levels its selector is matched with.
-    const SCOPED: u8 = 1 << 2;
+    const SCOPED: u16 = 1 << 2;
     /// The lone name the compound tests is a class's.
-    const LONE_CLASS: u8 = 1 << 3;
+    const LONE_CLASS: u16 = 1 << 3;
     /// The lone name the compound tests is an id's. It is a type's where this and the above are not set.
-    const LONE_ID: u8 = 1 << 4;
+    const LONE_ID: u16 = 1 << 4;
     /// The compound is of a bound of the entry's `@scope` levels, which can be in another arena
     /// than the entry's selector.
-    const IN_BOUND: u8 = 1 << 5;
+    const IN_BOUND: u16 = 1 << 5;
+    /// There is a compound left of the combinator left of this one, which the part numbers next.
+    const HAS_LEFT: u16 = 1 << 6;
+    /// The compound right of this one is the one the part numbered before it.
+    const NEXT_IS_PREVIOUS: u16 = 1 << 7;
+    /// The compound right of this one is another, which the part's `far_nexts` say.
+    const HAS_FAR_NEXT: u16 = 1 << 8;
     const NO_SHAPE: u32 = u32::MAX;
     /// The chain of a compound the entry being collected took, which is numbered once the entry is.
     const CHAIN_PENDING: u32 = u32::MAX - 1;
 
-    fn has(&self, flag: u8) -> bool {
+    fn has(&self, flag: u16) -> bool {
         self.flags & flag != 0
     }
 }
 
-const _: () = assert!(size_of::<HeldCompound>() == 40);
-
-const NO_COMPOUND: u32 = u32::MAX;
+const _: () = assert!(size_of::<HeldCompound>() == 32);
 
 /// The names a compound tests, where it tests nothing else.
 pub(super) enum OperandNames<'a> {
@@ -359,7 +358,7 @@ impl InvalidationMap {
             Some(DispatchKey::TagName(tag)) => facts.tag() == tag || facts.folded_tag() == tag,
             _ => true,
         };
-        carried(self.held(dependency).0.required_key) && compound_carried(self.resolve(dependency, index).1, facts)
+        carried(self.held(dependency).required_key) && compound_carried(self.resolve(dependency, index).1, facts)
     }
 }
 
@@ -933,6 +932,9 @@ pub(super) struct InvalidationPart {
     ancestor_keys: SharedPrefixVec<super::bloom::AncestorHashes>,
     /// The compounds the map holds, by their numbers, with those they lead to and from.
     compounds: SharedPrefixVec<HeldCompound>,
+    /// The compounds whose compound right of them is not the one numbered before them, by their
+    /// numbers, which these run up in, with the number of that compound.
+    far_nexts: SharedPrefixVec<(u32, u32)>,
     /// The names of the compounds testing names alone, each compound's in a run of its own.
     operand_names: SharedPrefixVec<OperandName>,
     /// How many kinds of own tests the compounds the map holds have.
@@ -1155,28 +1157,37 @@ impl InvalidationMap {
         &self.base
     }
 
-    /// The compound `dependency` names, with the number the entries of its part start from.
-    fn held(&self, dependency: Dependency) -> (&HeldCompound, u32) {
+    /// The compound `dependency` names.
+    fn held(&self, dependency: Dependency) -> &HeldCompound {
         let (part, local) = split(dependency.compound.0);
-        let (map, first_entry) = self.part(part);
-        (&map.compounds[local as usize], first_entry)
+        &self.part(part).0.compounds[local as usize]
     }
 
-    /// The compound numbered `local` in the part `of` names, of the entry of `of`.
-    fn in_same_part(of: Dependency, local: u32) -> Option<Dependency> {
-        (local != NO_COMPOUND).then(|| Dependency {
-            entry: of.entry,
-            compound: CompoundID(tag(split(of.compound.0).0, local)),
+    /// The compound right of `held`, which is the compound of `dependency`.
+    #[inline(always)]
+    fn right_of_held(&self, dependency: Dependency, held: &HeldCompound) -> Option<Dependency> {
+        let compound = if held.has(HeldCompound::NEXT_IS_PREVIOUS) {
+            // NB: The numbers of a part are the low bits of a tagged one.
+            CompoundID(dependency.compound.0 - 1)
+        } else if held.has(HeldCompound::HAS_FAR_NEXT) {
+            let (part, local) = split(dependency.compound.0);
+            CompoundID(tag(part, self.part(part).0.far_next_of(local)))
+        } else {
+            return None;
+        };
+        Some(Dependency {
+            entry: dependency.entry,
+            compound,
         })
     }
 
     /// The step left of the compound `link`, as the map worked it out.
     pub(super) fn step(&self, link: Dependency) -> Step {
-        let (held, _) = self.held(link);
+        let held = self.held(link);
         Step {
             entry: link.entry,
             combinator: held.combinator,
-            next: Self::in_same_part(link, held.next),
+            next: self.right_of_held(link, held),
             reaches_every_subject: held.has(HeldCompound::REACHES_EVERY_SUBJECT),
             required_key: held.required_key,
         }
@@ -1185,14 +1196,20 @@ impl InvalidationMap {
     /// The compound right of `dependency`, whose step leads on from an element matching it, or
     /// none for the subject compound.
     pub(super) fn right(&self, dependency: Dependency) -> Option<Dependency> {
-        Self::in_same_part(dependency, self.held(dependency).0.next)
+        self.right_of_held(dependency, self.held(dependency))
     }
 
     /// The combinator left of `dependency`, with the compound left of it, where invalidation
     /// follows one.
     pub(super) fn left(&self, dependency: Dependency) -> Option<(ReachCombinator, Dependency)> {
-        let (held, _) = self.held(dependency);
-        Self::in_same_part(dependency, held.left).map(|left| (held.combinator, left))
+        let held = self.held(dependency);
+        held.has(HeldCompound::HAS_LEFT).then(|| {
+            let left = Dependency {
+                entry: dependency.entry,
+                compound: CompoundID(dependency.compound.0 + 1),
+            };
+            (held.combinator, left)
+        })
     }
 
     /// How many answers of each kind a memo of what one element matches holds: one for each
@@ -1208,7 +1225,7 @@ impl InvalidationMap {
         let (part, local) = split(dependency.compound.0);
         let (compounds, shapes, chains) = self.memo_starts[part];
         let fallback = compounds + local;
-        let (held, _) = self.held(dependency);
+        let held = self.held(dependency);
         let own = if share && held.shape != HeldCompound::NO_SHAPE {
             shapes + held.shape
         } else {
@@ -1219,7 +1236,7 @@ impl InvalidationMap {
         } else {
             fallback
         };
-        (own, (held.left != NO_COMPOUND).then_some(leftwards))
+        (own, held.has(HeldCompound::HAS_LEFT).then_some(leftwards))
     }
 
     /// The names the compound of `dependency` tests, where it tests nothing else, or none.
@@ -1244,7 +1261,7 @@ impl InvalidationMap {
 
     /// Whether the compound of `dependency` evaluates a `:has()`, or a compound left of it does.
     pub(super) fn reads_relative(&self, dependency: Dependency) -> bool {
-        self.held(dependency).0.has(HeldCompound::READS_RELATIVE)
+        self.held(dependency).has(HeldCompound::READS_RELATIVE)
     }
 
     /// The selector of the dependency's entry, and the selector its compound is of, in that or a
@@ -1813,6 +1830,7 @@ impl InvalidationPart {
             + self.lone_by_trigger.heap_size()
             + self.ancestor_keys.heap_size()
             + self.compounds.heap_size()
+            + self.far_nexts.heap_size()
             + self.operand_names.heap_size()
             + self.relative.heap_size()
             + map_bytes(&self.in_relative_argument)
@@ -1829,6 +1847,7 @@ impl InvalidationPart {
             + self.lone_by_trigger.shared_heap_size()
             + self.ancestor_keys.shared_heap_size()
             + self.compounds.shared_heap_size()
+            + self.far_nexts.shared_heap_size()
             + self.operand_names.shared_heap_size()
             + self.relative.shared_heap_size()
     }
@@ -1848,6 +1867,7 @@ impl InvalidationPart {
         self.lone_by_trigger.freeze();
         self.ancestor_keys.freeze();
         self.compounds.freeze();
+        self.far_nexts.freeze();
         self.operand_names.freeze();
         self.relative.freeze();
         self.dependencies = 0;
@@ -1862,6 +1882,7 @@ impl InvalidationPart {
         self.lone_by_trigger.shrink_to_fit();
         self.ancestor_keys.shrink_to_fit();
         self.compounds.shrink_to_fit();
+        self.far_nexts.shrink_to_fit();
         self.operand_names.shrink_to_fit();
         self.relative.shrink_to_fit();
         self.in_relative_argument.shrink_to_fit();
@@ -1885,9 +1906,9 @@ impl InvalidationPart {
         for entry in entries {
             let entry = u32::try_from(entry).expect("rule entry space exhausted");
             if let Some(collected) = selector_of(entry) {
+                let first = builder.next_compound_number();
                 builder.collect_entry(entry, collected);
-                let collected: SmallVec<[u32; 8]> = builder.interned.values().copied().collect();
-                for local in collected {
+                for local in first..builder.next_compound_number() {
                     builder.number_chain(local);
                 }
             }
@@ -2001,6 +2022,14 @@ impl InvalidationPart {
             entry: self.compounds[compound as usize].entry + first_entry,
             compound: CompoundID(tag(part, compound)),
         }
+    }
+
+    /// The compound right of the compound `local`, which is not the one numbered before it.
+    fn far_next_of(&self, local: u32) -> u32 {
+        let place = self.far_nexts.partition_point(|&(compound, _)| compound < local);
+        let (compound, next) = self.far_nexts[place];
+        debug_assert_eq!(compound, local);
+        next
     }
 
     /// The keys some ancestor of an element matching the compound of `held` carries.
@@ -2130,13 +2159,11 @@ impl<'a> PartBuilder<'a> {
     }
 
     /// The compound the selector being collected ends in where it leads on to no compound of its
-    /// rule's, or `NO_COMPOUND`.
-    fn compound_of_collecting_end(&mut self, offset: ComponentOffset) -> u32 {
-        let Some(end) = self.collecting_end else {
-            return NO_COMPOUND;
-        };
+    /// rule's, if any.
+    fn compound_of_collecting_end(&mut self, offset: ComponentOffset) -> Option<u32> {
+        let end = self.collecting_end?;
         if let Some(local) = self.part.chain_ends[end as usize] {
-            return local;
+            return Some(local);
         }
         let local = self.next_compound_number();
         assert!(local <= LOCAL_MASK, "invalidation map space exhausted");
@@ -2145,8 +2172,6 @@ impl<'a> PartBuilder<'a> {
         self.part.compounds.push(HeldCompound {
             entry: self.collecting,
             offset,
-            next: NO_COMPOUND,
-            left: NO_COMPOUND,
             required_key: None,
             shape: HeldCompound::NO_SHAPE,
             chain: HeldCompound::NO_SHAPE,
@@ -2158,7 +2183,7 @@ impl<'a> PartBuilder<'a> {
             },
             flags: 0,
         });
-        local
+        Some(local)
     }
 
     /// The fact the selector of an entry is the one name of, with a pseudo-element at most: an id
@@ -2216,10 +2241,11 @@ impl<'a> PartBuilder<'a> {
             return held.chain;
         }
         let combinator = held.combinator;
-        let left = held.left;
+        // NB: A chain is pending only where there is a compound to the left.
+        let left = local + 1;
         let first = &self.part.compounds[left as usize];
         let shape = first.shape;
-        let rest = (first.left != NO_COMPOUND).then(|| self.number_chain(left));
+        let rest = first.has(HeldCompound::HAS_LEFT).then(|| self.number_chain(left));
         let chain = if shape == HeldCompound::NO_SHAPE || rest == Some(HeldCompound::NO_SHAPE) {
             HeldCompound::NO_SHAPE
         } else {
@@ -2233,7 +2259,8 @@ impl<'a> PartBuilder<'a> {
     }
 
     /// The number of the compound of the selector being collected starting at `offset`, which the
-    /// map holds from here on with the compounds it leads to and from.
+    /// map holds from here on with the compounds it leads to and from: the ones right of it are
+    /// numbered before it, and the one left of it right after it.
     fn intern(&mut self, offset: ComponentOffset) -> CompoundID {
         if let Some(&local) = self.interned.get(&offset) {
             return CompoundID(local);
@@ -2245,10 +2272,21 @@ impl<'a> PartBuilder<'a> {
         let root_selector = root.view();
         let compound = root_selector.at_compound(offset);
         let first = compound.first_compound();
-        let next = right_of(root_selector, compound).map(|right| right.offset());
+        let right = right_of(root_selector, compound).map(|right| right.offset());
         let left = combinator_left_of(compound).map(|(combinator, left)| (combinator, left.offset()));
+        let next = match right {
+            Some(right) => {
+                let next = self.intern(right).0;
+                // The compound right of this one has it left of it, mostly, and took it too.
+                if let Some(&local) = self.interned.get(&offset) {
+                    return CompoundID(local);
+                }
+                Some(next)
+            }
+            None => self.compound_of_collecting_end(offset),
+        };
         let mut flags = 0;
-        if next.is_none() && self.collecting_end.is_none() && matches_every_element(&first) {
+        if right.is_none() && self.collecting_end.is_none() && matches_every_element(&first) {
             flags |= HeldCompound::REACHES_EVERY_SUBJECT;
         }
         if self.collecting_bound.is_some() {
@@ -2260,8 +2298,19 @@ impl<'a> PartBuilder<'a> {
         if scoped {
             flags |= HeldCompound::SCOPED;
         }
-        let local = u32::try_from(self.part.compounds.len()).expect("invalidation map space exhausted");
+        let local = self.next_compound_number();
         assert!(local <= LOCAL_MASK, "invalidation map space exhausted");
+        if left.is_some() {
+            flags |= HeldCompound::HAS_LEFT;
+        }
+        match next {
+            Some(next) if next + 1 == local => flags |= HeldCompound::NEXT_IS_PREVIOUS,
+            Some(next) => {
+                flags |= HeldCompound::HAS_FAR_NEXT;
+                self.part.far_nexts.push((local, next));
+            }
+            None => {}
+        }
         let required_key = required_key(&first).filter(is_probed);
         // A selector with ::part() or ::slotted() can match an implied universal outside
         // the default namespace. Keep its answers separate from ordinary selectors.
@@ -2298,8 +2347,6 @@ impl<'a> PartBuilder<'a> {
         self.part.compounds.push(HeldCompound {
             entry: self.collecting,
             offset,
-            next: NO_COMPOUND,
-            left: NO_COMPOUND,
             required_key,
             shape,
             // NB: The compounds of a `@scope` bound leave the interned ones before chains are numbered, and share none.
@@ -2314,13 +2361,12 @@ impl<'a> PartBuilder<'a> {
             flags,
         });
         self.interned.insert(offset, local);
-        let next = match next {
-            Some(next) => self.intern(next).0,
-            None => self.compound_of_collecting_end(offset),
-        };
-        let left = left.map_or(NO_COMPOUND, |(_, left)| self.intern(left).0);
-        let held = &mut self.part.compounds[local as usize];
-        (held.next, held.left) = (next, left);
+        if let Some((_, left)) = left {
+            // NB: A compound another way led to first is taken again, to stand after this one.
+            self.interned.remove(&left);
+            let left = self.intern(left).0;
+            assert_eq!(left, local + 1, "the compound left of one is numbered after it");
+        }
         CompoundID(local)
     }
 
