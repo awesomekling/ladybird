@@ -1798,7 +1798,7 @@ struct SharedElementDataCache {
 }
 
 /// The number of attribute lists that are kept for new elements to share.
-const SHARED_ELEMENT_DATA_COUNT: usize = 64;
+const SHARED_ELEMENT_DATA_COUNT: usize = 128;
 
 // NB: The entry of a key is picked by the top bits of the key, see SharedElementDataCache::entry_index().
 const _: () = assert!(SHARED_ELEMENT_DATA_COUNT.is_power_of_two() && SHARED_ELEMENT_DATA_COUNT > 1);
