@@ -135,5 +135,13 @@
             }
         }
         println(`errors thrown by setters of the frame: ${setterErrorsOfTheFrame}`);
+
+        const rows = '[' + Array(12).fill('{"x":1}').join() + ']';
+        const localRows = JSON.parse(rows);
+        const frameRows = other.JSON.parse(rows);
+        const localRowsAgain = JSON.parse(rows);
+        println(`JSON records of the parent: ${Object.getPrototypeOf(localRows[0]) === Object.prototype}`);
+        println(`JSON records of the frame: ${Object.getPrototypeOf(frameRows[0]) === other.Object.prototype}`);
+        println(`JSON records back in the parent: ${Object.getPrototypeOf(localRowsAgain[0]) === Object.prototype}`);
     });
 </script>

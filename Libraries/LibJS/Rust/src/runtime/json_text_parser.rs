@@ -38,6 +38,7 @@ use crate::utf16::{
 /// The code units of a JSON text: ASCII bytes or UTF-16 code units.
 trait CodeUnit: Copy + Eq + Hash + From<u8> + Into<u32> + 'static {
     fn make_primitive_string(vm: &Vm, units: &[Self]) -> Gc<PrimitiveString>;
+    fn copy_text(units: &[Self]) -> Utf16String;
     fn make_fly_string(units: &[Self]) -> Utf16FlyString;
     fn equals_utf16_view(units: &[Self], view: Utf16View<'_>) -> bool;
 
@@ -104,6 +105,10 @@ fn slices_equal_fast<C: CodeUnit>(lhs: &[C], rhs: &[C]) -> bool {
 impl CodeUnit for u8 {
     fn make_primitive_string(vm: &Vm, units: &[u8]) -> Gc<PrimitiveString> {
         PrimitiveString::create_from_ascii(vm, units)
+    }
+
+    fn copy_text(units: &[Self]) -> Utf16String {
+        Utf16String::from_ascii(units)
     }
 
     fn make_fly_string(units: &[u8]) -> Utf16FlyString {
@@ -176,6 +181,10 @@ impl CodeUnit for u16 {
         PrimitiveString::create(vm, Utf16String::from_utf16(units))
     }
 
+    fn copy_text(units: &[Self]) -> Utf16String {
+        Utf16String::from_utf16(units)
+    }
+
     fn make_fly_string(units: &[u16]) -> Utf16FlyString {
         Utf16FlyString::from_utf16(units)
     }
@@ -225,7 +234,21 @@ pub struct JsonParseCache {
     values: RefCell<Vec<Value>>,
     tables: Cell<Option<Box<JsonParseTables>>>,
     strings: StringValueCache,
+    records: RefCell<RecordArray>,
 }
+
+/// An array of objects with the same shape and only primitive values. Keep the
+/// values in slot order, never the objects that script can mutate.
+#[derive(Default)]
+struct RecordArray {
+    text: Utf16String,
+    shape: Option<Gc<Shape>>,
+    values: Vec<Value>,
+}
+
+// SAFETY: Only the VM's JSON cache holds this snapshot. It discards the entire
+// snapshot on every collection, before dead or moved pointers could be read.
+unsafe impl SweptAfterCollection for RecordArray {}
 
 impl JsonParseCache {
     /// Give back the buffers that can be as large as the largest array or object parsed by this VM.
@@ -233,6 +256,7 @@ impl JsonParseCache {
         // NB: A parser takes its tables out of the cache until it finishes. Its values stay in the cache so the
         //     collector can trace them, and the parser may have borrowed them when the collection started.
         self.tables.set(None);
+        self.records.take();
         if let Ok(mut values) = self.values.try_borrow_mut()
             && values.is_empty()
         {
@@ -243,11 +267,12 @@ impl JsonParseCache {
     /// Takes the string values that died in this collection out of the cache of them.
     pub(crate) fn remove_dead_strings(&self, sweep: &Sweep<'_>) {
         self.strings.remove_dead_strings(sweep);
+        self.records.take();
     }
 }
 
-// SAFETY: The values being parsed are the only cells the cache keeps alive; its keys are strings, its shapes are
-// weak, and each collection takes the dead ones out of its string values.
+// SAFETY: The values being parsed are the only strong edges. The other tables
+// hold weak references and the record array is discarded on every collection.
 unsafe impl Trace for JsonParseCache {
     fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         // SAFETY: Nothing writes the values while a collection traces them.
@@ -829,6 +854,82 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         (object, None)
     }
 
+    // Storage and messaging APIs often supply the same JSON more than once. Compare
+    // the whole array, including its closing bracket, before skipping any parsing.
+    fn try_reuse_record_array(&mut self, first_value: usize) -> bool {
+        let records = self.vm.json_parse_cache().records.borrow();
+        let Some(shape) = records.shape else {
+            return false;
+        };
+        let text = Utf16View::of_string(&records.text);
+        let Some(input) = self.units[self.position..].get(..text.length_in_code_units()) else {
+            return false;
+        };
+        if shape.realm() != self.realm || !C::equals_utf16_view(input, text) {
+            return false;
+        }
+        self.position += input.len();
+
+        // The first allocation can collect and discard the snapshot. Put the
+        // values on the parser's traced stack first, then replace each row
+        // with its new object, overwriting only values we have already used.
+        let width = shape.property_count() as usize;
+        let count = records.values.len() / width;
+        self.values.borrow_mut().extend_from_slice(&records.values);
+        drop(records);
+        for index in 0..count {
+            let object = Object::create_with_premade_shape(self.vm, shape);
+            let mut values = self.values.borrow_mut();
+            let start = first_value + index * width;
+            object.initialize_direct_values(&values[start..start + width]);
+            values[first_value + index] = Value::from_object(object);
+        }
+        self.values.borrow_mut().truncate(first_value + count);
+        true
+    }
+
+    fn remember_record_array(&self, start: usize, first_value: usize) {
+        let input = &self.units[start..self.position];
+        let values = self.values.borrow();
+        let elements = &values[first_value..];
+        if elements.len() < 8 || input.len() > 16 * 1024 || !elements[0].is_object() {
+            return;
+        }
+        // Only the ordinary, non-indexed properties of a predicted shape can
+        // be reproduced by copying the slots into fresh objects.
+        let slot = self.object_depth & (PREDICTED_OBJECT_SLOTS - 1);
+        let Some(predicted) = &self.predicted_objects[slot] else {
+            return;
+        };
+        let shape = predicted.shape;
+        let width = shape.property_count();
+        if width == 0 || elements.len() * width as usize > 4096 {
+            return;
+        }
+        let mut records = self.vm.json_parse_cache().records.borrow_mut();
+        records.shape = None;
+        records.values.clear();
+        records.values.reserve(elements.len() * width as usize);
+        for &element in elements {
+            if !element.is_object() {
+                return;
+            }
+            let object = element.as_object();
+            if object.shape() != shape || object.indexed_array_like_size() != 0 {
+                return;
+            }
+            for index in 0..width {
+                let value = object.get_direct(index);
+                if value.is_object() {
+                    return;
+                }
+                records.values.push(value);
+            }
+        }
+        records.text = C::copy_text(input);
+        records.shape = Some(shape);
+    }
+
     fn parse_array(&mut self) -> ThrowCompletionOr<Value> {
         // NB: Deeply nested texts would otherwise run out of stack.
         if self.vm.did_reach_stack_space_limit() {
@@ -837,30 +938,35 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
                 .throw_completion(ErrorKind::InternalError, ErrorType::CallStackSizeExceeded, &[]);
         }
 
-        self.position += 1;
+        let start = self.position;
         let first_value = self.values.borrow().len();
-        self.skip_whitespace();
-        if self.peek() == Some(0x5D) {
+        if !self.try_reuse_record_array(first_value) {
             self.position += 1;
-            return Ok(Value::from_object(Array::create(self.vm, self.realm, 0, None).must()));
-        }
-        loop {
-            let value = self.parse_value()?;
-            self.values.borrow_mut().push(value);
             self.skip_whitespace();
-            match self.peek() {
-                Some(0x2C) => {
-                    self.position += 1;
-                }
-                Some(0x5D) => {
-                    self.position += 1;
-                    break;
-                }
-                _ => return json_malformed(self.vm),
+            if self.peek() == Some(0x5D) {
+                self.position += 1;
+                return Ok(Value::from_object(Array::create(self.vm, self.realm, 0, None).must()));
             }
+            loop {
+                let value = self.parse_value()?;
+                self.values.borrow_mut().push(value);
+                self.skip_whitespace();
+                match self.peek() {
+                    Some(0x2C) => {
+                        self.position += 1;
+                    }
+                    Some(0x5D) => {
+                        self.position += 1;
+                        break;
+                    }
+                    _ => return json_malformed(self.vm),
+                }
+            }
+
+            // NB: The elements become the packed indexed storage of the array in one step.
+            self.remember_record_array(start, first_value);
         }
 
-        // NB: The elements become the packed indexed storage of the array in one step.
         let array = Array::create(self.vm, self.realm, 0, None).must();
         array.set_packed_indexed_property_elements(&self.values.borrow()[first_value..]);
         self.values.borrow_mut().truncate(first_value);

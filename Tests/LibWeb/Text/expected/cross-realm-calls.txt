@@ -11,3 +11,6 @@ errors thrown by native functions of the frame in a callee: 200
 errors thrown by getters of the frame: 200
 setters of the frame: 200
 errors thrown by setters of the frame: 200
+JSON records of the parent: true
+JSON records of the frame: true
+JSON records back in the parent: true

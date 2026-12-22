@@ -137,3 +137,44 @@ test("repeated object shapes keep each object's property values in order", () =>
     ]);
     expect(Object.keys(objects[5])).toEqual(["0", "a", "b"]);
 });
+
+test("repeated arrays of records produce independent objects", () => {
+    for (const word of ["alpha", "私"]) {
+        const row = `{"__proto__":null,"x":-0,"word":"${word}","ready":true}`;
+        const text = "[" + Array(12).fill(row).join() + "]";
+        const first = JSON.parse(text);
+        first[3].word = "changed";
+        delete first[0].x;
+        first.shift();
+        for (const array of [JSON.parse(text), JSON.parse(`{"rows":${text}}`).rows]) {
+            expect(array).not.toBe(first);
+            expect(array).toHaveLength(12);
+            expect(array[0]).not.toBe(array[1]);
+            expect(array[2]).not.toBe(first[2]);
+            expect(array[2].word).toBe(word);
+            expect(array[0].x).toBe(-0);
+            expect(array[0].__proto__).toBeNull();
+            expect(Object.getPrototypeOf(array[0])).toBe(Object.prototype);
+            expect(Object.keys(array[0])).toEqual(["__proto__", "x", "word", "ready"]);
+        }
+        const collected = collectGarbageOnEveryAllocation(() => JSON.parse(text));
+        expect(collected[2].word).toBe(word);
+        expect(collected[2]).not.toBe(first[2]);
+        gc();
+        expect(JSON.parse(text)[2].word).toBe(word);
+        expect(() => JSON.parse(text + "x")).toThrow(SyntaxError);
+        expect(JSON.parse(text.replace(word, "other"))[0].word).toBe("other");
+    }
+});
+
+test("repeated JSON records preserve indexed and nested properties", () => {
+    for (const first of ['{"a":1,"0":"extra"}', '{"a":{"x":1}}', '{"a":[1]}']) {
+        const text = "[" + first + ',{"a":2}'.repeat(10) + "]";
+        const old = JSON.parse(text);
+        const fresh = JSON.parse(text);
+        expect(fresh).toEqual(old);
+        expect(fresh[0]).not.toBe(old[0]);
+        if (typeof old[0].a === "object")
+            expect(fresh[0].a).not.toBe(old[0].a);
+    }
+});
