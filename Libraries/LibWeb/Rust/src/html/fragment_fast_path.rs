@@ -404,6 +404,7 @@ fn build(
                 let name = unsafe { tag_interface.qualified_name.as_ref() };
                 let element =
                     create_an_uncustomized_element(main_thread, document, tag_interface.constructor, name, registry);
+                let mut needs_reset = tag_interface.resettable;
                 if operation.length > 0 {
                     // OPTIMIZATION: An input element leaves the steps for its checked and value attributes to the reset
                     //               algorithm, which runs below. The scanner only takes the Text and Checkbox states.
@@ -416,10 +417,13 @@ fn build(
                     let start = operation.start as usize;
                     let retained = start < lists.len();
                     let repeated = lists.get_mut(start).unwrap_or(&mut tag_interface.repeated_attributes);
-                    if !repeated
-                        .as_ref()
-                        .is_some_and(|run| run.try_adopt(main_thread, element, operation.start))
+                    if let Some(run) = repeated.as_ref()
+                        && run.try_adopt(main_thread, element, operation.start)
                     {
+                        if run.sets_text_value() {
+                            needs_reset = false;
+                        }
+                    } else {
                         element_attributes.clear();
                         for attribute in &attributes[start..start + operation.length as usize] {
                             let value = find_or_make_string(
@@ -495,7 +499,7 @@ fn build(
                 }
                 // OPTIMIZATION: The element is new, not connected and not styled, so the reset skips the steps that can
                 //               do nothing for it.
-                if tag_interface.resettable {
+                if needs_reset {
                     run_reset_algorithm_of_new_element(main_thread, element);
                 }
                 match parent {

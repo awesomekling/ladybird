@@ -157,6 +157,29 @@ pub(crate) fn repeated_type_attribute(input: &ElementCore) -> Option<u8> {
     initial_type(last.value().units())
 }
 
+/// The fragment parser can give a new text input its reset value directly if its only other attributes
+/// are IDs and classes. It has no selection, automatic directionality, checkedness or dirty flags to
+/// update. Keep the index in the shared list only if sanitization leaves the value alone.
+pub(crate) fn repeated_text_value_index(input: &ElementCore) -> Option<u8> {
+    let mut index = None;
+    for (i, attribute) in input.attributes().iter().enumerate() {
+        let name = attribute.name();
+        if name.namespace().is_some() {
+            return None;
+        }
+        match name.local_name().units() {
+            Utf16StringUnits::Ascii(b"id" | b"class") => {}
+            Utf16StringUnits::Ascii(b"value")
+                if index.is_none() && !crate::html::input::has_newline(attribute.value().units()) =>
+            {
+                index = Some(u8::try_from(i).ok()?);
+            }
+            _ => return None,
+        }
+    }
+    index
+}
+
 /// With no earlier value or checked attribute there is nothing to copy back on a type change.
 /// Only the fragment parser leaves later attributes to reset, see type_attribute_changed().
 pub(crate) fn initial_parser_type(input: NodeRef, value: Utf16StringUnits<'_>) -> Option<u8> {

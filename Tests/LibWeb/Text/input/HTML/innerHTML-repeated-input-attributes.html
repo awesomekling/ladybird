@@ -50,6 +50,22 @@
             println(JSON.stringify([input.type, input.value, input.defaultValue, input.checked]));
         }
 
+        // A retained attribute list supplies a fresh value and clean flags on every parse.
+        for (const attributes of ['class="x" value="initial text"', 'value="initial text" id="field"', 'value="a\nb"', 'value="c" checked']) {
+            const markup = ('<input ' + attributes + '>').repeat(6);
+            for (let i = 0; i < 4; ++i) {
+                container.innerHTML = markup;
+                const edited = container.firstElementChild;
+                edited.value = "edited";
+                edited.defaultValue = "new default";
+            }
+            const input = container.lastElementChild;
+            println(JSON.stringify([input.value, input.defaultValue, input.checked, input.selectionStart, input.selectionEnd]));
+            input.defaultValue = "next";
+            input.defaultChecked = !input.defaultChecked;
+            println(JSON.stringify([input.value, input.checked, container.firstElementChild.value]));
+        }
+
         // The style attribute still needs its own steps after setting the initial type.
         container.innerHTML = '<input type="checkbox" checked style="color: red">'.repeat(6);
         const choice = container.lastElementChild;

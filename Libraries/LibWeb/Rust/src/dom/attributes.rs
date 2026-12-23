@@ -91,6 +91,7 @@ use crate::html::input_attributes;
 use crate::html::named_properties;
 use crate::html::named_properties::ChangedAttribute;
 use crate::html::reflected_token_lists;
+use crate::html::text_control::text_control_core;
 use crate::stage::MainThread;
 use crate::svg::reflected_objects;
 use ak::Utf16StringUnits;
@@ -1423,6 +1424,7 @@ pub unsafe extern "C" fn rust_dom_append_an_attribute(
 enum SharedAttributeSteps {
     None,
     SetInputType(u8),
+    SetTextValue(u8),
     RunLast,
 }
 
@@ -1461,6 +1463,10 @@ impl SharedAttributeSteps {
         match self {
             Self::None => {}
             Self::SetInputType(state) => core.set_class_state(state),
+            Self::SetTextValue(index) => {
+                let value = core.attributes()[usize::from(index)].value().to_utf16_string();
+                text_control_core(&element).replace_value(value);
+            }
             Self::RunLast => {
                 // The reference we hold to the list keeps both the name and the value alive,
                 // even if the steps change the element's attributes.
@@ -1497,6 +1503,11 @@ pub(crate) struct RepeatedAttributes {
 }
 
 impl RepeatedAttributes {
+    /// Whether adopting this list also set the new input's reset value.
+    pub(crate) fn sets_text_value(&self) -> bool {
+        matches!(self.steps, SharedAttributeSteps::SetTextValue(_))
+    }
+
     /// Move this unchanged run to its new offset on the tape.
     pub(crate) fn set_start(&mut self, start: u32) {
         self.start = start;
@@ -1651,6 +1662,10 @@ pub(crate) unsafe fn append_initial_attributes(
             class: element.class_id(),
             steps: match initial_type {
                 Some(state) => SharedAttributeSteps::SetInputType(state),
+                None if skip == count && element.class_id() == NodeClassId::HTMLInputElement => {
+                    input_attributes::repeated_text_value_index(core)
+                        .map_or(SharedAttributeSteps::None, SharedAttributeSteps::SetTextValue)
+                }
                 None => SharedAttributeSteps::for_last_attribute(element, core, skip < count),
             },
             list,
