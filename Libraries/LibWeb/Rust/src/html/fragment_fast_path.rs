@@ -135,20 +135,28 @@ pub(crate) fn newline_then_spaces_string(length: usize) -> Utf16String {
 
 // The longest string of one byte code units that is stored in place, see AK::Detail::MAX_SHORT_STRING_BYTE_COUNT.
 const MAX_SHORT_STRING_BYTE_COUNT: usize = size_of::<usize>() - 1;
-const RECENT_LONG_STRING_SLOT_COUNT_BITS: usize = 4;
-const RECENT_LONG_STRING_SLOT_COUNT: usize = 1 << RECENT_LONG_STRING_SLOT_COUNT_BITS;
+// Keep at most 16 KiB of string data with a retained Latin-1 scan.
+const RETAINED_SLOTS: usize = 256;
+const MAX_RETAINED_LENGTH: usize = 64;
 
 // OPTIMIZATION: Markup repeats some attribute values and texts that are too long for a short string, such as a type, a
 //               class or a title that is both the text of a label and the value of an input. Some such strings made
 //               from Latin-1 input are kept, and one that holds the same code units is shared instead of allocating
 //               another.
-#[derive(Default)]
-struct RecentLongStrings {
-    strings: [Option<Utf16String>; RECENT_LONG_STRING_SLOT_COUNT],
-    last_code_units: [u64; RECENT_LONG_STRING_SLOT_COUNT],
+struct RecentLongStrings<const SLOTS: usize> {
+    strings: [Option<Utf16String>; SLOTS],
+    last_code_units: [u64; SLOTS],
 }
 
-impl RecentLongStrings {
+impl<const SLOTS: usize> RecentLongStrings<SLOTS> {
+    fn new() -> Self {
+        const { assert!(SLOTS.is_power_of_two() && SLOTS > 1) };
+        Self {
+            strings: [const { None }; SLOTS],
+            last_code_units: [0; SLOTS],
+        }
+    }
+
     fn find_or_make(&mut self, code_units: &[u8], make_string: impl FnOnce() -> Utf16String) -> Utf16String {
         if code_units.len() <= MAX_SHORT_STRING_BYTE_COUNT {
             return make_string();
@@ -167,7 +175,7 @@ impl RecentLongStrings {
         );
         // NB: The top bits of the product depend on every bit of the word.
         let index = ((last_code_units ^ code_units.len() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            >> (64 - RECENT_LONG_STRING_SLOT_COUNT_BITS)) as usize;
+            >> (64 - SLOTS.ilog2())) as usize;
         if self.last_code_units[index] == last_code_units
             && let Some(string) = &self.strings[index]
             && matches!(string.as_units(), Utf16StringUnits::Ascii(units) | Utf16StringUnits::Latin1(units) if units == code_units)
@@ -226,6 +234,7 @@ const MAX_KNOWN_ATTRIBUTE_NAMES: usize = 16;
 pub(crate) struct PreparedFragment {
     scan: ScannedFragment,
     lists: Vec<Option<RepeatedAttributes>>,
+    strings: Option<Box<RecentLongStrings<RETAINED_SLOTS>>>,
 }
 
 impl PreparedFragment {
@@ -238,11 +247,14 @@ impl PreparedFragment {
             return Some(Self {
                 scan: ScannedFragment::scan(input)?,
                 lists: Vec::new(),
+                strings: None,
             });
         }
         let mut lists = Vec::new();
+        let mut strings = None;
         let previous = exchange_scanned_fragment(cache_owner, None).map(|previous| {
             lists = previous.lists;
+            strings = previous.strings;
             previous.scan
         });
         let scan = ScannedFragment::scan_with_previous(input, previous);
@@ -284,7 +296,13 @@ impl PreparedFragment {
         if scan.has_reusable_prefix() {
             lists.resize_with(keep, || None);
         }
-        Some(Self { scan, lists })
+        // The contents are compared on every hit, including for runs that moved or changed.
+        if scan.has_reusable_prefix() && matches!(input, Utf16View::Latin1(_)) {
+            strings.get_or_insert_with(|| Box::new(RecentLongStrings::new()));
+        } else {
+            strings = None;
+        }
+        Some(Self { scan, lists, strings })
     }
 
     fn finish(self, main_thread: &mut MainThread<'_>, cache_owner: NodeRef) {
@@ -327,12 +345,19 @@ fn build(
     let mut parent = initial_parent;
     let allocations = ParserAllocations::new(&document);
 
-    let mut recent_long_strings = RecentLongStrings::default();
+    let mut recent_long_strings = RecentLongStrings::<16>::new();
     let mut find_or_make_string = |start: u32, length: u32, is_ascii: bool| match input {
-        Utf16View::Latin1(units) => recent_long_strings
-            .find_or_make(&units[start as usize..(start + length) as usize], || {
-                make_string(input, start, length, is_ascii)
-            }),
+        Utf16View::Latin1(units) => {
+            let code_units = &units[start as usize..(start + length) as usize];
+            let make = || make_string(input, start, length, is_ascii);
+            if code_units.len() <= MAX_RETAINED_LENGTH
+                && let Some(strings) = &mut prepared.strings
+            {
+                strings.find_or_make(code_units, make)
+            } else {
+                recent_long_strings.find_or_make(code_units, make)
+            }
+        }
         Utf16View::Utf16(_) => make_string(input, start, length, is_ascii),
     };
 
@@ -345,7 +370,9 @@ fn build(
 
     // Every tag name on the tape belongs to an element we will make, and the scanner
     // numbers them in order of appearance. Resolve them in that order once.
-    let PreparedFragment { scan: fragment, lists } = prepared;
+    let PreparedFragment {
+        scan: fragment, lists, ..
+    } = prepared;
     let mut tag_interfaces = Vec::with_capacity(fragment.tag_names().len());
     for &tag_name in fragment.tag_names() {
         // NB: The name is held until the nodes are built.
