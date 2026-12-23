@@ -876,19 +876,33 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         } else {
             (text, records.values.as_slice())
         };
-        let Some(input) = self.units[start..].get(..text.length_in_code_units()) else {
-            return false;
-        };
-        if shape.realm() != self.realm || !C::equals_utf16_view(input, text) {
+        if shape.realm() != self.realm {
             return false;
         }
-        self.position = start + input.len();
+        let matches = |text: Utf16View<'_>| {
+            self.units[start..]
+                .get(..text.length_in_code_units())
+                .is_some_and(|input| C::equals_utf16_view(input, text))
+        };
 
-        // The first allocation can collect and discard the snapshot. Put the
-        // values on the parser's traced stack first, then replace each row
-        // with its new object, overwriting only values we have already used.
-        let count = slots.len() / width;
-        self.values.borrow_mut().extend_from_slice(slots);
+        // The first allocation can collect and discard either snapshot. Copy the
+        // values to the parser's traced stack first, then replace each row with
+        // its new object, overwriting only values we have already used.
+        let (length, count) = if matches(text) {
+            self.values.borrow_mut().extend_from_slice(slots);
+            (text.length_in_code_units(), slots.len() / width)
+        } else if row.is_none()
+            && let Some(array) =
+                self.vm
+                    .json_stringify_cache()
+                    .copy_record_values(shape, matches, &mut self.values.borrow_mut())
+        {
+            // An edit may have been serialized since this array was last parsed.
+            array
+        } else {
+            return false;
+        };
+        self.position = start + length;
         drop(records);
         for index in 0..count {
             let object = Object::create_with_premade_shape(self.vm, shape);

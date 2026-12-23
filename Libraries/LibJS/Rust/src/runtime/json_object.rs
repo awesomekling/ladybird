@@ -486,6 +486,37 @@ impl JsonStringifyCache {
         }
     }
 
+    /// The parser already knows this shape describes ordinary enumerable properties in slot order.
+    /// If this is the exact array we serialized, copy its primitive values to the parser's traced
+    /// stack before it allocates any objects. Non-finite numbers and -0 do not survive a round trip.
+    pub(super) fn copy_record_values(
+        &self,
+        shape: Gc<Shape>,
+        matches: impl FnOnce(Utf16View<'_>) -> bool,
+        values: &mut Vec<Value>,
+    ) -> Option<(usize, usize)> {
+        let entries = self.entries.borrow();
+        let records = &entries.records;
+        if records.shape != Some(shape) {
+            return None;
+        }
+        let text = Utf16View::of_string(&records.text);
+        if !matches(text)
+            || records
+                .values
+                .iter()
+                .any(|value| value.is_number() && (!value.is_finite_number() || value.is_negative_zero()))
+        {
+            return None;
+        }
+        debug_assert_eq!(
+            records.values.len(),
+            records.ranges.len() * shape.property_count() as usize
+        );
+        values.extend_from_slice(&records.values);
+        Some((text.length_in_code_units(), records.ranges.len()))
+    }
+
     /// Reuse a row of a packed array when its shape and all the values
     /// that contributed to its JSON text are unchanged. Only direct reads
     /// and primitive serialization are allowed while the cache is borrowed.

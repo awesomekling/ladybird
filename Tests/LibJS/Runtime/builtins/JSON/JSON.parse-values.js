@@ -219,3 +219,30 @@ test("JSON record reuse respects changed rows, array boundaries and delimiters",
     rows[4] = '{"key":}';
     expect(() => JSON.parse(text())).toThrow(SyntaxError);
 });
+
+test("parsing a serialized edit gives fresh objects and the values in the text", () => {
+    const rows = JSON.parse("[" + Array(12).fill('{"id":0,"word":"old","__proto__":null}').join() + "]");
+    for (const word of ["ascii", "é", "私", "\ud800"]) {
+        rows[3].word = word;
+        const text = JSON.stringify({ rows });
+        rows[3].word = "later";
+        const copy = JSON.parse(text).rows;
+        expect(copy[3].word).toBe(word);
+        expect(copy[3]).not.toBe(rows[3]);
+        expect(copy[0]).not.toBe(copy[1]);
+        expect(copy[0].__proto__).toBeNull();
+        expect(Object.getPrototypeOf(copy[0])).toBe(Object.prototype);
+        expect(() => JSON.parse(text + "]")).toThrow(SyntaxError);
+    }
+    for (const id of [-0, NaN, Infinity, -Infinity, 4.25]) {
+        rows[0].id = id;
+        const text = JSON.stringify(rows);
+        expect(JSON.parse(text)[0].id).toBe(Number.isFinite(id) ? id + 0 : null);
+    }
+    rows.pop();
+    const text = JSON.stringify(rows);
+    const copy = collectGarbageOnEveryAllocation(() => JSON.parse(text));
+    expect(copy).toHaveLength(11);
+    expect(copy[0].id).toBe(4.25);
+    expect(copy[0]).not.toBe(rows[0]);
+});
