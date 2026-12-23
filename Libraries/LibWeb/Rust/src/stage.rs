@@ -202,6 +202,7 @@ ffi_entry!(crate::painting::ffi::MainThreadFfiEntry);
 ffi_entry!(crate::render_state::OwedWorkPayment);
 ffi_entry!(crate::css::element_states::MainThreadFfiEntry);
 ffi_entry!(crate::css::state_invalidation::MainThreadFfiEntry);
+ffi_entry!(crate::css::style::arrivals::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::arrival_walk::MainThreadFfiEntry);
 ffi_entry!(crate::css::style::sheet_input::MainThreadFfiEntry);
 ffi_entry!(crate::dom::dispatch::MainThreadFfiEntry);

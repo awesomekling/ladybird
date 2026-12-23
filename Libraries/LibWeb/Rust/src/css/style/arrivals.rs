@@ -34,15 +34,17 @@ use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::{
     CPP_NODE_CHILD_STYLE_ARRIVALS_WAIT, CPP_NODE_DESCENDANT_STYLE_ARRIVAL_PENDING, CPP_NODE_STYLE_ARRIVAL_PENDING,
-    DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN,
+    DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN, NodePointer,
 };
 use crate::dom::node_ref::NodeRef;
 use crate::dom::queries::is_before;
 use crate::dom::rooted_nodes::{RootedNodes, with_rooted_nodes};
-use crate::editing::document_editing::WeakNode;
+use crate::dom::tree_version::last_garbage_collection_stamp;
 use crate::html::directionality::has_auto_directionality;
 use crate::render_state::{ArenaChange, BegunRead, DocumentHost};
 use crate::stage::MainThread;
+
+crate::stage::main_thread_ffi_entries!();
 
 unsafe extern "C" {
     /// Asks for a frame where `document` records its first input since its last style update, having flushed the
@@ -70,13 +72,37 @@ pub enum HiddenChildArrivals {
 /// When more than this many nodes are pending, follow the marks from the document.
 const MAX_LISTED_ARRIVALS: usize = 4096;
 
+/// The list only saves a walk along the marks in the tree. As in a live
+/// collection, remember nodes without keeping them alive, and drop the
+/// whole list if a garbage collection could have freed any of them.
+#[derive(Default)]
+struct ListedArrivals {
+    nodes: Vec<NodePointer>,
+    garbage_collection_stamp: u64,
+}
+
+impl ListedArrivals {
+    fn iter<'a>(&'a self, main_thread: &'a MainThread<'_>) -> Option<impl ExactSizeIterator<Item = NodeRef> + 'a> {
+        if !self.nodes.is_empty() && self.garbage_collection_stamp != last_garbage_collection_stamp(main_thread) {
+            return None;
+        }
+        // SAFETY: Nothing frees a node between collections. The callers read the
+        // list without allocating cells or calling out while iterating it.
+        Some(
+            self.nodes
+                .iter()
+                .map(|&pointer| unsafe { NodeRef::from_pointer(pointer) }),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Arrivals {
     /// The arrivals noted since the last take-in. Nodes that waited and left the tree again are counted too.
     pending: Cell<usize>,
     /// The nodes marked since the last take-in, unless `unlisted` says a mark is missing. Also lets
     /// reads in other parts of the tree leave the arrivals pending.
-    listed: RefCell<Vec<WeakNode>>,
+    listed: RefCell<ListedArrivals>,
     unlisted: Cell<bool>,
     /// The keys as the engine last said, which may have moved since.
     keys_version: Cell<u64>,
@@ -132,28 +158,36 @@ impl Arrivals {
         self.publish(document);
     }
 
-    fn list(&self, node: NodeRef) {
+    fn list(&self, main_thread: &MainThread<'_>, node: NodeRef) {
         if self.unlisted.get() {
             return;
         }
         let mut listed = self.listed.borrow_mut();
-        if listed.len() == MAX_LISTED_ARRIVALS {
-            listed.retain(|weak_node| {
-                weak_node
-                    .get()
-                    .is_some_and(|node| node.is_connected() && node.cpp_flags().has(CPP_NODE_STYLE_ARRIVAL_PENDING))
+        let stamp = last_garbage_collection_stamp(main_thread);
+        if listed.nodes.is_empty() {
+            listed.garbage_collection_stamp = stamp;
+        } else if listed.garbage_collection_stamp != stamp {
+            self.unlisted.set(true);
+            listed.nodes.clear();
+            return;
+        }
+        if listed.nodes.len() == MAX_LISTED_ARRIVALS {
+            listed.nodes.retain(|&pointer| {
+                // SAFETY: As in ListedArrivals::iter(), the stamp is current.
+                let node = unsafe { NodeRef::from_pointer(pointer) };
+                node.is_connected() && has(node, CPP_NODE_STYLE_ARRIVAL_PENDING)
             });
-            if listed.len() == MAX_LISTED_ARRIVALS {
+            if listed.nodes.len() == MAX_LISTED_ARRIVALS {
                 self.unlisted.set(true);
-                listed.clear();
+                listed.nodes.clear();
                 return;
             }
         }
-        listed.push(WeakNode::new(node));
+        listed.nodes.push(node.pointer());
     }
 
     /// The nodes listed, or none where a node was marked that the list does not hold.
-    fn take_listed(&self) -> Option<Vec<WeakNode>> {
+    fn take_listed(&self) -> Option<ListedArrivals> {
         let listed = std::mem::take(&mut *self.listed.borrow_mut());
         (!self.unlisted.replace(false)).then_some(listed)
     }
@@ -218,10 +252,10 @@ pub(super) fn has_associated_animations(element: NodeRef) -> bool {
 
 /// NB: The path is marked all the way up: a take-in that finds the subtrees among the nodes listed clears only the
 ///     paths to them, and may leave the mark of a subtree that left on an element below a path it cleared.
-fn mark_style_arrival_pending(host: &DocumentHost, node: NodeRef) {
+fn mark_style_arrival_pending(main_thread: &MainThread<'_>, host: &DocumentHost, node: NodeRef) {
     let arrivals = &host.engine_memo().arrivals;
     arrivals.note_pending(host, node.document());
-    arrivals.list(node);
+    arrivals.list(main_thread, node);
     set(node, CPP_NODE_STYLE_ARRIVAL_PENDING, true);
     let mut ancestor = node.parent_or_shadow_host();
     while let Some(current) = ancestor {
@@ -371,7 +405,7 @@ fn record_node_connected(main_thread: &MainThread<'_>, host: &DocumentHost, node
     let arrivals = &host.engine_memo().arrivals;
     let (waits, holder) = waits_to_arrive_with_an_ancestor(node, arrivals.may_have_waiting_children.get());
     if !waits {
-        mark_style_arrival_pending(host, node);
+        mark_style_arrival_pending(main_thread, host, node);
         return;
     }
     let Some(holder) = holder else {
@@ -580,17 +614,21 @@ fn common_ancestor(a: NodeRef, b: NodeRef) -> NodeRef {
 fn take_listed_arrival_roots(
     main_thread: &mut MainThread<'_>,
     document: NodeRef,
-    listed: &[WeakNode],
+    listed: &ListedArrivals,
     roots: &mut PendingArrivalRoots<'_, '_>,
     decision: &mut HiddenChildArrivalDecision<'_>,
 ) -> Option<NodeRef> {
-    let pending = listed.iter().filter_map(WeakNode::get).filter(|node| {
+    let Some(listed) = listed.iter(main_thread) else {
+        return Some(document);
+    };
+    let count = listed.len();
+    let pending = listed.filter(|node| {
         node.is_connected() && has(*node, CPP_NODE_STYLE_ARRIVAL_PENDING) && node.document() == document
     });
 
     // Each comparison can walk the entire sibling list.
     const MAX_SORTED_ARRIVALS: usize = 4;
-    if listed.len() > MAX_SORTED_ARRIVALS {
+    if count > MAX_SORTED_ARRIVALS {
         return pending
             .map(|node| {
                 if node.root().is_shadow_root() {
@@ -837,7 +875,13 @@ pub unsafe extern "C" fn style_engine_pending_arrivals_cannot_affect_chain(
     // NB: An arrival can change whether its parent is :empty, which a sibling combinator reads from the parent's
     //     following siblings and their subtrees.
     let mut parents_whose_emptiness_may_move_the_chain = Vec::new();
-    for node in arrivals.listed.borrow().iter().filter_map(WeakNode::get) {
+    // SAFETY: The caller is on the document's thread.
+    let main_thread = unsafe { main_thread(host) };
+    let listed = arrivals.listed.borrow();
+    let Some(nodes) = listed.iter(&main_thread) else {
+        return false;
+    };
+    for node in nodes {
         if !node.is_connected() || !has(node, CPP_NODE_STYLE_ARRIVAL_PENDING) {
             continue;
         }
@@ -861,6 +905,7 @@ pub unsafe extern "C" fn style_engine_pending_arrivals_cannot_affect_chain(
         };
         parents_whose_emptiness_may_move_the_chain.push(parent_id);
     }
+    drop(listed);
     parents_whose_emptiness_may_move_the_chain.is_empty()
         || !with_engine(read, host, |engine| {
             parents_whose_emptiness_may_move_the_chain.iter().any(|&node| {
@@ -887,11 +932,11 @@ pub extern "C" fn style_engine_record_node_connected(node: EntryNode<'_>) {
 /// Notes that the subtree under `root`, which connects, waits to arrive.
 #[unsafe(no_mangle)]
 pub extern "C" fn style_engine_record_subtree_connecting(root: EntryNode<'_>) {
-    let (_, root) = root.enter();
+    let (main_thread, root) = root.enter();
     if let Some(parent) = root.parent()
         && let Some(host) = tracking_host(&parent)
     {
-        mark_style_arrival_pending(host, root);
+        mark_style_arrival_pending(&main_thread, host, root);
     }
 }
 

@@ -1,0 +1,30 @@
+<!doctype html>
+<script src="../include.js"></script>
+<style>
+    #root { color: red; }
+    #root:has(> .first) { color: green; }
+    #root:has(> .first + .second) { color: blue; }
+</style>
+<div id="root"></div>
+<script>
+    test(() => {
+        const root = document.getElementById("root");
+        const report = () => println(getComputedStyle(root).color);
+        report();
+
+        // Leave both a removed node and a live sibling waiting for style.
+        root.innerHTML = "<div></div><div class=first></div>";
+        root.firstChild.remove();
+        internals.gc();
+        report();
+
+        // Record another insertion before the next style read.
+        root.replaceChildren();
+        root.innerHTML = "<div class=first></div>";
+        internals.gc();
+        const second = document.createElement("div");
+        second.className = "second";
+        root.appendChild(second);
+        report();
+    });
+</script>

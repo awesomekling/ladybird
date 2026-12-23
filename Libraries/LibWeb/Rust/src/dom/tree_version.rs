@@ -130,7 +130,7 @@ pub(super) fn last_stamp(main_thread: &MainThread<'_>) -> u64 {
 /// The stamp the last garbage collection of the main thread's heap took. A cache that holds nodes without keeping them
 /// alive reads none of them once it finds that its own stamp is older, as the collection may have freed them.
 #[inline(always)]
-pub(super) fn last_garbage_collection_stamp(main_thread: &MainThread<'_>) -> u64 {
+pub(crate) fn last_garbage_collection_stamp(main_thread: &MainThread<'_>) -> u64 {
     last_stamp::of_last_garbage_collection(main_thread)
 }
 
