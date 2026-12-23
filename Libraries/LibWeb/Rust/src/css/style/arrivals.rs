@@ -104,6 +104,8 @@ pub(crate) struct Arrivals {
     /// reads in other parts of the tree leave the arrivals pending.
     listed: RefCell<ListedArrivals>,
     unlisted: Cell<bool>,
+    /// The last parent marked by an insertion and the document's child list version at that point.
+    marked_parent: Cell<Option<(NodePointer, u64)>>,
     /// The keys as the engine last said, which may have moved since.
     keys_version: Cell<u64>,
     keys: RefCell<Arc<RelationalArrivalKeys>>,
@@ -710,6 +712,7 @@ fn take_in_pending_style_arrivals(
     }
     // Nodes that waited and left the tree again are counted too, and nothing is left of them to take in.
     let arrivals_were_noted = arrivals.pending.get() > 0;
+    arrivals.marked_parent.set(None);
     arrivals.pending.set(0);
     arrivals.publish(document);
     if !has(document, CPP_NODE_DESCENDANT_STYLE_ARRIVAL_PENDING) {
@@ -936,6 +939,22 @@ pub extern "C" fn style_engine_record_subtree_connecting(root: EntryNode<'_>) {
     if let Some(parent) = root.parent()
         && let Some(host) = tracking_host(&parent)
     {
+        // Each child link or unlink takes a new stamp. With consecutive stamps and the same parent,
+        // the path to the document is unchanged. The preceding sibling already marked it and asked
+        // for a frame. Taking in the arrivals forgets the parent before clearing any marks.
+        let arrivals = &host.engine_memo().arrivals;
+        let document = parent.document_core();
+        if !arrivals.taking_in.get() && !document.may_have_deferred_style_change_event() {
+            let version = document.node_tree_version();
+            if let Some((previous, stamp)) = arrivals.marked_parent.replace(Some((parent.pointer(), version)))
+                && previous == parent.pointer()
+                && stamp.checked_add(1) == Some(version)
+            {
+                arrivals.list(&main_thread, root);
+                set(root, CPP_NODE_STYLE_ARRIVAL_PENDING, true);
+                return;
+            }
+        }
         mark_style_arrival_pending(&main_thread, host, root);
     }
 }
