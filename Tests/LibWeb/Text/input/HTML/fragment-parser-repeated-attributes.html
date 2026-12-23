@@ -64,7 +64,8 @@
         // different slots. Earlier copies can change while the markup stays put.
         const row = i => `<div data-position="${i}"><input type="checkbox" class="i${i}"></div>`;
         const prefix = Array.from({ length: 5 }, (_, i) => row(i)).join("");
-        const suffix = Array.from({ length: 48 }, (_, i) => row(i + 5)).join("");
+        // Keep enough distinct attributes to exceed 512 while the lists themselves still fit.
+        const suffix = Array.from({ length: 180 }, (_, i) => row(i + 5)).join("");
         const checked = '<div title="more" class="edit"><input type="checkbox" checked=""></div>';
         for (const edit of [row(100), row(100), row(100), checked, "<div></div>", row(101)]) {
             container.innerHTML = prefix + edit + suffix;

@@ -1487,7 +1487,7 @@ impl SharedAttributeSteps {
 /// Where the fragment parser can keep a shared list. Only a run verified against
 /// the previous scan can keep its own list without a hit in the document cache.
 pub(crate) struct FragmentAttributeRun<'a> {
-    pub(crate) start: u32,
+    pub(crate) list_index: u32,
     pub(crate) reused: bool,
     pub(crate) slot: &'a mut Option<RepeatedAttributes>,
 }
@@ -1495,7 +1495,7 @@ pub(crate) struct FragmentAttributeRun<'a> {
 /// A shared attribute list for one nonempty run on a fragment tape. It lives as long as
 /// the parser keeps the run, even if the document's cache has since evicted the list.
 pub(crate) struct RepeatedAttributes {
-    start: u32,
+    list_index: u32,
     class: NodeClassId,
     steps: SharedAttributeSteps,
     list: SharedElementData,
@@ -1508,17 +1508,17 @@ impl RepeatedAttributes {
         matches!(self.steps, SharedAttributeSteps::SetTextValue(_))
     }
 
-    /// Move this unchanged run to its new offset on the tape.
-    pub(crate) fn set_start(&mut self, start: u32) {
-        self.start = start;
+    /// Move this unchanged run to its new index on the tape.
+    pub(crate) fn set_index(&mut self, list_index: u32) {
+        self.list_index = list_index;
     }
 
-    /// Gives a new element the list for the nonempty run at `start` on the same tape, if it is the one we kept.
+    /// Gives a new element the list for the nonempty run at `list_index` on the same tape, if it is the one we kept.
     /// The new element has the same steps as the one that shared the list. At most the
     /// last attribute needs them, with the whole list visible to it. For an input whose
     /// only step sets its type, the list supplies the state too.
-    pub(crate) fn try_adopt(&self, main_thread: &mut MainThread<'_>, element: NodeRef, start: u32) -> bool {
-        if self.start != start || self.class != element.class_id() || !adoption_is_unobserved(element) {
+    pub(crate) fn try_adopt(&self, main_thread: &mut MainThread<'_>, element: NodeRef, list_index: u32) -> bool {
+        if self.list_index != list_index || self.class != element.class_id() || !adoption_is_unobserved(element) {
             return false;
         }
         self.steps.adopt(main_thread, element, &self.list, self.filter_bits);
@@ -1565,7 +1565,7 @@ pub(crate) fn can_batch_parser_attributes(element: NodeRef) -> bool {
 /// Install the initial attributes, sharing the list with other elements of the document when possible.
 /// The caller updates any versions that can already have readers.
 ///
-/// The fragment parser also passes the index of the first attribute on the scanner's tape
+/// The fragment parser also passes the index of the list on the scanner's tape
 /// and a slot for a repeated run of attributes of this tag.
 /// https://dom.spec.whatwg.org/#concept-element-attributes-append
 ///
@@ -1658,7 +1658,7 @@ pub(crate) unsafe fn append_initial_attributes(
         && (adopted.is_some() || (run.reused && key != 0 && skip == count))
     {
         *run.slot = core.data().share().map(|list| RepeatedAttributes {
-            start: run.start,
+            list_index: run.list_index,
             class: element.class_id(),
             steps: match initial_type {
                 Some(state) => SharedAttributeSteps::SetInputType(state),

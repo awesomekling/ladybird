@@ -230,7 +230,7 @@ struct KnownAttributeName {
 const MAX_KNOWN_ATTRIBUTE_NAMES: usize = 16;
 
 /// Attribute lists for the ranges that the scanner has already compared in full.
-/// A start index identifies an entire nonempty run of attributes on this tape.
+/// Index by list so that a tag with several attributes uses just one slot.
 /// Keep only lists the document already allowed elements to share.
 pub(crate) struct PreparedFragment {
     scan: ScannedFragment,
@@ -262,13 +262,13 @@ impl PreparedFragment {
         // Discard replaced runs even when they happen to have the same numbers of attributes.
         // The tape describes ranges in the input, but attribute lists can hold inline
         // declarations parsed for their document. Never take those across documents.
-        const MAX_CACHED_ATTRIBUTES: usize = 512;
+        const MAX_CACHED_ATTRIBUTE_LISTS: usize = 512;
         let reused = scan.as_ref().filter(|_| REUSE_ATTRIBUTES);
-        let prefix = reused.map_or(0, ScannedFragment::reused_attribute_count);
+        let prefix = reused.map_or(0, ScannedFragment::reused_attribute_list_count);
         let mut keep = prefix;
         if let Some(reused) = reused
-            && let Some((old, new)) = reused.reused_attribute_suffix()
-            && new < MAX_CACHED_ATTRIBUTES
+            && let Some((old, new)) = reused.reused_attribute_list_suffix()
+            && new < MAX_CACHED_ATTRIBUTE_LISTS
         {
             // Only the edit separates these two runs of unchanged attributes. Move
             // the previously shared lists with the suffix and leave the edit empty.
@@ -283,13 +283,13 @@ impl PreparedFragment {
             if old != new {
                 for (index, list) in lists.iter_mut().enumerate().skip(new) {
                     if let Some(list) = list {
-                        list.set_start(index as u32);
+                        list.set_index(index as u32);
                     }
                 }
             }
-            keep = reused.attributes().len();
+            keep = reused.attribute_list_count();
         }
-        let keep = keep.min(MAX_CACHED_ATTRIBUTES);
+        let keep = keep.min(MAX_CACHED_ATTRIBUTE_LISTS);
         for list in lists.drain(keep.min(lists.len())..).flatten() {
             list.release(main_thread);
         }
@@ -415,10 +415,12 @@ fn build(
                     // OPTIMIZATION: The scanner only reuses a nonempty run on the tape for identical attributes.
                     //               If we kept the shared list for that run, skip making the names and values again.
                     let start = operation.start as usize;
-                    let retained = start < lists.len();
-                    let repeated = lists.get_mut(start).unwrap_or(&mut tag_interface.repeated_attributes);
+                    let list_index = attributes[start].list_index;
+                    let slot = list_index as usize;
+                    let retained = slot < lists.len();
+                    let repeated = lists.get_mut(slot).unwrap_or(&mut tag_interface.repeated_attributes);
                     if let Some(run) = repeated.as_ref()
-                        && run.try_adopt(main_thread, element, operation.start)
+                        && run.try_adopt(main_thread, element, list_index)
                     {
                         if run.sets_text_value() {
                             needs_reset = false;
@@ -480,10 +482,12 @@ fn build(
                                 &element_attributes,
                                 shared_lists,
                                 Some(FragmentAttributeRun {
-                                    start: operation.start,
+                                    list_index,
                                     reused: retained
-                                        && (start < fragment.reused_attribute_count()
-                                            || fragment.reused_attribute_suffix().is_some_and(|(_, new)| start >= new)),
+                                        && (slot < fragment.reused_attribute_list_count()
+                                            || fragment
+                                                .reused_attribute_list_suffix()
+                                                .is_some_and(|(_, new)| slot >= new)),
                                     slot: repeated,
                                 }),
                             );

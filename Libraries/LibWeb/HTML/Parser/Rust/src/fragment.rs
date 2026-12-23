@@ -54,6 +54,13 @@ pub struct RustFfiHtmlFragmentAttribute {
     pub value_start: u32,
     pub value_length: u32,
     pub value_is_ascii: bool,
+    /// The nonempty attribute list this attribute belongs to. Tags that reuse
+    /// the same attributes on the tape share a list index.
+    pub list_index: u32,
+}
+
+fn attribute_list_count(attributes: &[RustFfiHtmlFragmentAttribute]) -> u32 {
+    attributes.last().map_or(0, |attribute| attribute.list_index + 1)
 }
 
 #[derive(Default)]
@@ -132,8 +139,8 @@ fn keep_as_spare_tape(tape: Box<RustHtmlFragmentTape>) {
 pub struct ScannedFragment {
     tape: Option<Box<RustHtmlFragmentTape>>,
     source: Option<Source>,
-    reused_attributes: u32,
-    reused_suffix: Option<(u32, u32)>,
+    reused_lists: u32,
+    reused_list_suffix: Option<(u32, u32)>,
 }
 
 impl ScannedFragment {
@@ -191,22 +198,26 @@ impl ScannedFragment {
                 Utf16View::Utf16(units) => Source::Utf16(units.into()),
             });
         Some(Self {
+            reused_lists: attribute_list_count(&tape.attributes[..boundary.attributes as usize]),
             tape: Some(tape),
             source,
-            reused_attributes: boundary.attributes,
-            reused_suffix: kept_suffix,
+            reused_list_suffix: kept_suffix,
         })
     }
 
-    /// The number of attributes at the start of the tape that still refer to the
-    /// same names and values at the same offsets in both inputs.
-    pub fn reused_attribute_count(&self) -> usize {
-        self.reused_attributes as usize
+    pub fn attribute_list_count(&self) -> usize {
+        attribute_list_count(self.attributes()) as usize
     }
 
-    /// The start of the unchanged suffix in the old and new attribute arrays.
-    pub fn reused_attribute_suffix(&self) -> Option<(usize, usize)> {
-        self.reused_suffix.map(|(old, new)| (old as usize, new as usize))
+    /// The number of complete attribute lists at the start of the tape that still
+    /// refer to the same names and values at the same offsets in both inputs.
+    pub fn reused_attribute_list_count(&self) -> usize {
+        self.reused_lists as usize
+    }
+
+    /// The first unchanged list after the edit, in the old and new list arrays.
+    pub fn reused_attribute_list_suffix(&self) -> Option<(usize, usize)> {
+        self.reused_list_suffix.map(|(old, new)| (old as usize, new as usize))
     }
 
     pub fn has_reusable_prefix(&self) -> bool {
@@ -368,6 +379,7 @@ impl RustHtmlFragmentTape {
         // Leave the prefix intact for a normal rescan if the edited part no longer ends at a boundary.
         let mut operations = self.operations.split_off(old_end.operations as usize);
         let mut attributes = self.attributes.split_off(old_end.attributes as usize);
+        let old_lists = attribute_list_count(&self.attributes);
         let mut boundaries = self.boundaries.split_off(index + 1);
         let end = input.len() - suffix.len();
         if !scan_from(&input[..end], self, prefix, true) {
@@ -395,7 +407,9 @@ impl RustHtmlFragmentTape {
                 }
             }
         }
+        let new_lists = attribute_list_count(&self.attributes);
         for attribute in &mut attributes {
+            shift(&mut attribute.list_index, old_lists, new_lists);
             shift(&mut attribute.name_start, old_end.offset, new_end.offset);
             shift(&mut attribute.value_start, old_end.offset, new_end.offset);
         }
@@ -407,7 +421,7 @@ impl RustHtmlFragmentTape {
         self.operations.extend(operations);
         self.attributes.extend(attributes);
         self.boundaries.extend(boundaries);
-        Some((old_end.attributes, new_end.attributes))
+        Some((old_lists, new_lists))
     }
 }
 
@@ -450,6 +464,7 @@ fn scan_from<T: CodeUnit>(
     Scanner {
         input,
         offset: boundary.offset as usize,
+        next_list_index: attribute_list_count(&tape.attributes),
         keep_boundaries,
         #[cfg(not(test))]
         tag_names: tag_names(),
@@ -461,6 +476,7 @@ fn scan_from<T: CodeUnit>(
 struct Scanner<'a, T> {
     input: &'a [T],
     offset: usize,
+    next_list_index: u32,
     keep_boundaries: bool,
     #[cfg(not(test))]
     tag_names: &'static [usize; TAG_ID_COUNT],
@@ -683,6 +699,9 @@ impl<'a, T: CodeUnit> Scanner<'a, T> {
                 length,
             });
         }
+        if length != 0 {
+            self.next_list_index += 1;
+        }
         Some((start, length))
     }
 
@@ -765,6 +784,7 @@ impl<'a, T: CodeUnit> Scanner<'a, T> {
             value_start: value_start as u32,
             value_length: value.length as u32,
             value_is_ascii: value.is_ascii,
+            list_index: self.next_list_index,
         });
         true
     }
@@ -877,14 +897,42 @@ mod tests {
         let fresh = ScannedFragment::scan(input).unwrap();
         // Each span refers to the same run on the tape. The id in the final div
         // has the same position in both scans but a different value.
-        assert_eq!(reused.reused_attribute_count(), 1);
-        assert_eq!(fresh.reused_attribute_count(), 0);
+        assert_eq!(reused.reused_attribute_list_count(), 1);
+        assert_eq!(fresh.reused_attribute_list_count(), 0);
         assert_eq!(reused.operations(), fresh.operations());
         assert_eq!(reused.attributes(), fresh.attributes());
         assert_eq!(reused.tag_names(), fresh.tag_names());
 
         let invalid = format!("{prefix}<div><b></div>");
         assert!(ScannedFragment::scan_with_previous(Utf16View::Latin1(invalid.as_bytes()), Some(reused)).is_none());
+    }
+
+    #[test]
+    fn attribute_lists_follow_whole_tags_across_an_edit() {
+        let prefix = "<div class='row' title='one'><b>one</b></div>";
+        let suffix = "<div class='other' title='two'><b>two</b></div>".repeat(60);
+        let before = format!("{prefix}<div class='row' title='one'></div>{suffix}");
+        let after = format!("{prefix}<div class='changed' id='a' title='three'></div>{suffix}");
+        let previous = ScannedFragment::scan_with_previous(Utf16View::Latin1(before.as_bytes()), None).unwrap();
+        assert_eq!(previous.attribute_list_count(), 61);
+        let edited = ScannedFragment::scan_with_previous(Utf16View::Latin1(after.as_bytes()), Some(previous)).unwrap();
+        assert_eq!(edited.reused_attribute_list_count(), 1);
+        assert_eq!(edited.reused_attribute_list_suffix(), Some((1, 2)));
+        assert_eq!(edited.attribute_list_count(), 62);
+        assert_eq!(
+            edited.attributes(),
+            ScannedFragment::scan(Utf16View::Latin1(after.as_bytes()))
+                .unwrap()
+                .attributes()
+        );
+        let reverted = ScannedFragment::scan_with_previous(Utf16View::Latin1(before.as_bytes()), Some(edited)).unwrap();
+        assert_eq!(reverted.reused_attribute_list_suffix(), Some((2, 1)));
+        assert_eq!(
+            reverted.attributes(),
+            ScannedFragment::scan(Utf16View::Latin1(before.as_bytes()))
+                .unwrap()
+                .attributes()
+        );
     }
 
     #[test]
