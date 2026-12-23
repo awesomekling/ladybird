@@ -904,8 +904,9 @@ impl<'a, 'vm, C: CodeUnit> Parser<'a, 'vm, C> {
         };
         self.position = start + length;
         drop(records);
+        let allocate_object = Object::allocator_for_shape(self.vm, shape);
         for index in 0..count {
-            let object = Object::create_with_premade_shape(self.vm, shape);
+            let object = allocate_object();
             let mut values = self.values.borrow_mut();
             let start = first_value + index * width;
             object.initialize_direct_values(&values[start..start + width]);

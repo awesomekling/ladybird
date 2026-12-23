@@ -845,8 +845,30 @@ impl Object {
         Self::allocate_plain_object(vm, object, plain_object_size_class(property_count))
     }
 
+    /// Resolve the size class and allocator once for a run of ordinary objects of the same shape.
+    pub(super) fn allocator_for_shape(vm: &Vm, shape: Gc<Shape>) -> impl Fn() -> Gc<Object> {
+        let size_class = plain_object_size_class(shape.property_count());
+        let allocator = plain_object_size_classes(vm.heap())[size_class];
+        move || {
+            let object = Self::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
+            Self::allocate_plain_object_in(vm.heap(), object, size_class, allocator)
+        }
+    }
+
     #[inline(always)]
     fn allocate_plain_object(vm: &Vm, object: Object, size_class: usize) -> Gc<Object> {
+        let allocator = plain_object_size_classes(vm.heap())[size_class];
+        Self::allocate_plain_object_in(vm.heap(), object, size_class, allocator)
+    }
+
+    #[inline(always)]
+    fn allocate_plain_object_in(
+        heap: &Heap,
+        object: Object,
+        size_class: usize,
+        allocator: SizeClassAllocator,
+    ) -> Gc<Object> {
+        debug_assert_eq!(allocator.cell_size(), PLAIN_OBJECT_SIZE_CLASS_CELL_SIZES[size_class]);
         object
             .inline_named_capacity
             .set(PLAIN_OBJECT_INLINE_CAPACITIES[size_class]);
@@ -855,10 +877,7 @@ impl Object {
         object
             .indexed_elements
             .set(core::ptr::without_provenance_mut(Value::UNDEFINED.to_raw() as usize));
-        let size_class_allocator = plain_object_size_classes(vm.heap())[size_class];
-        let cell = vm
-            .heap()
-            .allocate_with_size_class(size_class_allocator, object, Value::UNDEFINED);
+        let cell = heap.allocate_with_size_class(allocator, object, Value::UNDEFINED);
         debug_assert!(cell.named_properties.get().is_null());
         cell.named_properties.set(cell.indexed_elements.as_ptr().cast());
         let property_count = cell.shape().property_count();

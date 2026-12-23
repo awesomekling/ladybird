@@ -167,6 +167,24 @@ test("repeated arrays of records produce independent objects", () => {
     }
 });
 
+test("parsed records keep all their properties as they grow", () => {
+    for (const width of [1, 2, 3, 5, 7, 9, 12, 17]) {
+        const keys = Array.from({ length: width }, (_, index) => "key" + index);
+        const row = "{" + keys.map((key, index) => '"' + key + '":' + index).join() + "}";
+        const text = "[" + Array(10).fill(row).join() + "]";
+        const first = JSON.parse(text);
+        const second = JSON.parse(text);
+        second[0].extra = 123;
+        second[0][0] = 456;
+        expect(second[0].extra).toBe(123);
+        expect(second[0][0]).toBe(456);
+        expect(second[0][keys[width - 1]]).toBe(width - 1);
+        expect(Object.keys(second[1])).toEqual(keys);
+        expect(first[0].extra).toBeUndefined();
+        expect(first[0][0]).toBeUndefined();
+    }
+});
+
 test("repeated JSON records preserve indexed and nested properties", () => {
     for (const first of ['{"a":1,"0":"extra"}', '{"a":{"x":1}}', '{"a":[1]}']) {
         const text = "[" + first + ',{"a":2}'.repeat(10) + "]";
