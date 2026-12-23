@@ -175,6 +175,19 @@ TEST_CASE(ascii_ignore_case_literal_alternation_respects_source_order)
     EXPECT_EQ(regex.capture_slot(1), 3);
 }
 
+TEST_CASE(optional_literal_suffix_preserves_branch_priority)
+{
+    auto regex = MUST(compile_regex_result("abc?|abcd|xy??"sv, {}));
+
+    EXPECT_EQ(regex.exec("abcd"sv, 0), regex::MatchResult::Match);
+    EXPECT_EQ(regex.capture_slot(1), 3);
+    EXPECT_EQ(regex.find_all(u"abcd xy ab"sv, 1), 2);
+    EXPECT_EQ(regex.find_all_match(0).start, 5);
+    EXPECT_EQ(regex.find_all_match(0).end, 6);
+    EXPECT_EQ(regex.find_all_match(1).start, 8);
+    EXPECT_EQ(regex.find_all_match(1).end, 10);
+}
+
 TEST_CASE(ignore_case_alternative_prefixes_preserve_order_and_overlapping_starts)
 {
     auto regex = compile_regex("a[ab]aa(x)|aa[ab]a(xy)|[bc]aab(z)|zxcv"sv, { .ignore_case = true });

@@ -125,3 +125,18 @@ test("many substrings", () => {
     expect(words.join("").split("").length).toBe(words.join("").length);
     expect(words.join(",").split(",", 20)).toEqual(words.slice(0, 20));
 });
+
+test("literal alternatives ending in an optional character", () => {
+    expect("cats-dog-cat-dogs".split(/cats?|dogs?/)).toEqual(["", "-", "-", "-", ""]);
+    expect("cats-dogs".split(/cats??|dogs??/)).toEqual(["", "s-", "s"]);
+    expect("abb".split(/ab?|abb/)).toEqual(["", "b"]);
+    expect("abb".split(/a|abb?/)).toEqual(["", "bb"]);
+    expect("aBCab".split(/abc?|d/i)).toEqual(["", "", ""]);
+    expect("a🦉-a-δ".split(/a🦉?|δ/u)).toEqual(["", "-", "-", ""]);
+    expect("a\r\nb\nc\rd".split(/\r\n?|\n/)).toEqual(["a", "b", "c", "d"]);
+
+    // Captures, nullable choices and quantifiers inside a branch still need normal matching.
+    expect("ab!".split(/(ab?)|c/)).toEqual(["", "ab", "!"]);
+    expect("ab!".split(/a?|b/)).toEqual(["", "b", "!"]);
+    expect("abcbc".split(/ab?c|bc/)).toEqual(["", "", ""]);
+});

@@ -444,9 +444,17 @@ pub fn extract_literal_alternatives_u16<'z>(
     let mut literal_alternatives = ZoneVec::with_capacity_in(alternatives.len(), zone);
     for alternative in alternatives {
         let mut literal = ZoneVec::new_in(zone);
-        for term in alternative.terms {
-            if term.quantifier.is_some() {
-                return None;
+        let mut optional_suffix = None;
+        for (index, term) in alternative.terms.iter().enumerate() {
+            if let Some(quantifier) = term.quantifier {
+                if quantifier.min != 0
+                    || quantifier.max != Some(1)
+                    || index == 0
+                    || index + 1 != alternative.terms.len()
+                {
+                    return None;
+                }
+                optional_suffix = Some((literal.len(), quantifier.greedy));
             }
             let Atom::Literal(cp) = term.atom else {
                 return None;
@@ -462,7 +470,17 @@ pub fn extract_literal_alternatives_u16<'z>(
         if literal.is_empty() {
             return None;
         }
-        literal_alternatives.push(&*literal.into_slice());
+        let literal = &*literal.into_slice();
+        // An optional final character gives two ordered choices, as in /cats?|dogs?/.
+        // With a lazy quantifier the nonempty prefix always wins, since nothing follows.
+        if let Some((prefix_length, greedy)) = optional_suffix {
+            if greedy {
+                literal_alternatives.push(literal);
+            }
+            literal_alternatives.push(&literal[..prefix_length]);
+        } else {
+            literal_alternatives.push(literal);
+        }
     }
 
     Some(literal_alternatives.into_slice())
