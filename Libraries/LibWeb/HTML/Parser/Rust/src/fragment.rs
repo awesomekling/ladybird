@@ -159,15 +159,16 @@ impl ScannedFragment {
             .or_else(|| SPARE_TAPE.take())
             .unwrap_or_default();
         let source = previous.and_then(|mut previous| previous.source.take());
-        let boundary = match (input, &source) {
-            (Utf16View::Latin1(input), Some(Source::Latin1(old))) => tape.common_prefix(input, old),
-            (Utf16View::Utf16(input), Some(Source::Utf16(old))) => tape.common_prefix(input, old),
-            _ => Boundary::default(),
+        let (boundary, kept_suffix) = match (input, &source) {
+            (Utf16View::Latin1(input), Some(Source::Latin1(old))) => tape.reuse(input, old, cache),
+            (Utf16View::Utf16(input), Some(Source::Utf16(old))) => tape.reuse(input, old, cache),
+            _ => (Boundary::default(), false),
         };
-        let accepted = match input {
-            Utf16View::Latin1(code_units) => scan_from(code_units, &mut tape, boundary, cache),
-            Utf16View::Utf16(code_units) => scan_from(code_units, &mut tape, boundary, cache),
-        };
+        let accepted = kept_suffix
+            || match input {
+                Utf16View::Latin1(code_units) => scan_from(code_units, &mut tape, boundary, cache),
+                Utf16View::Utf16(code_units) => scan_from(code_units, &mut tape, boundary, cache),
+            };
         if !accepted {
             keep_as_spare_tape(tape);
             return None;
@@ -314,16 +315,92 @@ fn runs_are_equal<T: CodeUnit>(input: &[T], first: usize, second: usize, length:
 }
 
 impl RustHtmlFragmentTape {
-    fn common_prefix<T: CodeUnit>(&self, input: &[T], previous: &[T]) -> Boundary {
+    /// The prefix we can keep and whether the rest of the tape is ready too.
+    fn reuse<T: CodeUnit>(&mut self, input: &[T], previous: &[T], cache: bool) -> (Boundary, bool) {
         let mut matched = Boundary::default();
-        for &boundary in &self.boundaries {
+        for (index, &boundary) in self.boundaries.iter().enumerate() {
             let range = matched.offset as usize..boundary.offset as usize;
             if input.get(range.clone()) != Some(&previous[range]) {
-                break;
+                let kept_suffix = cache
+                    && index + 1 < self.boundaries.len()
+                    && self.try_rescan_one_element(input, previous, matched, index);
+                return (matched, kept_suffix);
             }
             matched = boundary;
         }
-        matched
+        (matched, false)
+    }
+
+    /// A single edit can leave the rest of the fragment unchanged. Both ends of the edit must close
+    /// a top-level element, so no open element or text run crosses the join. Keep the suffix only
+    /// when every tag slot and first attribute run it can refer back to belongs to the prefix.
+    fn try_rescan_one_element<T: CodeUnit>(
+        &mut self,
+        input: &[T],
+        previous: &[T],
+        prefix: Boundary,
+        index: usize,
+    ) -> bool {
+        if self.tags.len() != usize::from(prefix.tags)
+            || self.tags.iter().any(|tag| {
+                tag.first_attributes
+                    .as_ref()
+                    .is_some_and(|run| run.start >= prefix.attributes)
+            })
+        {
+            return false;
+        }
+        let old_end = self.boundaries[index];
+        let suffix = &previous[old_end.offset as usize..];
+        if input.len() < prefix.offset as usize + suffix.len() || !input.ends_with(suffix) {
+            return false;
+        }
+
+        // Leave the prefix intact for a normal rescan if the edited part no longer ends at a boundary.
+        let mut operations = self.operations.split_off(old_end.operations as usize);
+        let mut attributes = self.attributes.split_off(old_end.attributes as usize);
+        let mut boundaries = self.boundaries.split_off(index + 1);
+        let end = input.len() - suffix.len();
+        if !scan_from(&input[..end], self, prefix, true) {
+            return false;
+        }
+        let Some(&new_end) = self.boundaries.last() else {
+            return false;
+        };
+        if new_end.offset as usize != end || new_end.tags != prefix.tags {
+            return false;
+        }
+
+        // Starts in the prefix still name the same attributes. All other offsets move with the suffix.
+        let shift = |position: &mut u32, from: u32, to: u32| {
+            if *position >= from {
+                *position = (*position - from) + to;
+            }
+        };
+        for op in &mut operations {
+            match op.kind {
+                RustFfiHtmlFragmentOperationKind::AppendElement { .. } if op.start != 0 || op.length != 0 => {
+                    shift(&mut op.start, old_end.attributes, new_end.attributes)
+                }
+                RustFfiHtmlFragmentOperationKind::AppendElement { .. } => {}
+                RustFfiHtmlFragmentOperationKind::AppendText { .. } => {
+                    shift(&mut op.start, old_end.offset, new_end.offset)
+                }
+            }
+        }
+        for attribute in &mut attributes {
+            shift(&mut attribute.name_start, old_end.offset, new_end.offset);
+            shift(&mut attribute.value_start, old_end.offset, new_end.offset);
+        }
+        for boundary in &mut boundaries {
+            shift(&mut boundary.offset, old_end.offset, new_end.offset);
+            shift(&mut boundary.operations, old_end.operations, new_end.operations);
+            shift(&mut boundary.attributes, old_end.attributes, new_end.attributes);
+        }
+        self.operations.extend(operations);
+        self.attributes.extend(attributes);
+        self.boundaries.extend(boundaries);
+        true
     }
 }
 
@@ -783,11 +860,11 @@ mod tests {
         let prefix = "<div><span class='word'>one</span></div>".repeat(100);
         let old = format!("{prefix}<div id='old'><label>two</label></div>tail");
         let new = format!("{prefix}<div id='new'><strong>three</strong></div>tail");
-        let previous = ScannedFragment::scan_with_previous(Utf16View::Latin1(old.as_bytes()), None).unwrap();
-        assert_eq!(
-            previous.tape().common_prefix(new.as_bytes(), old.as_bytes()).offset as usize,
-            prefix.len()
-        );
+        let mut previous = ScannedFragment::scan_with_previous(Utf16View::Latin1(old.as_bytes()), None).unwrap();
+        let tape = previous.tape.as_mut().unwrap();
+        let (boundary, kept_suffix) = tape.reuse(new.as_bytes(), old.as_bytes(), true);
+        assert_eq!(boundary.offset as usize, prefix.len());
+        assert!(!kept_suffix);
         let input = Utf16View::Latin1(new.as_bytes());
         let reused = ScannedFragment::scan_with_previous(input, Some(previous)).unwrap();
         let fresh = ScannedFragment::scan(input).unwrap();
@@ -801,6 +878,47 @@ mod tests {
 
         let invalid = format!("{prefix}<div><b></div>");
         assert!(ScannedFragment::scan_with_previous(Utf16View::Latin1(invalid.as_bytes()), Some(reused)).is_none());
+    }
+
+    #[test]
+    fn editing_one_top_level_element_preserves_the_following_elements() {
+        let prefix = "<div class='row'><input checked><b title='a'>one</b></div>";
+        let suffix = " <div class='row'><input checked><b title='two'>two</b></div>\n".repeat(50);
+        let before: Vec<_> = format!("{prefix}<div>before</div>{suffix}").encode_utf16().collect();
+        let after: Vec<_> = format!("{prefix}<div><b title='a'>é</b></div>{suffix}")
+            .encode_utf16()
+            .collect();
+        let mut tape = RustHtmlFragmentTape::default();
+        assert!(scan_from(&before, &mut tape, Boundary::default(), true));
+        let (boundary, kept_suffix) = tape.reuse(&after, &before, true);
+        assert!(kept_suffix);
+        assert_eq!(boundary.offset as usize, prefix.len());
+        let fresh = ScannedFragment::scan(Utf16View::Utf16(&after)).unwrap();
+        assert_eq!(tape.operations, fresh.operations());
+        assert_eq!(tape.attributes, fresh.attributes());
+
+        let mut previous = None;
+        for edit in [
+            "<div><b>two</b></div>",
+            "<div class='other'><input checked><b title='three'>3</b></div>",
+            "<div></div>",
+            "",
+            "text",
+            "<div><strong>new</strong></div>",
+        ] {
+            let source = format!("{prefix}{edit}{suffix}");
+            let input = Utf16View::Latin1(source.as_bytes());
+            let reused = ScannedFragment::scan_with_previous(input, previous).unwrap();
+            let fresh = ScannedFragment::scan(input).unwrap();
+            assert_eq!(reused.operations(), fresh.operations());
+            assert_eq!(reused.attributes(), fresh.attributes());
+            assert_eq!(reused.tag_names(), fresh.tag_names());
+            previous = Some(reused);
+        }
+
+        // A matching suffix cannot make an unclosed edit valid.
+        let invalid = format!("{prefix}<div><b></div>{suffix}");
+        assert!(ScannedFragment::scan_with_previous(Utf16View::Latin1(invalid.as_bytes()), previous).is_none());
     }
 
     /// What the scanner makes of `input`, in tree order with the matching end tags, or `None` if it turns the input down.
