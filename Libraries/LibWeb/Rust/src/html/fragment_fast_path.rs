@@ -18,6 +18,7 @@ use libweb_html_tokenizer::code_units::RustFfiHtmlUtf16View;
 use libweb_html_tokenizer::fragment::RustFfiHtmlFragmentOperationKind;
 use libweb_html_tokenizer::fragment::ScannedFragment;
 
+use crate::dom::attributes::FragmentAttributeRun;
 use crate::dom::attributes::ParserAttribute;
 use crate::dom::attributes::RepeatedAttributes;
 use crate::dom::attributes::append_initial_attributes;
@@ -412,15 +413,14 @@ fn build(
                     }
                     // OPTIMIZATION: The scanner only reuses a nonempty run on the tape for identical attributes.
                     //               If we kept the shared list for that run, skip making the names and values again.
-                    let repeated = lists
-                        .get_mut(operation.start as usize)
-                        .unwrap_or(&mut tag_interface.repeated_attributes);
+                    let start = operation.start as usize;
+                    let retained = start < lists.len();
+                    let repeated = lists.get_mut(start).unwrap_or(&mut tag_interface.repeated_attributes);
                     if !repeated
                         .as_ref()
                         .is_some_and(|run| run.try_adopt(main_thread, element, operation.start))
                     {
                         element_attributes.clear();
-                        let start = operation.start as usize;
                         for attribute in &attributes[start..start + operation.length as usize] {
                             let value = find_or_make_string(
                                 attribute.value_start,
@@ -475,7 +475,13 @@ fn build(
                                 element,
                                 &element_attributes,
                                 shared_lists,
-                                Some((operation.start, repeated)),
+                                Some(FragmentAttributeRun {
+                                    start: operation.start,
+                                    reused: retained
+                                        && (start < fragment.reused_attribute_count()
+                                            || fragment.reused_attribute_suffix().is_some_and(|(_, new)| start >= new)),
+                                    slot: repeated,
+                                }),
                             );
                         }
                         // NB: The element holds references of its own to the names.

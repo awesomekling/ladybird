@@ -1478,6 +1478,14 @@ impl SharedAttributeSteps {
     }
 }
 
+/// Where the fragment parser can keep a shared list. Only a run verified against
+/// the previous scan can keep its own list without a hit in the document cache.
+pub(crate) struct FragmentAttributeRun<'a> {
+    pub(crate) start: u32,
+    pub(crate) reused: bool,
+    pub(crate) slot: &'a mut Option<RepeatedAttributes>,
+}
+
 /// A shared attribute list for one nonempty run on a fragment tape. It lives as long as
 /// the parser keeps the run, even if the document's cache has since evicted the list.
 pub(crate) struct RepeatedAttributes {
@@ -1560,7 +1568,7 @@ pub(crate) unsafe fn append_initial_attributes(
     element: NodeRef,
     attributes: &[ParserAttribute],
     shared_lists: *mut core::ffi::c_void,
-    repeated_run: Option<(u32, &mut Option<RepeatedAttributes>)>,
+    repeated_run: Option<FragmentAttributeRun<'_>>,
 ) {
     let count = attributes.len();
     let core = element.element_core().expect("only an element has attributes");
@@ -1620,23 +1628,6 @@ pub(crate) unsafe fn append_initial_attributes(
 
     if let Some((filter_bits, _)) = adopted {
         core.subtree_name_filter_cell().set(filter_bits);
-        // OPTIMIZATION: Reuse the list for repeated runs. We can either set the initial input
-        //               type or run the last attribute's steps, but cannot replay both.
-        if let Some((start, repeated)) = repeated_run
-            && repeated.is_none()
-            && (skip == count || (initial_type.is_none() && count - skip == 1))
-        {
-            *repeated = core.data().share().map(|list| RepeatedAttributes {
-                start,
-                class: element.class_id(),
-                steps: match initial_type {
-                    Some(state) => SharedAttributeSteps::SetInputType(state),
-                    None => SharedAttributeSteps::for_last_attribute(element, core, skip < count),
-                },
-                list,
-                filter_bits,
-            });
-        }
     } else {
         // Install all the attributes, the ID and the parsed classes before running any
         // remaining steps. Use the original names and values for those steps in case
@@ -1644,6 +1635,29 @@ pub(crate) unsafe fn append_initial_attributes(
         core.data().reserve(count);
         for attribute in attributes {
             append_an_attribute_to_new_element(main_thread, element, attribute, true);
+        }
+    }
+
+    // A verified run is already repeated, even if its key collides in the document
+    // cache. If there are no change steps left, its list is complete now. Only
+    // replay a last attribute's steps for a list the cache has already checked.
+    if let Some(run) = repeated_run
+        && run.slot.is_none()
+        && (skip == count || (initial_type.is_none() && count - skip == 1))
+        && (adopted.is_some() || (run.reused && key != 0 && skip == count))
+    {
+        *run.slot = core.data().share().map(|list| RepeatedAttributes {
+            start: run.start,
+            class: element.class_id(),
+            steps: match initial_type {
+                Some(state) => SharedAttributeSteps::SetInputType(state),
+                None => SharedAttributeSteps::for_last_attribute(element, core, skip < count),
+            },
+            list,
+            filter_bits: core.subtree_name_filter(),
+        });
+        if adopted.is_none() && run.slot.is_some() {
+            return;
         }
     }
 
