@@ -679,6 +679,19 @@ impl ArrayPrototype {
             return Ok(result);
         }
 
+        // After the length and fromIndex conversions, a host can tell which indexed values cannot be this object.
+        // Leave the actual comparison, and any indices it did not cover, to the ordinary loop.
+        if search_element.is_object()
+            && let Ok(end) = u32::try_from(length)
+        {
+            k = u64::from(crate::embedding::host::host_object::first_possible_index_of(
+                &object,
+                &search_element.as_object(),
+                k as u32,
+                end,
+            ));
+        }
+
         // 10. Repeat, while k < len,
         while k < length {
             let property_key = property_key(k);
