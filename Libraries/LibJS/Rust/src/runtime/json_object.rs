@@ -488,7 +488,7 @@ impl JsonStringifyCache {
 
     /// The parser already knows this shape describes ordinary enumerable properties in slot order.
     /// If this is the exact array we serialized, copy its primitive values to the parser's traced
-    /// stack before it allocates any objects. Non-finite numbers and -0 do not survive a round trip.
+    /// stack before it allocates any objects. Each value already matches the serialized text.
     pub(super) fn copy_record_values(
         &self,
         shape: Gc<Shape>,
@@ -501,12 +501,7 @@ impl JsonStringifyCache {
             return None;
         }
         let text = Utf16View::of_string(&records.text);
-        if !matches(text)
-            || records
-                .values
-                .iter()
-                .any(|value| value.is_number() && (!value.is_finite_number() || value.is_negative_zero()))
-        {
+        if !matches(text) {
             return None;
         }
         debug_assert_eq!(
@@ -603,7 +598,15 @@ impl JsonStringifyCache {
                     if value.is_undefined() || !append_json_primitive(builder, value) {
                         return None;
                     }
-                    *slot = value;
+                    // Keep the value the parser will read. Only changed rows need this check,
+                    // and a later null or positive zero can reuse the same JSON spelling.
+                    *slot = if value.is_negative_zero() {
+                        Value::from_i32(0)
+                    } else if value.is_number() && !value.is_finite_number() {
+                        Value::NULL
+                    } else {
+                        value
+                    };
                 }
                 builder.append_ascii("}");
             }
