@@ -560,6 +560,8 @@ impl JsonStringifyCache {
         records.ranges.resize(elements.len(), (0, 0));
         let array_start = builder.len();
         builder.append_ascii("[");
+        let mut unchanged = 0..0;
+        let mut end = builder.len();
         for (index, &element) in elements.iter().enumerate() {
             if !element.is_object() {
                 return None;
@@ -568,10 +570,7 @@ impl JsonStringifyCache {
             if object.shape() != shape || !is_fast_plain_json_object(object) {
                 return None;
             }
-            if index != 0 {
-                builder.append_ascii(",");
-            }
-            let start = builder.len();
+            let start = end + usize::from(index != 0);
             let slots = &mut records.values[index * width..(index + 1) * width];
             if reuse
                 && index < old_length
@@ -581,8 +580,22 @@ impl JsonStringifyCache {
                     .all(|(property, &value)| object.get_direct(property.offset) == value)
             {
                 let (offset, length) = records.ranges[index];
-                builder.append(text.substring_view(offset as usize, length as usize));
+                // Unchanged rows are consecutive in the previous array, even after dropping
+                // a prefix. Copy the whole run together, including the intervening commas.
+                if unchanged.is_empty() {
+                    unchanged.start = usize::from(offset) - usize::from(index != 0);
+                } else {
+                    debug_assert_eq!(unchanged.end + 1, usize::from(offset));
+                }
+                unchanged.end = usize::from(offset) + usize::from(length);
             } else {
+                if !unchanged.is_empty() {
+                    builder.append(text.substring_view(unchanged.start, unchanged.len()));
+                    unchanged = 0..0;
+                }
+                if index != 0 {
+                    builder.append_ascii(",");
+                }
                 builder.append_ascii("{");
                 for (column, (property, slot)) in properties.iter().zip(slots).enumerate() {
                     let value = object.get_direct(property.offset);
@@ -594,13 +607,17 @@ impl JsonStringifyCache {
                 }
                 builder.append_ascii("}");
             }
-            if builder.overflowed || builder.len() - array_start > 16 * 1024 {
+            end = builder.len() + unchanged.len();
+            if builder.overflowed || end - array_start > 16 * 1024 {
                 return None;
             }
             records.ranges[index] = (
                 u16::try_from(start - array_start).ok()?,
-                u16::try_from(builder.len() - start).ok()?,
+                u16::try_from(end - start).ok()?,
             );
+        }
+        if !unchanged.is_empty() {
+            builder.append(text.substring_view(unchanged.start, unchanged.len()));
         }
         builder.append_ascii("]");
         if builder.overflowed {

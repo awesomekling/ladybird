@@ -216,6 +216,12 @@ test("serializing edited records reuses only rows with unchanged primitive value
     data.shift();
     data[2].value = "changed";
     check();
+    data[0].value = "longer first row";
+    data[4].value = "🚀";
+    check();
+    data[4].value = "";
+    data[6].value = true;
+    check();
     data[1] = data[0];
     check();
     data.pop();
