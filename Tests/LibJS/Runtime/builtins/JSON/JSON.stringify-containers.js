@@ -213,6 +213,13 @@ test("serializing edited records reuses only rows with unchanged primitive value
     check();
     data.push(row(11, null));
     check();
+    data.shift();
+    data[2].value = "changed";
+    check();
+    data[1] = data[0];
+    check();
+    data.pop();
+    check();
     gc();
     check();
     check();

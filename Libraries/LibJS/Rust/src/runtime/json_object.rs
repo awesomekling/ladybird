@@ -540,6 +540,21 @@ impl JsonStringifyCache {
         // A partially rewritten snapshot must never be reused after a fallback.
         let reuse = records.shape.take() == Some(shape);
         let old_length = records.ranges.len();
+        // A shorter array may have lost its first few rows. Line up the old suffix
+        // if its first row matches. Still check every row below, including this one.
+        if reuse && old_length > elements.len() {
+            let removed = old_length - elements.len();
+            let first = elements[0].as_object();
+            if is_fast_plain_json_object(first)
+                && properties
+                    .iter()
+                    .zip(&records.values[removed * width..])
+                    .all(|(property, &value)| first.get_direct(property.offset) == value)
+            {
+                records.values.copy_within(removed * width.., 0);
+                records.ranges.copy_within(removed.., 0);
+            }
+        }
         let text = Utf16View::of_string(&records.text);
         records.values.resize(elements.len() * width, Value::UNDEFINED);
         records.ranges.resize(elements.len(), (0, 0));
