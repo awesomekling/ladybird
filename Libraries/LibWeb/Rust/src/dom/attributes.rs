@@ -1489,6 +1489,11 @@ pub(crate) struct RepeatedAttributes {
 }
 
 impl RepeatedAttributes {
+    /// Move this unchanged run to its new offset on the tape.
+    pub(crate) fn set_start(&mut self, start: u32) {
+        self.start = start;
+    }
+
     /// Gives a new element the list for the nonempty run at `start` on the same tape, if it is the one we kept.
     /// The new element has the same steps as the one that shared the list. At most the
     /// last attribute needs them, with the whole list visible to it. For an input whose

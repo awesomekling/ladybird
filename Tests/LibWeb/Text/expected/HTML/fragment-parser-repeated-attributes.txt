@@ -21,3 +21,9 @@ false
 true
 ["checkbox","x","x",false]
 ["checkbox","x","x",false]
+[true,true]
+[true,true]
+[true,true]
+[true,true]
+[true,true]
+[true,true]

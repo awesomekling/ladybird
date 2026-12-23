@@ -133,6 +133,7 @@ pub struct ScannedFragment {
     tape: Option<Box<RustHtmlFragmentTape>>,
     source: Option<Source>,
     reused_attributes: u32,
+    reused_suffix: Option<(u32, u32)>,
 }
 
 impl ScannedFragment {
@@ -162,9 +163,9 @@ impl ScannedFragment {
         let (boundary, kept_suffix) = match (input, &source) {
             (Utf16View::Latin1(input), Some(Source::Latin1(old))) => tape.reuse(input, old, cache),
             (Utf16View::Utf16(input), Some(Source::Utf16(old))) => tape.reuse(input, old, cache),
-            _ => (Boundary::default(), false),
+            _ => (Boundary::default(), None),
         };
-        let accepted = kept_suffix
+        let accepted = kept_suffix.is_some()
             || match input {
                 Utf16View::Latin1(code_units) => scan_from(code_units, &mut tape, boundary, cache),
                 Utf16View::Utf16(code_units) => scan_from(code_units, &mut tape, boundary, cache),
@@ -193,6 +194,7 @@ impl ScannedFragment {
             tape: Some(tape),
             source,
             reused_attributes: boundary.attributes,
+            reused_suffix: kept_suffix,
         })
     }
 
@@ -200,6 +202,11 @@ impl ScannedFragment {
     /// same names and values at the same offsets in both inputs.
     pub fn reused_attribute_count(&self) -> usize {
         self.reused_attributes as usize
+    }
+
+    /// The start of the unchanged suffix in the old and new attribute arrays.
+    pub fn reused_attribute_suffix(&self) -> Option<(usize, usize)> {
+        self.reused_suffix.map(|(old, new)| (old as usize, new as usize))
     }
 
     pub fn has_reusable_prefix(&self) -> bool {
@@ -315,20 +322,22 @@ fn runs_are_equal<T: CodeUnit>(input: &[T], first: usize, second: usize, length:
 }
 
 impl RustHtmlFragmentTape {
-    /// The prefix we can keep and whether the rest of the tape is ready too.
-    fn reuse<T: CodeUnit>(&mut self, input: &[T], previous: &[T], cache: bool) -> (Boundary, bool) {
+    /// The prefix we can keep and the old and new attribute offsets if we also kept the suffix.
+    fn reuse<T: CodeUnit>(&mut self, input: &[T], previous: &[T], cache: bool) -> (Boundary, Option<(u32, u32)>) {
         let mut matched = Boundary::default();
         for (index, &boundary) in self.boundaries.iter().enumerate() {
             let range = matched.offset as usize..boundary.offset as usize;
             if input.get(range.clone()) != Some(&previous[range]) {
-                let kept_suffix = cache
-                    && index + 1 < self.boundaries.len()
-                    && self.try_rescan_one_element(input, previous, matched, index);
-                return (matched, kept_suffix);
+                let suffix = if cache && index + 1 < self.boundaries.len() {
+                    self.try_rescan_one_element(input, previous, matched, index)
+                } else {
+                    None
+                };
+                return (matched, suffix);
             }
             matched = boundary;
         }
-        (matched, false)
+        (matched, None)
     }
 
     /// A single edit can leave the rest of the fragment unchanged. Both ends of the edit must close
@@ -340,7 +349,7 @@ impl RustHtmlFragmentTape {
         previous: &[T],
         prefix: Boundary,
         index: usize,
-    ) -> bool {
+    ) -> Option<(u32, u32)> {
         if self.tags.len() != usize::from(prefix.tags)
             || self.tags.iter().any(|tag| {
                 tag.first_attributes
@@ -348,12 +357,12 @@ impl RustHtmlFragmentTape {
                     .is_some_and(|run| run.start >= prefix.attributes)
             })
         {
-            return false;
+            return None;
         }
         let old_end = self.boundaries[index];
         let suffix = &previous[old_end.offset as usize..];
         if input.len() < prefix.offset as usize + suffix.len() || !input.ends_with(suffix) {
-            return false;
+            return None;
         }
 
         // Leave the prefix intact for a normal rescan if the edited part no longer ends at a boundary.
@@ -362,13 +371,11 @@ impl RustHtmlFragmentTape {
         let mut boundaries = self.boundaries.split_off(index + 1);
         let end = input.len() - suffix.len();
         if !scan_from(&input[..end], self, prefix, true) {
-            return false;
+            return None;
         }
-        let Some(&new_end) = self.boundaries.last() else {
-            return false;
-        };
+        let new_end = *self.boundaries.last()?;
         if new_end.offset as usize != end || new_end.tags != prefix.tags {
-            return false;
+            return None;
         }
 
         // Starts in the prefix still name the same attributes. All other offsets move with the suffix.
@@ -400,7 +407,7 @@ impl RustHtmlFragmentTape {
         self.operations.extend(operations);
         self.attributes.extend(attributes);
         self.boundaries.extend(boundaries);
-        true
+        Some((old_end.attributes, new_end.attributes))
     }
 }
 
@@ -864,7 +871,7 @@ mod tests {
         let tape = previous.tape.as_mut().unwrap();
         let (boundary, kept_suffix) = tape.reuse(new.as_bytes(), old.as_bytes(), true);
         assert_eq!(boundary.offset as usize, prefix.len());
-        assert!(!kept_suffix);
+        assert!(kept_suffix.is_none());
         let input = Utf16View::Latin1(new.as_bytes());
         let reused = ScannedFragment::scan_with_previous(input, Some(previous)).unwrap();
         let fresh = ScannedFragment::scan(input).unwrap();
@@ -891,7 +898,7 @@ mod tests {
         let mut tape = RustHtmlFragmentTape::default();
         assert!(scan_from(&before, &mut tape, Boundary::default(), true));
         let (boundary, kept_suffix) = tape.reuse(&after, &before, true);
-        assert!(kept_suffix);
+        assert_eq!(kept_suffix, Some((3, 3)));
         assert_eq!(boundary.offset as usize, prefix.len());
         let fresh = ScannedFragment::scan(Utf16View::Utf16(&after)).unwrap();
         assert_eq!(tape.operations, fresh.operations());

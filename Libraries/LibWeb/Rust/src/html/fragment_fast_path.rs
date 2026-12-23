@@ -220,7 +220,7 @@ struct KnownAttributeName {
 // NB: Markup with more names than this is rare, and its other names are found for each attribute.
 const MAX_KNOWN_ATTRIBUTE_NAMES: usize = 16;
 
-/// Attribute lists for a prefix that the scanner has already compared in full.
+/// Attribute lists for the ranges that the scanner has already compared in full.
 /// A start index identifies an entire nonempty run of attributes on this tape.
 /// Keep only lists the document already allowed elements to share.
 pub(crate) struct PreparedFragment {
@@ -246,24 +246,43 @@ impl PreparedFragment {
             previous.scan
         });
         let scan = ScannedFragment::scan_with_previous(input, previous);
-        // Discard the replaced suffix even when it happens to have the same number
-        // of attributes. A failed scan has no reusable prefix.
+        // Discard replaced runs even when they happen to have the same numbers of attributes.
         // The tape describes ranges in the input, but attribute lists can hold inline
         // declarations parsed for their document. Never take those across documents.
-        let keep = if REUSE_ATTRIBUTES {
-            scan.as_ref().map_or(0, ScannedFragment::reused_attribute_count)
-        } else {
-            0
-        };
+        const MAX_CACHED_ATTRIBUTES: usize = 512;
+        let reused = scan.as_ref().filter(|_| REUSE_ATTRIBUTES);
+        let prefix = reused.map_or(0, ScannedFragment::reused_attribute_count);
+        let mut keep = prefix;
+        if let Some(reused) = reused
+            && let Some((old, new)) = reused.reused_attribute_suffix()
+            && new < MAX_CACHED_ATTRIBUTES
+        {
+            // Only the edit separates these two runs of unchanged attributes. Move
+            // the previously shared lists with the suffix and leave the edit empty.
+            let start = prefix.min(lists.len());
+            let end = old.min(lists.len());
+            for list in lists
+                .splice(start..end, std::iter::repeat_with(|| None).take(new - start))
+                .flatten()
+            {
+                list.release(main_thread);
+            }
+            if old != new {
+                for (index, list) in lists.iter_mut().enumerate().skip(new) {
+                    if let Some(list) = list {
+                        list.set_start(index as u32);
+                    }
+                }
+            }
+            keep = reused.attributes().len();
+        }
+        let keep = keep.min(MAX_CACHED_ATTRIBUTES);
         for list in lists.drain(keep.min(lists.len())..).flatten() {
             list.release(main_thread);
         }
         let scan = scan?;
         if scan.has_reusable_prefix() {
-            // Hold lists only after the markup has actually repeated. New attributes in the
-            // suffix may be replaced again on the very next parse.
-            const MAX_CACHED_ATTRIBUTES: usize = 512;
-            lists.resize_with(keep.min(MAX_CACHED_ATTRIBUTES), || None);
+            lists.resize_with(keep, || None);
         }
         Some(Self { scan, lists })
     }

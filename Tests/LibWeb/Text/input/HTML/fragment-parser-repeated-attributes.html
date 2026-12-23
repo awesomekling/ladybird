@@ -59,5 +59,23 @@
             const input = container.lastElementChild;
             println(JSON.stringify([input.type, input.value, input.defaultValue, input.checked]));
         }
+
+        // Replacing a row can move the attributes of all following elements to
+        // different slots. Earlier copies can change while the markup stays put.
+        const row = i => `<div data-position="${i}"><input type="checkbox" class="i${i}"></div>`;
+        const prefix = Array.from({ length: 5 }, (_, i) => row(i)).join("");
+        const suffix = Array.from({ length: 48 }, (_, i) => row(i + 5)).join("");
+        const checked = '<div title="more" class="edit"><input type="checkbox" checked=""></div>';
+        for (const edit of [row(100), row(100), row(100), checked, "<div></div>", row(101)]) {
+            container.innerHTML = prefix + edit + suffix;
+            const valid = Array.from(container.children).slice(6).every((item, index) => {
+                const input = item.firstElementChild;
+                return item.dataset.position === String(index + 5) && input.className === `i${index + 5}`
+                    && input.type === "checkbox" && !input.checked;
+            });
+            println(JSON.stringify([valid, container.children[5].outerHTML === edit]));
+            container.children[6].dataset.position = "changed";
+            container.lastElementChild.firstElementChild.className = "changed";
+        }
     });
 </script>
