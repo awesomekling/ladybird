@@ -5467,40 +5467,42 @@ fn is_3d_transform(function: u8) -> bool {
         )
 }
 
+// Most pairs already have matching primitive functions and list lengths.
+// Borrow both lists and arguments until conversion or padding needs storage.
+type TransformValues<'a> = std::borrow::Cow<'a, [RetainedStyleValueData]>;
+
 fn convert_2d_transform_to_primitive(
     function: u8,
     arguments: &RetainedStyleValueDataList,
-) -> Option<(u8, Vec<RetainedStyleValueData>)> {
+) -> Option<(u8, TransformValues<'_>)> {
     let arguments = arguments.as_slice();
     match (function, arguments) {
-        (TRANSFORM_FUNCTION_SCALE, [x]) => {
-            Some((TRANSFORM_FUNCTION_SCALE, vec![x.clone_retained(), x.clone_retained()]))
-        }
-        (TRANSFORM_FUNCTION_SCALE, [x, y]) => {
-            Some((TRANSFORM_FUNCTION_SCALE, vec![x.clone_retained(), y.clone_retained()]))
-        }
-        (TRANSFORM_FUNCTION_SCALE_X, [x]) => {
-            Some((TRANSFORM_FUNCTION_SCALE, vec![x.clone_retained(), retained_number(1.0)]))
-        }
-        (TRANSFORM_FUNCTION_SCALE_Y, [y]) => {
-            Some((TRANSFORM_FUNCTION_SCALE, vec![retained_number(1.0), y.clone_retained()]))
-        }
-        (TRANSFORM_FUNCTION_ROTATE, [angle]) => Some((TRANSFORM_FUNCTION_ROTATE, vec![angle.clone_retained()])),
+        (TRANSFORM_FUNCTION_SCALE, [x]) => Some((
+            TRANSFORM_FUNCTION_SCALE,
+            vec![x.clone_retained(), x.clone_retained()].into(),
+        )),
+        (TRANSFORM_FUNCTION_SCALE, [_, _]) => Some((TRANSFORM_FUNCTION_SCALE, arguments.into())),
+        (TRANSFORM_FUNCTION_SCALE_X, [x]) => Some((
+            TRANSFORM_FUNCTION_SCALE,
+            vec![x.clone_retained(), retained_number(1.0)].into(),
+        )),
+        (TRANSFORM_FUNCTION_SCALE_Y, [y]) => Some((
+            TRANSFORM_FUNCTION_SCALE,
+            vec![retained_number(1.0), y.clone_retained()].into(),
+        )),
+        (TRANSFORM_FUNCTION_ROTATE, [_]) => Some((TRANSFORM_FUNCTION_ROTATE, arguments.into())),
         (TRANSFORM_FUNCTION_TRANSLATE, [x]) => Some((
             TRANSFORM_FUNCTION_TRANSLATE,
-            vec![x.clone_retained(), retained_zero_px()],
+            vec![x.clone_retained(), retained_zero_px()].into(),
         )),
-        (TRANSFORM_FUNCTION_TRANSLATE, [x, y]) => Some((
-            TRANSFORM_FUNCTION_TRANSLATE,
-            vec![x.clone_retained(), y.clone_retained()],
-        )),
+        (TRANSFORM_FUNCTION_TRANSLATE, [_, _]) => Some((TRANSFORM_FUNCTION_TRANSLATE, arguments.into())),
         (TRANSFORM_FUNCTION_TRANSLATE_X, [x]) => Some((
             TRANSFORM_FUNCTION_TRANSLATE,
-            vec![x.clone_retained(), retained_zero_px()],
+            vec![x.clone_retained(), retained_zero_px()].into(),
         )),
         (TRANSFORM_FUNCTION_TRANSLATE_Y, [y]) => Some((
             TRANSFORM_FUNCTION_TRANSLATE,
-            vec![retained_zero_px(), y.clone_retained()],
+            vec![retained_zero_px(), y.clone_retained()].into(),
         )),
         _ => None,
     }
@@ -5515,7 +5517,7 @@ fn convert_3d_transform_to_primitive(
     let converted_2d;
     let (function, arguments) = if is_2d_transform(function) {
         converted_2d = convert_2d_transform_to_primitive(function, arguments)?;
-        (converted_2d.0, converted_2d.1.as_slice())
+        (converted_2d.0, converted_2d.1.as_ref())
     } else {
         (function, arguments.as_slice())
     };
@@ -5568,12 +5570,12 @@ fn convert_3d_transform_to_primitive(
     }
 }
 
-fn convert_transform_pair_to_common_primitive(
+fn convert_transform_pair_to_common_primitive<'a>(
     from_function: u8,
-    from_arguments: &RetainedStyleValueDataList,
+    from_arguments: &'a RetainedStyleValueDataList,
     to_function: u8,
-    to_arguments: &RetainedStyleValueDataList,
-) -> Option<(u8, Vec<RetainedStyleValueData>, Vec<RetainedStyleValueData>)> {
+    to_arguments: &'a RetainedStyleValueDataList,
+) -> Option<(u8, TransformValues<'a>, TransformValues<'a>)> {
     if matches!(
         (from_function, to_function),
         (
@@ -5591,61 +5593,29 @@ fn convert_transform_pair_to_common_primitive(
     // value when the style changes back before the next animation frame.
     if from_function == to_function
         && matches!(from_function, TRANSFORM_FUNCTION_TRANSLATE | TRANSFORM_FUNCTION_SCALE)
-        && let ([from], [to]) = (from_arguments.as_slice(), to_arguments.as_slice())
+        && matches!((from_arguments.as_slice(), to_arguments.as_slice()), ([_], [_]))
     {
-        return Some((from_function, vec![from.clone_retained()], vec![to.clone_retained()]));
+        return Some((
+            from_function,
+            from_arguments.as_slice().into(),
+            to_arguments.as_slice().into(),
+        ));
     }
-    // https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
-    // If both transform functions share a primitive in the two-dimensional space, both transform functions get
-    // converted to the two-dimensional primitive. If one or both transform functions are three-dimensional
-    // transform functions, the common three-dimensional primitive is used.
-    let (from_function, from_arguments, to_function, to_arguments) =
-        if is_2d_transform(from_function) && is_2d_transform(to_function) {
-            let (from_function, from_arguments) = convert_2d_transform_to_primitive(from_function, from_arguments)?;
-            let (to_function, to_arguments) = convert_2d_transform_to_primitive(to_function, to_arguments)?;
-            (from_function, from_arguments, to_function, to_arguments)
-        } else if is_3d_transform(from_function) || is_3d_transform(to_function) {
-            let (from_function, from_arguments) = if is_3d_primitive(from_function) {
-                (
-                    from_function,
-                    from_arguments
-                        .as_slice()
-                        .iter()
-                        .map(RetainedStyleValueData::clone_retained)
-                        .collect(),
-                )
-            } else {
-                convert_3d_transform_to_primitive(from_function, from_arguments)?
-            };
-            let (to_function, to_arguments) = if is_3d_primitive(to_function) {
-                (
-                    to_function,
-                    to_arguments
-                        .as_slice()
-                        .iter()
-                        .map(RetainedStyleValueData::clone_retained)
-                        .collect(),
-                )
-            } else {
-                convert_3d_transform_to_primitive(to_function, to_arguments)?
-            };
-            (from_function, from_arguments, to_function, to_arguments)
-        } else {
-            (
-                from_function,
-                from_arguments
-                    .as_slice()
-                    .iter()
-                    .map(RetainedStyleValueData::clone_retained)
-                    .collect(),
-                to_function,
-                to_arguments
-                    .as_slice()
-                    .iter()
-                    .map(RetainedStyleValueData::clone_retained)
-                    .collect(),
-            )
-        };
+
+    let both_2d = is_2d_transform(from_function) && is_2d_transform(to_function);
+    let either_3d = is_3d_transform(from_function) || is_3d_transform(to_function);
+    let convert = |function, arguments: &'a RetainedStyleValueDataList| {
+        if both_2d {
+            return convert_2d_transform_to_primitive(function, arguments);
+        }
+        if either_3d && !is_3d_primitive(function) {
+            let (function, values) = convert_3d_transform_to_primitive(function, arguments)?;
+            return Some((function, values.into()));
+        }
+        Some((function, arguments.as_slice().into()))
+    };
+    let (from_function, from_arguments) = convert(from_function, from_arguments)?;
+    let (to_function, to_arguments) = convert(to_function, to_arguments)?;
     (from_function == to_function && from_arguments.len() == to_arguments.len()).then_some((
         from_function,
         from_arguments,
@@ -6191,10 +6161,12 @@ fn interpolate_transform_matrix_suffix(
     Ok(transformation)
 }
 
-fn pad_transform_lists(
-    from_values: &mut Vec<RetainedStyleValueData>,
-    to_values: &mut Vec<RetainedStyleValueData>,
-) -> Option<()> {
+fn padded_transform_lists<'a>(
+    from_values: &'a [RetainedStyleValueData],
+    to_values: &'a [RetainedStyleValueData],
+) -> Option<(TransformValues<'a>, TransformValues<'a>)> {
+    let mut from_values = TransformValues::Borrowed(from_values);
+    let mut to_values = TransformValues::Borrowed(to_values);
     // https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
     // * Treating none as a list of zero length, if Va or Vb differ in length:
     //   * extend the shorter list to the length of the longer list, setting the function at each additional
@@ -6202,9 +6174,9 @@ fn pad_transform_lists(
     //     longer list. Both transform function lists are then interpolated following the next rule.
     if from_values.len() != to_values.len() {
         let (shorter, longer) = if from_values.len() < to_values.len() {
-            (from_values, &*to_values)
+            (from_values.to_mut(), &to_values)
         } else {
-            (to_values, &*from_values)
+            (to_values.to_mut(), &from_values)
         };
         for transformation in &longer[shorter.len()..] {
             let StyleValueData::Transformation(transformation_payload) = transformation.data() else {
@@ -6218,7 +6190,7 @@ fn pad_transform_lists(
             shorter.push(identity_transformation(*property, *transform_function)?);
         }
     }
-    Some(())
+    Some((from_values, to_values))
 }
 
 /// Matching 2D functions with like scalar arguments interpolate component by
@@ -6307,18 +6279,10 @@ fn interpolate_transform_list_impl(
     {
         return None;
     }
-    let mut from_values: Vec<_> = from_values.iter().map(RetainedStyleValueData::clone_retained).collect();
-    let mut to_values: Vec<_> = to_values.iter().map(RetainedStyleValueData::clone_retained).collect();
-    pad_transform_lists(&mut from_values, &mut to_values)?;
+    let (from_values, to_values) = padded_transform_lists(from_values, to_values)?;
 
-    // https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
-    // *  Let Vresult be an empty list. Beginning at the start of Va and Vb, compare the corresponding functions at each
-    //    position:
-    //   * While the functions have either the same name, or are derivatives of the same primitive transform
-    //     function, interpolate the corresponding pair of functions as described in § 10 Interpolation of
-    //     primitives and derived transform functions and append the result to Vresult.
     let mut transformations = Vec::with_capacity(from_values.len());
-    for (index, (from, to)) in from_values.iter().zip(&to_values).enumerate() {
+    for (index, (from, to)) in from_values.iter().zip(to_values.iter()).enumerate() {
         let (
             StyleValueData::Transformation(transformation_payload_1),
             StyleValueData::Transformation(transformation_payload_2),
@@ -6417,18 +6381,8 @@ fn interpolate_transform_list_impl(
         // conversion to the common primitive first and get interpolated numerically afterwards. The computed value will
         // be the primitive with the resulting interpolated arguments.
         if transform_function == TRANSFORM_FUNCTION_ROTATE_3D {
-            let from_arguments = RetainedStyleValueDataList::from_retained_values(
-                from_arguments
-                    .iter()
-                    .map(RetainedStyleValueData::clone_retained)
-                    .collect(),
-            );
-            let to_arguments = RetainedStyleValueDataList::from_retained_values(
-                to_arguments
-                    .iter()
-                    .map(RetainedStyleValueData::clone_retained)
-                    .collect(),
-            );
+            let from_arguments = RetainedStyleValueDataList::from_retained_values(from_arguments.into_owned());
+            let to_arguments = RetainedStyleValueDataList::from_retained_values(to_arguments.into_owned());
             let transformation = interpolate_rotate_3d_with_phases(
                 context,
                 *from_property,
@@ -6444,7 +6398,7 @@ fn interpolate_transform_list_impl(
         }
 
         let mut arguments = Vec::with_capacity(from_arguments.len());
-        for (from, to) in from_arguments.iter().zip(to_arguments) {
+        for (from, to) in from_arguments.iter().zip(to_arguments.iter()) {
             if matches!(
                 transform_function,
                 TRANSFORM_FUNCTION_TRANSLATE | TRANSFORM_FUNCTION_TRANSLATE_3D
@@ -6773,7 +6727,7 @@ fn accumulate_transform_functions_impl(
         )?,
         TRANSFORM_FUNCTION_SCALE | TRANSFORM_FUNCTION_SCALE_3D => underlying_arguments
             .iter()
-            .zip(&animated_arguments)
+            .zip(animated_arguments.iter())
             .map(|(underlying, animated)| {
                 Some(retained_number(
                     resolve_animation_number(context, underlying.data())?
@@ -6795,7 +6749,7 @@ fn accumulate_transform_functions_impl(
         | TRANSFORM_FUNCTION_TRANSLATE_Y
         | TRANSFORM_FUNCTION_TRANSLATE_Z => underlying_arguments
             .iter()
-            .zip(&animated_arguments)
+            .zip(animated_arguments.iter())
             .map(|(underlying, animated)| {
                 composite_scalar_value(underlying.data(), animated.data(), FfiCompositeOperation::Add).into_value()
             })
@@ -6841,19 +6795,10 @@ fn composite_transform_list(
             // matching transform functions including padding lists with identity transform functions, converting
             // none to an identity transform function, and converting both arguments to matrices as necessary (see
             // CSS Transforms 1 § 9 Interpolation of Transforms).
-            let mut underlying_values: Vec<_> = underlying_values
-                .iter()
-                .map(RetainedStyleValueData::clone_retained)
-                .collect();
-            let mut animated_values: Vec<_> = animated_values
-                .iter()
-                .map(RetainedStyleValueData::clone_retained)
-                .collect();
-            pad_transform_lists(&mut underlying_values, &mut animated_values)?;
-
+            let (underlying_values, animated_values) = padded_transform_lists(underlying_values, animated_values)?;
             let mut values = Vec::with_capacity(underlying_values.len());
             for (index, (underlying_value, animated_value)) in
-                underlying_values.iter().zip(&animated_values).enumerate()
+                underlying_values.iter().zip(animated_values.iter()).enumerate()
             {
                 let StyleValueData::Transformation(transformation_payload) = underlying_value.data() else {
                     return None;
