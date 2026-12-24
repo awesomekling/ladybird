@@ -37,5 +37,25 @@
         box.style.textAlign = "right";
         text.data = "ab cd ef";
         positions();
+
+        // Identical paragraphs belong to different text nodes and wrap at different widths.
+        box.style.cssText = "width: 90px";
+        box.textContent = "aaaa bbbb cccc dddd eeee ffff gggg hhhh";
+        const copy = box.cloneNode(true);
+        copy.style.width = "40px";
+        box.after(copy);
+        function lastWordLine(parent) {
+            range.setStart(parent.firstChild, 35);
+            range.setEnd(parent.firstChild, 39);
+            const origin = parent.getBoundingClientRect();
+            const rect = range.getBoundingClientRect();
+            return Math.round((rect.top - origin.top) / 16);
+        }
+        println(lastWordLine(box) + " " + lastWordLine(copy));
+        copy.style.whiteSpace = "nowrap";
+        println(lastWordLine(box) + " " + lastWordLine(copy));
+        copy.style.whiteSpace = "";
+        copy.firstChild.replaceData(0, 4, "abcd");
+        println(lastWordLine(box) + " " + lastWordLine(copy));
     });
 </script>

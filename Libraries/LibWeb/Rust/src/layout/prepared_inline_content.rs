@@ -517,7 +517,56 @@ impl PreparedInlineContent {
             }
             return kept;
         }
+        let paragraph = PlainParagraph::of(&pass, block_container);
+        if let Some(key) = &paragraph
+            && let Some(previous) = memos.find_paragraph(key)
+        {
+            // The words and spaces are the same, but belong to this text node in this layout.
+            let mut items = previous.items.clone();
+            for item in &mut items {
+                item.node = key.node;
+            }
+            let prepared = Arc::new(Self {
+                validity: run_root_validity(&pass, block_container),
+                items,
+                fonts: previous.fonts.clone(),
+                language: previous.language,
+                box_events: Box::default(),
+                other_languages: None,
+                tab_stops: Box::default(),
+                soft_wraps: Box::default(),
+                has_soft_hyphen: false,
+                bidi: None,
+                autospace_gaps: Box::default(),
+            });
+            if pass.arena().verifies_reused_layouts()
+                || cfg!(debug_assertions)
+                || run_repeatability::verification_is_enabled()
+            {
+                prepared.verify_against_fresh_preparation(pass, block_container, inline_basis);
+            }
+            memos.keep(block_container, prepared.clone());
+            return prepared;
+        }
         let prepared = Arc::new(Self::prepare(pass, block_container, inline_basis));
+        if let Some(key) = paragraph
+            && !prepared.items.is_empty()
+            && prepared.items.len() <= 256
+            && prepared
+                .items
+                .iter()
+                .all(|item| item.type_() == ItemType::Text && item.node() == key.node)
+            && prepared.box_events.is_empty()
+            && prepared.fonts.len() == 1
+            && prepared.other_languages.is_none()
+            && prepared.tab_stops.is_empty()
+            && prepared.soft_wraps.is_empty()
+            && !prepared.has_soft_hyphen
+            && prepared.bidi.is_none()
+            && prepared.autospace_gaps.is_empty()
+        {
+            memos.remember_paragraph(key, prepared.clone());
+        }
         if !prepared.is_empty() {
             memos.keep(block_container, prepared.clone());
         }
@@ -559,39 +608,125 @@ impl PreparedInlineContent {
     }
 }
 
+/// A single text node that needs no bidi processing, fallback fonts or information about its
+/// neighbors. Such paragraphs can share their segmentation and shaping across edits and boxes.
+struct PlainParagraph<'a> {
+    text: &'a [u16],
+    node: Node,
+    style: text_chunker::TextChunkStyle,
+}
+
+impl<'a> PlainParagraph<'a> {
+    fn of(pass: &LayoutPass<'a>, block: Node) -> Option<Self> {
+        let node = pass.first_child(block);
+        if node.is_invalid() || !pass.next_sibling(node).is_invalid() || !NodeFacts::new(pass, node).is_text_node() {
+            return None;
+        }
+        let content = pass.text_content(node);
+        let text = &content.text;
+        if !(32..=1024).contains(&text.len())
+            || content.features.may_require_bidi_processing
+            || content.is_password_input()
+        {
+            return None;
+        }
+        let parent_style = StyleValues::for_node(pass, block);
+        if parent_style.direction() == direction::RTL
+            || matches!(
+                parent_style.unicode_bidi(),
+                unicode_bidi::PLAINTEXT | unicode_bidi::BIDI_OVERRIDE | unicode_bidi::ISOLATE_OVERRIDE
+            )
+            || parent_style.writing_mode() != writing_mode::HORIZONTAL_TB
+            || parent_style.font_variant_emoji() == font_variant_emoji::EMOJI
+        {
+            return None;
+        }
+        let style = text_chunker::TextChunkStyle::for_node(pass, node, &parent_style);
+        let (_, covered) = style
+            .frozen_font_list
+            .list()?
+            .first_font_and_ascii_code_points_it_resolves_in_text_presentation()?;
+        if !text
+            .iter()
+            .all(|&unit| (0x20..=0x7e).contains(&unit) && covered & (1 << unit) != 0)
+        {
+            return None;
+        }
+        Some(Self { text, node, style })
+    }
+}
+
+struct RecentParagraph {
+    text: Box<[u16]>,
+    style: text_chunker::TextChunkStyle,
+    content: Arc<PreparedInlineContent>,
+}
+
 #[derive(Default)]
 pub(crate) struct PreparedInlineContentMemos {
+    recent_paragraphs: std::sync::Mutex<std::collections::VecDeque<RecentParagraph>>,
     by_slot: super::pass_column::ForkSharedRows<Option<Arc<PreparedInlineContent>>>,
 }
 
 impl PreparedInlineContentMemos {
+    fn find_paragraph(&self, key: &PlainParagraph<'_>) -> Option<Arc<PreparedInlineContent>> {
+        let recent = self.recent_paragraphs.try_lock().ok()?;
+        recent
+            .iter()
+            .rev()
+            .find(|entry| &*entry.text == key.text && entry.style == key.style)
+            .map(|entry| entry.content.clone())
+    }
+
+    fn remember_paragraph(&self, key: PlainParagraph<'_>, content: Arc<PreparedInlineContent>) {
+        // Bound both the number and size of the paragraphs retained per document.
+        const LIMIT: usize = 16;
+        let Ok(mut recent) = self.recent_paragraphs.try_lock() else {
+            return;
+        };
+        if recent.len() == LIMIT {
+            recent.pop_front();
+        }
+        recent.push_back(RecentParagraph {
+            text: key.text.into(),
+            style: key.style,
+            content,
+        });
+    }
+
     /// The bytes of the rows and of the prepared content they hold.
     pub(crate) fn heap_size(&self, sizer: &mut crate::heap_size::HeapSizer) -> usize {
-        self.by_slot.heap_size(|row| {
-            row.as_ref().map_or(0, |content| {
-                let shallow = sizer.arc_shallow(content);
-                if shallow == 0 {
-                    return 0;
-                }
-                shallow
-                    + size_of_val(&*content.items)
-                    + size_of_val(&*content.box_events)
-                    + crate::heap_size::small_vec_bytes(&content.fonts)
-                    + size_of_val(&*content.tab_stops)
-                    + size_of_val(&*content.soft_wraps)
-                    + size_of_val(&*content.autospace_gaps)
-                    + content.bidi.as_deref().map_or(0, |bidi| {
-                        size_of::<PreparedBidi>()
-                            + size_of_val(&*bidi.positions)
-                            + crate::heap_size::map_bytes(&bidi.empty_inline_positions)
-                            + sizer.arc(&bidi.paragraphs)
-                    })
-            })
-        })
+        let mut size = |content: &Arc<PreparedInlineContent>| {
+            let shallow = sizer.arc_shallow(content);
+            if shallow == 0 {
+                return 0;
+            }
+            shallow
+                + size_of_val(&*content.items)
+                + size_of_val(&*content.box_events)
+                + crate::heap_size::small_vec_bytes(&content.fonts)
+                + size_of_val(&*content.tab_stops)
+                + size_of_val(&*content.soft_wraps)
+                + size_of_val(&*content.autospace_gaps)
+                + content.bidi.as_deref().map_or(0, |bidi| {
+                    size_of::<PreparedBidi>()
+                        + size_of_val(&*bidi.positions)
+                        + crate::heap_size::map_bytes(&bidi.empty_inline_positions)
+                        + sizer.arc(&bidi.paragraphs)
+                })
+        };
+        let recent = self.recent_paragraphs.lock().unwrap();
+        let recent_bytes = recent.capacity() * size_of::<RecentParagraph>()
+            + recent
+                .iter()
+                .map(|entry| size_of_val(&*entry.text) + size(&entry.content))
+                .sum::<usize>();
+        recent_bytes + self.by_slot.heap_size(|row| row.as_ref().map_or(0, &mut size))
     }
 
     pub(crate) fn fork(&self) -> Self {
         Self {
+            recent_paragraphs: Default::default(),
             by_slot: self.by_slot.fork(),
         }
     }
