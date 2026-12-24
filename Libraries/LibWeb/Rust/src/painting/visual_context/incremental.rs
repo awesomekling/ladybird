@@ -231,6 +231,16 @@ fn expand_dirty_entries(
             }
         }
     }
+    // OPTIMIZATION: Once the other users of a box's geometry have been marked, avoid
+    // building and walking paths to boxes whose visual contexts cannot change. Keep
+    // the full set when a later pass still needs the paths to dirty boxes.
+    if !CHECKS_BOXES_THAT_KEEP_NO_NODE
+        && revalidate_children_of.is_empty()
+        && state.positioned_descendants.is_empty()
+        && !layout_arena.may_have_default_scroll_shift_anchor()
+    {
+        work.retain(|&slot, bits| !can_skip_geometry_change(layout_arena, slot, *bits));
+    }
     let mut plan = WorkPlan {
         work,
         revalidate_children_of,
@@ -597,6 +607,26 @@ fn box_keeps_no_node_whatever_its_geometry(layout_arena: &impl PaintableRowsRead
     layout_arena.with_committed_fragment_link(slot, |link| {
         link.is_some_and(|link| link.placement.clip_decided_by_parent().is_none() && link.fragment.svg().is_none())
     })
+}
+
+fn can_skip_geometry_change(layout_arena: &impl PaintableRowsRead, slot: NodeSlotId, bits: BoxDirtyBits) -> bool {
+    if !bits.changes_geometry_only() {
+        return false;
+    }
+    let Some(record) = layout_arena.paintable_visual_context_record(slot) else {
+        return false;
+    };
+    // A move also brings along nodes below the box that depend on their absolute geometry.
+    if bits.moves_descendants() && record.subtree_may_own_geometry_dependent_nodes {
+        return false;
+    }
+    if !bits.is_move_only() && !box_keeps_no_node_whatever_its_geometry(layout_arena, slot) {
+        return false;
+    }
+    // A later change to the parent's output visits every child, whether on a dirty path or not.
+    paint_order::paint_parent(layout_arena, slot)
+        .and_then(|parent| layout_arena.paintable_visual_context_record(parent))
+        .is_some_and(|parent| record.inherited_input == parent.output_for_descendants)
 }
 
 /// Whether the update builds a box that keeps no node anyway, to assert that the build changes nothing.
