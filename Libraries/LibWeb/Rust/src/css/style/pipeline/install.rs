@@ -453,9 +453,18 @@ impl RetainedState {
             };
             let plan_owed = plans_owed.binary_search(&node).is_ok();
             let composition_owed = compositions_owed.binary_search(&node).is_ok();
-            let owes_an_animation_plan = (plan_owed && self.record_declares_animations(new))
-                || self.row_owes_an_animation_plan(node, old, new, record);
-            let owes_a_transition_step = self.row_owes_a_transition_step(node, old_record, new_record);
+            let animation_work = || {
+                let plan = (plan_owed && self.record_declares_animations(new))
+                    || self.row_owes_an_animation_plan(node, old, new, record);
+                (plan, self.row_owes_a_transition_step(node, old_record, new_record))
+            };
+            let (owes_an_animation_plan, owes_a_transition_step) =
+                if self.can_skip_animation_checks(node, old_record, installed) {
+                    debug_assert_eq!(animation_work(), (false, false));
+                    (false, false)
+                } else {
+                    animation_work()
+                };
             // The host composes the record where the element has animations, or the row owes their plan
             // or the transition step, before it settles the element's pseudo-elements. It composes it too
             // where it composes over the record the element holds: the element is not yet associated
@@ -784,6 +793,25 @@ impl RetainedState {
             installation.effects.iter().map(InstalledElementEffects::damage),
         );
         rows
+    }
+
+    /// All the animation, timeline and transition declarations live in one group. When a
+    /// restyle keeps that group, we can rule out both a plan and a transition step with one
+    /// lookup of the previous record. An overlay needs its underlying record checked as usual.
+    fn can_skip_animation_checks(&self, node: StyleNodeID, old: computed::FinalStyleRecordID, new: &Record) -> bool {
+        use crate::css::table_group_builder::group_index::ANIMATION;
+        let facts = new.facts();
+        if facts.declares_css_animations()
+            || facts.declares_transitions()
+            || self.css_defined_animations.node_runs_a_css_animation(node)
+        {
+            return false;
+        }
+        old == computed::FinalStyleRecordID::NONE
+            || self.computed_group_sets.installed_record(old).is_some_and(|previous| {
+                !previous.facts().declares_transitions()
+                    && previous.payloads[ANIMATION].as_ptr() == new.payloads[ANIMATION].as_ptr()
+            })
     }
 
     pub(super) fn rechecks_starting_style(
