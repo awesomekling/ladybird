@@ -240,6 +240,14 @@ static u64 first_pass_transition_baseline_key(StyleNodeID style_node, u8 pseudo_
     return static_cast<u64>(style_node.value()) << 8 | pseudo_kind;
 }
 
+void StyleComputer::index_pending_transition_baselines() const
+{
+    // Insertion order matters when the same target moved more than once. Keep the first style.
+    for (auto& pending : m_pending_transition_baselines)
+        m_first_pass_transition_baselines.ensure(pending.key, [&] { return move(pending.style); });
+    m_pending_transition_baselines.clear();
+}
+
 void StyleComputer::record_transition_stabilization_baseline(StyleNodeID style_node, Optional<PseudoElement> pseudo_element, InstalledStyle const& before_change_style) const
 {
     if (style_node == 0)
@@ -251,6 +259,7 @@ void StyleComputer::record_transition_stabilization_baseline(StyleNodeID style_n
 
     // A transition needs its baseline before the end of the first pass. Index the targets we deferred so we
     // can look it up. A deferred target held no style before any record the map has since kept for it.
+    index_pending_transition_baselines();
     for (auto key : m_first_pass_targets_without_style)
         m_first_pass_transition_baselines.set(key, InstalledStyle {});
     m_first_pass_targets_without_style.clear();
@@ -275,18 +284,20 @@ void StyleComputer::record_transition_baseline_for_later_passes(StyleNodeID styl
     if (style_node == 0 || !document().is_in_style_stabilization_epoch())
         return;
     auto const key = first_pass_transition_baseline_key(style_node, pseudo_element_to_ffi(pseudo_element));
-    // A new target has no before-change style. Keep just its key until another pass or a transition actually
-    // needs a baseline. A key on this list must precede any style we keep for the same target in the map.
-    if (!before_change_style) {
+    // Most epochs end here without needing a baseline. Append in order and only build the index
+    // if a transition asks for a baseline or a second style pass actually runs.
+    // Keep an initial run of targets without a style as keys alone, as on first styling.
+    if (!before_change_style && m_pending_transition_baselines.is_empty()) {
         if (!m_first_pass_transition_baselines.contains(key))
             m_first_pass_targets_without_style.append(key);
         return;
     }
-    m_first_pass_transition_baselines.ensure(key, [&] { return before_change_style; });
+    m_pending_transition_baselines.append({ key, before_change_style });
 }
 
 void StyleComputer::record_first_pass_transition_baselines() const
 {
+    index_pending_transition_baselines();
     // The first baseline wins. Send the deferred keys ahead of the map in case both name a target.
     if (!m_first_pass_targets_without_style.is_empty()) {
         StyleEngineFFI::style_engine_record_empty_transition_baselines(m_style_engine.host(), m_first_pass_targets_without_style.span());
@@ -302,6 +313,7 @@ void StyleComputer::record_first_pass_transition_baselines() const
 
 void StyleComputer::commit_transition_stabilization_epoch()
 {
+    m_pending_transition_baselines.clear();
     m_first_pass_targets_without_style.clear();
     m_first_pass_transition_baselines.clear();
     Animations::RustFFI::animations_document_animations_commit_provisional_transitions(&document().document_animations(), Animations::in_execution_context_of_animation, nullptr, Animations::web_animation_perform_host_effect);

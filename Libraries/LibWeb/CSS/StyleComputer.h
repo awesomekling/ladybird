@@ -238,6 +238,12 @@ private:
 
     // Whether the engine keeps a before-change style the current stabilization epoch recorded.
     mutable bool m_transition_baselines_recorded { false };
+    struct PendingTransitionBaseline {
+        u64 key;
+        InstalledStyle style;
+    };
+    void index_pending_transition_baselines() const;
+    mutable Vector<PendingTransitionBaseline> m_pending_transition_baselines;
     mutable HashMap<u64, InstalledStyle> m_first_pass_transition_baselines;
     mutable Vector<u64> m_first_pass_targets_without_style;
 
