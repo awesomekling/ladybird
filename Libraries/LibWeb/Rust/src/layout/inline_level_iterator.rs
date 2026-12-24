@@ -33,6 +33,15 @@ impl ItemType {
     }
 }
 
+/// Text resolved between box edges, without gaps or internal break opportunities.
+/// Only valid while an item is waiting in the line breaker's queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QueuedText {
+    Other,
+    Word,
+    Space,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Item {
     pub(crate) type_: ItemType,
@@ -59,6 +68,7 @@ pub(crate) struct Item {
     /// The prepared item has no internal soft wraps, grapheme continuation or whitespace
     /// collapse into a preceding space. Shortening the item preserves this guarantee.
     has_simple_breaks: bool,
+    pub(super) queued_text: QueuedText,
     pub(crate) is_collapsible_whitespace: bool,
     pub(crate) can_break_before: bool,
     pub(crate) preceded_by_unattached_inline_start_edges: bool,
@@ -414,6 +424,7 @@ impl Item {
             entered_right_to_left_end_margin: CssPixels::default(),
             exited_right_to_left_end_margin: CssPixels::default(),
             has_simple_breaks: false,
+            queued_text: QueuedText::Other,
             is_collapsible_whitespace: false,
             can_break_before: false,
             preceded_by_unattached_inline_start_edges: false,
@@ -1602,9 +1613,20 @@ impl PreparedInlineContent {
     /// Text between inline box edges, with no tab stops to position.
     fn resolved_text_items(&self, range: std::ops::Range<usize>) -> impl Iterator<Item = Item> {
         let start = range.start;
-        self.items[range].iter().enumerate().map(move |(offset, item)| {
-            let mut item = Item::from_prepared_text(start + offset, item);
+        self.items[range].iter().enumerate().map(move |(offset, prepared)| {
+            let mut item = Item::from_prepared_text(start + offset, prepared);
             item.add_autospace_gap(self);
+            if item.has_simple_breaks
+                && !item.carries_autospace_gap
+                && item.length_in_node != 0
+                && item.inline_size >= CssPixels::default()
+            {
+                if item.is_collapsible_whitespace || prepared.has(PreparedItem::PRESERVED_ASCII_WHITESPACE) {
+                    item.queued_text = QueuedText::Space;
+                } else if item.trailing_whitespace.length_in_code_units == 0 {
+                    item.queued_text = QueuedText::Word;
+                }
+            }
             item
         })
     }
@@ -2912,6 +2934,10 @@ impl<'context> RunItemResolver<'_, 'context> {
         self.append_unattached_edges(&mut items, InlineEdgeBoundary::End);
         debug_assert_eq!(self.next_box_event, prepared.box_events.len());
         if self.has_ruby {
+            // Grouping ruby can assign margins to previously resolved text.
+            for item in &mut items {
+                item.queued_text = QueuedText::Other;
+            }
             items = ruby::group_items(self.context, prepared, items, &mut self.empty_inline_boxes);
         }
         (self.entered_box_model_nodes, self.empty_inline_boxes, items)

@@ -3559,8 +3559,26 @@ impl<'context> InlineFormattingContext<'context> {
         if !plain_text(first) || !first.is_whitespace(self, prepared) {
             return;
         }
+        use inline_level_iterator::QueuedText;
         let mut count = 0;
         while let [space, word, tail @ ..] = &items[count..] {
+            // Resolution already checked the edges, breaks and whitespace for
+            // ordinary runs. The space's node was checked by the previous pair.
+            if let Some(after) = tail.first()
+                && space.queued_text == QueuedText::Space
+                && word.queued_text == QueuedText::Word
+                && word.node == node
+                && after.queued_text == QueuedText::Space
+                && after.node == node
+            {
+                let left = remaining - space.inline_size - word.inline_size;
+                if space.is_collapsible_whitespace != first.is_collapsible_whitespace || left < after.inline_size {
+                    break;
+                }
+                remaining = left;
+                count += 2;
+                continue;
+            }
             if !plain_text(word)
                 || space.is_collapsible_whitespace != first.is_collapsible_whitespace
                 || space.collapses_into_preceding_space(prepared)
