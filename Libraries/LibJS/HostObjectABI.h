@@ -181,8 +181,8 @@ typedef struct JSHostObjectHooks {
     void* (*error_data)(JSObject*);
     // Optional, and only for classes without a get hook. Answers [[Get]] of the array index `index` with the value of
     // the own property there, if the hook can tell without running code; otherwise it returns the empty value, and
-    // [[Get]] goes on as it would without it.
-    JSCompletion (*get_indexed_value)(JSObject*, uint32_t index);
+    // [[Get]] goes on as it would without it. The hook receives the VM of the call and its host class's user data.
+    JSCompletion (*get_indexed_value)(JSObject*, JSVM*, void const* user_data, uint32_t index);
     // Optional. For an exotic [[GetOwnProperty]] that can answer whether the array index is present
     // without fetching its value or throwing. A class providing both indexed hooks must use
     // ordinary indexed storage for indices that get_indexed_value leaves unanswered.

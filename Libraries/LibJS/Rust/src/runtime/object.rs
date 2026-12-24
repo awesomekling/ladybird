@@ -240,7 +240,7 @@ pub type InternalGet = fn(
     PropertyLookupPhase,
 ) -> ThrowCompletionOr<Value>;
 
-pub type GetOwnIndex = fn(&Object, u32) -> ThrowCompletionOr<Value>;
+pub type GetOwnIndex = fn(&Object, &Vm, u32) -> ThrowCompletionOr<Value>;
 
 pub type InternalSet = fn(
     &Object,
@@ -999,7 +999,7 @@ impl Object {
             } else if property_key.is_number()
                 && let Some(get_own_index) = methods.get_own_index
             {
-                let value = get_own_index(&object, property_key.as_number())?;
+                let value = get_own_index(&object, vm, property_key.as_number())?;
                 if !value.is_empty() {
                     return Ok(Some(value));
                 }

@@ -20,7 +20,7 @@ use core::ptr::NonNull;
 
 use crate::embedding::abi_types::{
     JSRealm, cell_from_abi, completion_from_abi, object_into_abi, optional_cell_from_abi, optional_object_into_abi,
-    vm_from_abi,
+    vm_from_abi, vm_into_abi,
 };
 use crate::embedding::error::error_data_from_host_hook;
 use crate::embedding::hooks::lend_property_key_to_abi;
@@ -363,12 +363,14 @@ pub(crate) fn first_possible_index_of(object: &Object, search: &Object, start: u
     index
 }
 
-fn get_own_index_through_hook(object: &Object, index: u32) -> ThrowCompletionOr<Value> {
-    let hook = hooks_of(object)
+fn get_own_index_through_hook(object: &Object, vm: &Vm, index: u32) -> ThrowCompletionOr<Value> {
+    let class = as_host_object(object).host_class;
+    let hook = class
+        .host_object_hooks()
         .get_indexed_value
         .expect("the class has a get_indexed_value hook");
-    // SAFETY: The hook takes an object of its class and an index.
-    completion_from_abi(unsafe { hook(lend_object_to_hook(object), index) })
+    // SAFETY: The object and its VM are live, and the user data comes from the same class as the hook.
+    completion_from_abi(unsafe { hook(lend_object_to_hook(object), vm_into_abi(vm), class.user_data, index) })
 }
 
 /// [[Get]] of a class with a get_indexed_value hook: the hook's value for an array index it answers, and otherwise
@@ -382,7 +384,7 @@ fn get_through_indexed_value_hook(
     phase: PropertyLookupPhase,
 ) -> ThrowCompletionOr<Value> {
     if key.is_number() {
-        let value = get_own_index_through_hook(object, key.as_number())?;
+        let value = get_own_index_through_hook(object, vm, key.as_number())?;
         if !value.is_empty() {
             return Ok(value);
         }

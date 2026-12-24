@@ -25,11 +25,11 @@ use libjs_rust::api::{
     JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS, JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
     JS_HOST_CLASS_NOT_ELIGIBLE_FOR_OWN_PROPERTY_ENUMERATION_FAST_PATH, JS_HOST_CLASS_OBJECT,
     JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY, JSCompletion, JSHostClass, JSHostObjectHooks, JSObject,
-    JSPropertyDescriptor, JSPropertyKey, JSSetCacheMetadata, JSValue, JSValueSink, Must, NonSymbolPropertyKey, Object,
-    PrimitiveString, PropertyDescriptor, PropertyKey, PropertyLookupPhase, RawNativeFunctionResult, Realm,
+    JSPropertyDescriptor, JSPropertyKey, JSSetCacheMetadata, JSVM, JSValue, JSValueSink, Must, NonSymbolPropertyKey,
+    Object, PrimitiveString, PropertyDescriptor, PropertyKey, PropertyLookupPhase, RawNativeFunctionResult, Realm,
     ThrowCompletionOr, Value, Vm, append_to_sink_of_hook, completion_into_abi, host_class_of,
     lookup_phase_lent_to_hook, object_from_abi, property_descriptor_for_hook, property_descriptor_lent_to_hook,
-    property_key_lent_to_hook, set_cache_metadata_lent_to_hook, wrappable_of,
+    property_key_lent_to_hook, set_cache_metadata_lent_to_hook, vm_from_abi, wrappable_of,
 };
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_class::NodeClassId;
@@ -255,7 +255,16 @@ pub(crate) unsafe fn wrapper_and_vm<'a>(wrapper: *mut JSObject) -> (Gc<Object>, 
 #[inline(always)]
 fn legacy_platform_object_info_of(wrapper: Gc<Object>) -> &'static LegacyPlatformObjectInfo {
     let host_class = host_class_of(&wrapper).expect("a wrapper is a host object");
-    let info = host_class.user_data.cast::<LegacyPlatformObjectInfo>();
+    // SAFETY: The wrapper is a legacy platform object.
+    unsafe { legacy_platform_object_info(host_class.user_data) }
+}
+
+/// # Safety
+///
+/// The user data must be that of the host class of a legacy platform object.
+#[inline]
+unsafe fn legacy_platform_object_info(user_data: *const c_void) -> &'static LegacyPlatformObjectInfo {
+    let info = user_data.cast::<LegacyPlatformObjectInfo>();
     assert!(
         !info.is_null(),
         "a legacy platform object has a LegacyPlatformObjectInfo"
@@ -1478,11 +1487,18 @@ unsafe extern "C" fn indexed_legacy_platform_object_has_own_index(wrapper: *mut 
 //               descriptor of LegacyPlatformObjectGetOwnProperty has it, so it is read without one.
 unsafe extern "C" fn indexed_legacy_platform_object_get_indexed_value(
     wrapper: *mut JSObject,
+    vm: *mut JSVM,
+    user_data: *const c_void,
     index: u32,
 ) -> JSCompletion {
-    // SAFETY: The runtime lends the hook a live wrapper of its class.
-    let (wrapper, vm) = unsafe { wrapper_and_vm(wrapper) };
-    let info = legacy_platform_object_info_of(wrapper);
+    // SAFETY: The runtime lends the hook a live wrapper, its VM and the user data of its host class.
+    let (wrapper, vm, info) = unsafe {
+        (
+            object_from_abi(wrapper),
+            vm_from_abi(vm),
+            legacy_platform_object_info(user_data),
+        )
+    };
     let value = item_value(vm, info, wrapper, index).unwrap_or(Value::EMPTY);
     verify_value_is_of_world_of_realm(vm, wrapper.shape().realm(), value, "the indexed property of", &|| {
         interface_name_of_wrapper(wrapper)
