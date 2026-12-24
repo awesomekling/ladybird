@@ -1,0 +1,25 @@
+<!doctype html>
+<html class="reftest-wait">
+<link rel="match" href="../expected/css-stacking-context-blending.html">
+<style>
+    body { margin: 0; background: white; }
+    .pane { position: absolute; top: 20px; width: 0; height: 0; z-index: 0; }
+    .tile { width: 80px; height: 80px; background: green; }
+    .blend { mix-blend-mode: plus-lighter; }
+</style>
+<div class="pane" style="left: 20px"><div class="tile" id="existing"></div></div>
+<div class="pane" style="left: 120px"></div>
+<div class="pane" style="left: 220px"></div>
+<div class="pane" style="left: 320px"></div>
+<script>
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        // The first blending descendants on the page need isolation from the white backdrop.
+        document.getElementById("existing").classList.add("blend");
+        for (const pane of document.querySelectorAll(".pane:empty")) {
+            const tile = document.createElement("div");
+            tile.className = "tile blend";
+            pane.appendChild(tile);
+        }
+        document.documentElement.classList.remove("reftest-wait");
+    }));
+</script>

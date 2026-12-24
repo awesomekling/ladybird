@@ -1567,6 +1567,8 @@ pub(crate) struct LayoutNodeArena {
     may_have_auto_content_visibility: bool,
     /// Whether a row has ever been given a style with a scroll snap type.
     may_have_scroll_snap_areas: bool,
+    /// Stay conservative after removal, since that can change the isolation of an enclosing group too.
+    may_have_blending_or_backdrop_filters: bool,
     /// Once the arena has held a mask, clip path, marker or pattern, changes inside it can
     /// affect the visual contexts of its user. Keep this true through removal as well.
     may_have_svg_resource_boxes: bool,
@@ -1758,6 +1760,7 @@ impl LayoutNodeArena {
             text_wrappers: Default::default(),
             may_have_auto_content_visibility: false,
             may_have_scroll_snap_areas: false,
+            may_have_blending_or_backdrop_filters: false,
             may_have_svg_resource_boxes: false,
             pending_text_box_trim: CowSet::default(),
             text_box_trim: CowMap::default(),
@@ -6871,6 +6874,7 @@ impl LayoutNodeArena {
         let has_scroll_snap_area = style.is_some_and(|style| {
             style.misc_interaction().scroll_snap_strictness != crate::css::css_enums::scroll_snap_strictness::NONE
         });
+        let may_isolate_ancestors = style.is_some_and(crate::painting::style_queries::may_isolate_ancestors);
         let auto_axes = style.map(contain_intrinsic_size_auto_axes);
         let remembers_its_size = auto_axes.is_some_and(|(inline, block)| inline || block);
         if style.is_some_and(|style| style.text_box_trim() != crate::css::css_enums::text_box_trim::NONE)
@@ -6880,6 +6884,7 @@ impl LayoutNodeArena {
         }
         self.may_have_auto_content_visibility |= has_auto_content_visibility;
         self.may_have_scroll_snap_areas |= has_scroll_snap_area;
+        self.may_have_blending_or_backdrop_filters |= may_isolate_ancestors;
         if remembers_its_size != self.rows_remembering_their_size.contains(&slot) {
             if remembers_its_size {
                 self.rows_remembering_their_size.insert(slot);
@@ -7048,6 +7053,10 @@ impl LayoutNodeArena {
 
     pub(crate) fn may_have_svg_resource_boxes(&self) -> bool {
         self.may_have_svg_resource_boxes
+    }
+
+    pub(crate) fn may_have_blending_or_backdrop_filters(&self) -> bool {
+        self.may_have_blending_or_backdrop_filters
     }
 
     pub(crate) fn may_have_scroll_snap_areas(&self) -> bool {
