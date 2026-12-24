@@ -165,17 +165,22 @@ fn committed_layout_answers_read(
     inherited_from: &[u32],
     holds: impl FnOnce(&mut LayoutNodeArena) -> bool,
 ) -> bool {
-    let any_marked_to_build_box_again = host.read_marks(|marks| {
+    let check_chain = |marks: &super::tree_update_marks::LayoutTreeUpdateMarks| {
         inherited_from
             .iter()
-            .any(|&raw| StyleNodeID::from_raw(raw).is_none_or(|node| marks.may_build_box_again(node)))
-    });
-    if any_marked_to_build_box_again {
+            .all(|&raw| StyleNodeID::from_raw(raw).is_some_and(|node| !marks.may_build_box_again(node)))
+    };
+    let Some(checked_generation) = host.read_marks(|marks| check_chain(marks).then(|| marks.generation())) else {
         return false;
-    }
+    };
     host.ask(read, |state| {
         let arena = state.arena_mut();
-        super::tree_builder::pending_build_keeps_boxes_of(arena, inherited_from) && holds(arena)
+        // The job takes the host's marks and applies queued writes. Only walk the chain again
+        // if the marks changed, including when a frame brought back a different set of marks.
+        let marks = arena.layout_tree_update_marks();
+        (marks.generation() == checked_generation || check_chain(marks))
+            && super::tree_builder::pending_build_keeps_boxes_of(arena, inherited_from)
+            && holds(arena)
     })
 }
 

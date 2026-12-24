@@ -115,24 +115,17 @@ struct ChildLists {
 /// Whether the marks tell ahead of the pending build that it keeps the box of the element `inherited_from` starts
 /// with and every box above that box, and that every box it changes is in a child list noted as changed (see
 /// [`LayoutNodeArena::layout_change_is_noted_in_row`]). `inherited_from` names the element and the elements it
-/// inherits its style through, innermost first.
+/// inherits its style through, innermost first. The caller checked the IDs and ruled out
+/// `may_build_box_again` for each one under the current generation of the marks.
 ///
 /// A read of the element's geometry goes by this while the build is pending, so each way a build reaches a box
 /// outside the lists the marks ask for has an answer here.
 pub(in crate::layout) fn pending_build_keeps_boxes_of(arena: &mut LayoutNodeArena, inherited_from: &[u32]) -> bool {
     let marks = arena.layout_tree_update_marks();
-    let chain = inherited_from.iter().copied().map(StyleNodeID::from_raw);
-    if chain
-        .clone()
-        .any(|node| node.is_none_or(|node| marks.may_build_box_again(node)))
-    {
-        return false;
-    }
     if !marks.need_build() {
         return !inherited_from.is_empty();
     }
-    // The mark check validated every ID. Only a pending build needs to walk the chain again.
-    let mut chain = chain.flatten();
+    let mut chain = inherited_from.iter().copied().filter_map(StyleNodeID::from_raw);
     let mut ancestors = chain.clone();
     let Some(element) = ancestors.next() else {
         return false;
