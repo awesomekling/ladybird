@@ -19,6 +19,7 @@ use crate::css::rule::CompiledFunction;
 use crate::painting::ffi::FfiFlightBlocker;
 use crate::painting::recording_slot::FlightLicense;
 use crate::render_state::{BegunRead, DocumentHost, FrameJob, RenderState, TaskBoundary, fly};
+use std::cell::Cell;
 use std::sync::Arc;
 
 /// Takes the pending style update under `root`, with the document computation inputs the host sealed for it.
@@ -183,6 +184,7 @@ pub(crate) struct StyleJobAnswer {
     installation_for_host: super::pipeline::install::StyleInstallation,
     /// The host adopts these updates without publishing the same records again.
     styled_rows: crate::layout::StyledRows,
+    next_box: Cell<usize>,
 }
 
 impl StyleJobAnswer {
@@ -205,9 +207,15 @@ impl StyleJobAnswer {
     /// The record the render side installed in the box `slot`, if it styled it.
     pub(crate) fn render_state_installed_box(&self, slot: crate::layout::node_data::NodeSlotId) -> Option<u64> {
         let boxes = &self.styled_rows.boxes;
-        let index = boxes
-            .binary_search_by_key(&slot.slot_index(), |styled| styled.slot.slot_index())
-            .ok()?;
+        // The host adopts records in tree order. When boxes were allocated in that order too,
+        // the next box follows the last one we found, even across gaps in the slot indices.
+        let mut index = self.next_box.get();
+        if boxes.get(index).is_none_or(|styled| styled.slot != slot) {
+            index = boxes
+                .binary_search_by_key(&slot.slot_index(), |styled| styled.slot.slot_index())
+                .ok()?;
+        }
+        self.next_box.set(index + 1);
         (boxes[index].slot == slot).then_some(boxes[index].style_record)
     }
 
@@ -274,6 +282,7 @@ impl StyleJob {
             decided_transition_steps: decided_transition_steps.into_boxed_slice(),
             installation_for_host,
             styled_rows,
+            next_box: Cell::new(0),
         }
     }
 }
