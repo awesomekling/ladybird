@@ -192,6 +192,8 @@ impl FlowMemoFlags {
     /// The child clears left or right floats, so it may get clearance where a float is placed on that side.
     pub(super) const CLEARS_LEFT_FLOATS: u32 = 1 << 2;
     pub(super) const CLEARS_RIGHT_FLOATS: u32 = 1 << 3;
+    /// The box establishes an independent block formatting context and was placed without floats.
+    pub(super) const INDEPENDENT_BLOCK: u32 = 1 << 4;
     /// The container derives its baselines from those of the child.
     pub(super) const GIVES_CONTAINER_BASELINES: u32 = 1 << 5;
     pub(super) const DEPENDS_ON_PERCENTAGE_BLOCK_SIZE: u32 = 1 << 6;
