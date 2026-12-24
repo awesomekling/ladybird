@@ -294,15 +294,20 @@ static bool uses_button_layout(Node const& node, DOM::Element const* element)
     return html_element && HTML::uses_button_layout(*html_element) && !node.is_generated_for_pseudo_element();
 }
 
-void NodeWithStyle::set_style_record_identity(CSS::InstalledStyle const& style)
+void NodeWithStyle::set_style_record_identity(CSS::InstalledStyle const& style, DOM::Element const& originating_element)
 {
     auto const style_record_identity = style.record();
     // A detached or layout-derived record is independent of its DOM target's record. A
     // rendering consequence replaces and re-derives it explicitly through apply_style().
     if (m_has_layout_derived_style)
         return;
+    // The element or its synthetic pseudo-element just looked up this box by the element's style node.
+    // Avoid reading that ID back from the arena and resolving it again. Anonymous boxes have no DOM node.
+    auto const* element = is_anonymous() ? nullptr : &originating_element;
+    if constexpr (LIBWEB_CHECK_RENDER_STATE_INSTALLS)
+        VERIFY(element == as_if<DOM::Element>(dom_node()));
     if (m_style_record_identity == style_record_identity) {
-        did_update_style_record();
+        update_highlights_and_scroll_snap(*this, element);
         return;
     }
 
@@ -317,7 +322,6 @@ void NodeWithStyle::set_style_record_identity(CSS::InstalledStyle const& style)
         adopt_style_record_installed_by_render_state(style);
     else
         publish_style_record_to_node_data(style);
-    auto const* element = as_if<DOM::Element>(dom_node());
     update_highlights_and_scroll_snap(*this, element);
     release_pinned_style_record();
     if (should_repin_style_record)
