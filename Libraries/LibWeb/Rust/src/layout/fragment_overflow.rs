@@ -124,7 +124,7 @@ impl TransformGeometry for ContainedBoxTransformGeometry<'_> {
     }
 }
 
-pub(crate) fn contained_links(fragment: &Fragment) -> impl Iterator<Item = &FragmentLink> {
+fn contained_links(fragment: &Fragment) -> impl Iterator<Item = &FragmentLink> {
     let node = fragment.node;
     fragment.children.iter().flat_map(move |link| {
         let outer_links = (link.fragment.outer_links != OuterLinks::None)
@@ -252,8 +252,26 @@ fn inline_box_unions(
     })
 }
 
+/// The overflow contributed by the fragment and the links it holds. A subsequent pass can
+/// still add the overflow of boxes held beside their containing block.
+pub(crate) fn initial_scrollable_overflow(arena: &LayoutNodeArena, fragment: &Fragment) -> FragmentScrollableOverflow {
+    // Without children, lines, or a payload such as grid tracks, the padding box is the whole
+    // scrollable area, regardless of the box's style.
+    if fragment.children.is_empty()
+        && fragment.line_data.is_none()
+        && fragment.payload.is_none()
+        && !fragment.line_clamp.has_line_clamp_point()
+    {
+        return FragmentScrollableOverflow {
+            rect_relative_to_padding_box: BoxesRelativeToOwnPaddingBox::of(fragment).padding_box,
+            has_scrollable_overflow: false,
+        };
+    }
+    scrollable_overflow_of(arena, fragment, contained_links(fragment))
+}
+
 // https://drafts.csswg.org/css-overflow-3/#scrollable-overflow-calculation
-pub(crate) fn scrollable_overflow_of<'link>(
+fn scrollable_overflow_of<'link>(
     arena: &LayoutNodeArena,
     fragment: &Fragment,
     contained_links: impl Iterator<Item = &'link FragmentLink>,
