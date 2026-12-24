@@ -6673,7 +6673,16 @@ impl<'pass> BlockFormattingContext<'pass> {
             self.block_offset_of_current_block_container
                 .set(Some(border_box_block_end));
         }
-        *self.margin_state_mut() = margin_state;
+        // The adjustment for pending ancestor margins only reads the innermost state's
+        // top margin group and the states enclosing it. Once the group is closed, changing
+        // the margins between siblings leaves the adjustment alone.
+        let block_container = margin_state.block_container;
+        if was_in_open_top_margin_group {
+            self.last_margin_adjustment.set(None);
+        } else {
+            debug_assert_eq!(self.margin_state().top_margin_group, margin_state.top_margin_group);
+        }
+        self.margin_states.borrow_mut().innermost = margin_state;
         // NB: Clearing reads floats from where the border box goes, which a margin can take up beside floats the flow
         //     is already past, as laying the box out notes.
         if clears {
@@ -6706,8 +6715,10 @@ impl<'pass> BlockFormattingContext<'pass> {
                 })
                 .collect(),
         );
+        // All the margin states still on the stack are the container's or its ancestors'.
+        // Use the container as the key so the next sibling can reuse the same adjustment.
         self.note_floats_read_by_reused_contents(
-            child,
+            block_container,
             &clean,
             content_offset,
             containing_block_position_in_root,
@@ -7141,7 +7152,7 @@ impl<'pass> BlockFormattingContext<'pass> {
 
     fn note_floats_read_by_reused_contents(
         &self,
-        node: Node,
+        block_container: Node,
         clean: &CleanFlowChild,
         content_offset: FfiCssPixelPoint,
         containing_block_position_in_root: FfiCssPixelPoint,
@@ -7152,7 +7163,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         };
         self.note_float_read_from(
             containing_block_position_in_root.y
-                + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(node)
+                + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(block_container)
                 + content_offset.y
                 - clean.sizes.border_box_top()
                 + read_start_from_border_box,
