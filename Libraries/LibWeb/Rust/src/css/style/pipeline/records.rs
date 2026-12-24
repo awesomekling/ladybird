@@ -687,9 +687,13 @@ impl ChildImpact {
             }
             impact => impact,
         };
+        impact.including_custom_properties(new, old)
+    }
+
+    fn including_custom_properties(self, new: &Record, old: &Record) -> Self {
         let stores_moved = !same_arc(new.custom_properties(), old.custom_properties())
             || !same_arc(new.inheritable_custom_properties(), old.inheritable_custom_properties());
-        match (impact, stores_moved) {
+        match (self, stores_moved) {
             (ChildImpact::None, true) => ChildImpact::CustomProperties,
             (ChildImpact::ResetReaders, true) => ChildImpact::ResetReadersAndCustomProperties,
             (impact, _) => impact,
@@ -2256,6 +2260,27 @@ impl<'a> Records<'a> {
             return ChildImpact::All;
         }
         self.state.child_impact_of_records(node, &new.record, old)
+    }
+
+    /// A custom property move keeps all longhands and has no pseudo-elements or sampled custom properties.
+    /// Only a composition over the previous record could have given the children other values to inherit.
+    pub(super) fn child_impact_after_custom_property_move(&self, node: StyleNodeID) -> ChildImpact {
+        let old = self
+            .previous
+            .and_then(|previous| previous.get(node))
+            .expect("a move has a previous record");
+        if self
+            .state
+            .computed_group_sets
+            .composition_over_record(node, old)
+            .is_some()
+        {
+            return self.child_impact(node);
+        }
+        let new = self.get(node).expect("a move kept a record");
+        let impact = ChildImpact::None.including_custom_properties(new, old);
+        debug_assert!(impact == self.child_impact(node));
+        impact
     }
 
     /// Whether the records this pass computed for the highlight pseudo-elements of `node` hold

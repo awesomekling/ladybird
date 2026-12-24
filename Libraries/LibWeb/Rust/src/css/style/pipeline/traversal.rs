@@ -3104,6 +3104,7 @@ fn style_trees<'scope, 'a: 'scope>(
                 // such an element, read their containers anew.
                 let containers_moved = match hint & CONTAINERS_MOVED != 0
                     || record_moved
+                        && (!moved_custom_properties || context.index.gates_ask_container_style)
                         && context
                             .records
                             .container_moved(node, context.index.gates_ask_container_style)
@@ -3116,6 +3117,7 @@ fn style_trees<'scope, 'a: 'scope>(
                     && hint & RESTYLE_DESCENDANTS == 0
                     && context.state.projection.style_children(node).next().is_some()
                 {
+                    true if moved_custom_properties => context.records.child_impact_after_custom_property_move(node),
                     true => context.records.child_impact(node),
                     false => ChildImpact::None,
                 };
