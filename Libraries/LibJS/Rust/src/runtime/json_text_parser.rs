@@ -87,7 +87,8 @@ unsafe fn equal_bytes_inline(lhs: *const u8, rhs: *const u8, len: usize) -> bool
                         ^ rhs.add(len - 8).cast::<u64>().read_unaligned());
                 (first | last) == 0
             }
-            _ => ak::slice_from_raw_parts(lhs, len) == ak::slice_from_raw_parts(rhs, len),
+            // The input can be the very string the serializer kept the record array in.
+            _ => lhs == rhs || ak::slice_from_raw_parts(lhs, len) == ak::slice_from_raw_parts(rhs, len),
         }
     }
 }

@@ -261,3 +261,31 @@ test("a cached record still observes accessors, toJSON and cycles", () => {
     data[3].x = 1n;
     expect(() => JSON.stringify(data)).toThrow(TypeError);
 });
+
+test("serialized record ranges stay with their own result across nested calls", () => {
+    const rows = Array.from({ length: 10 }, (_, n) => ({ n, s: "☀" }));
+    const others = rows.map(({ n }) => ({ n, s: "other" }));
+    const expected = JSON.stringify(rows);
+    const nested = JSON.stringify(others);
+    for (const prefix of ["", "🚀", "x".repeat(20000)]) {
+        const wrapped = JSON.stringify({ prefix, rows, end: 42 });
+        expect(JSON.parse(wrapped).rows).toEqual(rows);
+        expect(JSON.stringify(rows)).toBe(expected);
+    }
+    const value = {
+        rows,
+        get end() {
+            expect(JSON.stringify(others)).toBe(nested);
+            return 42;
+        },
+    };
+    expect(JSON.stringify(value)).toBe('{"rows":' + expected + ',"end":42}');
+    expect(JSON.stringify(others)).toBe(nested);
+    expect(JSON.stringify(rows)).toBe(expected);
+
+    const circular = { rows };
+    circular.next = circular;
+    expect(() => JSON.stringify(circular)).toThrow(TypeError);
+    expect(JSON.stringify(rows)).toBe(expected);
+    expect(JSON.parse(expected)).toEqual(rows);
+});

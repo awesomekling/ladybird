@@ -5,7 +5,7 @@
  */
 
 use core::cell::{Cell, RefCell};
-use core::ops::ControlFlow;
+use core::ops::{ControlFlow, Range};
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -415,6 +415,8 @@ struct SerializedRecords {
     values: Vec<Value>,
     ranges: Vec<(u16, u16)>,
     text: Utf16String,
+    // The array's part of the finished JSON text. Empty until the whole serialization succeeds.
+    array: Range<usize>,
 }
 
 // SAFETY: JsonStringifyCache::remove_dead_entries drops the entire snapshot
@@ -467,6 +469,8 @@ unsafe impl Trace for JsonStringifyCache {
 
 impl JsonStringifyCache {
     const ENTRY_COUNT: usize = 64;
+    /// The bound on retained text includes the closing bracket.
+    const MAX_RECORD_TEXT_LENGTH: usize = 16 * 1024 + 1;
     /// The most that the builder of a JSON text starts out with room for.
     const MAXIMUM_INITIAL_TEXT_CAPACITY: usize = 64 * 1024;
 
@@ -497,10 +501,10 @@ impl JsonStringifyCache {
     ) -> Option<(usize, usize)> {
         let entries = self.entries.borrow();
         let records = &entries.records;
-        if records.shape != Some(shape) {
+        if records.shape != Some(shape) || records.array.is_empty() {
             return None;
         }
-        let text = Utf16View::of_string(&records.text);
+        let text = Utf16View::of_string(&records.text).substring_view(records.array.start, records.array.len());
         if !matches(text) {
             return None;
         }
@@ -533,7 +537,7 @@ impl JsonStringifyCache {
 
         let records = &mut entries.records;
         // A partially rewritten snapshot must never be reused after a fallback.
-        let reuse = records.shape.take() == Some(shape);
+        let reuse = records.shape.take() == Some(shape) && !records.array.is_empty();
         let old_length = records.ranges.len();
         // A shorter array may have lost its first few rows. Line up the old suffix
         // if its first row matches. Still check every row below, including this one.
@@ -550,7 +554,7 @@ impl JsonStringifyCache {
                 records.ranges.copy_within(removed.., 0);
             }
         }
-        let text = Utf16View::of_string(&records.text);
+        let text = Utf16View::of_string(&records.text).substring_view(records.array.start, records.array.len());
         records.values.resize(elements.len() * width, Value::UNDEFINED);
         records.ranges.resize(elements.len(), (0, 0));
         let array_start = builder.len();
@@ -611,7 +615,7 @@ impl JsonStringifyCache {
                 builder.append_ascii("}");
             }
             end = builder.len() + unchanged.len();
-            if builder.overflowed || end - array_start > 16 * 1024 {
+            if builder.overflowed || end - array_start >= Self::MAX_RECORD_TEXT_LENGTH {
                 return None;
             }
             records.ranges[index] = (
@@ -626,11 +630,8 @@ impl JsonStringifyCache {
         if builder.overflowed {
             return None;
         }
-        records.text = builder
-            .text
-            .as_view()
-            .substring_view(array_start, builder.len() - array_start)
-            .to_utf16_string();
+        // Save the array's range in the caller. It can share the result once the builder finishes.
+        records.array = 0..0;
         records.shape = Some(shape);
         Some(())
     }
@@ -661,6 +662,7 @@ struct StringifyState<'vm> {
     property_list: Option<Rc<Vec<Utf16String>>>,
     /// The shape that was looked up last with what is known of it, which the next object likely has too.
     last_shape_info: Option<(Gc<Shape>, Rc<StringifyShapeInfo>)>,
+    record_array: Option<Range<usize>>,
     builder: StringifyBuilder,
 }
 
@@ -1591,6 +1593,7 @@ impl JSONObject {
             has_gap: false,
             property_list: None,
             last_shape_info: None,
+            record_array: None,
             builder: StringifyBuilder {
                 text: builder,
                 overflowed: false,
@@ -1680,6 +1683,25 @@ impl JSONObject {
         let Some(text) = state.builder.finish() else {
             return vm.throw_completion(ErrorKind::RangeError, ErrorType::StringSizeMustNotOverflow, &[]);
         };
+        // Script could have replaced the snapshot in a nested stringify. A collection clears its
+        // shape, as does a later failed attempt to serialize another array into the snapshot.
+        if let Some(array) = state.record_array
+            && !state.object_stack.code_may_have_run
+        {
+            let records = &mut stringify_cache.entries.borrow_mut().records;
+            if records.shape.is_some() {
+                // Keep the bound on retained text even when the array occurs in a large object.
+                if state.builder.len() <= JsonStringifyCache::MAX_RECORD_TEXT_LENGTH {
+                    records.text = text.clone();
+                    records.array = array;
+                } else {
+                    records.text = Utf16View::of_string(&text)
+                        .substring_view(array.start, array.len())
+                        .to_utf16_string();
+                    records.array = 0..array.len();
+                }
+            }
+        }
         stringify_cache.last_text_length.set(state.builder.len());
         // NB: A builder that starts with UTF-16 storage keeps it, so the storage of the text itself tells whether the
         //     text needed it.
@@ -2187,6 +2209,7 @@ impl JSONObject {
                 })
             };
             if written.is_some() {
+                state.record_array = Some(mark..state.builder.len());
                 state.indent_depth -= 1;
                 state.object_stack.pop();
                 return Ok(());
