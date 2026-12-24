@@ -54,6 +54,19 @@
         range.setEnd(text, 6);
         println(`unbroken: ${range.getBoundingClientRect().width}`);
 
+        // A word that fits on a fresh line stays together even with overflow-wrap.
+        text.data = "ab cd ef gh ij";
+        for (const wrap of ["anywhere", "break-word"]) {
+            box.style.overflowWrap = wrap;
+            positions();
+        }
+
+        // A soft wrap inside the word, in contrast, can keep part of it on the first line.
+        text.data = "ab c-de";
+        range.setStart(text, 3);
+        range.setEnd(text, text.length);
+        println(`hyphen: ${Array.from(range.getClientRects(), rect => rect.width).join(" ")}`);
+
         box.style.overflowWrap = "anywhere";
         text.data = "ab cd efghij";
         range.setStart(text, 6);
