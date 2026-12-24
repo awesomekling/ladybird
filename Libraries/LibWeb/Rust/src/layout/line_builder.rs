@@ -1073,6 +1073,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     pub(super) fn append_prepared_line(
         &mut self,
         prepared: &prepared_inline_content::PreparedInlineContent,
+        items: &[prepared_inline_content::PreparedItem],
         style: StyleValues,
         glyph_count: usize,
     ) {
@@ -1081,16 +1082,34 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         let mut line = self.line_mut(line_index);
         debug_assert!(prepared.bidi.is_none());
         debug_assert!(!self.may_justify_lines);
-        for (index, text) in prepared.items.iter().enumerate() {
+        for (index, text) in items.iter().enumerate() {
             let mut glyphs = prepared.glyph_run(text);
             // Words and spaces from one text node in one font usually end up in the same fragment.
             // Leave room for them on the first append. A lone item can keep sharing its shape.
-            if index == 0 && prepared.fonts.len() == 1 && prepared.items.len() > 1 {
+            if index == 0 && prepared.fonts.len() == 1 && items.len() > 1 {
                 let additional = glyph_count - glyphs.glyphs.len();
                 glyphs.glyphs.to_mut().reserve(additional);
             }
             let font = glyphs.font;
             let inline_size = CssPixels::nearest_value_for_f32(glyphs.width);
+            // This text has no inline edges, bidi reordering or justification.
+            // As in append_fitting_text, extend the current fragment directly.
+            if let Some(last) = line.fragments.last_mut()
+                && last.can_merge_text(text.node(), text.offset_in_node(), &glyphs)
+            {
+                debug_assert_eq!(
+                    last.block_length,
+                    self.text_layout_bounds(style, Some(font)).block_size()
+                );
+                last.merge_text(
+                    text.length_in_node(),
+                    &glyphs,
+                    inline_size,
+                    text.trailing_whitespace(inline_size),
+                );
+                line.record.inline_length += inline_size;
+                continue;
+            }
             line.add_fragment(
                 text.node(),
                 text.offset_in_node(),
