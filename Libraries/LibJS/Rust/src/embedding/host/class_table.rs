@@ -23,7 +23,7 @@ use crate::layout::host_class::{
     JS_PROPERTY_LOOKUP_PHASE_PROTOTYPE_CHAIN, JSCompletion, JSGetCacheMetadata, JSHostArrayHooks, JSHostClass,
     JSHostFunctionHooks, JSHostModuleHooks, JSHostObjectHooks, JSObject, JSSetCacheMetadata,
 };
-use crate::layout::object::Object;
+use crate::layout::object::{Object, object_flag};
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::object::{CacheableGetPropertyMetadata, CacheableSetPropertyMetadata, PropertyLookupPhase};
 
@@ -206,23 +206,35 @@ impl JSHostClass {
     }
 }
 
-/// Gives a host object the flags of its class that the engine keeps in every object.
-pub fn copy_host_class_flags_into_object(vm: &Vm, table: &JSHostClass, object: &Object) {
+/// The flags that a host class contributes to every object of the class.
+pub(super) fn host_class_object_flags(table: &JSHostClass) -> u16 {
+    let mut flags = 0;
     if table.has_flag(JS_HOST_CLASS_IS_PLATFORM_OBJECT) {
-        object.set_is_platform_object();
+        flags |= object_flag::IS_PLATFORM_OBJECT;
     }
     if table.has_flag(JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY) {
-        object.set_requires_slow_add_own_property();
+        flags |= object_flag::REQUIRES_SLOW_ADD_OWN_PROPERTY;
     }
     if table.has_flag(JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS) {
-        object.set_may_interfere_with_indexed_property_access();
+        flags |= object_flag::MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS;
     }
+    if table.has_flag(JS_HOST_CLASS_IS_GLOBAL_OBJECT) {
+        flags |= object_flag::IS_GLOBAL_OBJECT;
+    }
+    flags
+}
+
+pub(super) fn apply_host_class_flags(vm: &Vm, table: &JSHostClass, object: &Object, flags: u16) {
+    object.flags.set(object.flags.get() | flags);
+    // NB: Setting [[IsHTMLDDA]] also notifies the VM about the new object.
     if table.has_flag(JS_HOST_CLASS_IS_HTMLDDA) {
         object.set_is_htmldda(vm);
     }
-    if table.has_flag(JS_HOST_CLASS_IS_GLOBAL_OBJECT) {
-        object.set_global_object_flag();
-    }
+}
+
+/// Gives a host object the flags of its class that the engine keeps in every object.
+pub fn copy_host_class_flags_into_object(vm: &Vm, table: &JSHostClass, object: &Object) {
+    apply_host_class_flags(vm, table, object, host_class_object_flags(table));
 }
 
 /// The inline cache metadata of a [[Get]], which a hook receives untouched, to pass on to the engine.

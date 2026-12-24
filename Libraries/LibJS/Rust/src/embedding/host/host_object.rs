@@ -25,9 +25,9 @@ use crate::embedding::abi_types::{
 use crate::embedding::error::error_data_from_host_hook;
 use crate::embedding::hooks::lend_property_key_to_abi;
 use crate::embedding::host::class_table::{
-    bool_completion_from_hook, completion_without_result_from_hook, copy_host_class_flags_into_object,
-    get_cache_metadata_into_abi, host_class_from_abi, lend_object_to_hook, lookup_phase_into_abi,
-    optional_object_completion_from_hook, set_cache_metadata_into_abi,
+    apply_host_class_flags, bool_completion_from_hook, completion_without_result_from_hook,
+    get_cache_metadata_into_abi, host_class_from_abi, host_class_object_flags, lend_object_to_hook,
+    lookup_phase_into_abi, optional_object_completion_from_hook, set_cache_metadata_into_abi,
 };
 use crate::embedding::host::host_array::{HostArray, as_host_array};
 use crate::embedding::host::host_function::{HostFunction, as_host_function};
@@ -55,6 +55,7 @@ use crate::runtime::error_data::ErrorData;
 use crate::runtime::object::{
     CacheableGetPropertyMetadata, CacheableSetPropertyMetadata, MayInterfereWithIndexedPropertyAccess,
     ORDINARY_OBJECT_METHODS, Object, ObjectMethods, PropertyLookupPhase, allocate_object_in_allocator_of_subclass,
+    object_flag,
 };
 use crate::runtime::property_descriptor::PropertyDescriptor;
 use crate::runtime::property_key::PropertyKey;
@@ -589,17 +590,7 @@ impl HostObject {
             table.class_name()
         );
         // SAFETY: Guaranteed by the caller, and the allocator is the one of the table.
-        unsafe {
-            Self::create_with_shape_class_and_allocator(
-                vm,
-                table,
-                shape,
-                allocator.class,
-                allocator.allocator,
-                wrappable,
-                host_data,
-            )
-        }
+        unsafe { Self::create_with_shape_and_allocator(vm, shape, allocator, wrappable, host_data) }
     }
 
     /// # Safety
@@ -612,24 +603,26 @@ impl HostObject {
         wrappable: Option<NonNull<c_void>>,
         host_data: Option<NonNull<c_void>>,
     ) -> Gc<HostObject> {
-        let (class, allocator) = runtime_class_and_allocator_of_host_class(vm, table, JS_HOST_CLASS_OBJECT);
-        // SAFETY: Guaranteed by the caller, and the class and the allocator are those of the table.
-        unsafe { Self::create_with_shape_class_and_allocator(vm, table, shape, class, allocator, wrappable, host_data) }
+        let allocator = HostObjectAllocator::of(vm, table);
+        // SAFETY: Guaranteed by the caller, and the allocator is the one of the table.
+        unsafe { Self::create_with_shape_and_allocator(vm, shape, allocator, wrappable, host_data) }
     }
 
     /// # Safety
     ///
-    /// As for create_with_shape(), and `class` and `allocator` must be what runtime_class_and_allocator_of_host_class()
-    /// returned for the table in the VM.
-    unsafe fn create_with_shape_class_and_allocator(
+    /// As for create_with_shape(), with the table of the allocator as the host class.
+    unsafe fn create_with_shape_and_allocator(
         vm: &Vm,
-        table: &'static JSHostClass,
         shape: Gc<Shape>,
-        class: &'static Class,
-        allocator: RuntimeClassAllocator,
+        allocator: HostObjectAllocator,
         wrappable: Option<NonNull<c_void>>,
         host_data: Option<NonNull<c_void>>,
     ) -> Gc<HostObject> {
+        let HostObjectAllocator {
+            table,
+            allocator,
+            object_flags,
+        } = allocator;
         // NB: An embedder that keeps the shared shape of a class passes it to the callers of this, so check that it is the one the
         //     lineage of the class gives for the prototype. The objects of a class that is not cacheable across realms
         //     each get a new shape, which no other object has.
@@ -643,15 +636,11 @@ impl HostObject {
         //               was asserted once, when the allocator of the table was created (see
         //               runtime_class_and_allocator_of_host_class()), so neither the object nor its allocation walks the
         //               chain of the class's parents again.
-        let may_interfere_with_indexed_property_access = if host_objects_answer_for_indices(table) {
-            MayInterfereWithIndexedPropertyAccess::Yes
-        } else {
-            MayInterfereWithIndexedPropertyAccess::No
-        };
         // SAFETY: The class extends HostObject, which extends Object.
-        let base =
-            unsafe { Object::new_with_shape_of_object_class(class, shape, may_interfere_with_indexed_property_access) };
-        copy_host_class_flags_into_object(vm, table, &base);
+        let base = unsafe {
+            Object::new_with_shape_of_object_class(allocator.class(), shape, MayInterfereWithIndexedPropertyAccess::No)
+        };
+        apply_host_class_flags(vm, table, &base, object_flags);
         let host_object = HostObject {
             base,
             host_class: table,
@@ -677,18 +666,24 @@ impl HostObject {
 #[derive(Clone, Copy)]
 pub struct HostObjectAllocator {
     table: &'static JSHostClass,
-    class: &'static Class,
     allocator: RuntimeClassAllocator,
+    object_flags: u16,
 }
 
 impl HostObjectAllocator {
     /// The allocator of the objects of `table`, which must be of kind JS_HOST_CLASS_OBJECT, in the heap of the VM.
     pub fn of(vm: &Vm, table: &'static JSHostClass) -> Self {
-        let (class, allocator) = runtime_class_and_allocator_of_host_class(vm, table, JS_HOST_CLASS_OBJECT);
+        let (_, allocator) = runtime_class_and_allocator_of_host_class(vm, table, JS_HOST_CLASS_OBJECT);
+        // OPTIMIZATION: The flags and hooks of a host class are fixed. Inspect them once for
+        //               all the wrappers created with this allocator.
+        let mut object_flags = host_class_object_flags(table);
+        if host_objects_answer_for_indices(table) {
+            object_flags |= object_flag::MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS;
+        }
         Self {
             table,
-            class,
             allocator,
+            object_flags,
         }
     }
 
