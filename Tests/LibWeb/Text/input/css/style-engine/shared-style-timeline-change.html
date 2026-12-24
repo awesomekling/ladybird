@@ -6,6 +6,7 @@
     .content { height: 300px; }
     .named { scroll-timeline: --slide; }
     .other { scroll-timeline: --other; }
+    .changed { color: green; }
     #target { animation: slide 1s linear; animation-timeline: --slide; }
 </style>
 <div id="first" class="scroller named"><div class="content"></div></div>
@@ -28,6 +29,11 @@
         second.classList.replace("other", "named");
         await printSource();
         second.classList.remove("named");
+        await printSource();
+
+        // Both scrollers now take the same new style. Only the second gains a timeline.
+        document.getElementById("first").className = "scroller named changed";
+        second.className = "scroller named changed";
         await printSource();
     });
 </script>

@@ -19,6 +19,7 @@ use crate::css::computed_value_types::AnimationValues;
 use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_enums::{overflow, scroll_snap_strictness};
 use crate::css::table_group_builder::group_index;
+use std::sync::Arc;
 
 /// The main-side effects of installing one element's style record, which the main thread performs after it swapped
 /// in the element's styles.
@@ -107,7 +108,7 @@ pub(super) struct PseudoElementComposition {
 /// The facts of an installation the main-side effects read beside the two records.
 pub(super) struct InstallationFacts {
     pub(super) host_facts: element_host_facts::HostFactSet,
-    pub(super) new_record_effects: MainEffects,
+    pub(super) change: RecordChange,
     /// The host composes the element's animations over the record.
     pub(super) composed_by_the_host: bool,
     /// The element owes the plan of its animations, which the host applies before it composes them.
@@ -118,13 +119,9 @@ pub(super) struct InstallationFacts {
     /// The animations of the element's parent sample custom properties, which the host composes
     /// into what the element inherits.
     pub(super) inherits_sampled_custom_properties: bool,
-    /// The custom-property environment the element moves from, and the one it moves to.
-    pub(super) old_environment: Option<u64>,
     pub(super) new_environment: u64,
     /// What the element's move damages, where the main thread holds the record it moves from.
     pub(super) element_damage: Option<u32>,
-    /// The record the element moves from, where the main thread holds it.
-    pub(super) old_record: Option<computed::FinalStyleRecordID>,
     pub(super) pseudo_elements: PseudoElementFacts,
 }
 
@@ -139,7 +136,7 @@ fn animation(record: StyleRecordView<'_>) -> &AnimationValues {
 
 /// Effects determined entirely by the values of one record. When both records
 /// declare timelines the move also compares the declarations.
-pub(super) fn record_effects(record: StyleRecordView<'_>) -> MainEffects {
+fn record_effects(record: StyleRecordView<'_>) -> MainEffects {
     let values = record.computed_values();
     // A scroll container registers for snapping or forgets what it snapped to.
     let makes_scroll_container = |overflow: u8| overflow != overflow::VISIBLE && overflow != overflow::CLIP;
@@ -166,6 +163,65 @@ pub(super) fn record_effects(record: StyleRecordView<'_>) -> MainEffects {
             MainEffects::TIMELINES,
             crate::css::style_compute::rust_animation_values_declare_timelines(animation(record)),
         )
+}
+
+/// What a move between two records tells us regardless of which element makes the move.
+#[derive(Clone, Copy, Default)]
+pub(super) struct RecordChange {
+    effects: MainEffects,
+    was_none: Option<bool>,
+    is_none: bool,
+    old_environment: Option<u64>,
+}
+
+impl RecordChange {
+    pub(super) fn between(old: Option<&Arc<super::Record>>, new: &Arc<super::Record>) -> Self {
+        let old = old.map(StyleRecordView::of_host_record);
+        let new = StyleRecordView::of_host_record(new);
+        let new_values = new.computed_values();
+        let old_values = old.map(|record| record.computed_values());
+        let is_none = |values: ComputedValuesView<'_>| values.display().is_none();
+        let incoming = record_effects(new);
+        let mut record_change = incoming;
+        if let Some(old) = old {
+            let outgoing = record_effects(old);
+            record_change |= outgoing;
+            if incoming.intersects(MainEffects::TIMELINES)
+                && outgoing.intersects(MainEffects::TIMELINES)
+                && crate::css::style_compute::rust_animation_values_timeline_declarations_equal(
+                    animation(old),
+                    animation(new),
+                )
+            {
+                record_change = record_change.without(MainEffects::TIMELINES);
+            }
+        }
+        let was_none = old_values.map(is_none);
+        let now_none = is_none(new_values);
+        let effects = record_change
+            .with(
+                MainEffects::DISPLAY_NONE_FLIP,
+                was_none.is_some_and(|was_none| was_none != now_none),
+            )
+            .with(
+                MainEffects::VISIBILITY_FLIP,
+                old_values.is_some_and(|old| {
+                    old.visibility() != new_values.visibility()
+                        || (old.effects().opacity == 0.0) != (new_values.effects().opacity == 0.0)
+                }),
+            )
+            .with(
+                MainEffects::REVEAL_WAITING,
+                was_none.unwrap_or(true) && new.dependency_flags & computed::IN_DISPLAY_NONE_SUBTREE == 0,
+            );
+        Self {
+            effects,
+            was_none,
+            is_none: now_none,
+            // A sample has the custom property environment of the record it composes over.
+            old_environment: old.map(|view| view.record.custom_property_environment()),
+        }
+    }
 }
 
 impl RetainedState {
@@ -298,40 +354,21 @@ impl RetainedState {
     pub(super) fn main_effects(
         &self,
         node: StyleNodeID,
-        old: Option<StyleRecordView<'_>>,
-        new: StyleRecordView<'_>,
+        old: Option<&Arc<super::Record>>,
+        new: &Arc<super::Record>,
         facts: InstallationFacts,
     ) -> InstalledElementEffects {
         let adjustment_facts = facts.host_facts.adjustment_facts;
         let construction_facts = facts.host_facts.construction_facts;
-        let new_values = new.computed_values();
-        let old_values = old.map(|record| record.computed_values());
-        let is_none = |values: ComputedValuesView<'_>| values.display().is_none();
-        let incoming = facts.new_record_effects;
-        let mut record_change = incoming;
-        if let Some(old) = old {
-            let outgoing = record_effects(old);
-            record_change |= outgoing;
-            if incoming.intersects(MainEffects::TIMELINES)
-                && outgoing.intersects(MainEffects::TIMELINES)
-                && crate::css::style_compute::rust_animation_values_timeline_declarations_equal(
-                    animation(old),
-                    animation(new),
-                )
-            {
-                record_change = record_change.without(MainEffects::TIMELINES);
-            }
-        }
-        let was_none = old_values.is_none_or(is_none);
         let native_appearance =
             |values: ComputedValuesView<'_>| (values.appearance(), values.native_appearance_disabled());
         let (damage_effects, rebuild_root, damage) = super::super::style_invalidation::main_effects_of_damage(
             facts.element_damage,
             facts.pseudo_elements.damages.iter().copied(),
         );
-        let custom_properties = facts.old_environment != Some(facts.new_environment);
+        let custom_properties = facts.change.old_environment != Some(facts.new_environment);
         let container_effects = facts.composed_by_the_host || self.container_effects_for_host.get(&node).is_some();
-        let effects = (damage_effects | record_change)
+        let effects = (damage_effects | facts.change.effects)
             .with(
                 MainEffects::SCROLL_SNAP,
                 adjustment_facts & element_adjustment_fact::IS_DOCUMENT_ELEMENT != 0,
@@ -349,26 +386,15 @@ impl RetainedState {
             .with(MainEffects::ANIMATION_PLAN, facts.owes_an_animation_plan)
             .with(MainEffects::TRANSITION_STEP, facts.owes_a_transition_step)
             .with(
-                MainEffects::DISPLAY_NONE_FLIP,
-                old_values.is_some_and(|old| is_none(old) != is_none(new_values)),
-            )
-            .with(
                 MainEffects::CLEAR_HIDDEN_DESCENDANTS,
                 self.clears_hidden_descendants(
                     node,
-                    old_values.map(is_none),
-                    is_none(new_values),
+                    facts.change.was_none,
+                    facts.change.is_none,
                     (damage >> FfiStyleInvalidationField::InheritedGroupsShift as u32)
                         & FfiStyleInvalidationField::InheritedGroupsMask as u32,
                     custom_properties,
                 ),
-            )
-            .with(
-                MainEffects::VISIBILITY_FLIP,
-                old_values.is_some_and(|old| {
-                    old.visibility() != new_values.visibility()
-                        || (old.effects().opacity == 0.0) != (new_values.effects().opacity == 0.0)
-                }),
             )
             // NB: An element's environment is the store its record holds. The host has something to do only where
             //     another lies over that: what animations sample, on the element or a parent it inherits them from.
@@ -384,12 +410,9 @@ impl RetainedState {
                 adjustment_facts & element_adjustment_fact::IS_DOCUMENT_ELEMENT != 0
                     && old.is_some()
                     && self.held_root_font.is_none_or(|(_, held)| {
+                        let new = StyleRecordView::of_host_record(new);
                         held != RootFontInputs::from_payloads(new.payloads, new.dependency_flags)
                     }),
-            )
-            .with(
-                MainEffects::REVEAL_WAITING,
-                was_none && new.dependency_flags & computed::IN_DISPLAY_NONE_SUBTREE == 0,
             )
             .with(
                 MainEffects::SVG_REFERENCES,
@@ -402,21 +425,16 @@ impl RetainedState {
                         | element_construction_fact::IS_HTML_SELECT_ELEMENT)
                     != 0
                     || (construction_facts & element_construction_fact::IS_HTML_PROGRESS_OR_METER_ELEMENT != 0
-                        && old_values
-                            .is_none_or(|old_values| native_appearance(old_values) != native_appearance(new_values))),
+                        && old.is_none_or(|old| {
+                            native_appearance(old.computed_values()) != native_appearance(new.computed_values())
+                        })),
             );
         InstalledElementEffects {
             style_node: node.raw(),
             effects,
             rebuild_root,
             damage,
-            old_record: facts.old_record.map_or(std::ptr::null(), |old| {
-                std::sync::Arc::as_ptr(
-                    self.computed_group_sets
-                        .host_record(old.raw())
-                        .expect("the installation pins the record an element moves from"),
-                )
-            }),
+            old_record: old.map_or(std::ptr::null(), Arc::as_ptr),
             pseudo_elements_composed: facts.pseudo_elements.composed,
             pseudo_element_transition_steps: facts.pseudo_elements.transition_steps,
             swaps_begin: 0,

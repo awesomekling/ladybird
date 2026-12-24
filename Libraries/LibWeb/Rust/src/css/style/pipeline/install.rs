@@ -324,7 +324,7 @@ impl RetainedState {
         installation.swaps.reserve(first_styles);
         installation.effects.reserve(first_styles);
         let mut rows = Vec::with_capacity(ordered.len());
-        let mut recent_effects = [(0, bridge::MainEffects::NONE); 32];
+        let mut recent_effects = [(0, 0, super::main_effects::RecordChange::default()); 32];
         let mut recent_pins = RecentPins::default();
         for (index, &(node, parent)) in ordered.iter().enumerate() {
             if let Some(ahead) = ordered
@@ -727,34 +727,37 @@ impl RetainedState {
                 || self.container_effects_for_host.get(&node).is_some()
             {
                 let sets = &self.computed_group_sets;
-                let old_view = match old == 0 || below_display_none {
-                    true => None,
-                    false => sets.style_record_view(old),
+                // The host has no old record below display:none. Cache only the effects of moving
+                // between these records, including their generations, within this installation.
+                let previous = if old == 0 || below_display_none {
+                    None
+                } else {
+                    sets.host_record(old)
                 };
-                let new_view = computed::StyleRecordView::of_host_record(installed);
-                // Elements sharing a record share its effects. Index by slot, but compare the
-                // entire identity including its generation. Only this installation reuses them.
+                let previous_id = if previous.is_some() { old } else { 0 };
                 let recent = &mut recent_effects[new as usize % 32];
-                if recent.0 != new {
-                    *recent = (new, super::main_effects::record_effects(new_view));
+                if recent.0 != previous_id || recent.1 != new {
+                    *recent = (
+                        previous_id,
+                        new,
+                        super::main_effects::RecordChange::between(previous, installed),
+                    );
                 }
                 let facts = super::main_effects::InstallationFacts {
                     host_facts,
-                    new_record_effects: recent.1,
+                    change: recent.2,
                     composed_by_the_host,
                     owes_an_animation_plan,
                     owes_a_transition_step,
                     inherits_sampled_custom_properties: parent
                         .is_some_and(|parent| self.element_samples_custom_properties(parent)),
-                    old_environment: old_view.and_then(|_| sets.style_record_custom_property_environment(old)),
                     new_environment: environment,
                     // NB: A record the main thread already holds moves nothing, wherever the element stands.
-                    element_damage: (old_view.is_some() || (old == new && main_holds_new)).then_some(record_damage),
-                    old_record: old_view.and(computed::FinalStyleRecordID::from_raw(old)),
+                    element_damage: (previous.is_some() || (old == new && main_holds_new)).then_some(record_damage),
                     pseudo_elements,
                 };
                 let first_style = facts.element_damage.is_none();
-                let mut effects = self.main_effects(node, old_view, new_view, facts);
+                let mut effects = self.main_effects(node, previous, installed, facts);
                 if effects
                     .effects
                     .intersects(bridge::MainEffects::CLEAR_HIDDEN_DESCENDANTS)
