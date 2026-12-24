@@ -756,6 +756,7 @@ impl GlyphBuffer {
     /// Appends the glyphs of `run` at `x_offset` and at `cluster_offset` code units into the text, if their placements
     /// then still follow from the glyphs, and answers whether it did. `end` is what the last call that appended to this
     /// run left there, if any.
+    #[inline]
     pub fn append_keeping_placements_derived(
         &mut self,
         end: &mut Option<DerivedPlacementsEnd>,
@@ -769,6 +770,40 @@ impl GlyphBuffer {
         {
             return false;
         }
+        // OPTIMIZATION: The line builder reserves a vector for the line, then appends
+        //               shared runs. With a known advance on each side, the pen and
+        //               cluster come directly from the destination, even on the first append.
+        if self.simple_advance > 0.0
+            && run.simple_advance > 0.0
+            && let GlyphStorage::Owned(glyphs) = &mut self.glyphs
+            && let GlyphStorage::Shared(more) = &run.glyphs
+        {
+            let pen = self.simple_advance + run.simple_advance;
+            if self.simple_advance.to_bits() != x_offset.to_bits()
+                || glyphs.len() as u32 != cluster_offset
+                || pen >= MAX_EXACT_PEN_POSITION
+            {
+                return false;
+            }
+            glyphs.extend_from_slice(more);
+            self.simple_advance = pen;
+            *end = Some(DerivedPlacementsEnd {
+                glyph_count: glyphs.len(),
+                pen,
+                code_units: glyphs.len() as u32,
+            });
+            return true;
+        }
+        self.append_derived_run(end, run, x_offset, cluster_offset)
+    }
+
+    fn append_derived_run(
+        &mut self,
+        end: &mut Option<DerivedPlacementsEnd>,
+        run: &GlyphBuffer,
+        x_offset: f32,
+        cluster_offset: u32,
+    ) -> bool {
         let Some(current_end) = (*end)
             .filter(|end| end.glyph_count == self.len())
             .or_else(|| self.derived_end())
@@ -1630,6 +1665,22 @@ mod glyph_buffer_tests {
         assert!(by_placing_glyphs.placements.is_some());
         let shaped: Vec<ShapedGlyph> = by_placing_glyphs.placed().map(ShapedGlyph::from).collect();
         assert_places_glyphs_as_shaped(&buffer, &shaped);
+    }
+
+    #[test]
+    fn appending_shared_runs_after_reserving_preserves_the_pen_and_cluster() {
+        let run = GlyphBuffer::from_shaped(&plain_run());
+        let mut line = run.clone();
+        line.reserve(2 * run.len());
+        let mut end = None;
+        assert!(line.append_keeping_placements_derived(&mut end, &run, 20.75, 3));
+        assert_eq!(end, line.derived_end());
+        assert!(!line.append_keeping_placements_derived(&mut end, &run, 42.0, 6));
+        assert!(!line.append_keeping_placements_derived(&mut end, &run, 41.5, 5));
+        assert!(line.append_keeping_placements_derived(&mut end, &run, 41.5, 6));
+        assert_eq!(end, line.derived_end());
+        assert_eq!(line.simple_advance, 62.25);
+        assert!(line.placements.is_none());
     }
 
     #[test]
