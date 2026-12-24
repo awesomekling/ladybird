@@ -13,8 +13,9 @@ promiseTest(async () => {
     __outputElement.style.display = "none";
     internals.recordDisplayListForTesting();
     const output = [];
+    let x = 125;
     const caret = () => {
-        const position = document.caretPositionFromPoint(125, 15);
+        const position = document.caretPositionFromPoint(x, 15);
         return position ? `${position.offsetNode.id} @${position.offset}` : "null";
     };
     const check = name => {
@@ -36,6 +37,11 @@ promiseTest(async () => {
     editor.appendChild(child);
     output.push(`child is non-editable: ${!child.isContentEditable}`);
     check("after insertion");
+
+    // The same child stays in the editor, but its placement changes.
+    child.style.left = "60px";
+    x = 65;
+    check("after moving the child");
 
     child.remove();
     check("after removal");

@@ -884,7 +884,8 @@ impl<'tree> Commit<'_, 'tree> {
         // children. An out-of-flow child can change that eligibility without changing the
         // editor's box properties or inline content, so descendant dirtiness alone is insufficient.
         let empty_editable_children_changed = || {
-            change.child_placements_changed
+            change.fragment_identity_changed
+                && (change.child_sequence_changed || !fragment.children.is_empty())
                 && node_painting::has_lines(self.arena(), node)
                 && self
                     .arena()
@@ -893,6 +894,12 @@ impl<'tree> Commit<'_, 'tree> {
                     .line_data
                     .as_ref()
                     .is_none_or(|content| content.fragments.is_empty())
+                // Only an empty editor needs a comparison of all child placements.
+                // Its previous link is still in the row until we return.
+                && (change.child_sequence_changed
+                    || self.arena().with_committed_fragment_link(node, |previous| {
+                        previous.is_none_or(|previous| !fragment.has_same_child_placements(&previous.fragment))
+                    }))
         };
         let mut paint_change = RowPaintChange::NONE;
         if change.changes_what_the_box_itself_shows()
