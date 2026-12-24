@@ -699,6 +699,17 @@ impl PaintableRowStore {
         slot.geometry_is_current = geometry_epoch.is_some();
     }
 
+    /// Commit already matched the current link's fragment and placement and found a different offset.
+    /// Write that offset directly, keeping the geometry epoch and the references the link holds.
+    pub(crate) fn move_committed_fragment(&mut self, node: NodeSlotId, offset: crate::layout::FfiCssPixelPoint) {
+        let mut links = self.committed_fragment_links.writer();
+        let slot = links.row_mut(node.slot_index() as usize);
+        assert_eq!(slot.layout_slot_generation, node.generation());
+        let link = slot.link.as_mut().expect("commit just matched this link");
+        debug_assert_ne!(link.offset, offset);
+        link.offset = offset;
+    }
+
     pub(crate) fn replace_committed_fragment_link_keeping_its_geometry_epoch(
         &mut self,
         layout_slot_index: u32,

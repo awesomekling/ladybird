@@ -441,13 +441,7 @@ impl<'tree> Commit<'_, 'tree> {
             arena.note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::MovedWithDescendants);
             arena.note_reused_box_moved(node, link.placement.containing_block);
             arena.note_scroll_offset_may_leave_range(node);
-            arena
-                .paintable_rows
-                .replace_committed_fragment_link_keeping_its_geometry_epoch(
-                    node.slot_index(),
-                    node.generation(),
-                    link.clone(),
-                );
+            arena.paintable_rows.move_committed_fragment(node, link.offset);
         }
         true
     }
