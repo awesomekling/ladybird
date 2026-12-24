@@ -196,6 +196,8 @@ void NodeWithStyle::apply_animated_style(CSS::InstalledStyle const& style, CSS::
 }
 
 // Keep the incoming record across viewport propagation and inheritance by anonymous boxes.
+static void update_highlights_and_scroll_snap(NodeWithStyle&, DOM::Element const*);
+
 void NodeWithStyle::apply_style(CSS::InstalledStyle style, StyleImages images)
 {
     auto const style_record_identity = style.record();
@@ -214,13 +216,12 @@ void NodeWithStyle::apply_style(CSS::InstalledStyle style, StyleImages images)
         adopt_style_record_installed_by_render_state(style);
     else if (changes_published_record)
         publish_style_record_to_node_data(style);
-    else
-        did_update_style_record();
+    auto const* element = as_if<DOM::Element>(dom_node());
+    update_highlights_and_scroll_snap(*this, element);
     release_pinned_style_record();
     set_flag(RustFFI::NodeFlag::HasAnimatedOpacityOrTransform, false);
     // NB: The viewport propagation derives the new style of a source again first, so the relayout the reinherit
     //     below decides compares it with the derived style it replaces, and not with the record the source publishes.
-    auto const* element = as_if<DOM::Element>(dom_node());
     if (!installed_by_render_state && element && element->is_viewport_propagation_source())
         RustFFI::render_state_propagate_root_styles_to_viewport(document_host());
     // A style change can introduce the properties that make a node carry replaced-content facts,
@@ -287,12 +288,10 @@ void NodeWithStyle::set_computed_values(Layout::BegunRead const& read, NonnullRe
     m_has_layout_derived_style = true;
 }
 
-static bool uses_button_layout(Node const& node)
+static bool uses_button_layout(Node const& node, DOM::Element const* element)
 {
-    if (node.is_generated_for_pseudo_element())
-        return false;
-    auto const* html_element = as_if<HTML::HTMLElement>(node.dom_node());
-    return html_element && HTML::uses_button_layout(*html_element);
+    auto const* html_element = as_if<HTML::HTMLElement>(element);
+    return html_element && HTML::uses_button_layout(*html_element) && !node.is_generated_for_pseudo_element();
 }
 
 void NodeWithStyle::set_style_record_identity(CSS::InstalledStyle const& style)
@@ -318,12 +317,14 @@ void NodeWithStyle::set_style_record_identity(CSS::InstalledStyle const& style)
         adopt_style_record_installed_by_render_state(style);
     else
         publish_style_record_to_node_data(style);
+    auto const* element = as_if<DOM::Element>(dom_node());
+    update_highlights_and_scroll_snap(*this, element);
     release_pinned_style_record();
     if (should_repin_style_record)
         pin_style_record_for_cxx_consumers();
 
     // The anonymous content box of a button or a fieldset also takes properties of this style that it does not inherit.
-    if (kind() == RustFFI::NodeKind::FieldSetBox || uses_button_layout(*this))
+    if (kind() == RustFFI::NodeKind::FieldSetBox || uses_button_layout(*this, element))
         RustFFI::render_state_reinherit_anonymous_descendants(document_host(), slot_id(this), false);
 }
 
@@ -366,7 +367,6 @@ void NodeWithStyle::publish_style_record_to_node_data(CSS::InstalledStyle const&
     m_style_record = style.groups();
     RustFFI::render_state_set_node_style(document_host(), slot_id(this), m_style_record_identity.value(), style.groups());
     m_has_layout_derived_style = false;
-    did_update_style_record();
 }
 
 void NodeWithStyle::adopt_style_record_installed_by_render_state(CSS::InstalledStyle const& style)
@@ -374,21 +374,24 @@ void NodeWithStyle::adopt_style_record_installed_by_render_state(CSS::InstalledS
     VERIFY(style);
     m_style_record = style.groups();
     m_has_layout_derived_style = false;
-    did_update_style_record();
 }
 
 void NodeWithStyle::did_update_style_record()
 {
-    auto const* element = as_if<DOM::Element>(dom_node());
+    update_highlights_and_scroll_snap(*this, as_if<DOM::Element>(dom_node()));
+}
+
+static void update_highlights_and_scroll_snap(NodeWithStyle& node, DOM::Element const* element)
+{
     if (element && (element->has_style(CSS::PseudoElement::Selection) || element->has_style(CSS::PseudoElement::SearchText) || element->has_style(CSS::PseudoElement::SearchTextCurrent) || element->has_style(CSS::PseudoElement::SpellingError) || element->custom_highlight_styles()))
         Painting::push_highlight_pseudo_styles(*element);
 
-    if (style_group<CSS::ComputedValues::MiscInteractionValues>().scroll_snap_strictness_value() != CSS::ScrollSnapStrictness::None)
-        document().set_may_have_scroll_snap_areas();
+    if (node.style_group<CSS::ComputedValues::MiscInteractionValues>().scroll_snap_strictness_value() != CSS::ScrollSnapStrictness::None)
+        node.document().set_may_have_scroll_snap_areas();
 
     // NB: The root element's style can be published before the layout tree gives the document a viewport to snap
     //     with, and is published again once building the layout tree binds this node's style record.
-    auto const* snap_container = scroll_snap_container_of(*this, element);
+    auto const* snap_container = scroll_snap_container_of(node, element);
     if (!snap_container)
         return;
 
@@ -399,7 +402,7 @@ void NodeWithStyle::did_update_style_record()
 
     // A box that does not snap is snapped to no snap areas, so that a scroll it is given while it does not snap is not
     // undone by a re-snap once it snaps again.
-    DOM::RustFFI::rust_css_forget_snapped_areas(&document(), snap_container->document_host(), &snap_container->held_read(), slot_id(snap_container));
+    DOM::RustFFI::rust_css_forget_snapped_areas(&node.document(), snap_container->document_host(), &snap_container->held_read(), Node::slot_id(snap_container));
 }
 
 bool NodeWithStyle::is_scroll_container() const
