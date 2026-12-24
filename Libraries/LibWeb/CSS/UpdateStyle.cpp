@@ -18,6 +18,7 @@
 #include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleInvalidation.h>
 #include <LibWeb/CSS/StyleUpdateInputs.h>
+#include <LibWeb/CSS/UpdateStyle.h>
 #include <LibWeb/DOM/AbstractElement.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
@@ -795,6 +796,19 @@ static bool embedding_document_chain_has_no_pending_style_or_layout_work(DOM::Do
         embedded_document = &embedding_document;
     }
     return true;
+}
+
+// A read with only layout pending can keep its answer about that work if a style update would
+// return before starting a transaction. The embedding documents must need no update either, as
+// laying one out can change this document's viewport.
+bool can_keep_style_for_geometry_read(Layout::BegunRead const& read, DOM::Document& document)
+{
+    if (!document.browsing_context() || document.created_for_appropriate_template_contents()
+        || !embedding_document_chain_has_no_pending_style_or_layout_work(document))
+        return false;
+    auto& engine = document.style_computer().style_engine();
+    engine.take_in_fonts_resolved_against_older_tables();
+    return !document_has_style_work(read, document) && !StyleEngineFFI::style_engine_self_check_is_enabled(engine.host());
 }
 
 // The elements an element inherits its style through, from the element itself up to the root. Pseudo-element styles are

@@ -61,6 +61,7 @@
 #include <LibWeb/CSS/StyleValues/ColorStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
+#include <LibWeb/CSS/UpdateStyle.h>
 #include <LibWeb/ComputedValuesRustFFI.h>
 #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/ContentSecurityPolicy/Directives/HTMLIntegration.h>
@@ -2009,6 +2010,12 @@ LayoutForGeometryRead Document::prepare_geometry_read(Element const& element, La
         return LayoutForGeometryRead::UpToDate;
     if (concerns_stop_read(concerns, GeometryReadPath::LeavePendingLayout))
         return LayoutForGeometryRead::NeedsUpdate;
+
+    // A text edit can leave just layout pending. Avoid a no-op style update and a second walk
+    // of the embedding documents before asking layout whether the committed box still answers.
+    if (concerns == GeometryReadConcern::LayoutWork && m_list_owners_pending_item_renumber.is_empty()
+        && CSS::can_keep_style_for_geometry_read(read, *this))
+        return LayoutForGeometryRead::Pending;
 
     // NB: The pending style may move layout or not. The style update tells which.
     update_style();
