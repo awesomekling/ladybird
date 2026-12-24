@@ -52,6 +52,7 @@ use crate::layout::function_object::{
     FunctionObject, NATIVE_FUNCTION_TABLE_CAPACITY, NATIVE_FUNCTION_TABLE_INDEX_MASK, NativeFunctionTableEntry,
     NativeFunctionType,
 };
+use crate::layout::member::{Member, NullableMember};
 use crate::layout::object::Object;
 use crate::layout::realm::Realm;
 use crate::layout::value::Value;
@@ -616,8 +617,18 @@ fn key_concatenation_cache_index(lhs: u64, rhs: u64) -> usize {
 /// The source, search string, replacement and result of a literal string replacement.
 /// All four references are weak. Discard them on every collection, before cells can
 /// move or their storage can be reused.
-#[derive(Clone, Default)]
-pub(crate) struct StringReplacementSlot(pub(crate) Cell<Option<[Gc<PrimitiveString>; 4]>>);
+#[derive(Default)]
+pub(crate) struct StringReplacementSlot {
+    pub(crate) key: Cell<[u32; 3]>,
+    pub(crate) result: NullableMember<PrimitiveString>,
+}
+
+impl StringReplacementSlot {
+    // Compressed pointers identify cells exactly, so only decode the result of a hit.
+    pub(crate) fn key(strings: [Gc<PrimitiveString>; 3]) -> [u32; 3] {
+        strings.map(|string| Member::new(string).compressed())
+    }
+}
 
 // SAFETY: The VM clears all slots in remove_dead_strings_from_weak_caches().
 unsafe impl crate::gc::weak::SweptAfterCollection for StringReplacementSlot {}
@@ -2052,7 +2063,8 @@ impl Vm {
         self.json_parse_cache.remove_dead_strings(sweep);
         if let Some(slots) = self.string_replacements.get() {
             for slot in slots {
-                slot.0.set(None);
+                slot.key.set([0; 3]);
+                slot.result.set(None);
             }
         }
         if let Some(cache) = self.string_to_number_cache.get() {
@@ -2552,11 +2564,13 @@ impl Vm {
         search: Gc<PrimitiveString>,
         replacement: Gc<PrimitiveString>,
     ) -> &[StringReplacementSlot] {
-        const SLOT_COUNT: usize = 512;
+        const SLOT_COUNT: usize = 1024;
         const WAYS: usize = 4;
-        let slots = self
-            .string_replacements
-            .get_or_init(|| vec![StringReplacementSlot::default(); SLOT_COUNT].into_boxed_slice());
+        let slots = self.string_replacements.get_or_init(|| {
+            let mut slots = Vec::with_capacity(SLOT_COUNT);
+            slots.resize_with(SLOT_COUNT, StringReplacementSlot::default);
+            slots.into_boxed_slice()
+        });
         let hash = crate::runtime::primitive_string::u64_hash(
             (string.as_ptr().addr() as u64)
                 ^ (search.as_ptr().addr() as u64).rotate_left(21)
