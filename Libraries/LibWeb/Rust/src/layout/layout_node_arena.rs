@@ -1567,6 +1567,9 @@ pub(crate) struct LayoutNodeArena {
     may_have_auto_content_visibility: bool,
     /// Whether a row has ever been given a style with a scroll snap type.
     may_have_scroll_snap_areas: bool,
+    /// Once the arena has held a mask, clip path, marker or pattern, changes inside it can
+    /// affect the visual contexts of its user. Keep this true through removal as well.
+    may_have_svg_resource_boxes: bool,
     /// Boxes that may trim different lines since the last layout.
     pending_text_box_trim: CowSet<NodeSlotId>,
     /// Only the boxes reached by text-box-trim have an entry.
@@ -1755,6 +1758,7 @@ impl LayoutNodeArena {
             text_wrappers: Default::default(),
             may_have_auto_content_visibility: false,
             may_have_scroll_snap_areas: false,
+            may_have_svg_resource_boxes: false,
             pending_text_box_trim: CowSet::default(),
             text_box_trim: CowMap::default(),
             nodes_enrolled_for_replaced_content_facts_sync: Vec::new(),
@@ -1859,6 +1863,7 @@ impl LayoutNodeArena {
             self.slot_is_live(slot),
             "layout node arena bound a shell to a dead slot"
         );
+        self.may_have_svg_resource_boxes |= super::node_facts::kind_is_svg_resource_box(construction_facts.kind);
         let mut data = self.write_shape(slot);
         data.set_kind(construction_facts.kind);
         let construction_fact_word = super::node_facts::construction_fact_word(&construction_facts);
@@ -5129,6 +5134,8 @@ impl LayoutNodeArena {
         let construction_facts = style_node.map_or(0, |style_node| {
             self.with_style_store(|engine| engine.element_construction_facts(style_node))
         });
+        // A plan leaves SVG resource boxes for the builder to stamp here as well.
+        self.may_have_svg_resource_boxes |= super::node_facts::kind_is_svg_resource_box(kind);
         let mut data = self.write_shape(slot);
         data.set_kind(kind);
         data.set_flags(super::node_facts::construction_flags(kind, false, construction_facts));
@@ -7037,6 +7044,10 @@ impl LayoutNodeArena {
     /// Whether a row has ever been given a style with `content-visibility: auto`.
     pub(crate) fn may_have_auto_content_visibility(&self) -> bool {
         self.may_have_auto_content_visibility
+    }
+
+    pub(crate) fn may_have_svg_resource_boxes(&self) -> bool {
+        self.may_have_svg_resource_boxes
     }
 
     pub(crate) fn may_have_scroll_snap_areas(&self) -> bool {
