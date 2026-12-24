@@ -3468,6 +3468,29 @@ impl<'context> InlineFormattingContext<'context> {
         if self.parent.floating_box_count() == 0 && !segment_has_float {
             return;
         }
+        // A trial can only request another fit where the aligned height changes the space
+        // beside floats or the left edge of the line. In a horizontal paragraph of text these
+        // lines only advance, and no new floats are placed while breaking them.
+        // Install the empty fit as usual, including the first line's float read.
+        if !segment_has_float
+            && matches!(self.input.available_space.inline_size, AvailableSize::Definite(_))
+            && items.len() == item_count
+            && !self.text_box_trim_sides.start
+            && self.style(self.containing_block).writing_mode() == writing_mode::HORIZONTAL_TB
+            && !self.pass.is_discarded_run()
+            && items.iter().all(|item| {
+                matches!(
+                    item.type_,
+                    inline_level_iterator::ItemType::Text | inline_level_iterator::ItemType::InlineEdge
+                )
+            })
+            && self.parent.line_space_is_independent_of_height_from(
+                self.content_box_position_in_bfc_root().y + line_builder.current_block_offset(),
+            )
+        {
+            line_builder.set_float_fit_heights(Vec::new(), false);
+            return;
+        }
         let first_changed_line = self.line_data().line_boxes.len().saturating_sub(2);
         let saved_lines = self.line_data().line_boxes[first_changed_line..].to_vec();
         let line_start = self.current_line_start.get();
