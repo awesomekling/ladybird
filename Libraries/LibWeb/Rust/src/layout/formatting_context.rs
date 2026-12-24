@@ -3847,6 +3847,11 @@ pub(crate) fn layout_inside_child_with_input_cells(
         );
         return sized_in_parent_run(cells_of_this_layout.get(), None);
     }
+    if !force_independent_context_run && is_empty_item_sized_in_parent_run(run, child, facts, created_fc_type, &input) {
+        // The parent has given the item its final sizes and there is no body output. Place the item
+        // with these cells and build its fragment in the parent's run, just like a childless box.
+        return sized_in_parent_run(child_input_cells, None);
+    }
     let childless = is_childless_box_sized_in_parent_run(facts, created_fc_type);
     let empty_block = if !childless
         && !force_independent_context_run
@@ -3928,6 +3933,27 @@ fn is_empty_atomic_block_sized_in_parent_run(
         && run.pass.first_child(child).is_invalid()
 }
 
+fn is_empty_item_sized_in_parent_run(
+    run: &FormattingContextRun,
+    child: Node,
+    facts: NodeFacts<'_>,
+    created_fc_type: Option<FormattingContextType>,
+    input: &LayoutInput,
+) -> bool {
+    input.participation == ParticipationInParentFormattingContext::Item
+        && input.sizing.content_block_size_after_run == geometry::ContentBlockSizeAfterRun::HandedOver
+        && created_fc_type == Some(FormattingContextType::Block)
+        && facts.parent_is_flex_or_grid_container()
+        && !facts.node_has_size_containment()
+        && empty_root_needs_no_formatting_context_algorithm(
+            &run.pass,
+            child,
+            FormattingContextType::Block,
+            input,
+            run.mode,
+        )
+}
+
 fn is_childless_box_sized_in_parent_run(facts: NodeFacts<'_>, created_fc_type: Option<FormattingContextType>) -> bool {
     let creates_replaced_context = matches!(
         created_fc_type,
@@ -3974,6 +4000,7 @@ pub(crate) fn plan_child_run(
     let facts = NodeFacts::new(&run.pass, child);
     let created_fc_type = formatting_context_type_created_by_box(facts);
     if is_empty_atomic_block_sized_in_parent_run(run, child, facts, created_fc_type, &input, false)
+        || is_empty_item_sized_in_parent_run(run, child, facts, created_fc_type, &input)
         || is_childless_box_sized_in_parent_run(facts, created_fc_type)
     {
         return PlannedChildRun::Unplanned(child_input_cells, input);
