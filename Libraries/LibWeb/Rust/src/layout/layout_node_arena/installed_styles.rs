@@ -13,6 +13,7 @@ use crate::css::style::bridge::{
 };
 use crate::css::style::bridge::{REBUILD_LEVEL, RELAYOUT_LEVEL, REPAINT_LEVEL};
 use crate::css::style::hover_lane::hover_row_generated_for;
+use crate::css::style::pipeline::install::RecentPins;
 use crate::css::style::pipeline::main_effects::InstalledElementEffects;
 use crate::css::style::tree::StyleNodeID;
 use crate::layout::node_data::NodeFlag;
@@ -195,6 +196,7 @@ impl LayoutNodeArena {
         effects: &mut [InstalledElementEffects],
     ) -> StyledRows {
         let mut styled = StyledRows::default();
+        let mut recent_pins = RecentPins::default();
         let mut effects = effects.iter_mut().peekable();
         let mut propagates_to_viewport = false;
         for group in FfiStyleDelta::element_groups(rows) {
@@ -230,6 +232,7 @@ impl LayoutNodeArena {
                 group,
                 effect.as_deref_mut(),
                 &mut styled,
+                &mut recent_pins,
                 &mut propagates_to_viewport,
             );
             if installed {
@@ -274,6 +277,7 @@ impl LayoutNodeArena {
         group: &[FfiStyleDelta],
         effect: Option<&mut InstalledElementEffects>,
         styled: &mut StyledRows,
+        recent_pins: &mut RecentPins,
         propagates_to_viewport: &mut bool,
     ) -> bool {
         if let Some(row) = effect {
@@ -307,13 +311,11 @@ impl LayoutNodeArena {
                 continue;
             };
             self.install_style_row(host_calls, row, node, slot, repaint);
-            self.with_style_engine(|engine| {
-                engine.pin_layout_style_record(row.old_style_record);
-                engine.pin_layout_style_record(row.new_style_record);
-            });
-            styled
-                .pinned_records
-                .extend([row.old_style_record, row.new_style_record]);
+            for record in [row.old_style_record, row.new_style_record] {
+                recent_pins.pin(record, &mut styled.pinned_records, |record| {
+                    self.with_style_engine(|engine| engine.pin_layout_style_record(record));
+                });
+            }
             *propagates_to_viewport |= generated_for == 0
                 && self.data(slot).flags.get() & (NodeFlag::IsDocumentElement as u32 | NodeFlag::IsBody as u32) != 0;
             styled.boxes.push(StyledBox {
