@@ -4087,8 +4087,12 @@ impl<'pass> BlockFormattingContext<'pass> {
         floating_boxes
     }
 
-    pub(crate) fn append_floating_boxes(&self, floating_boxes: Vec<FloatingBox>) {
-        if floating_boxes.is_empty() {
+    pub(crate) fn append_floating_boxes(
+        &self,
+        floating_boxes: impl IntoIterator<Item = FloatingBox, IntoIter: ExactSizeIterator>,
+    ) {
+        let floating_boxes = floating_boxes.into_iter();
+        if floating_boxes.len() == 0 {
             return;
         }
         self.floats.borrow_mut().extend(floating_boxes);
@@ -6694,25 +6698,18 @@ impl<'pass> BlockFormattingContext<'pass> {
         // NB: A band holds the place of a float with the block-start margins that were pending above it when the band
         //     was made. The margins the contents of this child left only count from here on, so the bands of the
         //     floats it brought back are made again.
-        // NB: A float area does not move with its float, so the floats bring theirs back as they are.
-        for placed_float in memo.floats_placed_by_contents() {
+        self.append_floating_boxes(memo.floats_placed_by_contents().iter().map(|placed_float| {
+            // A float area does not move with its float, so the floats bring theirs back as they are.
             if let Some(shape) = &placed_float.shape {
                 self.float_shapes
                     .borrow_mut()
                     .insert(placed_float.floating_box.box_, shape.clone());
             }
-        }
-        self.append_floating_boxes(
-            memo.floats_placed_by_contents()
-                .iter()
-                .map(|placed_float| {
-                    placed_float.floating_box.translated(
-                        containing_block_position_in_root.x + content_offset.x,
-                        containing_block_position_in_root.y + content_offset.y,
-                    )
-                })
-                .collect(),
-        );
+            placed_float.floating_box.translated(
+                containing_block_position_in_root.x + content_offset.x,
+                containing_block_position_in_root.y + content_offset.y,
+            )
+        }));
         // All the margin states still on the stack are the container's or its ancestors'.
         // Use the container as the key so the next sibling can reuse the same adjustment.
         self.note_floats_read_by_reused_contents(
