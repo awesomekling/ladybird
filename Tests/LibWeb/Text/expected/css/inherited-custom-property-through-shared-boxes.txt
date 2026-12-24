@@ -1,0 +1,6 @@
+a 40px 100 clip
+b 40px 100 clip
+a 120px 120 item
+b 30px 100 clip
+a 40px 100 clip
+b 150px 150 item

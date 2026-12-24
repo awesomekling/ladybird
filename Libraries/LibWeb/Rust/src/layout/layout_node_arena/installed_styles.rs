@@ -414,7 +414,27 @@ impl LayoutNodeArena {
                 .style_record_payloads(row.new_style_record)
                 .map(LayoutStyleRef::of_groups)
         });
-        self.install_style_record(slot, row.new_style_record, payloads, Some(previous_payloads));
+        // A new record can just carry different custom properties. Still publish and pin it, but
+        // leave overflow, hit testing and the rendered text alone when all the groups they read are
+        // the very same. Containing blocks and ancestor facts can depend on an ancestor's style.
+        if row.record_damage == FfiStyleInvalidationField::EngineComputed as u32
+            && let (Some(previous), Some(new)) = (previous_payloads, payloads)
+            // SAFETY: The installation holds the old record and the element holds the new one.
+            && unsafe { previous.view().shares_all_groups_with(new.view()) }
+        {
+            self.write_shape(slot).install_style_record(payloads);
+            self.note_row_style(slot);
+            self.set_node_flag(slot, NodeFlag::FollowsPrincipalStyle, false);
+            self.replace_style_record_and_release_pin(slot, row.new_style_record);
+            self.enroll_node_for_replaced_content_facts_sync_if_eligible(slot);
+            self.refresh_containing_block_and_ancestor_flags(
+                slot,
+                self.node_flags(slot) & NodeFlag::HasPreserve3dTransformStyle as u32 != 0,
+            );
+            self.publish_new_size_container_geometry(slot);
+        } else {
+            self.install_style_record(slot, row.new_style_record, payloads, Some(previous_payloads));
+        }
         self.set_node_flag(slot, NodeFlag::HasAnimatedOpacityOrTransform, false);
         self.reinherit_anonymous_descendants(HostCalls(host_calls.0), slot);
         if row.record_damage & FfiStyleInvalidationField::LevelMask as u32 >= RELAYOUT_LEVEL {

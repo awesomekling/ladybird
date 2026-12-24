@@ -3046,6 +3046,13 @@ impl LayoutNodeArena {
         self.note_row_style(id);
         self.set_node_flag(id, NodeFlag::FollowsPrincipalStyle, false);
         self.invalidate_overflow_after_style_change(id, previous_payloads);
+        let previous = self.replace_style_record_and_release_pin(id, style_record);
+        self.enroll_text_children_for_content_sync(id);
+        self.enroll_node_for_replaced_content_facts_sync_if_eligible(id);
+        previous != style_record
+    }
+
+    fn replace_style_record_and_release_pin(&mut self, id: NodeSlotId, style_record: u64) -> u64 {
         let previous = self.replace_style_record(id.slot_index() as usize, style_record);
         if std::mem::replace(
             &mut self.style_record_pins[id.slot_index() as usize],
@@ -3054,9 +3061,7 @@ impl LayoutNodeArena {
         {
             self.with_style_engine(|engine| engine.unpin_layout_style_record(previous));
         }
-        self.enroll_text_children_for_content_sync(id);
-        self.enroll_node_for_replaced_content_facts_sync_if_eligible(id);
-        previous != style_record
+        previous
     }
 
     /// Installs `payloads`, the style of `style_record`, in `slot` as the host publishes it. Unless the box keeps its
@@ -5039,10 +5044,17 @@ impl LayoutNodeArena {
             NodeFlag::HasPreserve3dTransformStyle,
             has_preserve_3d_transform_style,
         );
+        self.refresh_containing_block_and_ancestor_flags(
+            slot,
+            had_preserve_3d_transform_style || has_preserve_3d_transform_style,
+        );
+    }
+
+    fn refresh_containing_block_and_ancestor_flags(&mut self, slot: NodeSlotId, check_children: bool) {
         if !self.data(slot).parent.get().is_invalid() || self.data(slot).kind.get() == NodeKind::Viewport {
             self.derive_containing_block_establishment_flags(slot);
         }
-        if had_preserve_3d_transform_style || has_preserve_3d_transform_style {
+        if check_children {
             self.derive_containing_block_establishment_flags_of_children(slot);
         }
         self.refresh_ancestor_facts_of_anonymous_children(slot);
