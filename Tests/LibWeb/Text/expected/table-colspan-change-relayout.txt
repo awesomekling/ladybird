@@ -1,3 +1,6 @@
 width before: 100
 width after: 150
 layout after no-op colspan change: (no layout)
+100
+true
+100

@@ -1094,6 +1094,8 @@ pub(super) struct TableFormattingContext<'pass> {
     /// The cells in which this table sizes its own box.
     table_box_cells: Cell<used_values::RootInputCells>,
     auto_table_inline_size: AutoTableInlineSize,
+    /// Whether this table uses fixed layout is a property of the table's style throughout the run.
+    fixed_layout: bool,
     table_constraints: ContainingBlockConstraints,
     participant_constraints: ContainingBlockConstraints,
     available_space: AvailableSpace,
@@ -1261,6 +1263,7 @@ impl<'pass> TableFormattingContext<'pass> {
             run: run.clone(),
             table_box_cells: Cell::new(table_box_cells),
             auto_table_inline_size,
+            fixed_layout: Self::uses_fixed_layout(StyleValues::for_node(&run.pass, run.box_)),
             table_constraints: ContainingBlockConstraints::default(),
             participant_constraints: ContainingBlockConstraints::default(),
             available_space: AvailableSpace::default(),
@@ -1856,12 +1859,11 @@ impl<'pass> TableFormattingContext<'pass> {
                     && self.table_constraints.quirks_mode_percentage_basis_block_size.is_some()))
     }
 
-    fn use_fixed_mode_layout(&self) -> bool {
+    fn uses_fixed_layout(style: StyleValues) -> bool {
         // Implements https://www.w3.org/TR/css-tables-3/#in-fixed-mode.
         // A table-root is said to be laid out in fixed mode whenever the computed value of the table-layout property is equal to fixed, and the
         // specified width of the table root is either a <length-percentage>, min-content or fit-content. When the specified width is not one of
         // those values, or if the computed value of the table-layout property is auto, then the table-root is said to be laid out in auto mode.
-        let style = self.style(self.run.box_);
         let width = style.width();
         // NB: A calc-size() width counts as well, whatever its basis.
         //     https://drafts.csswg.org/css-values-5/#calc-size
@@ -1878,12 +1880,12 @@ impl<'pass> TableFormattingContext<'pass> {
     /// "For the purpose of measuring a column when laid out in fixed mode, only cells which originate in the first row
     /// of the table (after reordering the header and footer) will be considered, if any."
     fn cell_is_measured(&self, cell: TableCell, axis: TrackAxis) -> bool {
-        axis == TrackAxis::Row || cell.row_index == 0 || !self.use_fixed_mode_layout()
+        axis == TrackAxis::Row || cell.row_index == 0 || !self.fixed_layout
     }
 
     fn compute_constrainedness(&mut self) {
         // Definition of constrainedness: https://www.w3.org/TR/css-tables-3/#constrainedness
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         // NB: The definition uses https://www.w3.org/TR/CSS21/visudet.html#propdef-width for width, which doesn't include
         //     keyword values. The remaining checks can be simplified to checking whether the size is a length.
         for &range in &self.column_track_ranges {
@@ -1966,7 +1968,7 @@ impl<'pass> TableFormattingContext<'pass> {
         // Implements https://www.w3.org/TR/css-tables-3/#computing-cell-measures.
         let inline_basis = self.table_constraints.inline_basis();
         self.compute_constrainedness();
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         let collapsed = self.style(self.run.box_).border_collapse() != BORDER_COLLAPSE_SEPARATE;
 
         for cell_index in 0..self.cells.len() {
@@ -2096,7 +2098,7 @@ impl<'pass> TableFormattingContext<'pass> {
 
     fn compute_outer_content_sizes(&mut self) {
         let basis = self.table_constraints.inline_basis();
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         // Only lengths take part in the outer sizes of a column. A percentage width is the column's percentage
         // contribution (https://www.w3.org/TR/css-tables-3/#percentage-contribution) and is resolved against the
         // assignable table inline size during distribution, not against the containing block.
@@ -2239,7 +2241,7 @@ impl<'pass> TableFormattingContext<'pass> {
                 self.rows[index].intrinsic_percentage = Self::cell_percentage(style, axis);
             }
         } else {
-            let fixed = self.use_fixed_mode_layout();
+            let fixed = self.fixed_layout;
             for &range in &self.column_track_ranges {
                 let style = self.style(self.column_sizing_box(range));
                 let intrinsic_percentage = Self::cell_percentage(style, axis);
@@ -2259,7 +2261,7 @@ impl<'pass> TableFormattingContext<'pass> {
             }
         }
 
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         for cell_index in 0..self.cells.len() {
             let cell = self.cells[cell_index];
             if !self.cell_is_measured(cell, axis) {
@@ -2358,7 +2360,7 @@ impl<'pass> TableFormattingContext<'pass> {
         // If, when percentages are resolved based on the assignable table width, the sum of columns widths based on this
         // resolution would exceed the assignable table width, they are instead to be resolved relative to their
         // percentage value such that the sum of columns width meets the assignable table width exactly.
-        if axis == TrackAxis::Column && self.use_fixed_mode_layout() {
+        if axis == TrackAxis::Column && self.fixed_layout {
             let sum: f64 = (0..count).map(|index| self.track_percentage(axis, index)).sum();
             if sum > 100.0 {
                 for index in 0..count {
@@ -2721,7 +2723,7 @@ impl<'pass> TableFormattingContext<'pass> {
         // INTEROP: A table laid out in fixed mode with a percentage width fills whatever inline size its container
         //          offers, so it has an infinite max-content inline size, capped at a large value.
         const TABLE_MAX_INLINE_SIZE: i64 = 1_000_000;
-        let max_content_inline_size = if self.use_fixed_mode_layout()
+        let max_content_inline_size = if self.fixed_layout
             && table_style.width().is_length_percentage()
             && table_style.width().contains_percentage()
         {
@@ -3142,7 +3144,7 @@ impl<'pass> TableFormattingContext<'pass> {
             }
         }
         let cell_padding_basis = self.cell_padding_percentage_basis();
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         let participant_block_basis = self.participant_constraints.block_basis();
         let collapsed = self.style(self.run.box_).border_collapse() != BORDER_COLLAPSE_SEPARATE;
         let inline_spacing = self.border_spacing_inline();
@@ -4135,7 +4137,7 @@ impl<'pass> TableFormattingContext<'pass> {
         };
         // The assignable table inline size is its used inline size minus the inline-axis border spacing.
         let assignable = self.table_box_cells.content_inline_size() - total_spacing;
-        let fixed = self.use_fixed_mode_layout();
+        let fixed = self.fixed_layout;
         // Distribute the inline size of the table among columns.
         distribute_inline_size(&mut self.columns, assignable, fixed);
         self.remove_collapsed_columns();

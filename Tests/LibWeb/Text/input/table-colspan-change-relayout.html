@@ -29,6 +29,19 @@
         println(`width before: ${widthBefore}`);
         println(`width after: ${widthAfter}`);
         println(`layout after no-op colspan change: ${noopWork.passes().join(" | ") || "(no layout)"}`);
+        // Later rows participate in automatic layout, but fixed layout uses only the first.
+        const table = document.querySelector("table");
+        const first = document.getElementById("first");
+        first.colSpan = 1;
+        const row = table.insertRow();
+        row.insertCell().style.width = "240px";
+        row.insertCell();
+        row.insertCell();
+        println(first.offsetWidth);
+        table.style.tableLayout = "auto";
+        println(first.offsetWidth >= 240);
+        table.style.tableLayout = "fixed";
+        println(first.offsetWidth);
         done();
     });
 </script>
