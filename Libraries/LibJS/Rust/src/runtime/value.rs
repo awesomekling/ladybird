@@ -572,7 +572,10 @@ impl Value {
                 // OPTIMIZATION: Arithmetic on data read as text often converts the same string repeatedly.
                 //               Strings are immutable, so the result depends only on the string itself.
                 let string = self.as_string();
-                //               Neither resolving the string nor parsing the number can collect garbage.
+                if let Some(number) = string.inline_string_to_number() {
+                    return Ok(number);
+                }
+                // NB: Neither resolving the string nor parsing the number can collect garbage.
                 let address = string.as_ptr().addr();
                 let slot = vm.string_to_number_cache_slot(address);
                 let (cached, number) = slot.get();

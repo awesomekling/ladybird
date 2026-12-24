@@ -27,6 +27,7 @@ use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::property_key::PropertyKey;
 use crate::runtime::value::DecimalDigits;
+use crate::runtime::value_conversions::string_to_number;
 use crate::utf16::{
     Utf16Display, Utf16StringBuilder, Utf16View, concatenate, concatenate_short_ascii_strings, has_fly_string_storage,
     has_short_ascii_storage, to_utf16_fly_string, utf16_string_external_memory_size,
@@ -64,7 +65,9 @@ pub union StringStorage {
     resolved: ManuallyDrop<Utf16String>,
     rope: ManuallyDrop<RopeParts>,
     substring: ManuallyDrop<SubstringParts>,
-    inline: u64,
+    // Inline strings keep their characters after the header. Until the string resolves,
+    // the storage word can hold its numeric value. It is always EMPTY or a number, never a cell.
+    inline_number: Value,
 }
 
 const _: () = {
@@ -582,7 +585,12 @@ impl PrimitiveString {
                     substring: ManuallyDrop::new(parts),
                 },
             ),
-            DeferredString::Inline => (DeferredKind::Inline, StringStorage { inline: 0 }),
+            DeferredString::Inline => (
+                DeferredKind::Inline,
+                StringStorage {
+                    inline_number: Value::EMPTY,
+                },
+            ),
         };
         Self {
             storage: UnsafeCell::new(storage),
@@ -855,6 +863,24 @@ impl PrimitiveString {
             vm.characters_to_atom_cache().borrow_mut()[index].fly_string = Some(fly_string.clone());
         }
         fly_string
+    }
+
+    /// StringToNumber for strings whose characters are stored inline.
+    #[inline]
+    pub(crate) fn inline_string_to_number(&self) -> Option<Value> {
+        if self.deferred_kind() != DeferredKind::Inline {
+            return None;
+        }
+        // SAFETY: An inline string starts with EMPTY and may cache a number until it resolves.
+        let cached = unsafe { (*self.storage.get()).inline_number };
+        if !cached.is_empty() {
+            return Some(cached);
+        }
+        let view = Utf16View::Ascii(self.as_inline_string().characters());
+        let number = Value::from_f64(view.with_utf16_code_units(string_to_number));
+        // SAFETY: Parsing the characters cannot resolve the string, run script or collect.
+        unsafe { (*self.storage.get()).inline_number = number };
+        Some(number)
     }
 
     /// The characters of a string that is inline or resolved and ASCII.

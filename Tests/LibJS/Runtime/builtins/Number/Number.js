@@ -175,3 +175,25 @@ test("repeated conversions of the same string across collections", () => {
         gc();
     }
 });
+
+test("numeric conversions of inline strings before and after use as property keys", () => {
+    const cases = [
+        ["|-0.000000|", -0],
+        ["|+Infinity|", Infinity],
+        ["|0.00012500|", 0.000125],
+        ["|-3.5e-300|", -3.5e-300],
+        ["|9007199254740993|", 9007199254740992],
+        ["|12.34oops|", NaN],
+    ];
+    for (const [source, expected] of cases) {
+        const text = source.slice(1, -1);
+        expect(Object.is(+text, expected)).toBeTrue();
+        expect(Object.is(Number(text), expected)).toBeTrue();
+        gc();
+        expect(Object.is(+text, expected)).toBeTrue();
+        expect(text[0]).toBe(source[1]);
+        const object = { [text]: true };
+        expect(Object.keys(object)[0]).toBe(source.slice(1, -1));
+        expect(Object.is(Number(text), expected)).toBeTrue();
+    }
+});
