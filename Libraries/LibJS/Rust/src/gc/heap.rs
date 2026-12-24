@@ -254,6 +254,15 @@ impl Heap {
         unsafe { self.allocate_with(allocator, size_of::<T>(), AllocationKind::Cell(&defer_gc), cell, |_| {}) }
     }
 
+    /// Move an already constructed cell of a class with its own allocator into the heap.
+    /// As with allocate_with_size_class(), only defer collection for the slow path or pending work.
+    pub fn allocate_built<T: GcCell>(&self, cell: T) -> Gc<T> {
+        const { assert!(size_of::<T>() >= MIN_CELL_SIZE && !T::CLASS.shares_allocator()) };
+        let allocator = self.allocator_for(T::CLASS);
+        // SAFETY: The class has an allocator of its own with the size and alignment of T.
+        unsafe { self.allocate_with(allocator, size_of::<T>(), AllocationKind::BuiltCell, cell, |_| {}) }
+    }
+
     /// allocate() into the storage of `allocator`, which was created for the class of the cell or a class it derives
     /// from.
     pub fn allocate_in<T: GcCell>(

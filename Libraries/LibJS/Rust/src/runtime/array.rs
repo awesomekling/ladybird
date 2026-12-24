@@ -151,10 +151,7 @@ impl Array {
         // 4. Set A.[[Prototype]] to proto.
         // 5. Set A.[[DefineOwnProperty]] as specified in 10.4.2.1.
         let array = if let (None, Some(shape)) = (prototype, shape) {
-            allocate_object(vm, |_| {
-                let base = Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
-                Self::from_base(base)
-            })
+            Self::create_with_initial_shape(vm, shape)
         } else {
             let prototype = prototype.unwrap_or_else(|| realm.intrinsics().array_prototype(vm));
             allocate_object(vm, |_| Self::new_with_class(vm, Self::CLASS, realm, prototype))
@@ -169,6 +166,17 @@ impl Array {
 
         // 7. Return A.
         Ok(array)
+    }
+
+    // Keep the allocation out of each inlined copy of create(). The realm's initial array shape
+    // has no named properties, so after allocation only the inline pointer needs setting up.
+    #[inline(never)]
+    fn create_with_initial_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Array> {
+        debug_assert_eq!(shape.property_count(), 0);
+        let base = Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
+        let cell = vm.heap().allocate_built(Self::from_base(base));
+        cell.base.named_properties.set(cell.base.inline_named_storage_pointer());
+        cell
     }
 
     /// ArrayCreate(0) for an array that gets the named properties of `shape`, a shape of %Array.prototype% objects,
