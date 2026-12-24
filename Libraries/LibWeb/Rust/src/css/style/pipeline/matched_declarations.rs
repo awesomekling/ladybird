@@ -27,6 +27,7 @@
 //! neither the key nor the conditions name is not stored at all.
 
 use super::super::animations::DeclarationScope;
+use super::super::container_queries::ContainerRecords;
 use super::super::*;
 use super::cascade::Winner;
 use super::compute::RootFontInputs;
@@ -119,6 +120,9 @@ pub(super) struct MatchedKey<'a> {
 pub(super) struct MatchedConditions {
     /// The font of the document element, where the computation resolved a length against it.
     pub(super) root_font: Option<Option<RootFontInputs>>,
+    /// The container sizes used to resolve lengths, if any. Changes to the viewport already
+    /// clear the cache. Installation tracks each subject's own containers, even for a hit.
+    pub(super) container_sizes: Option<[Option<f64>; 2]>,
     /// Whether the computation read the parent's value of a property that does not inherit, which
     /// only the same parent's record tells.
     pub(super) reads_parent_reset_values: bool,
@@ -256,6 +260,17 @@ fn custom_declared_by(
 }
 
 impl<'a> MatchedKey<'a> {
+    pub(super) fn container_sizes(
+        &self,
+        state: &RetainedState,
+        records: &impl ContainerRecords,
+        node: StyleNodeID,
+    ) -> [Option<f64>; 2] {
+        state
+            .container_unit_bases_with(records, node, self.context.pseudo_kind != u8::MAX)
+            .length_inputs()
+    }
+
     /// The key of `node`, which matched `matches`, under the parent whose record is `parent`.
     pub(super) fn new(
         state: &RetainedState,
@@ -461,11 +476,18 @@ impl MatchedDeclarationsCache {
         declared: Declared<'_>,
         key: &MatchedKey<'_>,
         root_font: Option<RootFontInputs>,
+        records: &impl ContainerRecords,
     ) -> Option<(Arc<Record>, MatchedConditions)> {
         let buckets = self.buckets.get()?;
+        let mut container_sizes = None;
         for bucket in probe(buckets, key.hash) {
             for entry in bucket.tagged(key.tag()) {
                 if let Some(record) = entry.answer(state, node, declared, key, root_font) {
+                    if let Some(sizes) = entry.conditions.container_sizes
+                        && sizes != *container_sizes.get_or_insert_with(|| key.container_sizes(state, records, node))
+                    {
+                        continue;
+                    }
                     return Some((record, entry.conditions));
                 }
             }
@@ -1241,6 +1263,7 @@ mod tests {
                                 key,
                                 MatchedConditions {
                                     root_font: None,
+                                    container_sizes: None,
                                     reads_parent_reset_values: false,
                                 },
                                 record_of(index).clone(),
@@ -1265,7 +1288,7 @@ mod tests {
                                 index = (index + 1) % KEYS;
                                 let (node, key) = key_of(index);
                                 if let Some((record, _)) =
-                                    table.find(state, node, Declared::Matched(&[], &[]), &key, None)
+                                    table.find(state, node, Declared::Matched(&[], &[]), &key, None, state)
                                 {
                                     assert!(
                                         Arc::ptr_eq(&record, record_of(index)),
@@ -1334,6 +1357,7 @@ mod tests {
         let declared = Declared::Matched(&[], &[]);
         let conditions = MatchedConditions {
             root_font: None,
+            container_sizes: None,
             reads_parent_reset_values: false,
         };
         let keys = (0..=WAYS)
@@ -1351,7 +1375,7 @@ mod tests {
         for elements in [0, 1000] {
             cache.prepare(elements);
             for key in &keys {
-                assert!(cache.find(state, nodes[1], declared, key, None).is_some());
+                assert!(cache.find(state, nodes[1], declared, key, None, state).is_some());
             }
         }
     }
@@ -1378,6 +1402,7 @@ mod tests {
             );
             let conditions = MatchedConditions {
                 root_font,
+                container_sizes: None,
                 reads_parent_reset_values: false,
             };
             cache.insert(
