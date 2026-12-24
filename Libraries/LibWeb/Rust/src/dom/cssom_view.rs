@@ -1050,22 +1050,32 @@ fn query_client_rects<R: Default>(
     let viewport_scroll_offset_is_zero = facts.viewport_x == 0 && facts.viewport_y == 0;
     let visual_contexts_need_update =
         facts.has_layout_root && host.paint_preparation().visual_contexts_need_update.get();
-    let (principal, needs_no_visual_context_update) = host.read_rows(forced_read(), false, |rows| {
+    // Where a visual context update can be skipped, answer from the very rows that proved it.
+    // Otherwise let go of them before resolving the mapping, which may prepare new paint data.
+    let (principal, query) = match host.read_rows(forced_read(), false, |rows| {
         let principal = principal_box(rows, element_box);
-        let needs_no_visual_context_update = visual_contexts_need_update
-            && client_rects::can_compute_client_rects_without_visual_context_update(
+        if !facts.is_rendered
+            || (visual_contexts_need_update
+                && client_rects::can_compute_client_rects_without_visual_context_update(
+                    rows,
+                    principal,
+                    viewport_scroll_offset_is_zero,
+                ))
+        {
+            return Ok(query(
                 rows,
                 principal,
-                viewport_scroll_offset_is_zero,
-            );
-        (principal, needs_no_visual_context_update)
-    });
-    let viewport_mapping = if needs_no_visual_context_update || !facts.is_rendered {
-        ResolvedViewportMapping::unmapped()
-    } else {
-        let read = host.begun_read_of_script_call(forced_read());
-        resolved_viewport_mapping(main_thread, host, read, facts.device_pixels_per_css_pixel as f32)
+                &ViewportMapping::default(),
+                CssPixelPoint::default(),
+            ));
+        }
+        Err((principal, query))
+    }) {
+        Ok(answer) => return answer,
+        Err(pending) => pending,
     };
+    let read = host.begun_read_of_script_call(forced_read());
+    let viewport_mapping = resolved_viewport_mapping(main_thread, host, read, facts.device_pixels_per_css_pixel as f32);
     host.read_rows(forced_read(), false, |rows| {
         query(rows, principal, &viewport_mapping.mapping(), CssPixelPoint::default())
     })
