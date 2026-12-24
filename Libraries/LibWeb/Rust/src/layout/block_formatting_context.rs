@@ -6556,20 +6556,55 @@ impl<'pass> BlockFormattingContext<'pass> {
     /// The margin state once the block-start margin of `clean`, the kept layout of `child`, collapsed with the margins
     /// before it, what its contents left of theirs, and what separates its border box from the flow position.
     fn block_start_of_clean_child(
-        &self,
+        margin_state: &mut BlockMarginState,
         child: Node,
         clean: &CleanFlowChild,
-    ) -> (BlockMarginState, Option<BlockMarginState>, CssPixels) {
-        let mut margin_state = self.margin_state().clone();
+    ) -> (Option<BlockMarginState>, CssPixels) {
         let mut margins_left_by_contents =
             (!clean.memo.contents_leave_no_adjoining_margins()).then(|| clean.memo.margins_left_by_contents(child));
         let block_start_margin = collapse_block_start_margin_of_reused_child(
-            &mut margin_state,
+            margin_state,
             &clean.sizes,
             clean.memo.holds(FlowMemoFlags::HAS_QUIRKY_BLOCK_START_MARGIN),
             margins_left_by_contents.as_mut(),
         );
-        (margin_state, margins_left_by_contents, block_start_margin)
+        (margins_left_by_contents, block_start_margin)
+    }
+
+    /// Advances the flow's margins past the reused child and returns the container, whether its top margin group
+    /// was open, and the two collapsed margins.
+    fn collapse_margins_of_clean_child(
+        &self,
+        child: Node,
+        clean: &CleanFlowChild,
+    ) -> (Node, bool, CssPixels, CssPixels) {
+        let memo = &clean.memo;
+        let margin_state = &mut self.margin_states.borrow_mut().innermost;
+        let previous_top_margin_group = margin_state.top_margin_group;
+        let was_in_open_top_margin_group = margin_state.has_open_top_margin_group();
+        let (margins_left_by_contents, block_start_margin) =
+            Self::block_start_of_clean_child(margin_state, child, clean);
+        let block_end_margin_collapsed_in_flow = margin_state.collapse_margins_after_block_level_box(
+            margins_left_by_contents.as_ref(),
+            memo.holds(FlowMemoFlags::COLLAPSES_THROUGH_WITHOUT_CLEARANCE),
+            false,
+            clean.sizes.margin_bottom,
+            memo.holds(FlowMemoFlags::HAS_QUIRKY_BLOCK_END_MARGIN),
+        );
+        // The adjustment for pending ancestor margins only reads the innermost state's
+        // top margin group and the states enclosing it. Once the group is closed, changing
+        // the margins between siblings leaves the adjustment alone.
+        if was_in_open_top_margin_group {
+            self.last_margin_adjustment.set(None);
+        } else {
+            debug_assert_eq!(previous_top_margin_group, margin_state.top_margin_group);
+        }
+        (
+            margin_state.block_container,
+            was_in_open_top_margin_group,
+            block_start_margin,
+            block_end_margin_collapsed_in_flow,
+        )
     }
 
     /// Places `clean`, the kept layout of `child`, a clean child of this flow, at the next position in the flow with
@@ -6589,21 +6624,16 @@ impl<'pass> BlockFormattingContext<'pass> {
         if clears {
             self.note_float_read_to_clear(child, Some(self.flow_position()), containing_block_position_in_root);
         }
-        let was_in_open_top_margin_group = self.margin_state().has_open_top_margin_group();
-        let (mut margin_state, margins_left_by_contents, block_start_margin) =
-            self.block_start_of_clean_child(child, &clean);
+        // The float check for a new placement needs the pending ancestor margins from before this child.
+        let adjustment_for_floats = (placed_anew.is_some() && !self.floats.borrow().is_empty())
+            .then(|| self.block_offset_adjustment_from_pending_ancestor_block_start_margins(child));
+        let (block_container, was_in_open_top_margin_group, block_start_margin, block_end_margin_collapsed_in_flow) =
+            self.collapse_margins_of_clean_child(child, &clean);
         let content_offset = FfiCssPixelPoint {
             x: memo.content_inline_offset,
             y: self.flow_position() + block_start_margin + sizes.border_box_top(),
         };
         let collapses_through = memo.holds(FlowMemoFlags::COLLAPSES_THROUGH_WITHOUT_CLEARANCE);
-        let block_end_margin_collapsed_in_flow = margin_state.collapse_margins_after_block_level_box(
-            margins_left_by_contents.as_ref(),
-            collapses_through,
-            false,
-            sizes.margin_bottom,
-            memo.holds(FlowMemoFlags::HAS_QUIRKY_BLOCK_END_MARGIN),
-        );
         let border_box_block_end = content_offset.y + sizes.content_block_size + sizes.border_box_bottom;
         // Only relative positioning can add a dependency on the containing block's
         // height or move the committed link away from its in-flow position here.
@@ -6661,12 +6691,8 @@ impl<'pass> BlockFormattingContext<'pass> {
                     &metrics,
                     !collapses_through,
                     depends_on_percentage_block_size,
-                    // OPTIMIZATION: As where a box is placed for the first time, only a float asks for this.
-                    (!self.floats.borrow().is_empty()).then(|| {
-                        containing_block_position_in_root.y
-                            + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(child)
-                            + content_offset.y
-                            - sizes.border_box_top()
+                    adjustment_for_floats.map(|adjustment| {
+                        containing_block_position_in_root.y + adjustment + content_offset.y - sizes.border_box_top()
                     }),
                 )),
                 content_offset,
@@ -6679,16 +6705,6 @@ impl<'pass> BlockFormattingContext<'pass> {
             self.block_offset_of_current_block_container
                 .set(Some(border_box_block_end));
         }
-        // The adjustment for pending ancestor margins only reads the innermost state's
-        // top margin group and the states enclosing it. Once the group is closed, changing
-        // the margins between siblings leaves the adjustment alone.
-        let block_container = margin_state.block_container;
-        if was_in_open_top_margin_group {
-            self.last_margin_adjustment.set(None);
-        } else {
-            debug_assert_eq!(self.margin_state().top_margin_group, margin_state.top_margin_group);
-        }
-        self.margin_states.borrow_mut().innermost = margin_state;
         // NB: Clearing reads floats from where the border box goes, which a margin can take up beside floats the flow
         //     is already past, as laying the box out notes.
         if clears {
@@ -7719,7 +7735,7 @@ impl<'pass> BlockFormattingContext<'pass> {
         clean: &CleanFlowChild,
         containing_block_position_in_root: FfiCssPixelPoint,
     ) -> CssPixels {
-        let (_, _, block_start_margin) = self.block_start_of_clean_child(child, clean);
+        let (_, block_start_margin) = Self::block_start_of_clean_child(&mut self.margin_state().clone(), child, clean);
         containing_block_position_in_root.y
             + self.block_offset_adjustment_from_pending_ancestor_block_start_margins(adjusted_for)
             + self.flow_position()
