@@ -3537,6 +3537,7 @@ impl<'context> InlineFormattingContext<'context> {
         node: Node,
         style: StyleValues<'_>,
         item_index: usize,
+        item_state: &mut InlineItemRunState,
     ) {
         let Some(mut remaining) = line_builder.remaining_inline_size_for_soft_wrap() else {
             return;
@@ -3608,7 +3609,19 @@ impl<'context> InlineFormattingContext<'context> {
         if count == 0 {
             return;
         }
-        // All these pairs belong to the same node and line. Only the first
+        // With break-spaces, the break is after the space, not before it.
+        // The last fit test already checked that this space fits. Append it
+        // with the word so the glyph buffer has room for both from the start.
+        if style.white_space_collapse() == white_space_collapse::BREAK_SPACES
+            && let Some(space) = items.get(count)
+            && space.queued_text == QueuedText::Space
+            && !space.is_collapsible_whitespace
+            && !items[count - 1].ends_in_ascii_space(self)
+        {
+            count += 1;
+            item_state.previous_text_item_allows_overflow_break_after = false;
+        }
+        // All these items belong to the same node and line. Only the first
         // collapsible space sets a strut's position, and no new line can
         // observe the intermediate item positions.
         if first.is_collapsible_whitespace {
@@ -4201,10 +4214,15 @@ impl<'context> InlineFormattingContext<'context> {
                         });
                     }
                     line_builder.append_text_item(&mut item, iterator.prepared_content(), style);
-                    // The last word leaves the same state as this one, including the opportunity
-                    // for a break after overflow-breakable text.
                     if can_append_fitting_words && wrapping_word && iterator.items().len() >= 2 {
-                        self.append_fitting_words(iterator, line_builder, item.node, style, item_index);
+                        self.append_fitting_words(
+                            iterator,
+                            line_builder,
+                            item.node,
+                            style,
+                            item_index,
+                            &mut item_state,
+                        );
                     }
                 }
             }
