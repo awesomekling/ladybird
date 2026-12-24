@@ -1872,25 +1872,16 @@ GeometryReadConcern Document::pending_work_concerns(Layout::BegunRead const& rea
     note(has_flown_style_update(), GeometryReadConcern::FlownStyleUpdate);
     note(m_reads_layout_as_it_flew, GeometryReadConcern::ReadsLayoutAsItFlew);
     // OPTIMIZATION: Layout that is up to date has no staleness to name, and that is what most reads find.
-    if (!layout_is_up_to_date()) {
-        switch (known_layout_staleness()) {
-        case KnownLayoutStaleness::FlownStyleUpdate:
-            concerns |= GeometryReadConcern::FlownStyleUpdate;
-            break;
-        case KnownLayoutStaleness::NoLayoutNodeArena:
+    // layout_is_up_to_date() has already checked the active document and asked the render state when
+    // necessary. Flown style is already recorded above. The only other cases that need their own concerns
+    // are a missing arena and a frame in flight, both known to the host without asking again.
+    if (!has_flag(concerns, GeometryReadConcern::FlownStyleUpdate) && !layout_is_up_to_date()) {
+        if (!m_layout_node_arena)
             concerns |= GeometryReadConcern::NoLayoutNodeArena;
-            break;
-        case KnownLayoutStaleness::FrameInFlight:
+        else if (m_layout_node_arena->render_document().waits_for_frame())
             concerns |= GeometryReadConcern::FrameInFlight;
-            break;
-        case KnownLayoutStaleness::LayoutOutOfDate:
-        case KnownLayoutStaleness::LayoutTreeNeedsBuild:
-        case KnownLayoutStaleness::TopLayerChangePending:
-        case KnownLayoutStaleness::NoneKnown:
-            // NB: With none known, the host learned of the work by reading the render state.
+        else
             concerns |= GeometryReadConcern::LayoutWork;
-            break;
-        }
     }
     note(!m_elements_with_dirty_style_attributes.is_empty() || !m_elements_with_dirty_svg_presentation_attribute_style.is_empty(), GeometryReadConcern::DirtyStyleAttributes);
     note(style_engine.has_pending_transaction(read), GeometryReadConcern::StyleTransaction);
