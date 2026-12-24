@@ -621,6 +621,19 @@ impl InFlowBlockCacheStore {
         Some(stamp)
     }
 
+    /// Whether a current memo is for a child laid out in its parent's flow. This is only a hint for choosing
+    /// speculative jobs. It says nothing about whether the inputs match or the child can reuse that layout.
+    pub(super) fn laid_out_in_parent_flow(
+        &self,
+        slot: u32,
+        validity: fc_run_cache::FcRunCacheValidity,
+    ) -> Option<bool> {
+        self.entries.with_row(slot as usize, |row| {
+            let memo = row?.memos[0].as_deref()?;
+            (memo.validity() == validity).then(|| !memo.holds(FlowMemoFlags::INDEPENDENT_BLOCK))
+        })
+    }
+
     /// The memo kept of the box in `slot` for which `stands` holds and that placed the fragment `fragment_identity`,
     /// which the box committed.
     pub(super) fn memo_shown_by(
