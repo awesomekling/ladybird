@@ -3050,8 +3050,18 @@ impl LayoutNodeArena {
         self.note_row_style(id);
         self.set_node_flag(id, NodeFlag::FollowsPrincipalStyle, false);
         self.invalidate_overflow_after_style_change(id, previous_payloads);
+        // Compare while the previous style is still pinned. Do not disturb any already pending sync.
+        if !self.data(id).first_child.get().is_invalid()
+            && !previous_payloads
+                .zip(self.node_style_if_live(id))
+                .is_some_and(|(previous, style)| {
+                    // SAFETY: As in invalidate_overflow_after_style_change, the old record is held through the change.
+                    super::rendered_text::same_text_rendering_inputs(unsafe { previous.view() }, style)
+                })
+        {
+            self.enroll_text_children_for_content_sync(id);
+        }
         let previous = self.replace_style_record_and_release_pin(id, style_record);
-        self.enroll_text_children_for_content_sync(id);
         self.enroll_node_for_replaced_content_facts_sync_if_eligible(id);
         previous != style_record
     }

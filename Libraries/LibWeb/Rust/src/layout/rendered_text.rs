@@ -514,6 +514,17 @@ pub(super) fn length_in_code_units(text: &ak::Utf16String) -> usize {
     }
 }
 
+/// The inputs to `sync_text_content` taken from the parent's style. Changes of source text, source range
+/// and language enroll the affected nodes separately, even if they coincide with a style change.
+pub(super) fn same_text_rendering_inputs(
+    before: crate::css::computed_value_views::ComputedValuesView<'_>,
+    after: crate::css::computed_value_views::ComputedValuesView<'_>,
+) -> bool {
+    before.inherited_text().text_transform == after.inherited_text().text_transform
+        && before.inherited_text().text_security == after.inherited_text().text_security
+        && before.white_space_collapse() == after.white_space_collapse()
+}
+
 /// Publishes the rendered text of `id`, a live text node with a styled parent, where what it renders changed.
 pub(super) fn ensure_text_content(arena: &mut LayoutNodeArena, id: NodeSlotId) {
     if arena.text_content_needs_sync(id) {
