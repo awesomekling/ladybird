@@ -163,7 +163,7 @@ fn committed_layout_answers_read(
     host: &DocumentHost,
     read: &BegunRead,
     inherited_from: &[u32],
-    holds: impl FnOnce(&LayoutNodeArena) -> bool,
+    holds: impl FnOnce(&mut LayoutNodeArena) -> bool,
 ) -> bool {
     let any_marked_to_build_box_again = host.read_marks(|marks| {
         inherited_from
