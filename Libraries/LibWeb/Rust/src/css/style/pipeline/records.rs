@@ -229,7 +229,7 @@ impl InheritableCustomProperties {
 }
 
 /// Whether both are the very same allocation, or neither is any.
-fn same_arc<T: ?Sized>(first: Option<&Arc<T>>, second: Option<&Arc<T>>) -> bool {
+pub(super) fn same_arc<T: ?Sized>(first: Option<&Arc<T>>, second: Option<&Arc<T>>) -> bool {
     match (first, second) {
         (None, None) => true,
         (Some(first), Some(second)) => Arc::ptr_eq(first, second),

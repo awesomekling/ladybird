@@ -18,6 +18,7 @@ use super::super::container_queries::{ContainerRecords, ContainerVerdict};
 use super::super::custom_property_cascade::{
     LonghandCustomPropertyReads, PreparedCustomFunctions, StyleQueryReferences, value_reads_substitution_subject,
 };
+use super::super::pointer_key::{PointerKey, PointerLookup};
 use super::super::publication::pseudo_kind;
 use super::super::random_bases::RandomBaseRequest;
 use super::super::*;
@@ -601,9 +602,9 @@ struct Scratch<'a> {
     sharing: SharingCache,
     tested_names: super::sharing::TestedNames,
     moved_names: super::custom_property_moves::MovedCustomProperties,
-    /// Records that took their parent's custom properties unchanged, by the record the element held and
-    /// the store it inherited. The pass keeps the old records alive and the new records hold the stores.
-    moved_records: crate::fast_hash::FastMap<(usize, usize), std::sync::Arc<Record>>,
+    /// The last record to take an inherited store unchanged, by the record the element held.
+    /// The new record holds the store to check against the next element's parent.
+    moved_records: crate::fast_hash::FastMap<PointerKey<std::sync::Arc<Record>>, std::sync::Arc<Record>>,
     /// The hashes of the keys of the elements and pseudo-elements whose computations waited on
     /// fonts or random base values, where the pass lets another with the same key, which mostly
     /// asks for the same ones, wait for its next round without computing what the first one threw
@@ -1779,54 +1780,49 @@ impl<'a> Scratch<'a> {
         let (Some(parent), Some(old)) = (state.projection.inheritance_parent(node), records.get_shared(node)) else {
             return false;
         };
-        let reads = match &old.rare().custom_property_reads {
-            LonghandCustomPropertyReads::None => &[][..],
-            LonghandCustomPropertyReads::Named(names) => &names[..],
-            LonghandCustomPropertyReads::Any => return false,
-        };
-        // What the element's pseudo-elements and animations compute reads the element's custom
-        // properties beyond its own record, as do transitions, which start from the values that
-        // moved. A custom property the element declares that is registered computes against the
-        // element's own context, where one it only inherits arrives computed.
+        // Pseudo-elements and animations can read custom properties beyond the element's own
+        // record. Check these per element even when another element held the very same record.
         if !records.pseudo_element_records(node).is_empty()
             || records.boxless_pseudo_reads(node, BoxlessPseudoReads::CUSTOM_PROPERTIES)
             || records.composition(node).is_some()
             || records.sampled_custom_properties(node).is_some()
             || state.projection.adjustment_facts(node) & bridge::element_adjustment_fact::HAS_ANIMATIONS != 0
-            || !crate::css::style_compute::transition_delay_and_duration_values_are_single_zero(
-                old.longhand(LonghandID::new(
-                    crate::css::property_metadata::property_id::TRANSITION_DELAY,
-                )),
-                old.longhand(LonghandID::new(
-                    crate::css::property_metadata::property_id::TRANSITION_DURATION,
-                )),
-            )
-            || old.custom_declarations().is_some_and(|declarations| {
-                declarations.iter().any(|(declared, value)| {
-                    state.custom_property_name_is_registered(declared.name)
-                        // The element's font may substitute it as it resolves against the style the element inherits,
-                        // which the element's own store does not hold.
-                        || (!reads.is_empty() && value_reads_substitution_subject(value.data()))
-                })
-            })
         {
             return false;
         }
         let Some((handed_down, held)) = records.custom_stores_of(parent) else {
             return false;
         };
-        // Elements sharing a record that declare no custom properties of their own still share it
-        // after inheriting the same store. What each of them matched and read stays with the element.
-        let key = old.custom_declarations().is_none().then(|| {
-            let store = handed_down
-                .as_deref()
-                .map_or(0, |store| std::sync::Arc::as_ptr(store) as usize);
-            (std::sync::Arc::as_ptr(old) as usize, store)
-        });
-        if let Some(key) = key
-            && let Some(record) = self.moved_records.get(&key)
+        // A hit also covers the checks below on the old record. Only records without custom
+        // declarations take the inherited store unchanged. Each element keeps its own matches.
+        if let Some(record) = self.moved_records.get(&PointerLookup::new(old, ()))
+            && super::records::same_arc(record.custom_properties(), handed_down.as_deref())
         {
             return self.keep_moved(records, node, record.clone());
+        }
+        let reads = match &old.rare().custom_property_reads {
+            LonghandCustomPropertyReads::None => &[][..],
+            LonghandCustomPropertyReads::Named(names) => &names[..],
+            LonghandCustomPropertyReads::Any => return false,
+        };
+        // Transitions start from the values that moved. A registered custom property declared
+        // here computes against the element's own context, where an inherited one arrives computed.
+        if !crate::css::style_compute::transition_delay_and_duration_values_are_single_zero(
+            old.longhand(LonghandID::new(
+                crate::css::property_metadata::property_id::TRANSITION_DELAY,
+            )),
+            old.longhand(LonghandID::new(
+                crate::css::property_metadata::property_id::TRANSITION_DURATION,
+            )),
+        ) || old.custom_declarations().is_some_and(|declarations| {
+            declarations.iter().any(|(declared, value)| {
+                state.custom_property_name_is_registered(declared.name)
+                        // The element's font may substitute it as it resolves against the style the element inherits,
+                        // which the element's own store does not hold.
+                        || (!reads.is_empty() && value_reads_substitution_subject(value.data()))
+            })
+        }) {
+            return false;
         }
         let custom_properties = match &old.custom_declarations() {
             Some(declarations) => {
@@ -1879,8 +1875,8 @@ impl<'a> Scratch<'a> {
                 .with_custom_properties(custom_properties.as_ref()),
             header: super::records::RecordHeader::new(old.facts()),
         });
-        if let Some(key) = key {
-            self.moved_records.insert(key, record.clone());
+        if old.custom_declarations().is_none() {
+            self.moved_records.insert(PointerKey::new(old, ()), record.clone());
         }
         self.keep_moved(records, node, record)
     }
