@@ -37,7 +37,7 @@ use crate::runtime::function_environment::FunctionEnvironment;
 use crate::runtime::function_object::{FUNCTION_OBJECT_METHODS, FunctionObject};
 use crate::runtime::function_prototype::FunctionPrototype;
 use crate::runtime::object::{
-    MayInterfereWithIndexedPropertyAccess, ObjectMethods, PrivateElement, StackFrameInfo, allocate_object,
+    MayInterfereWithIndexedPropertyAccess, ObjectMethods, PrivateElement, StackFrameInfo, allocate_built_object,
 };
 use crate::runtime::primitive_string::PrimitiveString;
 use crate::runtime::property_attributes::{Attribute, PropertyAttributes};
@@ -186,15 +186,6 @@ pub(crate) fn forwards_its_call(vm: &Vm, function: Gc<FunctionObject>) -> bool {
         || ReflectObject::is_construct_function(vm, &function)
 }
 
-fn prototype_for_function_kind(realm: Gc<Realm>, kind: FunctionKind) -> Gc<Object> {
-    match kind {
-        FunctionKind::Normal => realm.function_prototype(),
-        FunctionKind::Generator => realm.generator_function_prototype(),
-        FunctionKind::Async => realm.async_function_prototype(),
-        FunctionKind::AsyncGenerator => realm.async_generator_function_prototype(),
-    }
-}
-
 impl EcmascriptFunctionObject {
     pub fn create_from_function_data_with_prototype(
         vm: &Vm,
@@ -211,7 +202,7 @@ impl EcmascriptFunctionObject {
             parent_environment,
             private_environment,
             None,
-            prototype,
+            Some(prototype),
         )
     }
 
@@ -231,7 +222,7 @@ impl EcmascriptFunctionObject {
             parent_environment,
             private_environment,
             Some(home_object),
-            prototype_for_function_kind(realm, shared_data.kind()),
+            None,
         )
     }
 
@@ -242,7 +233,7 @@ impl EcmascriptFunctionObject {
         parent_environment: Option<Gc<Environment>>,
         private_environment: Option<Gc<PrivateEnvironment>>,
         home_object: Option<Gc<Object>>,
-        prototype: Gc<Object>,
+        prototype: Option<Gc<Object>>,
     ) -> Gc<EcmascriptFunctionObject> {
         // 15. Set F.[[ScriptOrModule]] to GetActiveScriptOrModule().
         // OPTIMIZATION: Every function with the same shared data keeps the one of the first: the code that creates a
@@ -253,35 +244,32 @@ impl EcmascriptFunctionObject {
         }
         shared_data.note_closure_created();
         let is_method = home_object.is_some();
-        let function = if private_environment.is_some() || is_method || shared_data.is_class_constructor() {
-            let function = allocate_object(vm, |defer_gc| EcmascriptFunctionObjectWithRareData {
-                base: Self::new(
-                    defer_gc,
+        let shape = Self::premade_shape(realm, shared_data, is_method);
+        let create = |shape| {
+            let base = Self::new(shape, shared_data, parent_environment);
+            if private_environment.is_some() || is_method || shared_data.is_class_constructor() {
+                let function = allocate_built_object(
                     vm,
-                    realm,
-                    shared_data,
-                    parent_environment,
-                    prototype,
-                    is_method,
-                ),
-                private_environment: NullableMember::new(private_environment),
-                home_object: NullableMember::new(home_object),
-                storage: EcmascriptFunctionObjectStorage::default(),
-            });
-            function.set_flag(ecmascript_function_flags::HAS_RARE_DATA, true);
-            function.upcast()
-        } else {
-            allocate_object(vm, |defer_gc| {
-                Self::new(
-                    defer_gc,
-                    vm,
-                    realm,
-                    shared_data,
-                    parent_environment,
-                    prototype,
-                    is_method,
-                )
-            })
+                    EcmascriptFunctionObjectWithRareData {
+                        base,
+                        private_environment: NullableMember::new(private_environment),
+                        home_object: NullableMember::new(home_object),
+                        storage: EcmascriptFunctionObjectStorage::default(),
+                    },
+                );
+                function.set_flag(ecmascript_function_flags::HAS_RARE_DATA, true);
+                function.upcast()
+            } else {
+                allocate_built_object(vm, base)
+            }
+        };
+        // Each premade shape already has its kind's intrinsic prototype. Only an explicit
+        // override can require another shape, which can allocate during construction.
+        let function = match prototype {
+            Some(prototype) if shape.prototype() != Some(prototype) => {
+                DeferGc::scope(vm, |_| create(shape.create_prototype_transition(vm, Some(prototype))))
+            }
+            _ => create(shape),
         };
         function.initialize(vm, realm);
         if is_method {
@@ -306,34 +294,22 @@ impl EcmascriptFunctionObject {
         parent_environment: Option<Gc<Environment>>,
         private_environment: Option<Gc<PrivateEnvironment>>,
     ) -> Gc<EcmascriptFunctionObject> {
-        let prototype = prototype_for_function_kind(realm, shared_data.kind());
-        Self::create_from_function_data_with_prototype(
+        Self::create(
             vm,
             realm,
             shared_data,
             parent_environment,
             private_environment,
-            prototype,
+            None,
+            None,
         )
     }
 
     fn new(
-        _: &DeferGc<'_>,
-        vm: &Vm,
-        realm: Gc<Realm>,
+        shape: Gc<Shape>,
         shared_data: Gc<SharedFunctionInstanceData>,
         parent_environment: Option<Gc<Environment>>,
-        prototype: Gc<Object>,
-        is_method: bool,
     ) -> Self {
-        // OPTIMIZATION: Start from a premade shape: normal and async functions create their properties lazily, and
-        //               the other kinds already have theirs in spec order.
-        let mut shape = Self::premade_shape(realm, shared_data, is_method);
-        // NB: The function's [[Realm]] is the realm of its shape, so the shape comes from the function's realm even when
-        //     the prototype belongs to another one.
-        if shape.prototype() != Some(prototype) {
-            shape = shape.create_prototype_transition(vm, Some(prototype));
-        }
         let base = FunctionObject::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
         base.set_is_ecmascript_function_object();
         base.class_bits.set(ecmascript_function_flags::IS_ECMASCRIPT_FUNCTION);

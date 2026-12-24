@@ -582,6 +582,11 @@ pub fn allocate_object<T: GcCell + Extends<Object>>(vm: &Vm, build: impl FnOnce(
     set_up_named_storage(vm.heap().allocate(build))
 }
 
+/// allocate_object() for an object that was built without allocating (see Heap::allocate_built()).
+pub(super) fn allocate_built_object<T: GcCell + Extends<Object>>(vm: &Vm, object: T) -> Gc<T> {
+    set_up_named_storage(vm.heap().allocate_built(object))
+}
+
 /// allocate_object() for an object whose class was derived at run time, from that class's allocator.
 pub fn allocate_object_in<T: GcCell + Extends<Object>>(
     vm: &Vm,
