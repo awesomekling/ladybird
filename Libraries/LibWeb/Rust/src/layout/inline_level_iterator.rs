@@ -2528,6 +2528,13 @@ impl<'pass> InlineContentPreparer<'pass> {
         let style = &context.chunk_style;
         let text_type =
             libgfx_rust::text_layout::TextType::try_from(space.text_type()).expect("invalid Gfx::GlyphRun::TextType");
+        let shape_word = libgfx_rust::text_layout::word_shaper(
+            &self.buffers.fonts[usize::from(space.font_index())],
+            text_type,
+            style.letter_spacing,
+            style.word_spacing,
+            style.shaping_language,
+        );
         while let Some([word, next, _, ..]) = chunks.get(cursor.index..) {
             let start = word.start();
             let end = start + word.length();
@@ -2544,17 +2551,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             {
                 break;
             }
-            let text = &context.text[start..end];
-            let shape = libgfx_rust::text_layout::shape_text_shared(
-                chunks.font_of(word),
-                text,
-                text_type,
-                style.letter_spacing,
-                style.word_spacing,
-                Default::default(),
-                false,
-                style.shaping_language,
-            );
+            let shape = shape_word(&context.text[start..end]);
             self.buffers.items.push(PreparedItem::text(
                 space.node(),
                 start..end,

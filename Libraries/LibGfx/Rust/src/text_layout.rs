@@ -1101,14 +1101,23 @@ impl ShapeCacheEntry {
 
 impl ShapeKey<'_> {
     // NB: The params that few texts differ in are only compared, not hashed.
-    fn hash(&self, hasher: &foldhash::fast::RandomState) -> u64 {
-        use std::hash::{Hash, Hasher};
+    fn hash_prefix(&self, hasher: &foldhash::fast::RandomState) -> foldhash::fast::FoldHasher<'static> {
+        use std::hash::Hash;
         let mut state = hasher.build_hasher();
         self.font_id.hash(&mut state);
         self.language.hash(&mut state);
         self.params.hash(&mut state);
+        state
+    }
+
+    fn hash_with_prefix(&self, mut state: foldhash::fast::FoldHasher<'_>) -> u64 {
+        use std::hash::{Hash, Hasher};
         self.text.hash(&mut state);
         state.finish()
+    }
+
+    fn hash(&self, hasher: &foldhash::fast::RandomState) -> u64 {
+        self.hash_with_prefix(self.hash_prefix(hasher))
     }
 
     fn matches(&self, other: &ShapeKey) -> bool {
@@ -1203,7 +1212,15 @@ impl ShapingCache {
     }
 
     fn shape_for(&self, key: ShapeKey, shape_uncached: impl FnOnce() -> CachedShape) -> Arc<CachedShape> {
-        let hash = key.hash(&self.hasher);
+        self.shape_for_hash(key, key.hash(&self.hasher), shape_uncached)
+    }
+
+    fn shape_for_hash(
+        &self,
+        key: ShapeKey,
+        hash: u64,
+        shape_uncached: impl FnOnce() -> CachedShape,
+    ) -> Arc<CachedShape> {
         if let Some(shape) = self.shard(hash).find(hash, &key) {
             return shape;
         }
@@ -1276,6 +1293,37 @@ fn cached_shape(font: &FontHandle, language: ShapingLanguage, text: &[u16], para
         text,
     };
     SHAPING_CACHE.shape_for(key, || shape_text_uncached(font, language, text, params))
+}
+
+/// Shapes separate horizontal words in the same font. Only the text changes
+/// between cache lookups, so hash the other inputs once.
+pub fn word_shaper(
+    font: &FontHandle,
+    text_type: TextType,
+    letter_spacing: f32,
+    word_spacing: f32,
+    language: ShapingLanguage,
+) -> impl Fn(&[u16]) -> SharedShape + '_ {
+    let params = ShapeParams {
+        text_type,
+        letter_spacing,
+        word_spacing,
+        joining_context: JoiningContext::default(),
+        vertical_forms: false,
+    };
+    let cache = &*SHAPING_CACHE;
+    let key = ShapeKey {
+        font_id: font.id().0,
+        language,
+        params,
+        text: &[],
+    };
+    let prefix = key.hash_prefix(&cache.hasher);
+    move |text| {
+        let key = ShapeKey { text, ..key };
+        let hash = key.hash_with_prefix(prefix.clone());
+        SharedShape(cache.shape_for_hash(key, hash, || shape_text_uncached(font, language, text, params)))
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
