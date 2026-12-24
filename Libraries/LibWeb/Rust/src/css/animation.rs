@@ -6219,6 +6219,42 @@ fn pad_transform_lists(
     Some(())
 }
 
+/// Matching 2D functions with like scalar arguments interpolate component by
+/// component. Prove this without constructing a midpoint for a transition
+/// check. Leave padding, conversion and matrix decomposition to the sampler.
+pub(crate) fn can_interpolate_matching_transforms(from: &StyleValueData, to: &StyleValueData) -> bool {
+    let (Some((from, separator, collapsible)), Some((to, other_separator, other_collapsible))) =
+        (transform_list_values(from), transform_list_values(to))
+    else {
+        return false;
+    };
+    if separator != other_separator || collapsible != other_collapsible || from.len() != to.len() {
+        return false;
+    }
+    from.iter().zip(to).all(|(from, to)| {
+        let (StyleValueData::Transformation(from), StyleValueData::Transformation(to)) = (from.data(), to.data())
+        else {
+            return false;
+        };
+        let function = from.transform_function;
+        if function != to.transform_function || !is_2d_transform(function) {
+            return false;
+        }
+        let (from, to) = (from.values.as_slice(), to.values.as_slice());
+        let valid_arity = from.len() == 1
+            || (from.len() == 2 && matches!(function, TRANSFORM_FUNCTION_SCALE | TRANSFORM_FUNCTION_TRANSLATE));
+        valid_arity
+            && from.len() == to.len()
+            && from.iter().zip(to).all(|(from, to)| match (from.data(), to.data()) {
+                (StyleValueData::Angle { unit: 0, .. }, StyleValueData::Angle { unit: 0, .. })
+                | (StyleValueData::Number { .. }, StyleValueData::Number { .. })
+                | (StyleValueData::Percentage { .. }, StyleValueData::Percentage { .. }) => true,
+                (StyleValueData::Length { unit: a, .. }, StyleValueData::Length { unit: b, .. }) => a == b,
+                _ => false,
+            })
+    })
+}
+
 fn interpolate_transform_list(
     context: Option<&FfiAnimationContext>,
     property_id: u16,
@@ -10726,6 +10762,34 @@ mod tests {
             .zip(identity_matrix().into_iter().flatten())
         {
             assert!((actual - expected).abs() < 1e-6, "{matrix:?}");
+        }
+    }
+
+    #[test]
+    fn matching_transform_checks_agree_with_interpolation() {
+        use crate::css::property_metadata::property_id::TRANSFORM;
+        for (start, end, simple) in [
+            ("translate(9px) rotate(25deg)", "translate(9px) rotate(-25deg)", true),
+            ("scale(1, 2) translateX(40%)", "scale(0, 3) translateX(10%)", true),
+            ("none", "rotate(25deg)", false),
+            ("translate(5px)", "translate(5px, 0px)", false),
+            ("rotate(30deg)", "scale(1)", false),
+            ("matrix(0,0,0,0,0,0)", "matrix(1,0,0,1,0,0)", false),
+        ] {
+            let from = computed_transform_value(TRANSFORM, start);
+            let to = computed_transform_value(TRANSFORM, end);
+            assert_eq!(
+                can_interpolate_matching_transforms(from.data(), to.data()),
+                simple,
+                "{start} to {end}"
+            );
+            if simple {
+                assert!(
+                    interpolate_value(None, TRANSFORM, from.data(), to.data(), 0.5)
+                        .value
+                        .is_some()
+                );
+            }
         }
     }
 

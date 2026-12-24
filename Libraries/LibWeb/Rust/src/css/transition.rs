@@ -168,6 +168,12 @@ fn property_values_are_transitionable(
         return true;
     }
 
+    if property_id == crate::css::property_metadata::property_id::TRANSFORM
+        && crate::css::animation::can_interpolate_matching_transforms(unsafe { &*old_value }, unsafe { &*new_value })
+    {
+        return true;
+    }
+
     let result = crate::css::animation::interpolate_value(
         Some(context),
         property_id,
