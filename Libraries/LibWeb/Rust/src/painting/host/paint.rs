@@ -145,12 +145,12 @@ impl FfiRecordingInputs {
         };
         UnframedRecordingInputs(RecordingInputs {
             device_pixels_per_css_pixel: 0.0,
+            device_viewport_size: libgfx_rust::IntSize {
+                width: self.device_viewport_rect.width,
+                height: self.device_viewport_rect.height,
+            },
             uncaptured: crate::painting::record::inputs::UncapturedContentInputs {
                 root_background_source: Default::default(),
-                device_viewport_size: libgfx_rust::IntSize {
-                    width: self.device_viewport_rect.width,
-                    height: self.device_viewport_rect.height,
-                },
                 has_blocking_wheel_event_region_covering_viewport: self
                     .has_blocking_wheel_event_region_covering_viewport,
                 has_navigable_container_with_composited_context: self.has_navigable_container_with_composited_context,
