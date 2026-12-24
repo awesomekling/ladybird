@@ -601,6 +601,9 @@ struct Scratch<'a> {
     sharing: SharingCache,
     tested_names: super::sharing::TestedNames,
     moved_names: super::custom_property_moves::MovedCustomProperties,
+    /// Records that took their parent's custom properties unchanged, by the record the element held and
+    /// the store it inherited. The pass keeps the old records alive and the new records hold the stores.
+    moved_records: crate::fast_hash::FastMap<(usize, usize), std::sync::Arc<Record>>,
     /// The hashes of the keys of the elements and pseudo-elements whose computations waited on
     /// fonts or random base values, where the pass lets another with the same key, which mostly
     /// asks for the same ones, wait for its next round without computing what the first one threw
@@ -651,6 +654,7 @@ impl<'a> Scratch<'a> {
             sharing: SharingCache::default(),
             tested_names: Default::default(),
             moved_names: Default::default(),
+            moved_records: Default::default(),
             waiting_keys: SmallVec::new(),
             own_declaration_lookups: OwnDeclarationLookups::default(),
             table_flags: SmallVec::new(),
@@ -1796,6 +1800,19 @@ impl<'a> Scratch<'a> {
         let Some((handed_down, held)) = records.custom_stores_of(parent) else {
             return false;
         };
+        // Elements sharing a record that declare no custom properties of their own still share it
+        // after inheriting the same store. What each of them matched and read stays with the element.
+        let key = old.custom_declarations().is_none().then(|| {
+            let store = handed_down
+                .as_deref()
+                .map_or(0, |store| std::sync::Arc::as_ptr(store) as usize);
+            (std::sync::Arc::as_ptr(old) as usize, store)
+        });
+        if let Some(key) = key
+            && let Some(record) = self.moved_records.get(&key)
+        {
+            return self.keep_moved(records, node, record.clone());
+        }
         let custom_properties = match &old.custom_declarations() {
             Some(declarations) => {
                 let subject = SubstitutionSubject::new(context, node, None, Some(parent));
@@ -1847,6 +1864,9 @@ impl<'a> Scratch<'a> {
                 .with_custom_properties(custom_properties.as_ref()),
             header: super::records::RecordHeader::new(old.facts()),
         });
+        if let Some(key) = key {
+            self.moved_records.insert(key, record.clone());
+        }
         self.keep_moved(records, node, record)
     }
 
