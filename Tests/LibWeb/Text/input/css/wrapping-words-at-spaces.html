@@ -39,6 +39,7 @@
         positions();
 
         // Identical paragraphs belong to different text nodes and wrap at different widths.
+        internals.verifyReusedLayouts();
         box.style.cssText = "width: 90px";
         box.textContent = "aaaa bbbb cccc dddd eeee ffff gggg hhhh";
         const copy = box.cloneNode(true);
@@ -55,6 +56,7 @@
         copy.style.whiteSpace = "nowrap";
         println(lastWordLine(box) + " " + lastWordLine(copy));
         copy.style.whiteSpace = "";
+        println(lastWordLine(box) + " " + lastWordLine(copy));
         copy.firstChild.replaceData(0, 4, "abcd");
         println(lastWordLine(box) + " " + lastWordLine(copy));
     });

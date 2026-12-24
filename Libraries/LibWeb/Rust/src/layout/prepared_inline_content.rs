@@ -618,6 +618,11 @@ struct PlainParagraph<'a> {
 
 impl<'a> PlainParagraph<'a> {
     fn of(pass: &LayoutPass<'a>, block: Node) -> Option<Self> {
+        // Parallel layout can prepare many unrelated paragraphs at once. Let the workers use
+        // their ordinary per-box memos without contending for the document's recent paragraphs.
+        if rayon::current_thread_index().is_some() {
+            return None;
+        }
         let node = pass.first_child(block);
         if node.is_invalid() || !pass.next_sibling(node).is_invalid() || !NodeFacts::new(pass, node).is_text_node() {
             return None;
@@ -642,16 +647,6 @@ impl<'a> PlainParagraph<'a> {
             return None;
         }
         let style = text_chunker::TextChunkStyle::for_node(pass, node, &parent_style);
-        let (_, covered) = style
-            .frozen_font_list
-            .list()?
-            .first_font_and_ascii_code_points_it_resolves_in_text_presentation()?;
-        if !text
-            .iter()
-            .all(|&unit| (0x20..=0x7e).contains(&unit) && covered & (1 << unit) != 0)
-        {
-            return None;
-        }
         Some(Self { text, node, style })
     }
 }
@@ -679,6 +674,23 @@ impl PreparedInlineContentMemos {
     }
 
     fn remember_paragraph(&self, key: PlainParagraph<'_>, content: Arc<PreparedInlineContent>) {
+        // A hit has exactly the same text and font list, including its fill generation.
+        // Check coverage only when admitting an entry, so a hit needn't walk the text.
+        let Some((_, covered)) = key
+            .style
+            .frozen_font_list
+            .list()
+            .and_then(|list| list.first_font_and_ascii_code_points_it_resolves_in_text_presentation())
+        else {
+            return;
+        };
+        if !key
+            .text
+            .iter()
+            .all(|&unit| (0x20..=0x7e).contains(&unit) && covered & (1 << unit) != 0)
+        {
+            return;
+        }
         // Bound both the number and size of the paragraphs retained per document.
         const LIMIT: usize = 16;
         let Ok(mut recent) = self.recent_paragraphs.try_lock() else {
