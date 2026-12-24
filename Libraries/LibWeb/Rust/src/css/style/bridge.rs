@@ -26,6 +26,7 @@
 
 use super::engine_calls::with_engine;
 use super::rule_writes::RuleWrite;
+use crate::dom::entry_node::EntryNode;
 use crate::render_state::DocumentHost;
 pub use libweb_css_parser::css::style::input_types::{FfiStateFact, decode_state_fact};
 use std::ffi::c_void;
@@ -1483,6 +1484,42 @@ pub unsafe extern "C" fn style_engine_set_element_presentational_hint_properties
             .iter()
             .map(|property| unsafe { declaration_from_view(property) }),
     );
+    queue_presentational_hints(host, node, kind, hints)
+}
+
+/// Publishes the presentation attributes of an SVG element whose hints all come from its own attributes.
+#[unsafe(no_mangle)]
+pub extern "C" fn style_engine_publish_svg_presentation_attributes(
+    host: &DocumentHost,
+    element: EntryNode<'_>,
+) -> bool {
+    use crate::css::declaration_block::{DeclarationBlockBuilder, DeclaredProperty};
+    let (main_thread, element) = element.enter();
+    let node = element
+        .style_node_id()
+        .expect("a published element has a style node identity");
+    let element = element
+        .read(&main_thread)
+        .as_element()
+        .expect("an SVG element is an element");
+    // Each presentation attribute maps to a different property on a given element. In particular,
+    // only one of transform, gradientTransform and patternTransform applies to any one class.
+    let hints = crate::svg::svg_element::with_presentation_attribute_style(element, |style| {
+        DeclarationBlockBuilder::from_specified_properties(style.iter().map(|(property_id, value)| DeclaredProperty {
+            property_id: *property_id,
+            important: false,
+            value: value.clone(),
+        }))
+    });
+    queue_presentational_hints(host, node, FfiElementDeclarationKind::SvgPresentationAttribute, hints)
+}
+
+fn queue_presentational_hints(
+    host: &DocumentHost,
+    node: StyleNodeID,
+    kind: FfiElementDeclarationKind,
+    hints: crate::css::declaration_block::DeclarationBlockBuilder,
+) -> bool {
     let has_transitions = declares_transitions(
         hints
             .properties
