@@ -295,6 +295,32 @@ impl LayoutNodeArena {
                 return true;
             }
         }
+        let mut install = |arena: &mut Self, row: &FfiStyleDelta, generated_for: u8, target, repaint| {
+            let RowInstall::Box(slot) = target else {
+                return;
+            };
+            arena.install_style_row(host_calls, row, node, slot, repaint);
+            for record in [row.old_style_record, row.new_style_record] {
+                recent_pins.pin(record, &mut styled.pinned_records, |record| {
+                    arena.with_style_engine(|engine| engine.pin_layout_style_record(record));
+                });
+            }
+            *propagates_to_viewport |= generated_for == 0
+                && arena.data(slot).flags.get() & (NodeFlag::IsDocumentElement as u32 | NodeFlag::IsBody as u32) != 0;
+            styled.boxes.push(StyledBox {
+                slot,
+                style_record: row.new_style_record,
+            });
+        };
+        // With just the element's own row there are no pseudo-element boxes to validate
+        // before installing it. Skip staging a list of installs in this common case.
+        if let [row] = group {
+            let Some(target) = self.style_row_install(row, node, 0) else {
+                return false;
+            };
+            install(self, row, 0, target, group_repaint(group));
+            return true;
+        }
         let installs: Option<SmallVec<[_; 1]>> = group
             .iter()
             .map(|row| {
@@ -306,22 +332,8 @@ impl LayoutNodeArena {
             return false;
         };
         let repaint = group_repaint(group);
-        for (row, generated_for, install) in installs {
-            let RowInstall::Box(slot) = install else {
-                continue;
-            };
-            self.install_style_row(host_calls, row, node, slot, repaint);
-            for record in [row.old_style_record, row.new_style_record] {
-                recent_pins.pin(record, &mut styled.pinned_records, |record| {
-                    self.with_style_engine(|engine| engine.pin_layout_style_record(record));
-                });
-            }
-            *propagates_to_viewport |= generated_for == 0
-                && self.data(slot).flags.get() & (NodeFlag::IsDocumentElement as u32 | NodeFlag::IsBody as u32) != 0;
-            styled.boxes.push(StyledBox {
-                slot,
-                style_record: row.new_style_record,
-            });
+        for (row, generated_for, target) in installs {
+            install(self, row, generated_for, target, repaint);
         }
         true
     }
