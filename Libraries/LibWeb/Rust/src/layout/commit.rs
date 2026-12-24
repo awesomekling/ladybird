@@ -432,16 +432,14 @@ impl<'tree> Commit<'_, 'tree> {
             // Leave merging line indices, setting scroll shifts and stamping the containing block to commit_box().
             if holder.line_index_offset != 0
                 || link.placement.default_scroll_shift().is_some()
-                || crate::painting::paint_read::GeometryRead::paintable_data(&arena.paintable_rows(), node)
-                    .containing_block
-                    != link.placement.containing_block
+                || arena.live_paintable_data(node).containing_block != link.placement.containing_block
             {
                 return false;
             }
             // The offset changes placement and what the box paints, but none of the paint order inputs.
             let arena = self.arena_mut();
             arena.note_visual_context_box_dirty(node, VisualContextBoxDirtyKind::MovedWithDescendants);
-            arena.note_paint_change(node, RowPaintChange::EVERYTHING_IT_PAINTS | RowPaintChange::PLACE);
+            arena.note_reused_box_moved(node, link.placement.containing_block);
             arena.note_scroll_offset_may_leave_range(node);
             arena
                 .paintable_rows
