@@ -1,0 +1,36 @@
+<!doctype html>
+<script src="include.js"></script>
+<style>
+    @font-face { font-family: Ahem; src: url(../../Ref/data/fonts/Ahem.ttf); }
+    div { font: 10px/20px Ahem; }
+</style>
+<div id="block"><span id="first">x aa bb</span><span id="next">cc</span></div>
+<script>
+    promiseTest(async () => {
+        await document.fonts.load("10px Ahem");
+        const block = document.getElementById("block");
+        const next = document.getElementById("next");
+        const word = document.createRange();
+        const text = document.getElementById("first").firstChild;
+        word.setStart(text, 5);
+        word.setEnd(text, 7);
+
+        function check(width) {
+            block.style.width = width + "px";
+            const origin = block.getBoundingClientRect();
+            const rect = word.getBoundingClientRect();
+            println(`bb at ${rect.left - origin.left},${rect.top - origin.top}`);
+        }
+
+        // The last word and its continuation just fit together.
+        check(90);
+        check(80);
+        next.style.paddingLeft = "10px";
+        check(90);
+        next.style.paddingLeft = "";
+        next.textContent = " cc";
+        check(80);
+        next.style.whiteSpace = "nowrap";
+        check(80);
+    });
+</script>

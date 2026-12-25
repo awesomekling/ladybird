@@ -3627,13 +3627,34 @@ impl<'context> InlineFormattingContext<'context> {
                 || word.trailing_whitespace.length_in_code_units != 0
                 || space.has_soft_wraps(prepared)
                 || remaining - space.inline_size < word.inline_size
-                || tail.first().is_some_and(|after| {
-                    !plain_text(after)
-                        || !after.is_whitespace(self, prepared)
-                        || remaining - space.inline_size - word.inline_size < after.inline_size
-                })
             {
                 break;
+            }
+            if let Some(after) = tail.first() {
+                if after.node != node {
+                    // A word at the end of a text node can run on into the next inline.
+                    // Measure the whole sequence as we would at the preceding space.
+                    // If it fits, include the word but leave the next node to the iterator.
+                    if space.is_collapsible_whitespace
+                        && !word.has_soft_wraps(prepared)
+                        && inline_level_iterator::whitespace_and_sequence_inline_size(
+                            self,
+                            prepared,
+                            space,
+                            &items[count + 1..],
+                        )
+                        .is_some_and(|extent| extent <= remaining)
+                    {
+                        count += 2;
+                    }
+                    break;
+                }
+                if !plain_text(after)
+                    || !after.is_whitespace(self, prepared)
+                    || remaining - space.inline_size - word.inline_size < after.inline_size
+                {
+                    break;
+                }
             }
             // The break at the space measures only up to the first soft wrap.
             // A prefix shaped on its own can be wider than the whole word.
