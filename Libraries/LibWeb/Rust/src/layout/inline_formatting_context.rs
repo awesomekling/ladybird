@@ -4981,14 +4981,7 @@ impl<'context> InlineFormattingContext<'context> {
                     .as_ref()
                     .is_none_or(|present| present.contains(&node))
                 {
-                    formatting_context::place_child(
-                        self.run,
-                        node,
-                        self.placed_entered_inline_box(node),
-                        FfiCssPixelPoint::default(),
-                        None,
-                        None,
-                    );
+                    self.place_inline_box(node);
                 }
             }
         }
@@ -5005,6 +4998,25 @@ impl<'context> InlineFormattingContext<'context> {
     }
 
     /// Where `fragment` is placed on `line`, mirrored within the line where its lines are flipped, as in vertical-lr.
+    pub(super) fn place_inline_box(&self, node: Node) {
+        if matches!(self.entered_inline_boxes, EnteredInlineBoxes::Plain { .. })
+            && self
+                .run
+                .fragments
+                .is_some_and(|fragments| fragments.try_place_plain_inline(self.run, node))
+        {
+            return;
+        }
+        formatting_context::place_child(
+            self.run,
+            node,
+            self.placed_entered_inline_box(node),
+            FfiCssPixelPoint::default(),
+            None,
+            None,
+        );
+    }
+
     fn offset_of_fragment_in_line(
         line: &line_box::LineBoxData,
         fragment: &line_box_fragment::LineBoxFragmentData,
