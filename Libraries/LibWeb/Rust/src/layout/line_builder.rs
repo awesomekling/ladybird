@@ -1113,6 +1113,32 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         self.max_block_size_on_current_line = self.max_block_size_on_current_line.max(line_block_length);
     }
 
+    /// The ordinary fragment builder checks the bidi positions as it goes.
+    /// Do this once for the batch, leaving the glyph loop alone in paragraphs
+    /// that have no bidi positions.
+    fn continues_bidi_run(
+        &self,
+        last: &line_box_fragment::LineBoxFragmentData,
+        line_direction: u8,
+        items: &[inline_level_iterator::Item],
+        prepared: &prepared_inline_content::PreparedInlineContent,
+    ) -> bool {
+        if prepared.bidi.is_none() {
+            return last.bidi_position.is_none();
+        }
+        let mut length = last.length_in_code_units();
+        for item in items {
+            let bidi = self.bidi_for_position(item.bidi_position(prepared));
+            if bidi.is_some_and(|(_, paragraph)| line_direction != paragraph.alignment_direction)
+                || !bidi::can_merge_text(last.bidi_position, length, bidi)
+            {
+                return false;
+            }
+            length += item.length_in_node;
+        }
+        true
+    }
+
     /// The preceding word started this line. Borrow all the following spaces
     /// and words that fit, and update the line's block size once.
     pub(super) fn append_fitting_text(
@@ -1124,14 +1150,13 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         debug_assert!(!self.context().parent.has_line_clamp());
         let mut line = self.line_mut(self.line_count() - 1);
         // Fitting words have no margins, borders or padding. Without
-        // justification or bidi reordering, extend the last fragment
-        // directly until a change of font or a gap starts another one.
+        // justification we can extend the last fragment directly within
+        // a bidi run until a change of font or a gap starts another one.
         let line_data = &mut *line;
         let mut items = items;
         if !self.may_justify_lines
-            && prepared.bidi.is_none()
             && let Some(last) = line_data.fragments.last_mut()
-            && last.bidi_position.is_none()
+            && self.continues_bidi_run(last, line_data.record.direction, items, prepared)
         {
             if style.writing_mode() == writing_mode::HORIZONTAL_TB
                 && let Some(first) = items.first()
