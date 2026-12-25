@@ -2236,6 +2236,10 @@ impl<'context> InlineFormattingContext<'context> {
         boxes.borrow_mut().insert(node, EnteredInlineBox { sides, insets });
     }
 
+    pub(super) fn has_uniform_inline_metrics(&self) -> bool {
+        matches!(&self.entered_inline_boxes, EnteredInlineBoxes::Plain { prepared, .. } if prepared.has_uniform_inline_metrics)
+    }
+
     pub(super) fn keep_plain_inline_boxes(
         &mut self,
         prepared: std::sync::Arc<prepared_inline_content::PreparedInlineContent>,

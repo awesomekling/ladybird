@@ -1829,6 +1829,7 @@ impl<'pass> InlineContentPreparer<'pass> {
             }));
         }
         prepared.can_resolve_text_directly = Self::can_resolve_text_directly(pass, &prepared);
+        prepared.has_uniform_inline_metrics = Self::has_uniform_inline_metrics(pass, block_container, &prepared);
         prepared.wraps_at_spaces = Self::wraps_at_spaces(pass, &prepared);
         pass.return_inline_content_preparation_buffers(preparer.buffers);
         prepared
@@ -1882,6 +1883,43 @@ impl<'pass> InlineContentPreparer<'pass> {
             after_space = space;
         }
         !after_space
+    }
+
+    /// Without normal line height or emphasis, the layout bounds depend
+    /// only on the style's ascent, descent and line height, even for text
+    /// in a fallback font. Check every possible parent of a text fragment
+    /// and every inline strut before line breaking splits the paragraph.
+    fn has_uniform_inline_metrics(pass: &LayoutPass<'_>, block: Node, prepared: &PreparedInlineContent) -> bool {
+        if !prepared.can_resolve_text_directly || prepared.box_events.is_empty() {
+            return false;
+        }
+        let root = StyleValues::for_node(pass, block);
+        if root.writing_mode() != writing_mode::HORIZONTAL_TB
+            || root.line_height_is_normal()
+            || text_emphasis::text_is_marked(*root)
+            || line_builder::TextLayoutBounds::new(root, None).block_size() != root.line_height()
+        {
+            return false;
+        }
+        let ascent = root.font_ascent();
+        let descent = root.font_descent();
+        let height = root.line_height();
+        prepared
+            .box_events
+            .iter()
+            .filter_map(InlineBoxEvent::entered_box)
+            .all(|node| {
+                let facts = NodeFacts::new(pass, node);
+                let style = facts.style();
+                facts.is_fragmented_inline()
+                    && style.vertical_align_is_keyword()
+                    && style.vertical_align_keyword() == vertical_align::BASELINE
+                    && !style.line_height_is_normal()
+                    && style.line_height() == height
+                    && style.font_ascent() == ascent
+                    && style.font_descent() == descent
+                    && !text_emphasis::text_is_marked(*style)
+            })
     }
 
     /// Check once, while preparing the text. Subsequent layouts may use different

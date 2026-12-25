@@ -2513,6 +2513,24 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     ) -> Option<HashMap<Node, line_box::InlineBoxBaseline>> {
         let containing_block = self.context().containing_block;
         let style = self.containing_style();
+        // A piece without an entry uses the line's baseline with no shift.
+        // On a uniform line that's exactly the anchor of every inline box,
+        // so don't walk the ancestors to record the same value over and over.
+        if self.context().has_uniform_inline_metrics()
+            && !self.context().parent.has_line_clamp()
+            && !self.context().text_box_trim_sides().start
+            && matches_strut(TextLayoutBounds::new(style, None))
+            && line.fragments.iter().all(|fragment| {
+                !fragment.is_atomic_inline
+                    && !fragment.is_text_overflow_ellipsis
+                    && !fragment.is_block_ellipsis
+                    && !fragment.is_fully_truncated
+                    && fragment.glyphs.is_some()
+                    && fragment.border_box_block_start == CssPixels::default()
+            })
+        {
+            return Some(HashMap::default());
+        }
         let mut baselines = HashMap::default();
         for fragment in &line.fragments {
             let mut node = fragment.style_source;

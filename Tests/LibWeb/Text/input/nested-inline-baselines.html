@@ -6,6 +6,7 @@
     li::marker { content: "x"; }
     .marker::marker, .empty #empty { line-height: 40px; }
     .shifted #outer { vertical-align: 10px; }
+    .tall #outer { line-height: 40px; }
 </style>
 <ol><li>a<span id="outer"><span>b</span><span id="inner">c</span></span><span id="empty"></span>d</li></ol>
 <script>
@@ -22,6 +23,18 @@
                 return range.getBoundingClientRect().top - line.top;
             });
             println(`${style} height ${line.height}, text tops ${tops}`);
+        }
+
+        // Without the empty box all the inlines can share the line's baseline.
+        // Changes to an ancestor or the outside marker still affect the pieces.
+        document.getElementById("empty").remove();
+        const outer = document.getElementById("outer");
+        const inner = document.getElementById("inner");
+        for (const style of ["normal", "tall", "shifted", "marker", "normal"]) {
+            item.className = style;
+            const line = item.getBoundingClientRect();
+            const tops = [outer, inner].map(box => box.getBoundingClientRect().top - line.top);
+            println(`${style} height ${line.height}, box tops ${tops}`);
         }
     });
 </script>
