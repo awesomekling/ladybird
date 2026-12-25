@@ -5,5 +5,8 @@ height 10, outer 30,0 100x10, inner at 60,0
 height 20, outer 40,0 20x10 + 0,10 70x10, inner at 0,10
 height 30, outer 0,10 100x10, inner at 30,10
 height 30, outer 30,0 20x10 + 0,10 70x10, inner at 0,10
+after isolate at 80,0 width 20
+after isolate at 20,10 width 20
+height 20, outer 30,0 60x10 + 0,10 50x10, inner at 60,0
 height 30, outer 30,0 20x10 + 0,10 50x10 + 0,20 20x10, inner at 0,0
 height 45, outer 30,5 20x10 + 0,20 50x10 + 0,35 20x10, inner at 0,0

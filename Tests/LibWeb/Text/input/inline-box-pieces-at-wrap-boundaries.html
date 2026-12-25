@@ -34,6 +34,23 @@
         outer.style.whiteSpace = "";
         check(90);
 
+        // An isolate introduces bidi controls but doesn't reorder this text.
+        // Check a range in the text after it on either side of the wrap.
+        inner.style.unicodeBidi = "isolate";
+        const range = document.createRange();
+        range.setStart(inner.nextSibling, 0);
+        range.setEnd(inner.nextSibling, 2);
+        for (const width of [100, 90]) {
+            block.style.width = width + "px";
+            const origin = block.getBoundingClientRect();
+            const rect = range.getBoundingClientRect();
+            println(`after isolate at ${rect.left - origin.left},${rect.top - origin.top} width ${rect.width}`);
+        }
+        // A break after the hyphen doesn't discard an item.
+        inner.textContent = "cc-";
+        check(90);
+        inner.style.unicodeBidi = "";
+
         // The outer box has no direct text. Its three pieces span the
         // inner box horizontally but keep the outer box's own baseline.
         outer.replaceChildren(inner);

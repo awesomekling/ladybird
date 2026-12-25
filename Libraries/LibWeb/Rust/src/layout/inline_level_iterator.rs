@@ -1830,20 +1830,28 @@ impl<'pass> InlineContentPreparer<'pass> {
         }
         prepared.can_resolve_text_directly = Self::can_resolve_text_directly(pass, &prepared);
         prepared.has_uniform_inline_metrics = Self::has_uniform_inline_metrics(pass, block_container, &prepared);
-        prepared.wraps_at_spaces = Self::wraps_at_spaces(pass, &prepared);
+        prepared.wraps_between_items = Self::wraps_between_items(pass, block_container, &prepared);
         pass.return_inline_content_preparation_buffers(preparer.buffers);
         prepared
     }
 
-    /// Words may cross inline boundaries, but only single collapsing spaces
-    /// separate them. Overflow breaking can still apply to an oversized word,
-    /// so the line builder must check the fit at the current width.
-    fn wraps_at_spaces(pass: &LayoutPass<'_>, prepared: &PreparedInlineContent) -> bool {
+    /// Each normal wrap is at a single collapsing space or a boundary
+    /// between prepared items. Overflow breaking can still apply to an
+    /// oversized word, so the line builder must check the fit at this width.
+    fn wraps_between_items(pass: &LayoutPass<'_>, block: Node, prepared: &PreparedInlineContent) -> bool {
         if !prepared.can_resolve_text_directly
             || prepared.box_events.is_empty()
-            || prepared.bidi.is_some()
             || !prepared.autospace_gaps.is_empty()
             || prepared.has_soft_hyphen
+        {
+            return false;
+        }
+        let block_style = StyleValues::for_node(pass, block);
+        if block_style.writing_mode() != writing_mode::HORIZONTAL_TB
+            || block_style.text_wrap_mode() != text_wrap_mode::WRAP
+            || block_style.white_space_collapse() != white_space_collapse::COLLAPSE
+            || block_style.text_wrap_style() == text_wrap_style::BALANCE
+            || line_builder::may_justify_lines(block_style)
         {
             return false;
         }
@@ -1876,13 +1884,40 @@ impl<'pass> InlineContentPreparer<'pass> {
                 }
             } else if item.has(PreparedItem::TRAILING_WHITESPACE_IS_WHOLE_ITEM)
                 || item.shape().trailing_whitespace_length_in_code_units() != 0
-                || (!after_space && item.has(PreparedItem::CAN_BREAK_BEFORE))
             {
                 return false;
             }
             after_space = space;
         }
-        !after_space
+        if after_space {
+            return false;
+        }
+
+        // An isolate can require bidi resolution even when it leaves the
+        // text in logical order. With no inline edges, the only other use
+        // of the positions on these lines is to prevent merging across a
+        // gap or a change of shaping level within a text node.
+        let Some(bidi) = &prepared.bidi else {
+            return true;
+        };
+        if block_style.direction() != direction::LTR
+            || bidi
+                .paragraphs
+                .iter()
+                .any(|paragraph| !paragraph.is_unidirectional_ltr || paragraph.alignment_direction != direction::LTR)
+        {
+            return false;
+        }
+        prepared.items.windows(2).enumerate().all(|(i, pair)| {
+            pair[0].node() != pair[1].node()
+                || bidi::can_merge_text(
+                    prepared.bidi_position(i),
+                    pair[0].length_in_node(),
+                    prepared
+                        .bidi_position(i + 1)
+                        .and_then(|pos| bidi.paragraphs.get(pos.paragraph).map(|p| (pos, p))),
+                )
+        })
     }
 
     /// Without normal line height or emphasis, the layout bounds depend
@@ -3810,7 +3845,7 @@ impl InlineLevelIterator {
             });
         }
         let prepared = context.prepare_inline_content();
-        if prepared.wraps_at_spaces && context.try_prepared_inline_lines(&prepared) {
+        if prepared.wraps_between_items && context.try_prepared_inline_lines(&prepared) {
             return None;
         }
         let iterator = prepared.resolve_items_for_run(context, AtomicInlineSizing::Layout);

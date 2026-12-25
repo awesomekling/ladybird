@@ -26,7 +26,7 @@ pub(crate) struct PreparedInlineContent {
     pub(super) has_soft_hyphen: bool,
     pub(super) can_resolve_text_directly: bool,
     pub(super) has_uniform_inline_metrics: bool,
-    pub(super) wraps_at_spaces: bool,
+    pub(super) wraps_between_items: bool,
     pub(super) bidi: Option<Box<PreparedBidi>>,
     /// The spaces that text-autospace inserts before text items, ordered by item.
     pub(super) autospace_gaps: Box<[AutospaceGap]>,
@@ -327,7 +327,7 @@ impl InlineContentPreparationBuffers {
             has_soft_hyphen: std::mem::take(&mut self.has_soft_hyphen),
             can_resolve_text_directly: false,
             has_uniform_inline_metrics: false,
-            wraps_at_spaces: false,
+            wraps_between_items: false,
             bidi: None,
             autospace_gaps: self.autospace_gaps.drain(..).collect(),
         }
@@ -565,7 +565,9 @@ impl PreparedInlineContent {
                 (self.can_resolve_text_directly != fresh.can_resolve_text_directly)
                     .then(|| "different text item resolution".to_owned())
             })
-            .or_else(|| (self.wraps_at_spaces != fresh.wraps_at_spaces).then(|| "different space breaks".to_owned()))
+            .or_else(|| {
+                (self.wraps_between_items != fresh.wraps_between_items).then(|| "different item breaks".to_owned())
+            })
             .or_else(|| {
                 (self.has_uniform_inline_metrics != fresh.has_uniform_inline_metrics)
                     .then(|| "different inline alignment".to_owned())

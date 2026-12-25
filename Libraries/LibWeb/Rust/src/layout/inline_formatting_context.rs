@@ -5551,7 +5551,7 @@ impl<'context> InlineFormattingContext<'context> {
         true
     }
 
-    /// Break a paragraph of text and ordinary inline boxes at wrapping spaces.
+    /// Break text and ordinary inline boxes at prepared item boundaries.
     /// Check the whole paragraph before committing any pending block margin.
     /// There must be no other break within a word and each word must fit on
     /// an empty line, even when it spans several text nodes.
@@ -5565,12 +5565,7 @@ impl<'context> InlineFormattingContext<'context> {
             return None;
         };
         let style = self.style(self.containing_block);
-        if style.writing_mode() != writing_mode::HORIZONTAL_TB
-            || available.raw_value() == i32::MAX
-            || style.text_wrap_mode() != text_wrap_mode::WRAP
-            || style.white_space_collapse() != white_space_collapse::COLLAPSE
-            || style.text_wrap_style() == text_wrap_style::BALANCE
-            || line_builder::may_justify_lines(style)
+        if available.raw_value() == i32::MAX
             || TextIndentation::of(style, self.input.containing_block_constraints.inline_basis()).inline_size
                 != CssPixels::default()
         {
@@ -5578,7 +5573,7 @@ impl<'context> InlineFormattingContext<'context> {
         }
 
         let mut breaks = smallvec::SmallVec::new();
-        let mut space = None;
+        let mut last_break = None;
         let mut remaining = available;
         let mut word = CssPixels::default();
         for (index, item) in prepared.items.iter().enumerate() {
@@ -5587,15 +5582,23 @@ impl<'context> InlineFormattingContext<'context> {
                 return None;
             }
             if item.has(PreparedItem::COLLAPSIBLE_WHITESPACE) {
-                space = Some(index);
+                last_break = Some(index);
                 word = CssPixels::default();
             } else {
+                // A wrap after a space must still trim the space.
+                if item.has(PreparedItem::CAN_BREAK_BEFORE)
+                    && index != 0
+                    && !prepared.items[index - 1].has(PreparedItem::COLLAPSIBLE_WHITESPACE)
+                {
+                    last_break = Some(index);
+                    word = CssPixels::default();
+                }
                 if width > available - word {
                     return None;
                 }
                 word += width;
                 if width > remaining {
-                    breaks.push(space.take()?);
+                    breaks.push(last_break.take()?);
                     remaining = available - word;
                     continue;
                 }
@@ -5605,7 +5608,7 @@ impl<'context> InlineFormattingContext<'context> {
         Some(breaks)
     }
 
-    /// Lay out text known to wrap at spaces, without resolving individual items.
+    /// Lay out text known to wrap between items, without resolving them individually.
     pub(super) fn try_prepared_inline_lines(
         &mut self,
         prepared: &std::sync::Arc<prepared_inline_content::PreparedInlineContent>,
@@ -5643,14 +5646,19 @@ impl<'context> InlineFormattingContext<'context> {
                 };
                 builder.append_prepared_text::<true>(prepared, group, style, count);
             }
-            if let Some(space) = prepared.items.get(end) {
-                builder.add_struts_of_inline_boxes_around(space.node(), CssPixels::default());
-                start = end + 1;
+            if let Some(item) = prepared.items.get(end) {
+                let trim_space = item.has(prepared_inline_content::PreparedItem::COLLAPSIBLE_WHITESPACE);
+                if trim_space {
+                    builder.add_struts_of_inline_boxes_around(item.node(), CssPixels::default());
+                }
+                start = end + usize::from(trim_space);
                 self.set_current_line_start_offset(start, 0);
                 builder.break_line(line_builder::ForcedBreak::No, None, None);
-                builder.set_trailing_whitespace_on_previous_line(&inline_level_iterator::Item::from_prepared_text(
-                    end, space,
-                ));
+                if trim_space {
+                    builder.set_trailing_whitespace_on_previous_line(&inline_level_iterator::Item::from_prepared_text(
+                        end, item,
+                    ));
+                }
             }
         }
         self.apply_text_overflow(0);
@@ -5694,7 +5702,7 @@ impl<'context> InlineFormattingContext<'context> {
                     if self.try_prepared_text_lines(&prepared) {
                         return;
                     }
-                } else if prepared.wraps_at_spaces && self.try_prepared_inline_lines(&prepared) {
+                } else if prepared.wraps_between_items && self.try_prepared_inline_lines(&prepared) {
                     return;
                 }
                 prepared.resolve_items_for_run(self, inline_level_iterator::AtomicInlineSizing::Layout)

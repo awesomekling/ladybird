@@ -1079,7 +1079,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         self.prepare_to_append_inline_content();
         let line_index = self.ensure_last_line_index();
         let mut line = self.line_mut(line_index);
-        debug_assert!(prepared.bidi.is_none());
+        debug_assert!(prepared.bidi.is_none() || (HAS_INLINE_BOXES && prepared.wraps_between_items));
         debug_assert!(!self.may_justify_lines);
         let mut needs_strut = HAS_INLINE_BOXES;
         for (index, text) in items.iter().enumerate() {
