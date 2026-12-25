@@ -1232,6 +1232,11 @@ impl LayoutNodeArena {
             .expect("a populated row has side data")
     }
 
+    pub(crate) fn has_previous_fragment_ownership(&self, id: NodeSlotId) -> bool {
+        self.committed_side_data(id).fragment_ownership.is_some()
+            || self.paintable_rows.previous_fragment_ownership[id.slot_index() as usize].is_some()
+    }
+
     /// Takes the filter a row was assigned or the one it held before its recommit.
     pub(crate) fn take_previous_fragment_ownership(&mut self, id: NodeSlotId) -> Option<Arc<FragmentOwnershipFilter>> {
         if self.committed_side_data(id).fragment_ownership.is_some() {
