@@ -33,5 +33,13 @@
         check(90);
         outer.style.whiteSpace = "";
         check(90);
+
+        // The outer box has no direct text. Its three pieces span the
+        // inner box horizontally but keep the outer box's own baseline.
+        outer.replaceChildren(inner);
+        inner.textContent = "bb cc dd ee";
+        check(50);
+        inner.style.verticalAlign = "5px";
+        check(50);
     });
 </script>

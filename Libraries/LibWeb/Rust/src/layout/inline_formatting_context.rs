@@ -1212,6 +1212,158 @@ struct FirstAndLastContentLineCorners {
     last: Option<CandidateLineCorners>,
 }
 
+/// In a paragraph of text with no inline margins, borders or padding, a
+/// nested box contributes exactly the span of its text to its parent.
+/// Accumulate those spans while visiting a line and emit its pieces right
+/// away. This avoids collecting per-box line lists, sorting the boxes by
+/// depth, propagating child contributions and sorting all the pieces again.
+fn plain_text_pieces(context: &InlineFormattingContext) -> Option<Vec<InlineBoxPieceData>> {
+    struct BoxState {
+        parent: Option<usize>,
+        depth: u32,
+        discovery: usize,
+        previous: Option<usize>,
+        current: Option<Span>,
+    }
+
+    struct Span {
+        first: u32,
+        last: u32,
+        start: CssPixels,
+        end: CssPixels,
+        direct_start: Option<CssPixels>,
+        direct_length: CssPixels,
+    }
+
+    let nodes = &context.fragmented_inlines_in_pre_order;
+    let mut boxes = Vec::<BoxState>::with_capacity(nodes.len());
+    let mut indices = HashMap::<Node, usize>::default();
+    indices.reserve(nodes.len());
+    for (index, &node) in nodes.iter().enumerate() {
+        let parent = context.parent_node(node);
+        let parent = if parent == context.containing_block {
+            None
+        } else {
+            Some(*indices.get(&parent)?)
+        };
+        let depth = parent.map_or(1, |parent| boxes[parent].depth + 1);
+        boxes.push(BoxState {
+            parent,
+            depth,
+            discovery: 0,
+            previous: None,
+            current: None,
+        });
+        indices.insert(node, index);
+    }
+
+    let data = context.line_data();
+    let mut pieces = Vec::<InlineBoxPieceData>::with_capacity(nodes.len());
+    let mut active = smallvec::SmallVec::<[usize; 16]>::new();
+    let mut next_fragment = 0u32;
+    for (line_index, line) in data.line_boxes.iter().enumerate() {
+        if line.bidi_reordered || line.has_block_level_box {
+            return None;
+        }
+        for fragment in &line.fragments {
+            if fragment.is_fully_truncated || fragment.is_text_overflow_ellipsis || fragment.is_block_ellipsis {
+                return None;
+            }
+            let index = next_fragment;
+            next_fragment += 1;
+            // Each fragment is text, whose style source is its parent.
+            if fragment.style_source == context.containing_block {
+                continue;
+            }
+            let owner = *indices.get(&fragment.style_source)?;
+            let (start, block_start) = fragment.offset();
+            let (width, block_length) = fragment.size();
+            let end = start + width;
+            let mut next = Some(owner);
+            while let Some(i) = next {
+                let state = &mut boxes[i];
+                next = state.parent;
+                let span = state.current.get_or_insert_with(|| {
+                    if state.previous.is_none() {
+                        state.discovery = pieces.len() + active.len();
+                    }
+                    active.push(i);
+                    Span {
+                        first: index,
+                        last: index,
+                        start,
+                        end,
+                        direct_start: None,
+                        direct_length: CssPixels::default(),
+                    }
+                });
+                span.last = index;
+                span.start = span.start.min(start);
+                span.end = span.end.max(end);
+                if i == owner {
+                    span.direct_start.get_or_insert(block_start);
+                    span.direct_length = span.direct_length.max(block_length);
+                }
+            }
+        }
+        // A box represented only by a strut needs its own contribution,
+        // possibly a placeholder for content on another line.
+        for strut in &line.inline_box_struts {
+            boxes[*indices.get(&strut.box_)?].current.as_ref()?;
+        }
+        active.sort_unstable_by_key(|&i| (boxes[i].depth, boxes[i].discovery));
+        for i in active.drain(..) {
+            let node = nodes[i];
+            let state = &mut boxes[i];
+            let span = state.current.take().unwrap();
+            let (baseline, accumulated_vertical_shift) = line
+                .inline_box_baselines
+                .get(&node)
+                .map_or((line.block_start + line.baseline, CssPixels::default()), |entry| {
+                    (entry.baseline, entry.accumulated_vertical_shift)
+                });
+            let (y, height) = if let Some(y) = span.direct_start {
+                (y, span.direct_length)
+            } else {
+                let style = context.style(node);
+                let height = line_builder::content_area_block_size(style);
+                (
+                    baseline - line_builder::LineBuilder::baseline_for_style(style, height),
+                    height,
+                )
+            };
+            // Move the closing edge to the new last piece.
+            let present_edges = if let Some(previous) = state.previous.replace(pieces.len()) {
+                let reversed = context.facts(node).inline_axis_is_reverse();
+                pieces[previous].present_edges &= edge_bits(!reversed, reversed);
+                edge_bits(reversed, !reversed)
+            } else {
+                edge_bits(true, true)
+            };
+            pieces.push(InlineBoxPieceData {
+                node,
+                first_fragment_index: span.first,
+                fragment_count: span.last - span.first + 1,
+                sparse_fragment_ranges: None,
+                line_index: line_index as u32,
+                border_box_rect: FfiCssPixelRect {
+                    x: span.start,
+                    y,
+                    width: span.end - span.start,
+                    height,
+                },
+                relpos_delta: FfiCssPixelPoint::default(),
+                baseline,
+                accumulated_vertical_shift,
+                present_edges,
+                is_geometry_only_placeholder: false,
+            });
+        }
+    }
+    // A box without any fragments may need a placeholder.
+    boxes.iter().all(|state| state.previous.is_some()).then_some(pieces)
+}
+
 pub(crate) fn compute(
     context: &InlineFormattingContext,
 ) -> (Vec<InlineBoxPieceData>, Vec<InlineContainingBlockRectCandidate>) {
@@ -1219,6 +1371,25 @@ pub(crate) fn compute(
         .run
         .fragments
         .is_some_and(fragment_tree::RunFragmentBuilder::any_pending_abspos_has_inline_containing_block);
+    if !collect_inline_containing_block_rects
+        && matches!(context.entered_inline_boxes, EnteredInlineBoxes::Plain { .. })
+        && context.inline_boxes_continued_from_previous_fragment.is_empty()
+        && context.inline_boxes_continued_in_next_fragment.borrow().is_empty()
+        && !context.parent.has_line_clamp()
+        && let Some(pieces) = plain_text_pieces(context)
+    {
+        if cfg!(debug_assertions) || run_repeatability::verification_is_enabled() {
+            assert_eq!(pieces, collect_inline_box_pieces(context, false).0);
+        }
+        return (pieces, Vec::new());
+    }
+    collect_inline_box_pieces(context, collect_inline_containing_block_rects)
+}
+
+fn collect_inline_box_pieces(
+    context: &InlineFormattingContext,
+    collect_inline_containing_block_rects: bool,
+) -> (Vec<InlineBoxPieceData>, Vec<InlineContainingBlockRectCandidate>) {
     let container_inline_axis_is_reverse =
         collect_inline_containing_block_rects && context.facts(context.containing_block).inline_axis_is_reverse();
     let mut inline_containing_block_rect_candidates = Vec::<InlineContainingBlockRectCandidate>::new();
