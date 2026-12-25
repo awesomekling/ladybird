@@ -25,11 +25,64 @@ pub(crate) struct PreparedInlineContent {
     pub(super) soft_wraps: Box<[(u32, std::ops::Range<u32>)]>,
     pub(super) has_soft_hyphen: bool,
     pub(super) can_resolve_text_directly: bool,
-    pub(super) has_uniform_inline_metrics: bool,
+    /// The block's metrics followed by any differing inline subtrees,
+    /// ordered by node index for lookup after line breaking.
+    pub(super) inline_text_metrics: Option<Box<[InlineTextMetrics]>>,
     pub(super) wraps_between_items: bool,
     pub(super) bidi: Option<Box<PreparedBidi>>,
     /// The spaces that text-autospace inserts before text items, ordered by item.
     pub(super) autospace_gaps: Box<[AutospaceGap]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct InlineTextMetrics {
+    pub(super) node: Node,
+    pub(super) shift: CssPixels,
+    pub(super) font_baseline: CssPixels,
+    pub(super) font_box_size: CssPixels,
+    pub(super) normal_line_height: bool,
+    /// How far this box and its ancestors reach from the line's baseline.
+    pub(super) above: CssPixels,
+    pub(super) below: CssPixels,
+}
+
+impl InlineTextMetrics {
+    pub(super) fn new(node: Node, style: StyleValues, shift: CssPixels, enclosing: Option<Self>) -> Option<Self> {
+        if text_emphasis::text_is_marked(*style) {
+            return None;
+        }
+        let font = style.font().first_available_font_metrics();
+        let font_baseline = line_builder::font_metric_in_whole_pixels(font.ascent);
+        let font_descent = line_builder::font_metric_in_whole_pixels(font.descent);
+        let font_box_size = font_baseline + font_descent;
+        let bounds =
+            line_builder::TextLayoutBounds::from_rounded_metrics(font_baseline, font_descent, style.line_height());
+        // Accumulating baseline shifts outside-in instead of inside-out
+        // must not change the result through saturation. Allow half the
+        // coordinate range for the line's origin and the rest for the
+        // extents, font metrics and differences of accumulated shifts.
+        if [bounds.ascent, bounds.descent, font_baseline, font_box_size, shift]
+            .into_iter()
+            .any(|value| value.raw_value().unsigned_abs() > i32::MAX as u32 / 16)
+        {
+            return None;
+        }
+        let mut above = bounds.ascent - shift;
+        let mut below = bounds.descent + shift;
+        if let Some(parent) = enclosing {
+            above = above.max(parent.above);
+            below = below.max(parent.below);
+        }
+        Some(Self {
+            node,
+            shift,
+            font_baseline,
+            font_box_size,
+            normal_line_height: style.line_height_is_normal(),
+            above,
+            below,
+        })
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -374,7 +427,7 @@ impl InlineContentPreparationBuffers {
             soft_wraps: self.soft_wraps.drain(..).collect(),
             has_soft_hyphen: std::mem::take(&mut self.has_soft_hyphen),
             can_resolve_text_directly: false,
-            has_uniform_inline_metrics: false,
+            inline_text_metrics: None,
             wraps_between_items: false,
             bidi: None,
             autospace_gaps: self.autospace_gaps.drain(..).collect(),
@@ -617,8 +670,7 @@ impl PreparedInlineContent {
                 (self.wraps_between_items != fresh.wraps_between_items).then(|| "different item breaks".to_owned())
             })
             .or_else(|| {
-                (self.has_uniform_inline_metrics != fresh.has_uniform_inline_metrics)
-                    .then(|| "different inline alignment".to_owned())
+                (self.inline_text_metrics != fresh.inline_text_metrics).then(|| "different inline alignment".to_owned())
             })
             .or_else(|| (self.bidi != fresh.bidi).then(|| "different paragraph bidi data".to_owned()))
     }
@@ -641,6 +693,7 @@ impl PreparedInlineContentMemos {
                 shallow
                     + size_of_val(&*content.items)
                     + size_of_val(&*content.box_events)
+                    + content.inline_text_metrics.as_deref().map_or(0, size_of_val)
                     + crate::heap_size::small_vec_bytes(&content.fonts)
                     + size_of_val(&*content.tab_stops)
                     + size_of_val(&*content.soft_wraps)
