@@ -1535,7 +1535,7 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
     }
 
     pub(super) fn baseline_for_style(style: StyleValues, line_height: CssPixels) -> CssPixels {
-        TextLayoutBounds::with_leading(style.font_ascent(), style.font_descent(), line_height).ascent
+        TextLayoutBounds::for_style(style, line_height).ascent
     }
 
     // The style of the box that an inline-level box is aligned against, which is its parent inline box, or the block
@@ -2604,8 +2604,9 @@ impl<'builder, 'context> LineBuilder<'builder, 'context> {
         }
         let style = self.containing_style();
         // Both baselines use the same whole-pixel metrics. Only the strut adds leading.
-        let font_baseline = font_metric_in_whole_pixels(style.font_ascent());
-        let font_box_size = font_baseline + font_metric_in_whole_pixels(style.font_descent());
+        let metrics = style.font().first_available_font_metrics();
+        let font_baseline = font_metric_in_whole_pixels(metrics.ascent);
+        let font_box_size = font_baseline + font_metric_in_whole_pixels(metrics.descent);
         let line_box_baseline = font_baseline + (style.line_height() - font_box_size) / 2;
         let earliest = self.current_block_offset;
         let latest = earliest + style.line_height();
@@ -3295,8 +3296,15 @@ impl TextLayoutBounds {
         }
     }
 
+    fn for_style(style: StyleValues, line_height: CssPixels) -> Self {
+        // Both metrics come from the same first available font. Look it
+        // up once and let with_leading round them to whole pixels.
+        let metrics = style.font().first_available_font_metrics();
+        Self::with_leading(metrics.ascent, metrics.descent, line_height)
+    }
+
     pub(crate) fn new(style: StyleValues, font: Option<&libgfx_rust::font::FontHandle>) -> Self {
-        let mut bounds = Self::with_leading(style.font_ascent(), style.font_descent(), style.line_height());
+        let mut bounds = Self::for_style(style, style.line_height());
         // When its computed line-height is normal, the layout bounds of an inline box encloses all its glyphs, going
         // from the highest A to the deepest D. (Note that glyphs in a single box can come from different fonts and
         // thus might not all have the same A and D.)
@@ -3371,5 +3379,6 @@ fn text_box_edge_metrics(style: StyleValues) -> (CssPixels, CssPixels) {
 /// The block size of the content area of an inline box: its font's ascent plus descent. Unlike a normal line-height,
 /// it leaves out the font's line gap.
 pub(crate) fn content_area_block_size(style: StyleValues) -> CssPixels {
-    font_metric_in_whole_pixels(style.font_ascent()) + font_metric_in_whole_pixels(style.font_descent())
+    let metrics = style.font().first_available_font_metrics();
+    font_metric_in_whole_pixels(metrics.ascent) + font_metric_in_whole_pixels(metrics.descent)
 }
