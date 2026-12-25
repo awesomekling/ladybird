@@ -229,6 +229,35 @@ impl LayoutNodeArena {
         self.stamp_paint_change(row, RowPaintChange::EVERYTHING_IT_PAINTS | RowPaintChange::PLACE);
     }
 
+    /// The commit invalidated hit testing once and checked the inline's
+    /// placement. Its pieces can change the ink of the enclosing line root,
+    /// but there's no need to find it again for every inline if the containing
+    /// block already has a pending request.
+    pub(crate) fn note_reused_inline_pieces_changed(
+        &mut self,
+        row: NodeSlotId,
+        containing_block: NodeSlotId,
+        change: RowPaintChange,
+        keeps_own_ink: bool,
+    ) {
+        debug_assert_eq!(self.live_paintable_data(row).containing_block, containing_block);
+        debug_assert!(change.intersects(RowPaintChange::DRAWING | RowPaintChange::ORDER));
+        debug_assert!(!change.intersects(RowPaintChange::PLACE));
+        if !keeps_own_ink {
+            self.request_ink_overflow_recalculation(row);
+        }
+        if !self
+            .paintable_rows
+            .ink_overflow_dirty
+            .get(containing_block.slot_index() as usize)
+            .copied()
+            .unwrap_or(false)
+        {
+            self.request_inline_ink_overflow_recalculation(row);
+        }
+        self.stamp_paint_change(row, change);
+    }
+
     pub(crate) fn note_paint_change(&mut self, row: NodeSlotId, change: RowPaintChange) {
         self.note_paint_change_to_row(row, change, OwnInkOverflow::MayChange);
     }
