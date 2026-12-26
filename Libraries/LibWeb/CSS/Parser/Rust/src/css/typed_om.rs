@@ -25,6 +25,7 @@ use crate::css::dimension_units::{
 use crate::css::ffi_support::FfiUtf16View;
 use crate::css::parser::arbitrary_substitution::SubstitutionFunctionsPresence;
 use crate::css::parser::arbitrary_substitution::collect_arbitrary_substitution_function_presence;
+use crate::css::parser::color_parser::{make_legacy_color, parse_hex_color_digits};
 use crate::css::parser::descriptor_parser::parse_descriptor_text;
 use crate::css::parser::query_parser::{parse_supports_condition_handle, supports_query_matches};
 use crate::css::parser::syntax::{SyntaxNode, rust_parse_syntax, rust_syntax_is_universal};
@@ -33,8 +34,8 @@ use crate::css::parser::value_parser::{
     parse_entire_css_primitive_from_source, parse_standalone_property_value, round_to_nearest_integer,
 };
 use crate::css::property_metadata::{
-    is_custom_property_name, property_accepted_value_types, property_id, property_id_from_name,
-    property_is_positional_value_list_shorthand, property_name, property_numeric_ranges,
+    is_custom_property_name, property_accepted_value_types, property_has_hashless_hex_color_quirk, property_id,
+    property_id_from_name, property_is_positional_value_list_shorthand, property_name, property_numeric_ranges,
     property_percentages_resolve_to,
 };
 pub use crate::css::property_metadata::{property_is_list_valued, property_is_shorthand};
@@ -917,12 +918,25 @@ pub fn parse_declaration_value(
     css_text: &ak::Utf16String,
     in_quirks_mode: bool,
 ) -> Option<RetainedStyleValue> {
+    let source = css_text.as_units();
+    // INTEROP: When setting a single color property, Chromium and WebKit recognize three or six hex digits
+    //          before tokenization can interpret them as a number or dimension.
+    if in_quirks_mode
+        && matches!(source.len(), 3 | 6)
+        && property_has_hashless_hex_color_quirk(property_id)
+        && !property_is_shorthand(property_id)
+        && let Some(color) = parse_hex_color_digits(source.into())
+    {
+        return Some(RetainedStyleValue::from_arc(StyleValueArc::new(make_legacy_color(
+            color, None,
+        ))));
+    }
     parse_standalone_property_value(
         in_quirks_mode,
         false,
         property_id,
         FfiUtf16View::from_units(property_name.as_units()),
-        css_text.as_units().into(),
+        source.into(),
     )
     .map(RetainedStyleValue::from_arc)
 }

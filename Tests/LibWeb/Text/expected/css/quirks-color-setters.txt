@@ -1,0 +1,28 @@
+BackCompat
+"123": setter=rgb(17, 34, 51), cssText=rgb(0, 1, 35)
+"0ff": setter=rgb(0, 255, 255), cssText=rgb(0, 0, 255)
+"1e2": setter=rgb(17, 238, 34), cssText=
+"1e2abc": setter=rgb(30, 42, 188), cssText=
+" 123": setter=rgb(0, 1, 35), cssText=rgb(0, 1, 35)
+"123 ": setter=rgb(0, 1, 35), cssText=rgb(0, 1, 35)
+"1234": setter=rgb(0, 18, 52), cssText=rgb(0, 18, 52)
+"+12": setter=rgb(0, 0, 18), cssText=rgb(0, 0, 18)
+"red": setter=red, cssText=red
+background-color = "rgb(17, 34, 51)"
+border-left-color = "rgb(17, 34, 51)"
+border-color = "rgb(0, 1, 35)"
+outline-color = ""
+"123": setter=rgb(17, 34, 51), cssText=rgb(0, 1, 35)
+"0ff": setter=rgb(0, 255, 255), cssText=rgb(0, 0, 255)
+"1e2": setter=rgb(17, 238, 34), cssText=
+"1e2abc": setter=rgb(30, 42, 188), cssText=
+" 123": setter=rgb(0, 1, 35), cssText=rgb(0, 1, 35)
+"123 ": setter=rgb(0, 1, 35), cssText=rgb(0, 1, 35)
+"1234": setter=rgb(0, 18, 52), cssText=rgb(0, 18, 52)
+"+12": setter=rgb(0, 0, 18), cssText=rgb(0, 0, 18)
+"red": setter=red, cssText=red
+background-color = "rgb(17, 34, 51)"
+border-left-color = "rgb(17, 34, 51)"
+border-color = "rgb(0, 1, 35)"
+outline-color = ""
+CSS1Compat: ""

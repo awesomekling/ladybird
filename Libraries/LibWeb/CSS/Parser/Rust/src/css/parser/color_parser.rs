@@ -306,21 +306,24 @@ fn parse_fast_legacy_rgb_color(input: TokenizerInput<'_>) -> Option<[u8; 4]> {
     ])
 }
 
+pub(crate) fn parse_hex_color_digits(digits: TokenizerInput<'_>) -> Option<[u8; 4]> {
+    let mut utf16_digits = [0; 8];
+    if digits.len() > utf16_digits.len() {
+        return None;
+    }
+    for (index, digit) in utf16_digits.iter_mut().enumerate().take(digits.len()) {
+        *digit = digits.code_unit_at(index);
+    }
+    parse_hex_color(&utf16_digits[..digits.len()])
+}
+
 pub fn parse_simple_color(input: TokenizerInput<'_>) -> Option<[u8; 4]> {
     let input = trim_css_whitespace(input);
     if input.is_empty() {
         return None;
     }
     if input.code_unit_at(0) == u16::from(b'#') {
-        let digits = input.slice(1..input.len());
-        let mut utf16_digits = [0; 8];
-        if digits.len() > utf16_digits.len() {
-            return None;
-        }
-        for (index, digit) in utf16_digits.iter_mut().enumerate().take(digits.len()) {
-            *digit = digits.code_unit_at(index);
-        }
-        return parse_hex_color(&utf16_digits[..digits.len()]);
+        return parse_hex_color_digits(input.slice(1..input.len()));
     }
     if input_equals_ascii_case_insensitive(input, b"transparent") {
         return Some([0, 0, 0, 0]);

@@ -1,0 +1,30 @@
+<!DOCTYPE quirks>
+<style>
+    #target {}
+</style>
+<div id="target"></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const target = document.getElementById("target");
+        println(document.compatMode);
+        for (const style of [target.style, document.styleSheets[0].cssRules[0].style]) {
+            for (const value of ["123", "0ff", "1e2", "1e2abc", " 123", "123 ", "1234", "+12", "red"]) {
+                style.cssText = "";
+                style.color = value;
+                const direct = style.color;
+                style.cssText = `color: ${value}`;
+                println(`"${value}": setter=${direct}, cssText=${style.color}`);
+            }
+            for (const name of ["background-color", "border-left-color", "border-color", "outline-color"]) {
+                style.setProperty(name, "123", "important");
+                println(`${name} = "${style.getPropertyValue(name)}"`);
+            }
+        }
+
+        const standards = document.implementation.createHTMLDocument();
+        const style = standards.body.style;
+        style.color = "123";
+        println(`${standards.compatMode}: "${style.color}"`);
+    });
+</script>
