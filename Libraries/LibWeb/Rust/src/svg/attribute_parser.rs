@@ -504,10 +504,12 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
         let open_paren = attributes.iter().position(|unit| *unit == u16::from(b'('))?;
         let name = &attributes[..open_paren];
         let arguments = &attributes[open_paren + 1..];
+        // INTEROP: Chromium and WebKit ignore viewTarget() through the next closing parenthesis.
+        let is_view_target = ascii_token_equals(name, b"viewTarget");
         // NB: A transform list can contain its own parenthesized arguments.
         let mut depth = 1usize;
         let close_paren = arguments.iter().position(|&unit| {
-            if unit == u16::from(b'(') {
+            if !is_view_target && unit == u16::from(b'(') {
                 depth += 1;
             } else if unit == u16::from(b')') {
                 depth -= 1;
@@ -530,7 +532,7 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
             if !ascii_token_equals(value, b"disable") && !ascii_token_equals(value, b"magnify") {
                 return None;
             }
-        } else {
+        } else if !is_view_target {
             return None;
         }
 
