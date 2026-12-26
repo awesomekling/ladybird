@@ -520,13 +520,24 @@ pub(crate) fn allowed_value_step(main_thread: &MainThread<'_>, input: NodeRef) -
 
     // 5. Otherwise, the allowed value step is the number returned by the rules for parsing floating-point number
     //    values when they are applied to the attribute's value, multiplied by the step scale factor.
-    // AD-HOC: HTML scales the fractional step as given. For compatibility, round it first for controls that can only
-    //         represent whole days, months or weeks.
-    let step = match type_state {
-        INPUT_TYPE_STATE_DATE | INPUT_TYPE_STATE_MONTH | INPUT_TYPE_STATE_WEEK => step.round().max(1.0),
-        _ => step,
-    };
-    Some(step * step_scale_factor(type_state))
+    let scale = step_scale_factor(type_state);
+    Some(match type_state {
+        // INTEROP: Round steps to whole days, months or weeks before scaling.
+        INPUT_TYPE_STATE_DATE | INPUT_TYPE_STATE_MONTH | INPUT_TYPE_STATE_WEEK => step.round().max(1.0) * scale,
+        // INTEROP: Chromium and WebKit round time steps to whole milliseconds after scaling.
+        INPUT_TYPE_STATE_TIME | INPUT_TYPE_STATE_LOCAL_DATE_AND_TIME => {
+            let milliseconds = step * scale;
+            let lower = milliseconds.floor();
+            // NB: Compare in seconds so that e.g. 0.5005 rounds up even when multiplying it by
+            //     1000 produces a value just below 500.5.
+            if milliseconds > lower && step >= (lower + 0.5) / scale {
+                lower + 1.0
+            } else {
+                lower.max(1.0)
+            }
+        }
+        _ => step * scale,
+    })
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#concept-input-min-zero
@@ -653,54 +664,18 @@ fn is_number_mismatching_step(main_thread: &MainThread<'_>, input: NodeRef, numb
     !is_integral_multiple(step_base(main_thread, input) - number, allowed_value_step)
 }
 
-fn representable_step(type_state: u8, step: f64) -> f64 {
-    if !matches!(type_state, INPUT_TYPE_STATE_TIME | INPUT_TYPE_STATE_LOCAL_DATE_AND_TIME)
-        || !step.is_finite()
-        || step.fract() == 0.0
-    {
-        return step;
-    }
-
-    let decimal = ak::convert_to_decimal_exponential_form(step, ak::RemoveTrailingZeroes::Yes);
-    let mut numerator = u128::from(decimal.fraction);
-    let Some(mut denominator) = 10_u128.checked_pow(decimal.exponent.unsigned_abs()) else {
-        return 1.0;
-    };
-    let (mut previous, mut spacing) = (0, 1);
-    while denominator != 0 {
-        let quotient = numerator / denominator;
-        (previous, spacing) = (spacing, previous + quotient * spacing);
-        if spacing != 0 && is_integral_multiple(spacing as f64, step) {
-            break;
-        }
-        (numerator, denominator) = (denominator, numerator % denominator);
-    }
-    spacing as f64
-}
-
 pub(crate) fn nearest_step_values(main_thread: &MainThread<'_>, input: NodeRef) -> [Option<f64>; 2] {
     let Some(step) = allowed_value_step(main_thread, input) else {
         return [None, None];
     };
     let base = step_base(main_thread, input);
     let type_state = type_state(input);
-    let spacing = representable_step(type_state, step);
-    let position = (value_as_number(input) - base) / spacing;
+    let position = (value_as_number(input) - base) / step;
     let decimal_places = |n: f64| n.to_string().split_once('.').map_or(0, |(_, fraction)| fraction.len());
     let precision = decimal_places(step).max(decimal_places(base));
 
-    [(position.floor(), -1.0), (position.ceil(), 1.0)].map(|(mut index, direction)| {
-        if spacing != step && !is_integral_multiple(index * spacing, step) {
-            let remainder = spacing % step;
-            let drift = remainder.min(step - remainder);
-            let tolerance = step_tolerance(step);
-            if drift > 0.0 && drift <= tolerance {
-                let distance_to_alignment = (-direction * index * drift).rem_euclid(step);
-                index += direction * ((distance_to_alignment - tolerance) / drift).ceil();
-            }
-        }
-
-        let mut value = base + index * spacing;
+    [position.floor(), position.ceil()].map(|index| {
+        let mut value = base + index * step;
         if !value.is_finite() {
             return None;
         }

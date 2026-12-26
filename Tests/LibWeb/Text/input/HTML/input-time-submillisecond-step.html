@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const type of ["time", "datetime-local"]) {
+            const prefix = type === "time" ? "" : "2024-01-03T";
+            const input = document.createElement("input");
+            input.type = type;
+            for (const step of ["0.0001", "0.001", "0.0014", "0.0015", "0.0025", "0.5005", "1.00001e-3", "0.01", "1.25"]) {
+                input.step = step;
+                input.value = prefix + "00:00";
+                input.stepUp();
+                const next = input.value;
+                input.value = prefix + "00:00:00.002";
+                println(`${type} step=${step} => ${next}, mismatch at 2ms: ${input.validity.stepMismatch}`);
+            }
+        }
+    });
+</script>
