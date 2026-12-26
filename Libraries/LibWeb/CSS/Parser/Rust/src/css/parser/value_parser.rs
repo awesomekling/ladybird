@@ -123,6 +123,16 @@ pub struct FfiValueParsingContext<'a> {
     pub name: FfiUtf16View<'a>,
 }
 
+impl FfiValueParsingContext<'_> {
+    pub(super) fn name_equals_ignore_ascii_case(&self, expected: &[u8]) -> bool {
+        match self.name.units() {
+            Some(TokenizerInput::Latin1(name)) => name.eq_ignore_ascii_case(expected),
+            Some(TokenizerInput::Utf16(name)) => equals_ascii_case_insensitive(name, expected),
+            None => false,
+        }
+    }
+}
+
 /// The counter a parse numbers its `random()` functions with, which C++ lends as a `size_t*`.
 #[repr(transparent)]
 #[derive(Default)]
@@ -728,14 +738,12 @@ pub(super) fn parse_legacy_perspective_length(
         property_id::TRANSFORM => b"-webkit-transform",
         _ => return None,
     };
-    let matches = match declaration.name.units()? {
-        TokenizerInput::Latin1(name) => name.eq_ignore_ascii_case(alias),
-        TokenizerInput::Utf16(name) => equals_ascii_case_insensitive(name, alias),
-    };
-    matches.then_some(StyleValueData::Length {
-        value,
-        unit: px_length_unit(),
-    })
+    declaration
+        .name_equals_ignore_ascii_case(alias)
+        .then_some(StyleValueData::Length {
+            value,
+            unit: px_length_unit(),
+        })
 }
 
 pub(crate) fn parse_length_value(

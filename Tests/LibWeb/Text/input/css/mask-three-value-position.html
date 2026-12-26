@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    #shorthand { mask: right 10px center / cover; }
+    #prefixed { -webkit-mask-position: top 1px left; }
+</style>
+<div id="shorthand"></div>
+<div id="prefixed"></div>
+<div id="target"></div>
+<script>
+    test(() => {
+        for (const id of ["shorthand", "prefixed"]) {
+            println(`${id}: ${getComputedStyle(document.getElementById(id)).maskPosition}`);
+        }
+
+        const target = document.getElementById("target");
+        for (const property of ["mask", "mask-position", "-webkit-mask", "-webkit-mask-position"]) {
+            for (const value of [
+                "top 1px left",
+                "center left 5px",
+                "right 10px center",
+                "left 1px top 2px",
+                "top center 2px",
+            ]) {
+                target.style.cssText = "";
+                target.style.setProperty(property, value);
+                const position = getComputedStyle(target).maskPosition;
+                println(`${property}: ${value} -> ${CSS.supports(property, value)}, ${position}`);
+            }
+        }
+    });
+</script>

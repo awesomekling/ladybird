@@ -9,8 +9,8 @@
 use super::component_value::{ComponentKind, ComponentValue, trim_whitespace};
 use super::token_stream::TokenStream;
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, parse_length_from_stream,
-    parse_length_percentage_from_stream, parse_number_from_stream,
+    FfiValueParsingContextKind, NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive,
+    parse_length_from_stream, parse_length_percentage_from_stream, parse_number_from_stream,
 };
 use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
 use crate::css::css_path::CssPath;
@@ -2441,7 +2441,15 @@ pub(crate) fn parse_position_property(
         parse_offset_position_or_anchor(context, property, values)
     } else {
         let accepted_types = property_accepted_value_types(property);
-        let background_position = accepted_types.contains(&VALUE_TYPE_BACKGROUND_POSITION);
+        // INTEROP: Chromium and WebKit accept three-value positions in the mask shorthand and
+        //          -webkit-mask-position, but reject them in the unprefixed mask-position longhand.
+        let background_position = accepted_types.contains(&VALUE_TYPE_BACKGROUND_POSITION)
+            || (property == property_id::MASK_POSITION
+                && context.value_contexts.as_slice().last().is_some_and(|declaration| {
+                    declaration.kind == FfiValueParsingContextKind::Property
+                        && (declaration.value == property_id::MASK
+                            || declaration.name_equals_ignore_ascii_case(b"-webkit-mask-position"))
+                }));
         if !background_position && !accepted_types.contains(&VALUE_TYPE_POSITION) {
             return ParseOutcome::NotHandled;
         }
