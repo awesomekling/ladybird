@@ -23,8 +23,8 @@ use smallvec::SmallVec;
 
 use super::attribute_parser::{
     TRANSFORM_ROTATE, TRANSFORM_SCALE, TRANSFORM_SKEW_X, TRANSFORM_SKEW_Y, TRANSFORM_TRANSLATE, Transform,
-    animation_transform, parse_svg_clock_value_in_milliseconds, parse_svg_number_percentage, parse_svg_transform,
-    transform_matrix,
+    animation_transform, parse_offset_value_in_milliseconds, parse_svg_clock_value_in_milliseconds,
+    parse_svg_number_percentage, parse_svg_transform, transform_matrix,
 };
 use super::parser::{Input, Parser};
 use super::path_parser::parse_utf16_path;
@@ -66,7 +66,7 @@ use crate::dom::strings::{BorrowedString, units_equal_ascii, units_start_with_as
 use crate::dom::svg_geometry_element::equivalent_path_vertices;
 use crate::dom::svg_graphics_element::{outermost_svg_element, owner_svg_element};
 use crate::html::hyperlink::xlink_href_value;
-use crate::html::microsyntaxes::{code_units, is_ascii_digit};
+use crate::html::microsyntaxes::code_units;
 use crate::html::presentational_hints::{attribute, attribute_in_no_namespace, in_quirks_mode};
 use crate::stage::{MainThread, OnMainThread};
 
@@ -728,22 +728,6 @@ fn restart(main_thread: &MainThread<'_>, element: NodeRef) -> Restart {
     Restart::Always
 }
 
-// https://svgwg.org/specs/animations/#BeginValueListSyntax
-fn parse_offset_value_in_milliseconds(value: &[u16]) -> Option<f64> {
-    // offset-value ::= ( S? "+" | "-" S? )? ( Clock-value )
-    let (sign, clock_value) = match value.first() {
-        Some(&sign) if sign == u16::from(b'-') => (-1.0, &value[1..]),
-        Some(&sign) if sign == u16::from(b'+') => (1.0, &value[1..]),
-        _ => (1.0, value),
-    };
-    // INTEROP: The sign must be followed immediately by the clock value, without whitespace or another sign.
-    let first = *clock_value.first()?;
-    if !is_ascii_digit(first) && first != u16::from(b'.') {
-        return None;
-    }
-    parse_svg_clock_value_in_milliseconds(Utf16StringUnits::Utf16(clock_value)).map(|clock_value| sign * clock_value)
-}
-
 // https://svgwg.org/specs/animations/#BeginAttribute
 fn begin_time_from_begin_attribute(main_thread: &MainThread<'_>, element: NodeRef) -> Option<f64> {
     // NB: The initial value is 0s.
@@ -764,7 +748,7 @@ fn begin_time_from_begin_attribute(main_thread: &MainThread<'_>, element: NodeRe
     // FIXME: Support the syncbase, event, repeat, accessKey and wallclock-sync values.
     code_units(begin)
         .split(|&unit| unit == u16::from(b';'))
-        .filter_map(|item| parse_offset_value_in_milliseconds(strip_leading_and_trailing_ascii_whitespace(item)))
+        .filter_map(|item| parse_offset_value_in_milliseconds(Input::Utf16(item)))
         .reduce(f64::min)
 }
 

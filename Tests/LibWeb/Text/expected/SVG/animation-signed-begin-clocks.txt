@@ -1,0 +1,15 @@
+"+00:01": InvalidStateError
+"-00:01": InvalidStateError
+"00:01": 1
+"+1:01": 61
+"+01:00:02": 3602
+"-01:00:02": InvalidStateError
+"+00:01;5s": 5
+"00:00.25e1": 2.5
+"+1s": 1
+"-1s": -1
+"-.5s": -0.5
+"- 1s": InvalidStateError
+"++1s": InvalidStateError
+"\u000b1s": 1
+"5s;\u000b+1s\u000b": 1

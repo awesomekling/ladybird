@@ -327,6 +327,14 @@ fn is_clock_whitespace(character: char) -> bool {
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
 fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
+    parse_offset_value_in_milliseconds(input).filter(|time| *time >= 0.0)
+}
+
+// https://svgwg.org/specs/animations/#BeginValueListSyntax
+// offset-value ::= ( S? "+" | "-" S? )? ( Clock-value )
+// INTEROP: In Chromium and WebKit the sign belongs to the number or the first
+//          clock field. Only a timecount can be negative.
+pub(super) fn parse_offset_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
     // No embedded white space is allowed in clock values, although leading and trailing white space characters will
     // be ignored.
     let converted;
@@ -364,7 +372,7 @@ fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
     // INTEROP: Chromium and WebKit parse timecounts as floating-point numbers, including
     //          fractions without a leading zero and scientific notation.
     let milliseconds = timecount.parse::<f64>().ok()? * milliseconds_per_unit;
-    (milliseconds.is_finite() && milliseconds >= 0.0).then_some(milliseconds)
+    milliseconds.is_finite().then_some(milliseconds)
 }
 
 fn is_whitespace(unit: u16) -> bool {

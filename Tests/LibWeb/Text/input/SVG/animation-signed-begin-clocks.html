@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<svg><rect /></svg>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        await new Promise(resolve => window.addEventListener("load", resolve));
+        const svg = document.querySelector("svg");
+        svg.pauseAnimations();
+        for (const value of [
+            "+00:01", "-00:01", "00:01", "+1:01", "+01:00:02", "-01:00:02", "+00:01;5s",
+            "00:00.25e1", "+1s", "-1s", "-.5s", "- 1s", "++1s", "\v1s", "5s;\v+1s\v",
+        ]) {
+            const animation = document.createElementNS(svg.namespaceURI, "set");
+            animation.setAttribute("attributeName", "fill");
+            animation.setAttribute("to", "green");
+            animation.setAttribute("dur", "20s");
+            animation.setAttribute("begin", value);
+            svg.firstElementChild.append(animation);
+            svg.setCurrentTime(0);
+            try {
+                println(`${JSON.stringify(value)}: ${animation.getStartTime()}`);
+            } catch (error) {
+                println(`${JSON.stringify(value)}: ${error.name}`);
+            }
+            animation.remove();
+        }
+        done();
+    });
+</script>
