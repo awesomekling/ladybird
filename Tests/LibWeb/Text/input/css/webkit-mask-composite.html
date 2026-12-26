@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<style>
+    #target {
+        -webkit-mask-composite: source-in;
+    }
+</style>
+<div id="target"></div>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const element = document.getElementById("target");
+        const style = getComputedStyle(element);
+        const property = "-webkit-mask-composite";
+        println(`stylesheet: ${style.getPropertyValue(property)}`);
+        for (const value of [
+            "clear", "copy", "source-over", "source-in", "source-out", "source-atop",
+            "destination-over", "destination-in", "destination-out", "destination-atop",
+            "XOR", "plus-lighter", "source-in, xor", "add, source-in", "source-in, add", "lighter",
+        ]) {
+            element.style.setProperty(property, value);
+            println(`${value}: ${CSS.supports(property, value)} / ${CSS.supports("mask-composite", value)}`);
+            println(`specified: ${element.style.getPropertyValue(property)}`);
+        }
+        for (const value of ["add", "subtract", "intersect", "exclude"])
+            println(`mask-composite ${value}: ${CSS.supports("mask-composite", value)}`);
+        element.style.setProperty(property, "initial");
+        println(`can parse initial value: ${CSS.supports(property, style.getPropertyValue(property))}`);
+        println(`plus-darker: ${CSS.supports(property, "plus-darker")}`);
+        element.style.setProperty(property, "destination-out");
+        println(`computed: ${style.getPropertyValue(property)}`);
+        element.style.setProperty(property, "var(--op, subtract)");
+        println(`substitution: ${style.getPropertyValue(property)}`);
+    });
+</script>

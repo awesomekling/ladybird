@@ -3993,6 +3993,18 @@ fn accepts_legacy_box_names(context: &ParseContext, property: u16) -> bool {
     }
 }
 
+fn parse_webkit_mask_composite(values: &[ComponentValue]) -> Option<StyleValueData> {
+    let operators = values
+        .split(ComponentValue::is_comma)
+        .map(|item| {
+            let keyword = keyword_from_ascii_case_insensitive(single_non_whitespace_value(item)?.ident()?)?;
+            crate::css::css_enums::webkit_mask_composite_operator(keyword)?;
+            Some(StyleValueData::Keyword { keyword })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(value_list(operators, 1, true))
+}
+
 fn parse_coordinating_value_list(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {
     if !(FIRST_SHORTHAND_PROPERTY_ID..=LAST_LONGHAND_PROPERTY_ID).contains(&property)
         || property_is_shorthand(property)
@@ -4003,6 +4015,15 @@ fn parse_coordinating_value_list(context: &ParseContext, property: u16, values: 
     }
     if contains_unported_function(values) {
         return ParseOutcome::NotHandled;
+    }
+
+    // INTEROP: Accept Chromium and WebKit's legacy operators as a list. Also accept
+    //          standard lists as Firefox does, so CSSOM can round-trip values such as add.
+    if property == property_id::MASK_COMPOSITE
+        && context.is_parsing_property_named(b"-webkit-mask-composite")
+        && let Some(parsed) = parse_webkit_mask_composite(values)
+    {
+        return ParseOutcome::Parsed(shared_style_value(parsed));
     }
 
     let legacy_boxes = accepts_legacy_box_names(context, property);

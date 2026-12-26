@@ -1,0 +1,41 @@
+stylesheet: source-in
+clear: true / false
+specified: clear
+copy: true / false
+specified: copy
+source-over: true / false
+specified: source-over
+source-in: true / false
+specified: source-in
+source-out: true / false
+specified: source-out
+source-atop: true / false
+specified: source-atop
+destination-over: true / false
+specified: destination-over
+destination-in: true / false
+specified: destination-in
+destination-out: true / false
+specified: destination-out
+destination-atop: true / false
+specified: destination-atop
+XOR: true / false
+specified: xor
+plus-lighter: true / false
+specified: plus-lighter
+source-in, xor: true / false
+specified: source-in, xor
+add, source-in: false / false
+specified: source-in, xor
+source-in, add: false / false
+specified: source-in, xor
+lighter: false / false
+specified: source-in, xor
+mask-composite add: true
+mask-composite subtract: true
+mask-composite intersect: true
+mask-composite exclude: true
+can parse initial value: true
+plus-darker: false
+computed: destination-out
+substitution: subtract

@@ -61,7 +61,7 @@ struct ComputedLayer<'a> {
     repeat_y: u8,
     size: ComputedLayerSize<'a>,
     blend_mode: u8,
-    mask_composite: u8,
+    mask_composite: CompositingAndBlendingOperator,
     // Whether a mask layer's image masks by its luminance rather than its alpha.
     mask_luminance: bool,
     // Whether a mask layer has mask-mode: match-source, which masks by the mask-type of an SVG mask it names.
@@ -126,14 +126,15 @@ pub(crate) struct BackgroundPaintInputs<'a> {
     pub visible_device_rect: Option<libgfx_rust::IntRect>,
 }
 
-fn mask_composite_to_compositing_and_blending_operator(compositing_operator: u8) -> CompositingAndBlendingOperator {
-    use css_enums::compositing_operator;
-    match compositing_operator {
-        compositing_operator::ADD => CompositingAndBlendingOperator::Normal,
-        compositing_operator::SUBTRACT => CompositingAndBlendingOperator::SourceOut,
-        compositing_operator::INTERSECT => CompositingAndBlendingOperator::SourceIn,
-        compositing_operator::EXCLUDE => CompositingAndBlendingOperator::Xor,
-        _ => unreachable!("computed mask-composite holds an unknown keyword"),
+fn mask_composite_to_compositing_and_blending_operator(keyword: u16) -> CompositingAndBlendingOperator {
+    use css_enums::keyword;
+    match keyword {
+        keyword::ADD => CompositingAndBlendingOperator::Normal,
+        keyword::SUBTRACT => CompositingAndBlendingOperator::SourceOut,
+        keyword::INTERSECT => CompositingAndBlendingOperator::SourceIn,
+        keyword::EXCLUDE => CompositingAndBlendingOperator::Xor,
+        _ => css_enums::webkit_mask_composite_operator(keyword)
+            .expect("computed mask-composite holds a compositing keyword"),
     }
 }
 
@@ -541,7 +542,7 @@ fn computed_background_layers(style: ComputedValuesView<'_>, facts_owner: NodeSl
             repeat_x: *repeat_x,
             repeat_y: *repeat_y,
             size: computed_layer_size(cycled(&size_items, index)),
-            mask_composite: css_enums::compositing_operator::ADD,
+            mask_composite: CompositingAndBlendingOperator::Normal,
             mask_luminance: false,
             mask_mode_matches_source: false,
             names_svg_mask: false,
@@ -617,8 +618,10 @@ fn computed_mask_layers(style: ComputedValuesView<'_>, facts_owner: NodeSlotId) 
             repeat_x: *repeat_x,
             repeat_y: *repeat_y,
             size: computed_layer_size(cycled(&size_items, index)),
-            mask_composite: css_enums::keyword_to_compositing_operator(keyword_of(cycled(&composite_items, index)))
-                .expect("computed mask-composite holds a compositing keyword"),
+            mask_composite: mask_composite_to_compositing_and_blending_operator(keyword_of(cycled(
+                &composite_items,
+                index,
+            ))),
             // https://drafts.fxtf.org/css-masking-1/#the-mask-mode
             // match-source: If the <mask-reference> of the mask-image property is of type <image>, the alpha values
             // of the mask layer image should be used as the mask values.
@@ -674,7 +677,7 @@ fn resolve_layers<'a, O: Observer>(
     for (layer_index, layer) in layers.into_iter().enumerate() {
         let is_mask = matches!(layer_type, LayerType::Mask);
         let blend_mode = mix_blend_mode_to_compositing_and_blending_operator(layer.blend_mode);
-        let mask_composite = is_mask.then(|| mask_composite_to_compositing_and_blending_operator(layer.mask_composite));
+        let mask_composite = is_mask.then_some(layer.mask_composite);
         let transparent_mask_layer = |resolved_layers: &mut Vec<ResolvedBackgroundLayer<'a>>| {
             if !is_mask {
                 return;

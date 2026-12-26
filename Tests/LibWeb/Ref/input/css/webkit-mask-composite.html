@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<link rel="match" href="../../expected/green-100x100-ref.html" />
+<style>
+    body {
+        margin: 0;
+        --left: linear-gradient(to right, black 100px, transparent 100px);
+        --right: linear-gradient(to right, transparent 100px, black 100px);
+        --full: linear-gradient(black, black);
+    }
+    div {
+        width: 200px;
+        height: 20px;
+        background: green;
+    }
+</style>
+<div style="mask-image: var(--left), var(--full); -webkit-mask-composite: source-in"></div>
+<div style="mask-image: var(--full), var(--right); -webkit-mask-composite: source-out"></div>
+<div style="mask-image: var(--right), var(--full); -webkit-mask-composite: destination-out"></div>
+<div style="mask-image: var(--left), var(--full); -webkit-mask-composite: copy"></div>
+<div style="mask-image: var(--full), var(--right); -webkit-mask-composite: xor"></div>

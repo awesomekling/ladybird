@@ -15,6 +15,25 @@ pub fn keyword_from_ascii_case_insensitive(identifier: &[u16]) -> Option<u16> {
     keyword::from_ascii_case_insensitive(identifier)
 }
 
+pub fn webkit_mask_composite_operator(keyword: u16) -> Option<libgfx_rust::CompositingAndBlendingOperator> {
+    use libgfx_rust::CompositingAndBlendingOperator;
+    Some(match keyword {
+        keyword::CLEAR => CompositingAndBlendingOperator::Clear,
+        keyword::COPY => CompositingAndBlendingOperator::Copy,
+        keyword::SOURCE_OVER => CompositingAndBlendingOperator::SourceOver,
+        keyword::SOURCE_IN => CompositingAndBlendingOperator::SourceIn,
+        keyword::SOURCE_OUT => CompositingAndBlendingOperator::SourceOut,
+        keyword::SOURCE_ATOP => CompositingAndBlendingOperator::SourceATop,
+        keyword::DESTINATION_OVER => CompositingAndBlendingOperator::DestinationOver,
+        keyword::DESTINATION_IN => CompositingAndBlendingOperator::DestinationIn,
+        keyword::DESTINATION_OUT => CompositingAndBlendingOperator::DestinationOut,
+        keyword::DESTINATION_ATOP => CompositingAndBlendingOperator::DestinationATop,
+        keyword::XOR => CompositingAndBlendingOperator::Xor,
+        keyword::PLUS_LIGHTER => CompositingAndBlendingOperator::PlusLighter,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
