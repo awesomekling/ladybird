@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const sheet = new CSSStyleSheet();
+        for (const selector of [
+            "::view-transition-group(*):not(:only-child)",
+            "::view-transition-image-pair(root):where(:only-child)",
+            "::view-transition-old(*):is(:not(:only-child))",
+            "::view-transition-new(item):not(:not(:only-child))",
+            "::view-transition-new(item):is(:only-child, :first-child)",
+            "::view-transition-new(item):not(:first-child)",
+            "::view-transition-old(*):hover",
+            "::view-transition:only-child",
+            "::view-transition:not(:only-child)",
+            "::view-transition:is(:only-child)",
+        ]) {
+            sheet.replaceSync(`${selector} {}`);
+            const supported = CSS.supports(`selector(${selector})`);
+            println(`${selector}: ${sheet.cssRules.length} rules, supported ${supported}`);
+        }
+    });
+</script>

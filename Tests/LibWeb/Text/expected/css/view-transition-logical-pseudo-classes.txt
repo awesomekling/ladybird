@@ -1,0 +1,10 @@
+::view-transition-group(*):not(:only-child): 1 rules, supported true
+::view-transition-image-pair(root):where(:only-child): 1 rules, supported true
+::view-transition-old(*):is(:not(:only-child)): 1 rules, supported true
+::view-transition-new(item):not(:not(:only-child)): 1 rules, supported true
+::view-transition-new(item):is(:only-child, :first-child): 1 rules, supported false
+::view-transition-new(item):not(:first-child): 0 rules, supported false
+::view-transition-old(*):hover: 0 rules, supported false
+::view-transition:only-child: 0 rules, supported false
+::view-transition:not(:only-child): 0 rules, supported false
+::view-transition:is(:only-child): 1 rules, supported false
