@@ -9,14 +9,14 @@ use crate::css::css_enums::{
     keyword, keyword_from_ascii_case_insensitive, keyword_to_counter_style_name_keyword,
     keyword_to_counter_style_system, keyword_to_page_size,
 };
-use crate::css::css_tokenizer::tokenize_for_parser;
+use crate::css::css_tokenizer::{ParserSource, tokenize_for_parser};
 use crate::css::descriptor_metadata::{DescriptorMetadata, DescriptorSyntax, DescriptorValueType, descriptor_metadata};
 use crate::css::ffi_support::FfiUtf16View;
 use crate::css::parser::arbitrary_substitution::{
     SubstitutionFunctionsPresence, collect_arbitrary_substitution_function_presence, declaration_value_is_valid,
 };
 use crate::css::parser::color_parser::parse_color_value;
-use crate::css::parser::component_value::{ComponentValue, consume_a_list_of_component_values};
+use crate::css::parser::component_value::{ComponentValue, consume_a_list_of_component_values, trim_whitespace};
 use crate::css::parser::fonts_parser::parse_font_descriptor;
 use crate::css::parser::token_stream::TokenStream;
 use crate::css::parser::value_parser::{
@@ -583,6 +583,36 @@ pub(crate) fn parse_descriptor(
     source: &[u16],
 ) -> Option<ParsedDescriptor> {
     let metadata = descriptor_metadata(at_rule, name)?;
+    // https://drafts.csswg.org/css-syntax-3/#consume-unicode-range-value
+    // NB: The tokenizer drops comments. A gap in a range's source would split the unicode-range token.
+    if matches!(
+        metadata.syntax,
+        [DescriptorSyntax::ValueType(DescriptorValueType::UnicodeRangeTokens)]
+    ) {
+        for range in values.split(ComponentValue::is_comma) {
+            for pair in trim_whitespace(range).windows(2) {
+                let contiguous = match (&pair[0].original_source_text, &pair[1].original_source_text) {
+                    (ParserSource::Shared { range: left, .. }, ParserSource::Shared { range: right, .. }) => {
+                        left.end == right.start
+                    }
+                    _ => pair[0].end_position == pair[1].start_position,
+                };
+                if !contiguous {
+                    return None;
+                }
+            }
+        }
+    }
+    parse_descriptor_components(context, at_rule, metadata, values, source)
+}
+
+fn parse_descriptor_components(
+    context: &ParseContext,
+    at_rule: u8,
+    metadata: DescriptorMetadata,
+    values: &[ComponentValue],
+    source: &[u16],
+) -> Option<ParsedDescriptor> {
     let inherited_contexts = context.value_contexts.as_slice();
     let mut value_contexts = Vec::with_capacity(inherited_contexts.len() + 1);
     value_contexts.extend_from_slice(inherited_contexts);
@@ -637,6 +667,15 @@ pub extern "C" fn rust_parse_css_descriptor(
     parse_descriptor(context, at_rule, &name_units, &values, &source_units)
         .map(|descriptor| StyleValueArc::into_raw(descriptor.value).cast::<c_void>())
         .unwrap_or(std::ptr::null())
+}
+
+// INTEROP: Keep accepting comments between unicode-range components in CSSStyleDeclaration.setProperty()
+//          as WebKit does. Firefox does not support setting descriptors through this API.
+pub(crate) fn parse_descriptor_for_set_property(at_rule: u8, name: &[u16], source: &[u16]) -> Option<StyleValueArc> {
+    let metadata = descriptor_metadata(at_rule, name)?;
+    let values = consume_a_list_of_component_values(tokenize_for_parser(source)).ok()?;
+    parse_descriptor_components(&ParseContext::default(), at_rule, metadata, &values, source)
+        .map(|descriptor| descriptor.value)
 }
 
 /// The value of the descriptor of the at-rule that the text parses to, in an empty context.
