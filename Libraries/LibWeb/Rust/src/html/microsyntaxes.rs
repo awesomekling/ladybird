@@ -453,12 +453,23 @@ enum FractionDigits {
 
 /// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#valid-floating-point-number
 pub(crate) fn is_valid_floating_point_number<T: Copy + Into<u16>>(string: &[T]) -> bool {
+    matches_floating_point_number(string, FractionDigits::Required)
+}
+
+pub(crate) fn parse_number_input_value_attribute(input: &[u16]) -> Option<f64> {
+    if !matches_floating_point_number(input, FractionDigits::OptionalBeforeExponent) {
+        return None;
+    }
+    convert_floating_point_number(input)
+}
+
+fn matches_floating_point_number<T: Copy + Into<u16>>(string: &[T], fraction_digits: FractionDigits) -> bool {
     // 1. Optionally, a U+002D HYPHEN-MINUS character (-).
     let unsigned = match string {
         [first, rest @ ..] if (*first).into() == u16::from(b'-') => rest,
         _ => string,
     };
-    unsigned_floating_point_number_prefix(unsigned, FractionDigits::Required)
+    unsigned_floating_point_number_prefix(unsigned, fraction_digits)
         .is_some_and(|number| number.len() == unsigned.len())
 }
 
