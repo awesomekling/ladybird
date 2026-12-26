@@ -69,7 +69,6 @@ fn parse_length_list(input: &[u16]) -> Vec<FfiSvgLengthValue> {
         let mut seen_comma = false;
         while position < input.len() && is_separator(input[position]) {
             if input[position] == u16::from(b',') {
-                // A comma must separate two values.
                 if seen_comma || values.is_empty() {
                     return Vec::new();
                 }
@@ -78,10 +77,7 @@ fn parse_length_list(input: &[u16]) -> Vec<FfiSvgLengthValue> {
             position += 1;
         }
         if position >= input.len() {
-            // A trailing comma is invalid.
-            if seen_comma {
-                return Vec::new();
-            }
+            // INTEROP: Chromium and WebKit accept one trailing comma in an SVG length list.
             return values;
         }
 

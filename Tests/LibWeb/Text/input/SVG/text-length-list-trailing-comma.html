@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        for (const [attribute, value] of [
+            ["x", "10,"],
+            ["y", "10 20,"],
+            ["dx", "1em, 2px, "],
+            ["dy", "5%, 10% ,"],
+            ["x", ",10"],
+            ["x", "10,,20"],
+            ["x", "10, ,"],
+        ]) {
+            text.setAttribute(attribute, value);
+            const items = Array.from(text[attribute].baseVal, length => length.valueAsString);
+            println(`${attribute}="${value}" -> ${JSON.stringify(items)}`);
+        }
+    });
+</script>
