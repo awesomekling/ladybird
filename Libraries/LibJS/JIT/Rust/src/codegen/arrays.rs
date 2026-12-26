@@ -242,21 +242,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `LoadElementsCapacity`: the capacity of packed or holey indexed
     /// storage, and 0 without storage.
     pub(in crate::codegen) fn emit_load_elements_capacity(&mut self, node: NodeId) {
-        let (object, output, elements) = (self.input(node, 0), self.output(node), self.temp(node, 0));
+        let (object, output) = (self.input(node, 0), self.output(node));
         let layout = self.runtime.layout;
-        let none = self.masm.new_label();
         let done = self.masm.new_label();
+        // NB: The null pointer of an object without storage is the capacity, 0.
         self.masm
-            .load64(elements, &Address::new(object, layout.object_indexed_elements as i32));
-        self.masm.branch_test64(Condition::Zero, elements, u64::MAX, none);
+            .load64(output, &Address::new(object, layout.object_indexed_elements as i32));
+        self.masm.branch_test64(Condition::Zero, output, u64::MAX, done);
+        // NB: Capacities are int32 values (see `value_storage::MAX_CAPACITY`).
         self.masm
-            .load32(output, &Address::new(elements, layout.indexed_elements_capacity));
-        // NB: The new number of elements must be an int32 too.
-        self.masm.branch32_imm(Condition::GreaterThanOrEqual, output, 0, done);
-        self.masm.move_imm32(output, i32::MAX as u32);
-        self.masm.jump(done);
-        self.masm.bind(none);
-        self.masm.move_imm32(output, 0);
+            .load32(output, &Address::new(output, layout.indexed_elements_capacity));
         self.masm.bind(done);
     }
 

@@ -5018,7 +5018,8 @@ impl Object {
             } else {
                 old_capacity.div_ceil(2)
             };
-            needed_capacity.max(old_capacity.saturating_add(growth)).max(2)
+            let grown_capacity = (old_capacity + growth).min(value_storage::MAX_CAPACITY);
+            needed_capacity.max(grown_capacity).max(2)
         } else {
             needed_capacity
         };

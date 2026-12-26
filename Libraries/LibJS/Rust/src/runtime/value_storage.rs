@@ -70,6 +70,9 @@ const fn capacity_for_cells_per_block(cells: usize) -> u32 {
 /// Larger storage is a large cell.
 pub const MAX_CELL_CAPACITY: u32 = 1024;
 
+/// No storage has room for more values, 16 GiB of them, so that JIT code can take every capacity as an int32.
+pub const MAX_CAPACITY: u32 = i32::MAX as u32;
+
 /// The capacities of the size classes of ValueStorage cells, ending in MAX_CELL_CAPACITY.
 pub const SIZE_CLASS_CAPACITIES: [u32; 22] = [
     1,
@@ -184,6 +187,7 @@ pub fn allocate(heap: &Heap, capacity: u32, fill: Value) -> *mut Value {
 ///     checking that they stay dense as long as the storage has room, so more room would change what stays dense.
 #[cold]
 fn allocate_large(heap: &Heap, capacity: u32, fill: Value) -> *mut Value {
+    assert!(capacity <= MAX_CAPACITY, "no storage has room for {capacity} values");
     let size = libgc_api::capi::gc_large_cell_capacity(VALUES_OFFSET + capacity as usize * size_of::<Value>());
     let storage = heap.allocate_large_storage(
         size,
@@ -210,7 +214,7 @@ fn allocate_large(heap: &Heap, capacity: u32, fill: Value) -> *mut Value {
 ///
 /// `values` must be large indexed storage, exclusively held by the caller.
 pub unsafe fn try_resize_indexed(heap: &Heap, values: *mut Value, new_capacity: u32) -> bool {
-    assert!(new_capacity > MAX_CELL_CAPACITY);
+    assert!(new_capacity > MAX_CELL_CAPACITY && new_capacity <= MAX_CAPACITY);
     // SAFETY: The caller owns the storage.
     let old_capacity = unsafe { capacity(values) };
     assert!(old_capacity > MAX_CELL_CAPACITY);

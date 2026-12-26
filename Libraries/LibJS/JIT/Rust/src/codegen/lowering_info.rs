@@ -580,7 +580,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckAppendableArray => plain.with_temps(2),
         Op::LoadElementsLength => plain,
         // The object's elements.
-        Op::LoadElementsCapacity | Op::PopElement => plain.with_temps(1),
+        Op::LoadElementsCapacity => plain,
+        Op::PopElement => plain.with_temps(1),
         Op::AppendElement => plain.with_immediate(2).with_temps(1),
         Op::CallArrayPush | Op::CallStoreHoleyElement | Op::OpenArrayIteration | Op::OpenPropertyIteration => {
             plain.saving_registers()
