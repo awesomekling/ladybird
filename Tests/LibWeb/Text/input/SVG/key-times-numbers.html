@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0.;1" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1." />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0.;1.e0" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;10.e-1" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1.e" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1.." />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1.01" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;50" keyTimes="0;1s" />
+    </rect>
+    <rect width="3" height="10">
+        <animate attributeName="width" dur="4s" values="10;20;50" keyTimes="0;25.e-2;1" />
+    </rect>
+</svg>
+<script>
+    asyncTest(async done => {
+        await new Promise(resolve => window.addEventListener("load", resolve));
+        await new Promise(requestAnimationFrame);
+        const svg = document.querySelector("svg");
+        svg.pauseAnimations();
+        svg.setCurrentTime(1);
+        for (const rect of svg.children) {
+            const animation = rect.firstElementChild;
+            const description = `keyTimes="${animation.getAttribute("keyTimes")}"`;
+            println(`${description}: ${getComputedStyle(rect).width}`);
+        }
+        done();
+    });
+</script>

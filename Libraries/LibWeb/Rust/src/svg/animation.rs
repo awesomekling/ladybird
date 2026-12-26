@@ -19,11 +19,12 @@ use libcompositing_rust::easing::Easing;
 use libgc_api::Trace;
 use libgfx_rust::path::PathVertex;
 use libwebcommon_rust::infra::strings::strip_leading_and_trailing_ascii_whitespace;
+use smallvec::SmallVec;
 
 use super::attribute_parser::{
     TRANSFORM_ROTATE, TRANSFORM_SCALE, TRANSFORM_SKEW_X, TRANSFORM_SKEW_Y, TRANSFORM_TRANSLATE, Transform,
-    animation_transform, parse_svg_clock_value_in_milliseconds, parse_svg_number, parse_svg_number_percentage,
-    parse_svg_transform, transform_matrix,
+    animation_transform, parse_svg_clock_value_in_milliseconds, parse_svg_number_percentage, parse_svg_transform,
+    transform_matrix,
 };
 use super::parser::{Input, Parser};
 use super::path_parser::parse_utf16_path;
@@ -1299,9 +1300,12 @@ fn parse_key_times(attribute: &[u16], value_count: usize, calc_mode: CalcMode) -
     for item in items {
         // Each time value in the ‘keyTimes’ list is specified as a floating point value between 0 and 1 (inclusive),
         // representing a proportional offset into the simple duration of the animation element.
-        let key_time = f64::from(
-            parse_svg_number(Utf16StringUnits::Utf16(item)).filter(|key_time| (0.0..=1.0).contains(key_time))?,
-        );
+        // INTEROP: Chromium and WebKit accept a trailing decimal point in keyTimes, including before an exponent.
+        let number: SmallVec<[u8; 32]> = item.iter().copied().map(u8::try_from).collect::<Result<_, _>>().ok()?;
+        let key_time = f64::from(str::from_utf8(&number).ok()?.parse::<f32>().ok()?);
+        if !(0.0..=1.0).contains(&key_time) {
+            return None;
+        }
 
         // Each successive time value must be greater than or equal to the preceding time value.
         if key_times.last().is_some_and(|&last| key_time < last) {
