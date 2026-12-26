@@ -292,8 +292,7 @@ fn is_digits(value: &str) -> bool {
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
 // Minutes ::= 2DIGIT; range from 00 to 59
-// Seconds ::= 2DIGIT; range from 00 to 59
-fn parse_minutes_or_seconds(value: &str) -> Option<f64> {
+fn parse_minutes(value: &str) -> Option<f64> {
     if value.len() != 2 || !is_digits(value) {
         return None;
     }
@@ -302,16 +301,17 @@ fn parse_minutes_or_seconds(value: &str) -> Option<f64> {
 }
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
+// Seconds ::= 2DIGIT; range from 00 to 59
 // Seconds ("." Fraction)?
 fn parse_seconds_with_optional_fraction(value: &str) -> Option<f64> {
-    let Some((seconds, fraction)) = value.split_once('.') else {
-        return parse_minutes_or_seconds(value);
-    };
-    parse_minutes_or_seconds(seconds)?;
-    if !is_digits(fraction) {
-        return None;
+    // INTEROP: Chromium and WebKit allow an exponent after the fractional digits
+    //          and apply the range check to the entire seconds field.
+    match value.as_bytes() {
+        [b'0'..=b'9', b'0'..=b'9'] | [b'0'..=b'9', b'0'..=b'9', b'.', b'0'..=b'9', ..] => {}
+        _ => return None,
     }
-    value.parse().ok()
+    let seconds = value.parse::<f64>().ok()?;
+    (seconds < 60.0).then_some(seconds)
 }
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
@@ -335,13 +335,11 @@ fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
                 return None;
             }
             hours.parse::<f64>().ok()? * 3600.0
-                + parse_minutes_or_seconds(minutes)? * 60.0
+                + parse_minutes(minutes)? * 60.0
                 + parse_seconds_with_optional_fraction(seconds)?
         }
         // Partial-clock-val ::= Minutes ":" Seconds ("." Fraction)?
-        [minutes, seconds] => {
-            parse_minutes_or_seconds(minutes)? * 60.0 + parse_seconds_with_optional_fraction(seconds)?
-        }
+        [minutes, seconds] => parse_minutes(minutes)? * 60.0 + parse_seconds_with_optional_fraction(seconds)?,
         // Timecount-val ::= Timecount ("." Fraction)? (Metric)?
         // Metric ::= "h" | "min" | "s" | "ms"
         // For Timecount values, the default metric suffix is "s" (for seconds).
