@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const name of ["svg", "image", "marker", "pattern", "view"]) {
+            const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+            const { baseVal, animVal } = element.preserveAspectRatio;
+            function describe(label) {
+                println(`${name} ${label}: ${baseVal.align} ${baseVal.meetOrSlice}, animated: ${animVal.align} ${animVal.meetOrSlice}`);
+            }
+            for (const value of ["none", "none slice", "none meet", "none bogus", "xMinYMin slice"]) {
+                element.setAttribute("preserveAspectRatio", value);
+                describe(value);
+            }
+
+            baseVal.align = SVGPreserveAspectRatio.SVG_PRESERVEASPECTRATIO_NONE;
+            describe("set align to none");
+            element.setAttribute("preserveAspectRatio", "none slice");
+            describe("parse again");
+            baseVal.meetOrSlice = SVGPreserveAspectRatio.SVG_MEETORSLICE_SLICE;
+            describe("set slice");
+            element.setAttribute("preserveAspectRatio", "none slice");
+            describe("parse again");
+        }
+    });
+</script>

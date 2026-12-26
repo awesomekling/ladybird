@@ -1,0 +1,45 @@
+svg none: 1 1, animated: 1 1
+svg none slice: 1 1, animated: 1 1
+svg none meet: 1 1, animated: 1 1
+svg none bogus: 6 1, animated: 6 1
+svg xMinYMin slice: 2 2, animated: 2 2
+svg set align to none: 1 2, animated: 1 2
+svg parse again: 1 1, animated: 1 1
+svg set slice: 1 2, animated: 1 2
+svg parse again: 1 1, animated: 1 1
+image none: 1 1, animated: 1 1
+image none slice: 1 1, animated: 1 1
+image none meet: 1 1, animated: 1 1
+image none bogus: 6 1, animated: 6 1
+image xMinYMin slice: 2 2, animated: 2 2
+image set align to none: 1 2, animated: 1 2
+image parse again: 1 1, animated: 1 1
+image set slice: 1 2, animated: 1 2
+image parse again: 1 1, animated: 1 1
+marker none: 1 1, animated: 1 1
+marker none slice: 1 1, animated: 1 1
+marker none meet: 1 1, animated: 1 1
+marker none bogus: 6 1, animated: 6 1
+marker xMinYMin slice: 2 2, animated: 2 2
+marker set align to none: 1 2, animated: 1 2
+marker parse again: 1 1, animated: 1 1
+marker set slice: 1 2, animated: 1 2
+marker parse again: 1 1, animated: 1 1
+pattern none: 1 1, animated: 1 1
+pattern none slice: 1 1, animated: 1 1
+pattern none meet: 1 1, animated: 1 1
+pattern none bogus: 6 1, animated: 6 1
+pattern xMinYMin slice: 2 2, animated: 2 2
+pattern set align to none: 1 2, animated: 1 2
+pattern parse again: 1 1, animated: 1 1
+pattern set slice: 1 2, animated: 1 2
+pattern parse again: 1 1, animated: 1 1
+view none: 1 1, animated: 1 1
+view none slice: 1 1, animated: 1 1
+view none meet: 1 1, animated: 1 1
+view none bogus: 6 1, animated: 6 1
+view xMinYMin slice: 2 2, animated: 2 2
+view set align to none: 1 2, animated: 1 2
+view parse again: 1 1, animated: 1 1
+view set slice: 1 2, animated: 1 2
+view parse again: 1 1, animated: 1 1

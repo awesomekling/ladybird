@@ -6,6 +6,8 @@
 
 //! SVGPreserveAspectRatio, https://svgwg.org/svg2-draft/coords.html#InterfaceSVGPreserveAspectRatio
 
+use core::cell::Cell;
+
 use ak::{Utf16FlyString, Utf16String};
 use libjs_rust::api::{Trace, Vm};
 use libweb_rust::parse_svg_preserve_aspect_ratio;
@@ -49,18 +51,34 @@ fn preserve_aspect_ratio_name() -> Utf16FlyString {
 #[derive(Trace)]
 pub(crate) struct SVGPreserveAspectRatio {
     element: CppElement,
-    read_only: bool,
+    base_val: Option<Ref<SVGPreserveAspectRatio>>,
+    #[gc(untraced)]
+    assigned_value: Cell<Option<(u8, u8)>>,
 }
 
 impl Wrappable for SVGPreserveAspectRatio {}
 
 impl SVGPreserveAspectRatio {
-    pub(crate) fn create(vm: &Vm, element: CppElement, read_only: bool) -> Ref<Self> {
-        allocate(vm, |_| Self { element, read_only })
+    pub(crate) fn create(vm: &Vm, element: CppElement, base_val: Option<Ref<Self>>) -> Ref<Self> {
+        allocate(vm, |_| Self {
+            element,
+            base_val,
+            assigned_value: Cell::new(None),
+        })
+    }
+
+    pub(crate) fn attribute_changed(&self) {
+        self.assigned_value.set(None);
     }
 
     /// The alignment and meet-or-slice indices of the value of the attribute.
     fn value(&self) -> (u8, u8) {
+        if let Some(base_val) = self.base_val {
+            return base_val.value();
+        }
+        if let Some(value) = self.assigned_value.get() {
+            return value;
+        }
         // NB: An attribute that is not present or invalid takes its initial value, which is "xMidYMid meet".
         self.element
             .get_attribute_ns(None, &preserve_aspect_ratio_name())
@@ -69,7 +87,7 @@ impl SVGPreserveAspectRatio {
     }
 
     fn ensure_not_read_only(&self) -> WebIdlResult<()> {
-        if self.read_only {
+        if self.base_val.is_some() {
             return Err(Exception::Dom(
                 "NoModificationAllowedError",
                 Utf16String::from_ascii(b"Cannot modify a read-only SVGPreserveAspectRatio"),
@@ -79,15 +97,20 @@ impl SVGPreserveAspectRatio {
     }
 
     fn set_attribute(&self, align: u16, meet_or_slice: u16) {
+        let align = (align - SVG_PRESERVEASPECTRATIO_NONE) as u8;
         let string = format!(
             "{} {}",
-            ALIGN_KEYWORDS[usize::from(align - SVG_PRESERVEASPECTRATIO_NONE)],
+            ALIGN_KEYWORDS[usize::from(align)],
             meet_or_slice_keyword(meet_or_slice)
         );
         self.element.set_attribute_value(
             &preserve_aspect_ratio_name(),
             Utf16String::from_ascii(string.as_bytes()),
         );
+        // INTEROP: Direct assignments to baseVal can set slice even with align=none. Keep the assigned
+        //          pair until the next attribute change, which parses "none slice" as "none meet".
+        self.assigned_value
+            .set(Some((align, (meet_or_slice - SVG_MEETORSLICE_MEET) as u8)));
     }
 
     fn current_align(&self) -> u16 {

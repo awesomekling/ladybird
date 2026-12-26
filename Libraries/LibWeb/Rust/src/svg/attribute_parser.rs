@@ -146,7 +146,8 @@ fn parse_preserve_aspect_ratio(input: Input<'_>) -> Option<(u8, u8)> {
     let meet_or_slice = if meet_or_slice.is_empty() || ascii_token_equals(&meet_or_slice, b"meet") {
         0
     } else if ascii_token_equals(&meet_or_slice, b"slice") {
-        1
+        // INTEROP: Chromium and WebKit ignore slice when the alignment is none.
+        u8::from(align != 0)
     } else {
         return None;
     };
