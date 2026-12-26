@@ -170,6 +170,14 @@ pub struct ParseContext<'a> {
     pub random_function_index: Option<&'a RandomFunctionIndex>,
 }
 
+impl ParseContext<'_> {
+    pub(super) fn is_parsing_property_named(&self, name: &[u8]) -> bool {
+        self.value_contexts.as_slice().last().is_some_and(|declaration| {
+            declaration.kind == FfiValueParsingContextKind::Property && declaration.name_equals_ignore_ascii_case(name)
+        })
+    }
+}
+
 /// An empty context: no value contexts, namespaces or URLs, outside quirks mode.
 impl Default for ParseContext<'_> {
     fn default() -> Self {
