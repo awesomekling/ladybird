@@ -314,18 +314,24 @@ fn parse_seconds_with_optional_fraction(value: &str) -> Option<f64> {
     (seconds < 60.0).then_some(seconds)
 }
 
+// INTEROP: Chromium and WebKit also trim vertical tabs around SVG clock values.
+fn is_clock_whitespace(character: char) -> bool {
+    matches!(character, '\t'..='\r' | ' ')
+}
+
 // https://svgwg.org/specs/animations/#ClockValueSyntax
 fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
     // No embedded white space is allowed in clock values, although leading and trailing white space characters will
     // be ignored.
-    let mut parser = Parser::new(input);
-    parser.parse_whitespace();
-    let clock_value = String::from_utf16(&token(&mut parser)).ok()?;
-    parser.parse_whitespace();
-    if !parser.done() {
-        return None;
-    }
-
+    let converted;
+    let clock_value = match input {
+        Input::Latin1(bytes) => str::from_utf8(bytes).ok()?,
+        Input::Utf16(units) => {
+            converted = String::from_utf16(units).ok()?;
+            &converted
+        }
+    };
+    let clock_value = clock_value.trim_matches(is_clock_whitespace);
     let fields = clock_value.split(':').collect::<Vec<_>>();
     let seconds = match fields.as_slice() {
         // Full-clock-val ::= Hours ":" Minutes ":" Seconds ("." Fraction)?

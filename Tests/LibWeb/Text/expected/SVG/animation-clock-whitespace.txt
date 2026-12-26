@@ -1,0 +1,11 @@
+"\u000b2s": 2
+"4s\u000b": 4
+"\u000b 00:01.5 \u000b": 1.5
+"\u000b00:01:02.5\u000b": 62.5
+" \t3min\n": 180
+"\f250ms\r": 0.25
+"2\u000bs": NotSupportedError
+"00:\u000b01": NotSupportedError
+" 1s": NotSupportedError
+"1s ": NotSupportedError
+" \u000b ": NotSupportedError
