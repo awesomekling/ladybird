@@ -644,6 +644,31 @@ fn simple_duration(main_thread: &MainThread<'_>, element: NodeRef) -> f64 {
         .unwrap_or(f64::INFINITY)
 }
 
+enum TimingAttribute {
+    KeyTimes,
+    RepeatCount,
+}
+
+// INTEROP: Chromium and WebKit allow a trailing decimal point, including before an exponent.
+//          They ignore leading whitespace in both attributes and trailing whitespace only in keyTimes.
+fn parse_timing_number(input: Utf16StringUnits<'_>, attribute: TimingAttribute) -> Option<f32> {
+    let converted: SmallVec<[u8; 32]>;
+    let bytes = match input {
+        Utf16StringUnits::Ascii(bytes) | Utf16StringUnits::Latin1(bytes) => bytes,
+        Utf16StringUnits::Utf16(units) => {
+            converted = units.iter().copied().map(u8::try_from).collect::<Result<_, _>>().ok()?;
+            &converted
+        }
+    };
+    let text = str::from_utf8(bytes).ok()?;
+    let is_space = |c| matches!(c, '\t'..='\r' | ' ');
+    let number = match attribute {
+        TimingAttribute::KeyTimes => text.trim_matches(is_space),
+        TimingAttribute::RepeatCount => text.trim_start_matches(is_space),
+    };
+    number.parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
 // https://svgwg.org/specs/animations/#RepeatCountAttribute
 fn repeat_count(main_thread: &MainThread<'_>, element: NodeRef) -> f64 {
     // Specifies the number of iterations of the animation function. It can have the following attribute values:
@@ -655,9 +680,8 @@ fn repeat_count(main_thread: &MainThread<'_>, element: NodeRef) -> f64 {
     //     This is a (base 10) "floating point" numeric value that specifies the number of iterations. It can include
     //     partial iterations expressed as fraction values. A fractional value describes a portion of the simple
     //     duration. Values must be greater than 0.
-    if let Some((count, false)) = parse_svg_number_percentage(repeat_count)
+    if let Some(count) = parse_timing_number(repeat_count, TimingAttribute::RepeatCount)
         && count > 0.0
-        && count.is_finite()
     {
         return f64::from(count);
     }
@@ -1300,9 +1324,10 @@ fn parse_key_times(attribute: &[u16], value_count: usize, calc_mode: CalcMode) -
     for item in items {
         // Each time value in the ‘keyTimes’ list is specified as a floating point value between 0 and 1 (inclusive),
         // representing a proportional offset into the simple duration of the animation element.
-        // INTEROP: Chromium and WebKit accept a trailing decimal point in keyTimes, including before an exponent.
-        let number: SmallVec<[u8; 32]> = item.iter().copied().map(u8::try_from).collect::<Result<_, _>>().ok()?;
-        let key_time = f64::from(str::from_utf8(&number).ok()?.parse::<f32>().ok()?);
+        let key_time = f64::from(parse_timing_number(
+            Utf16StringUnits::Utf16(item),
+            TimingAttribute::KeyTimes,
+        )?);
         if !(0.0..=1.0).contains(&key_time) {
             return None;
         }

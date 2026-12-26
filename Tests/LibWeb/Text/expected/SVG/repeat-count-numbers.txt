@@ -1,0 +1,12 @@
+keyTimes with vertical tabs: 30px
+"2": 20px
+"2.": 20px
+"2.e0": 20px
+"2.e": 3px
+" 2": 20px
+"\u000b2": 20px
+"2 ": 3px
+"2\t": 3px
+"2%": 3px
+"indefinite": 20px
+" indefinite": 3px

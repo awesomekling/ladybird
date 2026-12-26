@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg>
+    <rect id="key-times" width="3" height="10">
+        <animate attributeName="width" dur="10s" values="10;50" />
+    </rect>
+</svg>
+<script>
+    asyncTest(async done => {
+        const svg = document.querySelector("svg");
+        const keyTimes = document.getElementById("key-times");
+        keyTimes.firstElementChild.setAttribute("keyTimes", "\v0;1\v");
+        for (const count of ["2", "2.", "2.e0", "2.e", " 2", "\v2", "2 ", "2\t", "2%", "indefinite", " indefinite"]) {
+            const rect = document.createElementNS(svg.namespaceURI, "rect");
+            rect.setAttribute("width", "3");
+            rect.setAttribute("height", "10");
+            const animation = document.createElementNS(svg.namespaceURI, "animate");
+            animation.setAttribute("attributeName", "width");
+            animation.setAttribute("dur", "4s");
+            animation.setAttribute("values", "10;50");
+            animation.setAttribute("repeatCount", count);
+            rect.append(animation);
+            svg.append(rect);
+        }
+
+        await new Promise(resolve => window.addEventListener("load", resolve));
+        await new Promise(requestAnimationFrame);
+        svg.pauseAnimations();
+        svg.setCurrentTime(5);
+        println(`keyTimes with vertical tabs: ${getComputedStyle(keyTimes).width}`);
+        for (const rect of svg.querySelectorAll("rect:not(#key-times)")) {
+            const count = rect.firstElementChild.getAttribute("repeatCount");
+            println(`${JSON.stringify(count)}: ${getComputedStyle(rect).width}`);
+        }
+        done();
+    });
+</script>
