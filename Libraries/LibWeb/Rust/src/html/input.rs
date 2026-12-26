@@ -564,37 +564,46 @@ fn step_base(main_thread: &MainThread<'_>, input: NodeRef) -> f64 {
     0.0
 }
 
-fn step_tolerance(step: f64) -> f64 {
-    if step.round() == step {
-        0.0
-    } else {
-        step / f64::from(1_u32 << f32::MANTISSA_DIGITS)
-    }
+// NB: Check alignment before converting the nearest step back to a double. For example, 17
+//     and the closest multiple of 3e-15 are distinct in decimal but round to the same double.
+fn decimal_step_remainder(value: f64, base: f64, step: f64) -> Option<(f64, f64)> {
+    let [value, base, step] =
+        [value, base, step].map(|n| ak::convert_to_decimal_exponential_form(n, ak::RemoveTrailingZeroes::Yes));
+    let exponent = value.exponent.min(base.exponent).min(step.exponent);
+    let scaled = |n: ak::DecimalExponentialForm| {
+        if n.fraction == 0 {
+            return Some(0);
+        }
+        let fraction = i128::from(n.fraction);
+        let scale = 10_i128.checked_pow((n.exponent - exponent) as u32)?;
+        scale.checked_mul(if n.sign { -fraction } else { fraction })
+    };
+    let distance = scaled(value)?.abs_diff(scaled(base)?);
+    let step = scaled(step)? as u128;
+    Some(((distance % step) as f64, step as f64))
 }
 
-/// Whether `value` is an integral multiple of `step`, which is positive.
-fn is_integral_multiple(value: f64, step: f64) -> bool {
+/// Whether `value` is an integral number of steps from `base`.
+fn is_step_aligned(value: f64, base: f64, step: f64) -> bool {
     debug_assert!(step > 0.0);
-
-    // NB: The step is so small that the integral multiple closest to the value cannot be accurately expressed as a
-    //     double.
-    if value.abs() / 2.0_f64.powi(f64::MANTISSA_DIGITS as i32) > step {
+    let distance = (value - base).abs();
+    if distance > step * (1_u64 << f64::MANTISSA_DIGITS) as f64 || !step.is_finite() {
         return true;
     }
+    if step.fract() == 0.0 && base.fract() == 0.0 && value.fract() == 0.0 {
+        return distance % step == 0.0;
+    }
 
-    // NB: This is the magnitude of the IEEE remainder of the value and the step, which subtracting the remainder of
-    //     the truncating division from the step gives exactly where it is more than half the step.
-    let truncated_remainder = (value % step).abs();
-    let division_remainder = if truncated_remainder > step / 2.0 {
-        step - truncated_remainder
+    // INTEROP: Chromium allows a small error for fractional steps. Use decimal units when possible
+    //          so that an exact multiple like 100000000.1 with a step of 0.1 passes this check.
+    let fractional_step = step.fract() != 0.0;
+    let (remainder, step) = decimal_step_remainder(value, base, step).unwrap_or_else(|| (distance % step, step));
+    let tolerance = if fractional_step {
+        step / f64::from(1_u32 << f32::MANTISSA_DIGITS)
     } else {
-        truncated_remainder
+        0.0
     };
-
-    // NB: There is no spec for the integral multiple. However, chromium uses tolerance so we comply here.
-    //     https://github.com/chromium/chromium/blob/18aeefb6d0fe94e267c08e1aaeaf2632937f4ce2/third_party/blink/renderer/core/html/forms/step_range.cc#L67
-    let acceptable_error = step_tolerance(step);
-    division_remainder <= acceptable_error || division_remainder >= (step - acceptable_error)
+    remainder.min(step - remainder) <= tolerance
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#has-a-periodic-domain
@@ -661,16 +670,19 @@ fn is_number_mismatching_step(main_thread: &MainThread<'_>, input: NodeRef, numb
     };
     // and that number subtracted from the step base is not an integral multiple of the allowed value step, the element
     // is suffering from a step mismatch.
-    !is_integral_multiple(step_base(main_thread, input) - number, allowed_value_step)
+    !is_step_aligned(number, step_base(main_thread, input), allowed_value_step)
 }
 
-/// The two steps surrounding a range value, nearer one first and preferring the higher one for ties.
-fn range_step_candidates(value: f64, base: f64, step: f64) -> [f64; 2] {
+/// The two steps surrounding a value, nearer one first and preferring the higher one for ties.
+fn step_candidates(value: f64, base: f64, step: f64) -> [f64; 2] {
+    debug_assert!(step > 0.0);
     let position = (value - base) / step;
-    let lower = position.floor();
-    let upper = position.ceil();
+    // NB: At this distance from the base, consecutive step indices no longer fit in a double.
+    if !step.is_finite() || position.abs() > (1_u64 << f64::MANTISSA_DIGITS) as f64 {
+        return [value; 2];
+    }
 
-    // INTEROP: Browsers align range values in decimal. Work in integer multiples of the smallest
+    // INTEROP: Browsers align values in decimal. Work in integer multiples of the smallest
     //          decimal place in the base and step, so 0.15 is halfway between 0.1 and 0.2.
     let decimal_places = |n: f64| {
         if n.fract() == 0.0 {
@@ -687,11 +699,26 @@ fn range_step_candidates(value: f64, base: f64, step: f64) -> [f64; 2] {
             (base, step, 1.0)
         };
     let at = |index: f64| (base + index * step) / scale;
+
+    // NB: Dividing by the step can round the position to an integer even if value is just above or
+    //     below that step. Compare the value with the decimal step before choosing its neighbors.
+    let index = position.round();
+    let candidate = at(index);
+    if value == candidate {
+        return [value; 2];
+    }
+    let lower = if value < candidate { index - 1.0 } else { index };
+    let upper = lower + 1.0;
     if value >= at(lower + 0.5) {
         [at(upper), at(lower)]
     } else {
         [at(lower), at(upper)]
     }
+}
+
+fn step_bounds(value: f64, base: f64, step: f64) -> [f64; 2] {
+    let [first, second] = step_candidates(value, base, step);
+    [first.min(second), first.max(second)]
 }
 
 pub(crate) fn nearest_step_values(main_thread: &MainThread<'_>, input: NodeRef) -> [Option<f64>; 2] {
@@ -700,24 +727,16 @@ pub(crate) fn nearest_step_values(main_thread: &MainThread<'_>, input: NodeRef) 
     };
     let base = step_base(main_thread, input);
     let type_state = type_state(input);
-    let position = (value_as_number(input) - base) / step;
-    let decimal_places = |n: f64| n.to_string().split_once('.').map_or(0, |(_, fraction)| fraction.len());
-    let precision = decimal_places(step).max(decimal_places(base));
-
-    [position.floor(), position.ceil()].map(|index| {
-        let mut value = base + index * step;
+    step_bounds(value_as_number(input), base, step).map(|value| {
         if !value.is_finite() {
             return None;
-        }
-        if precision != 0 {
-            value = format!("{value:.precision$}").parse().ok()?;
         }
         if is_number_underflowing(main_thread, input, value) || is_number_overflowing(main_thread, input, value) {
             return None;
         }
         let serialized = convert_number_to_string(type_state, value);
         let reparsed = convert_string_to_number(type_state, &serialized.encode_utf16().collect::<Vec<_>>())?;
-        (reparsed == value && is_integral_multiple(base - value, step)).then_some(value)
+        (reparsed == value && is_step_aligned(value, base, step)).then_some(value)
     })
 }
 
@@ -1143,10 +1162,10 @@ pub(crate) fn value_sanitization_algorithm(
             // than or equal to the minimum, and, if the maximum is not less than the minimum, which is less than or
             // equal to the maximum, if there is a number that matches these constraints. If two numbers match these
             // constraints, then user agents must use the one nearest to positive infinity.
-            if is_number_mismatching_step(main_thread, input, number_value) {
-                let allowed_step = allowed_value_step(main_thread, input).expect("a step mismatch has an allowed step");
+            // INTEROP: Range inputs snap to the step even when the value is within the tolerance for validation.
+            if let Some(allowed_step) = allowed_value_step(main_thread, input) {
                 let step_base = step_base(main_thread, input);
-                for nearest_number in range_step_candidates(number_value, step_base, allowed_step) {
+                for nearest_number in step_candidates(number_value, step_base, allowed_step) {
                     if nearest_number >= minimum && (maximum < minimum || nearest_number <= maximum) {
                         return utf16_units(&format_f64(nearest_number));
                     }
@@ -1357,9 +1376,9 @@ pub(crate) fn step_up_or_down(
     //    to the nearest value that, when subtracted from the step base, is an integral multiple of the allowed value
     //    step, and that is less than value if the method invoked was the stepDown() method, and more than value
     //    otherwise.
-    if !is_integral_multiple(step_base - value, allowed_value_step) {
-        let steps = (value - step_base) / allowed_value_step;
-        value = step_base + if is_down { steps.floor() } else { steps.ceil() } * allowed_value_step;
+    if !is_step_aligned(value, step_base, allowed_value_step) {
+        let [lower, upper] = step_bounds(value, step_base, allowed_value_step);
+        value = if is_down { lower } else { upper };
     }
     // Otherwise (value subtracted from the step base is an integral multiple of the allowed value step):
     else {
@@ -1374,6 +1393,11 @@ pub(crate) fn step_up_or_down(
 
         // 4. Let value be the result of adding delta to value.
         value += delta;
+        // NB: An addition like 0.2 + 0.1 can land just past the intended step. Range inputs already
+        //     snap to that step when setting the value, but number inputs keep the supplied digits.
+        if type_state == INPUT_TYPE_STATE_NUMBER {
+            value = step_candidates(value, step_base, allowed_value_step)[0];
+        }
     }
 
     // 8. If the element has a minimum, and value is less than that minimum, then set value to the smallest value that,
@@ -1382,7 +1406,7 @@ pub(crate) fn step_up_or_down(
     if let Some(minimum) = maybe_minimum
         && value < minimum
     {
-        value = step_base + ((minimum - step_base) / allowed_value_step).ceil() * allowed_value_step;
+        value = step_bounds(minimum, step_base, allowed_value_step)[1];
     }
 
     // 9. If the element has a maximum, and value is greater than that maximum, then set value to the largest value
@@ -1391,7 +1415,7 @@ pub(crate) fn step_up_or_down(
     if let Some(maximum) = maybe_maximum
         && value > maximum
     {
-        value = step_base + ((maximum - step_base) / allowed_value_step).floor() * allowed_value_step;
+        value = step_bounds(maximum, step_base, allowed_value_step)[0];
     }
 
     // 10. If either the method invoked was the stepDown() method and value is greater than valueBeforeStepping, or the
