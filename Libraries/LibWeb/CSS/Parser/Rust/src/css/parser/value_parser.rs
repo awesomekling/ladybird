@@ -5950,10 +5950,10 @@ fn parse_background_shorthand(context: &ParseContext, values: &[ComponentValue])
     };
     let properties = [
         property_id::BACKGROUND_ATTACHMENT,
-        property_id::BACKGROUND_CLIP,
+        property_id::BACKGROUND_ORIGIN,
         property_id::BACKGROUND_COLOR,
         property_id::BACKGROUND_IMAGE,
-        property_id::BACKGROUND_ORIGIN,
+        property_id::BACKGROUND_CLIP,
         property_id::BACKGROUND_POSITION,
         property_id::BACKGROUND_REPEAT,
     ];
@@ -6027,14 +6027,15 @@ fn parse_background_shorthand(context: &ParseContext, values: &[ComponentValue])
             return ParseOutcome::Invalid;
         };
         let (origin, clip) = match (parsed[1].take(), parsed[4].take()) {
-            (Some(first), Some(second)) => (Some(first), Some(second)),
-            (Some(first), None) => (Some(first.clone()), Some(first)),
-            (None, Some(first)) => (Some(first.clone()), Some(first)),
-            (None, None) => {
+            (Some(origin), clip) => {
+                let clip = clip.unwrap_or_else(|| origin.clone());
+                (Some(origin), Some(clip))
+            }
+            (None, clip) => {
                 let Some(origin) = item_or_initial(None, property_id::BACKGROUND_ORIGIN) else {
                     return ParseOutcome::Invalid;
                 };
-                let Some(clip) = item_or_initial(None, property_id::BACKGROUND_CLIP) else {
+                let Some(clip) = item_or_initial(clip, property_id::BACKGROUND_CLIP) else {
                     return ParseOutcome::Invalid;
                 };
                 (origin, clip)
