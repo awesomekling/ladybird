@@ -88,17 +88,9 @@ impl<'a> Parser<'a> {
     }
 
     pub fn parse_optional_comma_whitespace(&mut self) {
-        if !self.matches_comma_whitespace() {
-            return;
-        }
+        self.parse_whitespace();
         if self.current_ascii() == Some(b',') {
             self.consume();
-            self.parse_whitespace();
-        } else {
-            self.parse_whitespace();
-            if self.current_ascii() == Some(b',') {
-                self.consume();
-            }
             self.parse_whitespace();
         }
     }
@@ -167,11 +159,6 @@ impl<'a> Parser<'a> {
             .map_err(|_| ())?
             .parse::<i32>()
             .map_err(|_| ())
-    }
-
-    pub fn matches_comma_whitespace(&self) -> bool {
-        self.current_ascii()
-            .is_some_and(|unit| unit == b',' || is_whitespace(unit))
     }
 
     fn ascii_range(&self, start: usize, end: usize) -> Result<SmallVec<[u8; 32]>, ()> {

@@ -280,9 +280,7 @@ fn parse_view_box(input: Input<'_>) -> Option<[f64; 4]> {
     let mut values = [0.0; 4];
     values[0] = f64::from(parser.parse_number().ok()?);
     for value in values.iter_mut().skip(1) {
-        if !parser.matches_comma_whitespace() {
-            return None;
-        }
+        // INTEROP: Chromium and WebKit accept adjacent numbers separated by a sign or decimal point.
         parser.parse_optional_comma_whitespace();
         *value = f64::from(parser.parse_number().ok()?);
     }
