@@ -1,0 +1,6 @@
+path pathLength: 10, 10, 10, 0, 0, 0, 0
+feOffset dx: 10, 10, 10, 0, 0, 0, 0
+feDropShadow dy: 10, 10, 10, 2, 2, 2, 2
+feComposite k1: 10, 10, 10, 0, 0, 0, 0
+feDistantLight elevation: 10, 10, 10, 0, 0, 0, 0
+feFuncR slope: 10, 10, 10, 1, 1, 1, 1

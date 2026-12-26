@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const [tag, attribute] of [
+            ["path", "pathLength"],
+            ["feOffset", "dx"],
+            ["feDropShadow", "dy"],
+            ["feComposite", "k1"],
+            ["feDistantLight", "elevation"],
+            ["feFuncR", "slope"],
+        ]) {
+            const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+            const results = [];
+            for (const value of ["10", "10,", " 10 , ", "10,,", "10, ,", "10, 20", "10,x"]) {
+                element.setAttribute(attribute, value);
+                results.push(element[attribute].baseVal);
+            }
+            println(`${tag} ${attribute}: ${results.join(", ")}`);
+        }
+    });
+</script>

@@ -52,7 +52,8 @@ fn parse_number(input: Input<'_>) -> Option<f32> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
     let value = parser.parse_number().ok()?;
-    parser.parse_whitespace();
+    // INTEROP: Chromium and WebKit allow a trailing comma even for single-number attributes.
+    parser.parse_optional_comma_whitespace();
     parser.done().then_some(value)
 }
 
