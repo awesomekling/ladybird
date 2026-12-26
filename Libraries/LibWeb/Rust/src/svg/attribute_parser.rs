@@ -492,28 +492,29 @@ pub fn parse_svg_transform(input: ak::Utf16StringUnits<'_>) -> Option<Vec<(u8, [
 pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 4]>> {
     // "SVGViewSpec ::= 'svgView(' SVGViewAttributes ')'"
     let prefix = b"svgView(";
-    if fragment.len() <= prefix.len()
-        || !ascii_token_equals(&fragment[..prefix.len()], prefix)
-        || fragment.last() != Some(&u16::from(b')'))
-    {
-        return None;
-    }
-    // INTEROP: Browsers require the view functions and their separators to be adjacent.
-    let attributes = &fragment[prefix.len()..fragment.len() - 1];
-    if attributes.is_empty() {
+    if !ascii_token_equals(fragment.get(..prefix.len())?, prefix) {
         return None;
     }
 
-    // "SVGViewAttributes ::= SVGViewAttribute | SVGViewAttribute ';' SVGViewAttributes"
-    // "SVGViewAttribute ::= viewBoxSpec | preserveAspectRatioSpec | transformSpec | zoomAndPanSpec"
+    // INTEROP: Chromium and WebKit accept one optional semicolon after each view function and
+    //          stop parsing at the end of svgView(). Whitespace between functions is invalid.
+    let mut attributes = &fragment[prefix.len()..];
     let mut view_box = None;
-    for attribute in attributes.split(|unit| *unit == u16::from(b';')) {
-        let open_paren = attribute.iter().position(|unit| *unit == u16::from(b'('))?;
-        if open_paren == 0 || attribute.last() != Some(&u16::from(b')')) {
-            return None;
-        }
-        let name = &attribute[..open_paren];
-        let value = &attribute[open_paren + 1..attribute.len() - 1];
+    while attributes.first() != Some(&u16::from(b')')) {
+        let open_paren = attributes.iter().position(|unit| *unit == u16::from(b'('))?;
+        let name = &attributes[..open_paren];
+        let arguments = &attributes[open_paren + 1..];
+        // NB: A transform list can contain its own parenthesized arguments.
+        let mut depth = 1usize;
+        let close_paren = arguments.iter().position(|&unit| {
+            if unit == u16::from(b'(') {
+                depth += 1;
+            } else if unit == u16::from(b')') {
+                depth -= 1;
+            }
+            depth == 0
+        })?;
+        let value = &arguments[..close_paren];
         if ascii_token_equals(name, b"viewBox") {
             // INTEROP: Chromium and WebKit require the closing parenthesis immediately after the height.
             if value.last().copied().is_some_and(is_whitespace) {
@@ -531,6 +532,11 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
             }
         } else {
             return None;
+        }
+
+        attributes = &arguments[close_paren + 1..];
+        if attributes.first() == Some(&u16::from(b';')) {
+            attributes = &attributes[1..];
         }
     }
     Some(view_box)
