@@ -62,11 +62,11 @@ fn parse_number_optional_number(input: Input<'_>) -> Option<(f32, Option<f32>)> 
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
     let first = parser.parse_number().ok()?;
-    parser.parse_whitespace();
+    // INTEROP: Chromium and WebKit accept a comma after a single number, even with no second number.
+    parser.parse_optional_comma_whitespace();
     if parser.done() {
         return Some((first, None));
     }
-    parser.parse_optional_comma_whitespace();
     let second = parser.parse_number().ok()?;
     parser.parse_whitespace();
     parser.done().then_some((first, Some(second)))
@@ -155,17 +155,14 @@ fn parse_preserve_aspect_ratio(input: Input<'_>) -> Option<(u8, u8)> {
 // https://drafts.fxtf.org/filter-effects-1/#element-attrdef-fecomponenttransfer-tablevalues
 fn parse_table_values(input: Input<'_>) -> Vec<f32> {
     let mut parser = Parser::new(input);
+    parser.parse_whitespace();
     let mut values = Vec::new();
     while !parser.done() {
-        parser.parse_whitespace();
         let Ok(value) = parser.parse_number() else {
             return Vec::new();
         };
         values.push(value);
-        parser.parse_whitespace();
-        if parser.current_ascii() == Some(b',') {
-            parser.consume();
-        }
+        parser.parse_optional_comma_whitespace();
     }
     values
 }
@@ -592,7 +589,7 @@ mod tests {
         assert_eq!(parse_number_optional_number(input(" 3 ")), Some((3.0, None)));
         assert_eq!(parse_number_optional_number(input("3, 4")), Some((3.0, Some(4.0))));
         assert_eq!(parse_number_optional_number(input("3 abc")), None);
-        assert_eq!(parse_number_optional_number(input("3,")), None);
+        assert_eq!(parse_number_optional_number(input("3,")), Some((3.0, None)));
     }
 
     #[test]
@@ -605,7 +602,7 @@ mod tests {
         assert_eq!(parse_table_values(input("1, 2 3")), vec![1.0, 2.0, 3.0]);
         assert_eq!(parse_table_values(input(" 1 ")), vec![1.0]);
         assert_eq!(parse_table_values(input("1,")), vec![1.0]);
-        assert_eq!(parse_table_values(input("1, ")), Vec::<f32>::new());
+        assert_eq!(parse_table_values(input("1, ")), vec![1.0]);
         assert_eq!(parse_table_values(input(".5, 1e2")), vec![0.5, 100.0]);
         assert_eq!(parse_table_values(input("1,,2")), Vec::<f32>::new());
         assert_eq!(parse_table_values(input("-1, +2")), vec![-1.0, 2.0]);

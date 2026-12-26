@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const svg = "http://www.w3.org/2000/svg";
+        const blur = document.createElementNS(svg, "feGaussianBlur");
+        const transfer = document.createElementNS(svg, "feFuncR");
+        for (const value of ["3", "3,", "3, ", "3 \t,\n", "3, 4", "3, 4,", "3, 4, ", "3,,4", ",3"]) {
+            blur.setAttribute("stdDeviation", value);
+            transfer.setAttribute("tableValues", value);
+            const deviation = [blur.stdDeviationX.baseVal, blur.stdDeviationY.baseVal];
+            const table = Array.from(transfer.tableValues.baseVal, number => number.value);
+            println(`${JSON.stringify(value)}: stdDeviation [${deviation}]`);
+            println(`${JSON.stringify(value)}: tableValues [${table}]`);
+        }
+    });
+</script>
