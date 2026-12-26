@@ -2655,10 +2655,9 @@ impl RegExpPrototype {
             limit = limit_value.to_u32(vm)?;
         }
 
-        let array = Array::create(vm, realm, 0, None).must();
-
+        let mut substrings = SubstringList::new(vm);
         if limit == 0 {
-            return Ok(Some(Value::from_object(array)));
+            return Ok(Some(substrings.into_array(vm, realm)));
         }
 
         let string_data = string.utf16_string();
@@ -2672,12 +2671,11 @@ impl RegExpPrototype {
                 return Err(Stop::BacktrackLimitExceeded(StateAtLimit::default()));
             }
             if empty_result != MatchResult::Match {
-                array.indexed_put(0, Value::from_string(string), DEFAULT_ATTRIBUTES);
+                substrings.push(string);
             }
-            return Ok(Some(Value::from_object(array)));
+            return Ok(Some(substrings.into_array(vm, realm)));
         }
 
-        let mut array_length: u32 = 0;
         let mut last_match_end: usize = 0;
         let mut next_search_from: usize = 0;
         let n_capture_groups = compiled_regex.capture_count();
@@ -2704,12 +2702,12 @@ impl RegExpPrototype {
                 if matched.end() == last_match_end {
                     continue;
                 }
-                array.indexed_put(
-                    array_length,
-                    substring(vm, string, last_match_end, matched.start() - last_match_end),
-                    DEFAULT_ATTRIBUTES,
-                );
-                array_length += 1;
+                substrings.push(PrimitiveString::create_from_substring(
+                    vm,
+                    string,
+                    last_match_end,
+                    matched.start() - last_match_end,
+                ));
                 last_match_end = matched.end();
             }
             if need_legacy && let Some(matched) = last_match {
@@ -2721,13 +2719,17 @@ impl RegExpPrototype {
                     &legacy_capture_slots(&compiled_regex, 0),
                 );
             }
-            array.indexed_put(
-                array_length,
-                substring(vm, string, last_match_end, size - last_match_end),
-                DEFAULT_ATTRIBUTES,
-            );
-            return Ok(Some(Value::from_object(array)));
+            substrings.push(PrimitiveString::create_from_substring(
+                vm,
+                string,
+                last_match_end,
+                size - last_match_end,
+            ));
+            return Ok(Some(substrings.into_array(vm, realm)));
         }
+
+        let array = Array::create(vm, realm, 0, None).must();
+        let mut array_length: u32 = 0;
 
         // NB: The steps set the legacy static properties at each match. Only those of the last match can be seen, so they
         //     are set once matching can no longer stop, and left to Stop::throw() where it does (see `LegacyMatch`).
