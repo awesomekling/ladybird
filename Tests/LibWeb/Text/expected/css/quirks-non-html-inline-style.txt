@@ -1,0 +1,14 @@
+CSS1Compat
+Style rule: (empty)
+div markup: (empty)
+div cssText: (empty)
+div setters: (empty)
+div attribute: (empty)
+rect markup: width: 15px; color: rgb(255, 0, 0);
+rect cssText: padding: 20px; color: rgb(0, 1, 35);
+rect setters: padding: 20px; color: rgb(17, 34, 51); width: 21px;
+rect attribute: width: 22px; color: rgb(170, 187, 204);
+math markup: width: 15px; color: rgb(255, 0, 0);
+math cssText: padding: 20px; color: rgb(0, 1, 35);
+math setters: padding: 20px; color: rgb(17, 34, 51); width: 21px;
+math attribute: width: 22px; color: rgb(170, 187, 204);

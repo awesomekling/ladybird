@@ -85,7 +85,7 @@ double Parser::source_size_in_pixels(Utf16View source, double const* auto_width)
 
 bool Parser::in_quirks_mode() const
 {
-    return m_document ? m_document->in_quirks_mode() : false;
+    return m_parsing_mode == ParsingMode::Quirks || (m_document && m_document->in_quirks_mode());
 }
 
 bool Parser::is_parsing_svg_presentation_attribute() const

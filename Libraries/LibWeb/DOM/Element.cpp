@@ -1498,14 +1498,15 @@ void Element::set_inline_style_declarations_from_text(Utf16View text, bool text_
     }
     // NB: Elements that write the same text share its block, which an edit through CSSOM replaces rather than changes.
     auto& inline_style_blocks = document().inline_style_blocks();
-    bool quirks = document().in_quirks_mode();
+    // INTEROP: Chromium and WebKit parse inline styles on non-HTML elements in quirks mode.
+    bool quirks = !is_html_element() || document().in_quirks_mode();
     if (!text.is_empty()) {
         if (auto* shared = inline_style_blocks.find(text, quirks)) {
             RustFFI::rust_dom_element_set_inline_declarations(this, shared, text_is_value);
             return;
         }
     }
-    CSS::Parser::ParsingParams parsing_params { document() };
+    CSS::Parser::ParsingParams parsing_params { document(), quirks ? CSS::Parser::ParsingMode::Quirks : CSS::Parser::ParsingMode::Normal };
     parsing_params.rule_context.append(CSS::Parser::RuleContext::Style);
     // NB: Only a block whose parse reported nothing is shared, so that a hit never hides a report.
     bool parsed_cleanly = false;

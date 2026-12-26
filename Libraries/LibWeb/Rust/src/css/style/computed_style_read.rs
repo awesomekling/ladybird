@@ -1161,7 +1161,9 @@ pub mod inline_style {
 
     /// Whether the text of the inline style of the element is parsed in quirks mode.
     pub fn in_quirks_mode(cx: impl OnMainThread, element: &NodeCell) -> bool {
-        bindings::node(cx, element).document().document_core().in_quirks_mode()
+        // INTEROP: Match the mode used by Element::set_inline_style_declarations_from_text.
+        let element = bindings::node(cx, element);
+        !element.class_id().is_a(NodeClassId::HTMLElement) || element.document_core().in_quirks_mode()
     }
 
     pub fn prepare_to_update_style_attribute(cx: impl OnMainThread, element: &NodeCell) {

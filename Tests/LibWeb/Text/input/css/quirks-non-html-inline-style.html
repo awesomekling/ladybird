@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<style>
+    rect, math { width: 15; color: f00; }
+</style>
+<div style="width: 16; color: f00"></div>
+<svg><rect style="width: 15; color: f00" /></svg>
+<math style="width: 15; color: f00"></math>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        println(document.compatMode);
+        println(`Style rule: ${document.styleSheets[0].cssRules[0].style.cssText || "(empty)"}`);
+        for (const name of ["div", "rect", "math"]) {
+            const element = document.querySelector(name);
+            const style = element.style;
+            println(`${name} markup: ${style.cssText || "(empty)"}`);
+
+            style.cssText = "padding: 20; color: 123";
+            println(`${name} cssText: ${style.cssText || "(empty)"}`);
+            style.width = "21";
+            style.setProperty("color", "123");
+            println(`${name} setters: ${style.cssText || "(empty)"}`);
+            element.setAttribute("style", "width: 22; color: abc; border: 2 solid red");
+            println(`${name} attribute: ${style.cssText || "(empty)"}`);
+        }
+    });
+</script>
