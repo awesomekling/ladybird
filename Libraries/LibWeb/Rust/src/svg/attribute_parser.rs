@@ -487,9 +487,7 @@ pub fn parse_svg_transform(input: ak::Utf16StringUnits<'_>) -> Option<Vec<(u8, [
     })
 }
 
-/// The view box that an SVG view specification gives, if `fragment` is one: the fragment is no view specification at
-/// all when it doesn't follow the grammar, names an attribute more than once, or holds an attribute value that doesn't
-/// parse.
+/// The view box of a valid SVG view specification, which can itself omit the view box.
 /// https://svgwg.org/svg2-draft/linking.html#SVGFragmentIdentifiersDefinitions
 pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 4]>> {
     // "SVGViewSpec ::= 'svgView(' SVGViewAttributes ')'"
@@ -509,7 +507,6 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
     // "SVGViewAttributes ::= SVGViewAttribute | SVGViewAttribute ';' SVGViewAttributes"
     // "SVGViewAttribute ::= viewBoxSpec | preserveAspectRatioSpec | transformSpec | zoomAndPanSpec"
     let mut view_box = None;
-    let mut seen = [false; 4];
     for attribute in attributes.split(|unit| *unit == u16::from(b';')) {
         let open_paren = attribute.iter().position(|unit| *unit == u16::from(b'('))?;
         if open_paren == 0 || attribute.last() != Some(&u16::from(b')')) {
@@ -517,29 +514,24 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
         }
         let name = &attribute[..open_paren];
         let value = &attribute[open_paren + 1..attribute.len() - 1];
-        let (index, value_parses) = if ascii_token_equals(name, b"viewBox") {
+        if ascii_token_equals(name, b"viewBox") {
             // INTEROP: Chromium and WebKit require the closing parenthesis immediately after the height.
             if value.last().copied().is_some_and(is_whitespace) {
                 return None;
             }
-            view_box = parse_view_box(Input::Utf16(value));
-            (0, view_box.is_some())
+            // INTEROP: Chromium and WebKit allow repeated view attributes and use the last viewBox.
+            view_box = Some(parse_view_box(Input::Utf16(value))?);
         } else if ascii_token_equals(name, b"preserveAspectRatio") {
-            (1, parse_preserve_aspect_ratio(Input::Utf16(value)).is_some())
+            parse_preserve_aspect_ratio(Input::Utf16(value))?;
         } else if ascii_token_equals(name, b"transform") {
-            (2, parse_transform(Input::Utf16(value)).is_some())
+            parse_transform(Input::Utf16(value))?;
         } else if ascii_token_equals(name, b"zoomAndPan") {
-            (
-                3,
-                ascii_token_equals(value, b"disable") || ascii_token_equals(value, b"magnify"),
-            )
+            if !ascii_token_equals(value, b"disable") && !ascii_token_equals(value, b"magnify") {
+                return None;
+            }
         } else {
             return None;
-        };
-        if seen[index] || !value_parses {
-            return None;
         }
-        seen[index] = true;
     }
     Some(view_box)
 }
