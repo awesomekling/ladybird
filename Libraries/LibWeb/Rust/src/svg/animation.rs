@@ -23,8 +23,8 @@ use smallvec::SmallVec;
 
 use super::attribute_parser::{
     TRANSFORM_ROTATE, TRANSFORM_SCALE, TRANSFORM_SKEW_X, TRANSFORM_SKEW_Y, TRANSFORM_TRANSLATE, Transform,
-    animation_transform, parse_offset_value_in_milliseconds, parse_svg_clock_value_in_milliseconds,
-    parse_svg_number_percentage, parse_svg_transform, transform_matrix,
+    animation_transform, parse_offset_value_in_milliseconds, parse_svg_clock_value_in_milliseconds, parse_svg_number,
+    parse_svg_transform, transform_matrix,
 };
 use super::parser::{Input, Parser};
 use super::path_parser::parse_utf16_path;
@@ -1933,9 +1933,7 @@ fn motion_rotation(main_thread: &MainThread<'_>, element: NodeRef) -> MotionRota
     // <number>
     //     Indicates that the target element has a constant rotation transformation applied to it, where the rotation
     //     angle is the specified number of degrees.
-    if let Some((degrees, false)) = parse_svg_number_percentage(rotate)
-        && degrees.is_finite()
-    {
+    if let Some(degrees) = parse_svg_number(rotate) {
         return MotionRotation {
             follows_direction: false,
             degrees: f64::from(degrees),
