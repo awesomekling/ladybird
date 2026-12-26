@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<svg><rect><set attributeName="fill" to="green" /></rect></svg>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const animation = document.querySelector("set");
+        for (const value of [
+            "+1:00", "+01:00", "01:+2:03", "+01:02:03", "-1:02:03", "-1:00", "01:-1:03",
+            "01: 2:03", "01:2 :03", "1 :02:03", "0 1:02:03", "1 :03", " 1:03", "01:60:03", "60:00",
+        ]) {
+            animation.setAttribute("dur", value);
+            try {
+                println(`${JSON.stringify(value)}: ${animation.getSimpleDuration()}`);
+            } catch (error) {
+                println(`${JSON.stringify(value)}: ${error.name}`);
+            }
+        }
+    });
+</script>

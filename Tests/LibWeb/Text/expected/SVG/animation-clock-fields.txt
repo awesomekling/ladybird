@@ -1,0 +1,15 @@
+"+1:00": 60
+"+01:00": NotSupportedError
+"01:+2:03": 3723
+"+01:02:03": 3723
+"-1:02:03": NotSupportedError
+"-1:00": NotSupportedError
+"01:-1:03": NotSupportedError
+"01: 2:03": 3723
+"01:2 :03": 3723
+"1 :02:03": 3723
+"0 1:02:03": NotSupportedError
+"1 :03": 63
+" 1:03": NotSupportedError
+"01:60:03": NotSupportedError
+"60:00": NotSupportedError

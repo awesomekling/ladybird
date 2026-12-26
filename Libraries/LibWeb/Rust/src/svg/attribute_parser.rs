@@ -286,17 +286,23 @@ fn parse_view_box(input: Input<'_>) -> Option<[f64; 4]> {
     (parser.done() && values[2] >= 0.0 && values[3] >= 0.0).then_some(values)
 }
 
-fn is_digits(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+// INTEROP: Chromium and WebKit parse hours and minutes as unsigned integers,
+//          accepting a leading plus and trimming whitespace within each field.
+fn parse_clock_integer(value: &str) -> Option<f64> {
+    value
+        .trim_matches(is_clock_whitespace)
+        .parse::<u32>()
+        .ok()
+        .map(f64::from)
 }
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
 // Minutes ::= 2DIGIT; range from 00 to 59
 fn parse_minutes(value: &str) -> Option<f64> {
-    if value.len() != 2 || !is_digits(value) {
+    if value.len() != 2 {
         return None;
     }
-    let value = value.parse().ok()?;
+    let value = parse_clock_integer(value)?;
     (value < 60.0).then_some(value)
 }
 
@@ -332,41 +338,33 @@ fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
         }
     };
     let clock_value = clock_value.trim_matches(is_clock_whitespace);
-    let fields = clock_value.split(':').collect::<Vec<_>>();
-    let seconds = match fields.as_slice() {
+    if let Some((hours_and_minutes, seconds)) = clock_value.rsplit_once(':') {
         // Full-clock-val ::= Hours ":" Minutes ":" Seconds ("." Fraction)?
         // Hours ::= DIGIT+; any positive number
-        [hours, minutes, seconds] => {
-            if !is_digits(hours) {
-                return None;
-            }
-            hours.parse::<f64>().ok()? * 3600.0
-                + parse_minutes(minutes)? * 60.0
-                + parse_seconds_with_optional_fraction(seconds)?
-        }
         // Partial-clock-val ::= Minutes ":" Seconds ("." Fraction)?
-        [minutes, seconds] => parse_minutes(minutes)? * 60.0 + parse_seconds_with_optional_fraction(seconds)?,
-        // Timecount-val ::= Timecount ("." Fraction)? (Metric)?
-        // Metric ::= "h" | "min" | "s" | "ms"
-        // For Timecount values, the default metric suffix is "s" (for seconds).
-        [timecount] => {
-            let (timecount, milliseconds_per_unit) =
-                [("h", 3_600_000.0), ("min", 60_000.0), ("ms", 1.0), ("s", 1000.0)]
-                    .into_iter()
-                    .find_map(|(metric, milliseconds_per_unit)| {
-                        timecount
-                            .strip_suffix(metric)
-                            .map(|timecount| (timecount, milliseconds_per_unit))
-                    })
-                    .unwrap_or((timecount, 1000.0));
-            // INTEROP: Chromium and WebKit parse timecounts as floating-point numbers, including
-            //          fractions without a leading zero and scientific notation.
-            let milliseconds = timecount.parse::<f64>().ok()? * milliseconds_per_unit;
-            return (milliseconds.is_finite() && milliseconds >= 0.0).then_some(milliseconds);
-        }
-        _ => return None,
-    };
-    Some(seconds * 1000.0)
+        let (hours, minutes) = match hours_and_minutes.split_once(':') {
+            Some((hours, minutes)) => (parse_clock_integer(hours)?, minutes),
+            None => (0.0, hours_and_minutes),
+        };
+        let seconds = hours * 3600.0 + parse_minutes(minutes)? * 60.0 + parse_seconds_with_optional_fraction(seconds)?;
+        return Some(seconds * 1000.0);
+    }
+
+    // Timecount-val ::= Timecount ("." Fraction)? (Metric)?
+    // Metric ::= "h" | "min" | "s" | "ms"
+    // For Timecount values, the default metric suffix is "s" (for seconds).
+    let (timecount, milliseconds_per_unit) = [("h", 3_600_000.0), ("min", 60_000.0), ("ms", 1.0), ("s", 1000.0)]
+        .into_iter()
+        .find_map(|(metric, milliseconds_per_unit)| {
+            clock_value
+                .strip_suffix(metric)
+                .map(|timecount| (timecount, milliseconds_per_unit))
+        })
+        .unwrap_or((clock_value, 1000.0));
+    // INTEROP: Chromium and WebKit parse timecounts as floating-point numbers, including
+    //          fractions without a leading zero and scientific notation.
+    let milliseconds = timecount.parse::<f64>().ok()? * milliseconds_per_unit;
+    (milliseconds.is_finite() && milliseconds >= 0.0).then_some(milliseconds)
 }
 
 fn is_whitespace(unit: u16) -> bool {
