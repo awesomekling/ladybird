@@ -2913,6 +2913,7 @@ fn evaluate_style_range(
 fn has_comparison(values: &[ComponentValue]) -> bool {
     values
         .iter()
+        .take_while(|value| !value.is_colon())
         .any(|value| value.is_delim(b'<') || value.is_delim(b'>') || value.is_delim(b'='))
 }
 
