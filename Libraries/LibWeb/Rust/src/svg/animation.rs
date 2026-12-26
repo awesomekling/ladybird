@@ -64,7 +64,7 @@ use crate::dom::strings::{BorrowedString, units_equal_ascii};
 use crate::dom::svg_geometry_element::equivalent_path_vertices;
 use crate::dom::svg_graphics_element::{outermost_svg_element, owner_svg_element};
 use crate::html::hyperlink::xlink_href_value;
-use crate::html::microsyntaxes::code_units;
+use crate::html::microsyntaxes::{code_units, is_ascii_digit};
 use crate::html::presentational_hints::{attribute, attribute_in_no_namespace, in_quirks_mode};
 use crate::stage::{MainThread, OnMainThread};
 
@@ -710,6 +710,11 @@ fn parse_offset_value_in_milliseconds(value: &[u16]) -> Option<f64> {
         Some(&sign) if sign == u16::from(b'+') => (1.0, &value[1..]),
         _ => (1.0, value),
     };
+    // INTEROP: The sign must be followed immediately by the clock value, without whitespace or another sign.
+    let first = *clock_value.first()?;
+    if !is_ascii_digit(first) && first != u16::from(b'.') {
+        return None;
+    }
     parse_svg_clock_value_in_milliseconds(Utf16StringUnits::Utf16(clock_value)).map(|clock_value| sign * clock_value)
 }
 

@@ -291,18 +291,6 @@ fn is_digits(value: &str) -> bool {
 }
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
-// Timecount ::= DIGIT+
-// Fraction ::= DIGIT+
-// NB: This parses a Timecount ("." Fraction)?, which also matches a Seconds ("." Fraction)?.
-fn parse_digits_with_optional_fraction(value: &str) -> Option<f64> {
-    let (integer, fraction) = value.split_once('.').unwrap_or((value, "0"));
-    if !is_digits(integer) || !is_digits(fraction) {
-        return None;
-    }
-    value.parse().ok()
-}
-
-// https://svgwg.org/specs/animations/#ClockValueSyntax
 // Minutes ::= 2DIGIT; range from 00 to 59
 // Seconds ::= 2DIGIT; range from 00 to 59
 fn parse_minutes_or_seconds(value: &str) -> Option<f64> {
@@ -316,9 +304,14 @@ fn parse_minutes_or_seconds(value: &str) -> Option<f64> {
 // https://svgwg.org/specs/animations/#ClockValueSyntax
 // Seconds ("." Fraction)?
 fn parse_seconds_with_optional_fraction(value: &str) -> Option<f64> {
-    let (seconds, _) = value.split_once('.').unwrap_or((value, ""));
+    let Some((seconds, fraction)) = value.split_once('.') else {
+        return parse_minutes_or_seconds(value);
+    };
     parse_minutes_or_seconds(seconds)?;
-    parse_digits_with_optional_fraction(value)
+    if !is_digits(fraction) {
+        return None;
+    }
+    value.parse().ok()
 }
 
 // https://svgwg.org/specs/animations/#ClockValueSyntax
@@ -362,7 +355,10 @@ fn parse_clock_value_in_milliseconds(input: Input<'_>) -> Option<f64> {
                             .map(|timecount| (timecount, milliseconds_per_unit))
                     })
                     .unwrap_or((timecount, 1000.0));
-            return Some(parse_digits_with_optional_fraction(timecount)? * milliseconds_per_unit);
+            // INTEROP: Chromium and WebKit parse timecounts as floating-point numbers, including
+            //          fractions without a leading zero and scientific notation.
+            let milliseconds = timecount.parse::<f64>().ok()? * milliseconds_per_unit;
+            return (milliseconds.is_finite() && milliseconds >= 0.0).then_some(milliseconds);
         }
         _ => return None,
     };
@@ -655,8 +651,8 @@ mod tests {
 
         assert_eq!(milliseconds(""), None);
         assert_eq!(milliseconds("2 s"), None);
-        assert_eq!(milliseconds(".5s"), None);
-        assert_eq!(milliseconds("1."), None);
+        assert_eq!(milliseconds(".5s"), Some(500.0));
+        assert_eq!(milliseconds("1."), Some(1000.0));
         assert_eq!(milliseconds("-1s"), None);
         assert_eq!(milliseconds("1sec"), None);
         assert_eq!(milliseconds("indefinite"), None);
