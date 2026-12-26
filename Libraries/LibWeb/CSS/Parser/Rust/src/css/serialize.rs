@@ -1660,54 +1660,39 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                 }
             }
             if *property == property_id::SCALE {
-                // Numbers, percentages, and resolvable calculations serialize as plain numbers.
-                let resolve = |index: usize| -> Option<TextSink> {
-                    match entry_data(index) {
-                        None => None,
-                        Some(StyleValueData::Number { value }) => {
-                            let mut resolved = TextSink::new();
-                            serialize_a_number(&mut resolved, *value, mode);
-                            Some(resolved)
-                        }
-                        Some(StyleValueData::Percentage { value }) => {
-                            let mut resolved = TextSink::new();
-                            serialize_a_number(&mut resolved, value * 0.01, mode);
-                            Some(resolved)
-                        }
-                        Some(value) => {
-                            let mut resolved = TextSink::new();
-                            if let Some(number) = crate::css::calc::resolve_calculated_number_without_context(value)
-                                .or_else(|| {
-                                    crate::css::calc::resolve_calculated_percentage_without_context(value)
-                                        .map(|percentage| percentage * 0.01)
-                                })
-                            {
-                                serialize_a_number(&mut resolved, number, mode);
-                            } else {
-                                serialize_style_value(&mut resolved, value, mode);
-                            }
-                            Some(resolved)
-                        }
+                let component = |value: &StyleValueData| {
+                    let mut serialized = TextSink::new();
+                    if let StyleValueData::Percentage { value } = value {
+                        serialize_a_number(&mut serialized, value * 0.01, mode);
+                    } else if mode.is_resolved()
+                        && let Some(number) = crate::css::calc::resolve_calculated_number_without_context(value)
+                            .or_else(|| {
+                                crate::css::calc::resolve_calculated_percentage_without_context(value)
+                                    .map(|percentage| percentage * 0.01)
+                            })
+                    {
+                        serialize_a_number(&mut serialized, number, mode);
+                    } else {
+                        serialize_style_value(&mut serialized, value, mode);
                     }
+                    serialized
                 };
-                let (Some(x), Some(y)) = (resolve(0), resolve(1)) else {
-                    unreachable!("Transformation style values must have valid value graphs");
-                };
-                let z = match entries.len() {
-                    3 if !matches!(entry_data(2), Some(StyleValueData::Number { value: v }) if *v == 1.0) => resolve(2),
-                    _ => None,
-                };
+                let x = component(entries[0].data());
                 sink.push_sink(&x);
-                let z_is_one = z.as_ref().is_none_or(|z| sink_is_ascii_str(z, "1"));
-                if !x.content_equals(&y) || !z_is_one {
+                let Some(y) = entry_data(1) else {
+                    return;
+                };
+                let explicit_calculation = !mode.is_resolved()
+                    && !matches!(y, StyleValueData::Number { .. } | StyleValueData::Percentage { .. });
+                let y = component(y);
+                let z = entry_data(2).map(component).filter(|z| !sink_is_ascii_str(z, "1"));
+                if explicit_calculation || !x.content_equals(&y) || z.is_some() {
                     sink.push_ascii(" ");
                     sink.push_sink(&y);
                 }
-                if let Some(z) = &z
-                    && !sink_is_ascii_str(z, "1")
-                {
+                if let Some(z) = z {
                     sink.push_ascii(" ");
-                    sink.push_sink(z);
+                    sink.push_sink(&z);
                 }
                 return;
             }

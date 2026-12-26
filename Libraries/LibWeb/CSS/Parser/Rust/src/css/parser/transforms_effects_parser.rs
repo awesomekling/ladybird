@@ -325,13 +325,12 @@ fn parse_scale(context: &ParseContext, property: u16, values: &[ComponentValue])
     if !(1..=3).contains(&values.len()) {
         return None;
     }
-    let mut parsed = values
+    // INTEROP: Chromium and WebKit preserve an explicit calculated Y component even when it equals X.
+    //          Keep the number of specified components until serialization.
+    let parsed = values
         .into_iter()
         .map(|value| parse_number_percentage_argument(context, property, value))
         .collect::<Option<Vec<_>>>()?;
-    if parsed.len() == 1 {
-        parsed.push(parsed[0].clone());
-    }
     let function = if parsed.len() == 3 {
         transform_function::SCALE3D
     } else {

@@ -1172,10 +1172,10 @@ fn decode_scale_components(value: &StyleValueData) -> Option<Vec<f64>> {
         return None;
     };
     let TransformationPayload { values, .. } = &**transformation_payload;
-    if !matches!(values.as_slice().len(), 2 | 3) {
+    if !matches!(values.as_slice().len(), 1..=3) {
         return None;
     }
-    values
+    let mut components = values
         .as_slice()
         .iter()
         .map(|value| match value.data() {
@@ -1189,7 +1189,11 @@ fn decode_scale_components(value: &StyleValueData) -> Option<Vec<f64>> {
             }
             _ => None,
         })
-        .collect::<Option<Vec<_>>>()
+        .collect::<Option<Vec<_>>>()?;
+    if components.len() == 1 {
+        components.push(components[0]);
+    }
+    Some(components)
 }
 
 fn interpolate_scale(from: &StyleValueData, to: &StyleValueData, delta: f64) -> AnimationValueResult {
