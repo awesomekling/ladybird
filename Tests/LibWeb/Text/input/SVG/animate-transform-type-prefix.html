@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<svg>
+    <g><animateTransform attributeName="transform" type="translate" values="5 6;5 6" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="translateX" values="5 6;5 6" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="scale3d" values="2 3;2 3" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="rotate " values="90;90" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="skewX " values="45;45" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="skewY " values="45;45" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type=" scale" values="2;2" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="Scale" values="2;2" dur="4s" /></g>
+    <g><animateTransform attributeName="transform" type="scal" values="2;2" dur="4s" /></g>
+</svg>
+<script>
+    asyncTest(async done => {
+        await new Promise(resolve => window.addEventListener("load", resolve));
+        await new Promise(requestAnimationFrame);
+        const svg = document.querySelector("svg");
+        svg.pauseAnimations();
+        svg.setCurrentTime(1);
+        for (const group of svg.children) {
+            const type = group.firstElementChild.getAttribute("type");
+            const { a, b, c, d, e, f } = group.getCTM();
+            println(`"${type}": ${[a, b, c, d, e, f].map(Math.round).join(", ")}`);
+        }
+        done();
+    });
+</script>

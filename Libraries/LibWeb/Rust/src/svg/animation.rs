@@ -62,7 +62,7 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::rare_extras::{ensure_svg_extras, svg_extras};
 use crate::dom::rooted_nodes::with_rooted_nodes;
-use crate::dom::strings::{BorrowedString, units_equal_ascii};
+use crate::dom::strings::{BorrowedString, units_equal_ascii, units_start_with_ascii};
 use crate::dom::svg_geometry_element::equivalent_path_vertices;
 use crate::dom::svg_graphics_element::{outermost_svg_element, owner_svg_element};
 use crate::html::hyperlink::xlink_href_value;
@@ -1536,7 +1536,8 @@ fn transform_keyframes(
                 ("skewY", TRANSFORM_SKEW_Y),
             ]
             .into_iter()
-            .find(|(keyword, _)| units_equal_ascii(name, keyword))?
+            // INTEROP: Chromium and WebKit recognize a transform name at the start of the type attribute.
+            .find(|(keyword, _)| units_start_with_ascii(name, keyword))?
             .1
         }
     };
