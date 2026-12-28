@@ -119,6 +119,22 @@ test("local environments and uninitialized captured bindings preserve their beha
     expect(object.value).toBe(1);
 });
 
+test("functions with captured variables of their own speculate on the bindings outside only", () => {
+    var object = { value: 1 };
+    const outside = object;
+    function read(own, replacement) {
+        const readOwn = () => own.value;
+        const before = object.value;
+        if (replacement) object = replacement;
+        return [readOwn(), before, object.value, object === outside];
+    }
+    compileCaptured(read, f => f({ value: 10 }));
+    expect(read({ value: 11 })).toEqual([11, 1, 1, true]);
+    expect(read({ value: 12 }, { value: 2 })).toEqual([12, 1, 2, false]);
+    expect(read({ value: 13 })).toEqual([13, 2, 2, false]);
+    expect(read(object)).toEqual([2, 2, 2, false]);
+});
+
 // NB: The factories come from new Function, so that each run of a test (see LIBJS_TEST_REPEAT) has new functions
 //     whose closures it counts from zero.
 function readerFactory() {

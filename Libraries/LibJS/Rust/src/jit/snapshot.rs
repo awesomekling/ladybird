@@ -1815,8 +1815,8 @@ impl SnapshotBuilder<'_> {
     }
 
     /// Object values of captured bindings of functions whose lexical environment is always their closure's
-    /// environment, while the function has no other closure, so that every frame running the code sees these
-    /// bindings. Their loads are guarded, so a reassignment or a closure created later can change the value safely.
+    /// environment or the function environment of the call in front of it, while the function has no other closure,
+    /// so that every frame running the code sees these bindings. Their loads are guarded, so a reassignment or a closure created later can change the value safely.
     /// A binding whose guard failed at any of its loads changes, so none of its loads speculates on it again.
     fn captured_bindings(
         &mut self,
@@ -1824,9 +1824,11 @@ impl SnapshotBuilder<'_> {
         executable: Gc<Executable>,
         realm: Gc<Realm>,
     ) -> List<(EnvironmentCoordinate, GlobalValueSnapshot)> {
-        if function.allocates_function_environment() || function.shared_data().closure_count() != ClosureCount::One {
+        if function.shared_data().closure_count() != ClosureCount::One {
             return List::empty();
         }
+        // NB: The bindings of the function environment are new in each call.
+        let own_hops = u32::from(function.allocates_function_environment());
         let loads = executable
             .jit_state()
             .captured_binding_loads
@@ -1847,8 +1849,11 @@ impl SnapshotBuilder<'_> {
             if changed.contains(&coordinate) || is_captured {
                 continue;
             }
+            let Some(captured_hops) = coordinate.hops.checked_sub(own_hops) else {
+                continue;
+            };
             let mut environment = function.environment();
-            for _ in 0..coordinate.hops {
+            for _ in 0..captured_hops {
                 environment = environment.and_then(|environment| environment.outer_environment());
                 if environment.is_none() {
                     break;
