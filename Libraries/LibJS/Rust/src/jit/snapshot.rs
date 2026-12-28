@@ -17,12 +17,12 @@ use libjs_jit::snapshot::{
     AccessorFunctionSnapshot, CallFeedbackSnapshot, CellId, ClosureTemplateSnapshot, CompileOptions, ConstructTarget,
     DirectCallTarget, EnvironmentTemplateSnapshot, ExecutableSnapshot, FeedbackSnapshot, FieldDefinitionSnapshot,
     FieldInitializersSnapshot, ForwardedCallSnapshot, Forwarding, FunctionFrameFields, GlobalCacheSnapshot,
-    GlobalValueSnapshot, GlobalsSnapshot, ImportSnapshot, InlinedFunctionSnapshot, InliningLimits, Intrinsic,
-    KeyedFeedbackSnapshot, LexicalEnvironmentTemplateSnapshot, List, ModuleBindingSnapshot, NamespaceExportSnapshot,
-    NativeCallTarget, OrdinaryHasInstanceSnapshot, PrimitiveMethodSnapshot, PrimitiveReceiver, PrivateMethodSnapshot,
-    PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind, PropertyCacheSnapshot, ProxyGetSnapshot,
-    Row, ShapeSnapshot, Snapshot, SnapshotWriter, StressOptions, SuperBaseSnapshot, SuperConstructTarget,
-    TypedArraySnapshot,
+    GlobalValueSnapshot, GlobalsSnapshot, HeldFunctionSnapshot, ImportSnapshot, InlinedFunctionSnapshot,
+    InliningLimits, Intrinsic, KeyedFeedbackSnapshot, LexicalEnvironmentTemplateSnapshot, List, ModuleBindingSnapshot,
+    NamespaceExportSnapshot, NativeCallTarget, OrdinaryHasInstanceSnapshot, PrimitiveMethodSnapshot, PrimitiveReceiver,
+    PrivateMethodSnapshot, PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind,
+    PropertyCacheSnapshot, ProxyGetSnapshot, Row, ShapeSnapshot, Snapshot, SnapshotWriter, StressOptions,
+    SuperBaseSnapshot, SuperConstructTarget, TypedArraySnapshot,
 };
 
 use super::allocation::{
@@ -33,10 +33,12 @@ use super::code::{ImportLoads, InlinedFunction, SnapshotExecutable, speculated_c
 use super::helper_calls::{NATIVE_INTRINSICS, builtin_intrinsic, constructor_intrinsic};
 use super::tier_up::CompileTarget;
 use crate::bytecode::executable::{Executable, PropertyLookupCacheEntryData, PropertyLookupCacheTier};
-use crate::bytecode::feedback::{CallFeedbackForwarding, CallSite, call_feedback_flags, keyed_feedback_bits};
+use crate::bytecode::feedback::{
+    CallFeedbackForwarding, CallSite, ExecutableFeedback, call_feedback_flags, keyed_feedback_bits,
+};
 use crate::bytecode::instruction::instruction_length_from_bytes;
 use crate::bytecode::{instruction_at, op};
-use crate::fast_hash::HashMap;
+use crate::fast_hash::{HashMap, HashSet};
 use crate::gc::class::{Extends, GcCell};
 use crate::gc::defer_gc::{DeferGc, Deferred};
 use crate::gc::root::MarkedVec;
@@ -102,6 +104,14 @@ struct Entry {
     depth: u32,
 }
 
+/// The constants of one shape, and the offsets of the properties of such objects that inlining candidates load what a
+/// call of several functions calls from, with the first of these candidates.
+#[derive(Default)]
+struct HeldCallees {
+    holders: Vec<Gc<Object>>,
+    loads: Vec<(u32, Entry)>,
+}
+
 struct SnapshotBuilder<'vm> {
     vm: &'vm Vm,
     defer_gc: &'vm DeferGc<'vm>,
@@ -122,6 +132,11 @@ struct SnapshotBuilder<'vm> {
     /// inlining candidates they are get their indices.
     closure_samples: Vec<(u32, usize, Gc<EcmascriptFunctionObject>)>,
     sample_slots: SampleSlots,
+    /// The objects the code knows as constants, but for those with dictionary shapes.
+    constant_objects: HashSet<Gc<Object>>,
+    /// What finds `held_functions`, by the shape of their holders.
+    held_callees: HashMap<Gc<Shape>, HeldCallees>,
+    held_functions: Vec<HeldFunctionSnapshot>,
     /// The lexical environment templates of the compiled executable.
     lexical_environment_templates: List<Option<LexicalEnvironmentTemplateSnapshot>>,
     /// The environment templates of the direct calls of the executable whose snapshot is being made.
@@ -300,6 +315,40 @@ fn prototype_property_object(entry: &PropertyLookupCacheEntryData) -> Option<Gc<
     }
     let value = prototype_property_value(entry)?;
     value.is_object().then(|| value.as_object())
+}
+
+/// The loads of named properties whose values `executable` then calls, as the feedback slot of the call and the index of
+/// the property cache of the load. The load is the last one before the call in the bytecode that writes the callee, which
+/// may be another one than the call gets its callee from, so this only tells where to look.
+fn callee_loads(executable: &Executable) -> Vec<(usize, usize)> {
+    let bytecode = executable.bytecode();
+    let mut loads: Vec<(u8, usize)> = Vec::new();
+    let mut callee_loads = Vec::new();
+    let mut at = 0;
+    while let Some(&opcode) = bytecode.get(at) {
+        let pc = at as u32;
+        match OpCode::from_u8(opcode) {
+            Some(OpCode::GetById) => {
+                let get = instruction_at::<op::GetById>(executable, pc);
+                let dst = get.dst.0;
+                loads.retain(|(loaded, _)| *loaded != dst);
+                loads.push((dst, usize::from(get.cache)));
+            }
+            Some(OpCode::Call) => {
+                let call = instruction_at::<op::Call>(executable, pc);
+                let callee = call.callee.0;
+                if let Some((_, cache)) = loads.iter().find(|(loaded, _)| *loaded == callee) {
+                    callee_loads.push((usize::from(call.call_feedback), *cache));
+                }
+            }
+            _ => {}
+        }
+        let Ok(length) = instruction_length_from_bytes(opcode, bytecode, at) else {
+            break;
+        };
+        at += length;
+    }
+    callee_loads
 }
 
 /// Whether the own property an entry reads or writes is writable in the shape of the object, which makes it a data
@@ -833,6 +882,9 @@ impl SnapshotBuilder<'_> {
     /// since the code may call them after passing them on, which no call feedback of `caller` records.
     fn global_value(&mut self, value: Value, realm: Gc<Realm>, caller: Option<&Entry>) -> GlobalValueSnapshot {
         let cell = value.is_cell().then(|| value.as_cell());
+        if value.is_object() {
+            self.note_constant_object(value.as_object());
+        }
         GlobalValueSnapshot {
             bits: value.0,
             inline_executable: caller.and_then(|caller| self.inline_executable_index(cell, caller)),
@@ -1517,6 +1569,69 @@ impl SnapshotBuilder<'_> {
         )
     }
 
+    /// Notes that the code has `object` as a constant, which may hold functions that inlining candidates call.
+    fn note_constant_object(&mut self, object: Gc<Object>) {
+        let shape = object.shape();
+        if shape.is_dictionary() || !self.constant_objects.insert(object) {
+            return;
+        }
+        let of_shape = self.held_callees.entry(shape).or_default();
+        of_shape.holders.push(object);
+        for load in 0..of_shape.loads.len() {
+            let (offset, caller) = self.held_callees[&shape].loads[load];
+            self.add_held_function(object, offset, &caller);
+        }
+    }
+
+    /// Notes where the calls of `entry` that saw several functions load their callees from.
+    fn note_callee_loads(&mut self, entry: &Entry, feedback: &ExecutableFeedback) {
+        for (call, cache) in callee_loads(&entry.executable) {
+            if feedback.call()[call].flags.get() & call_feedback_flags::OTHER_FUNCTIONS == 0 {
+                continue;
+            }
+            for slot in entry.executable.property_lookup_caches()[cache].entries() {
+                let load = slot.get();
+                if load.entry_type == PropertyLookupCacheEntryType::GetOwnProperty
+                    && let Some(key) = load.shape
+                    && !key.shape.is_dictionary()
+                {
+                    self.note_callee_load(key.shape, load.property_offset, entry);
+                }
+            }
+        }
+    }
+
+    /// Notes that `caller`, an inlining candidate, loads what a call of several functions calls from the properties at
+    /// `offset` of objects with `shape`.
+    fn note_callee_load(&mut self, shape: Gc<Shape>, offset: u32, caller: &Entry) {
+        let of_shape = self.held_callees.entry(shape).or_default();
+        if of_shape.loads.iter().any(|(load, _)| *load == offset) {
+            return;
+        }
+        of_shape.loads.push((offset, *caller));
+        for holder in 0..of_shape.holders.len() {
+            let object = self.held_callees[&shape].holders[holder];
+            self.add_held_function(object, offset, caller);
+        }
+    }
+
+    /// Adds the function that `holder`, a constant, holds at `offset`, if it is one, for the calls of `caller`.
+    fn add_held_function(&mut self, holder: Gc<Object>, offset: u32, caller: &Entry) {
+        let value = holder.get_direct(offset);
+        if !value.is_object() || as_ecmascript_function_object(value.as_object()).is_none() {
+            return;
+        }
+        let direct_call = self.method_direct_call(value.as_object());
+        let row = HeldFunctionSnapshot {
+            holder: Value::from_object(holder).0,
+            offset,
+            function: self.cell(value.as_object()),
+            inline_executable: self.inline_executable_index(Some(value.as_cell()), caller),
+            direct_call: self.snapshot.add_optional(direct_call),
+        };
+        self.held_functions.push(row);
+    }
+
     /// The snapshot of an executable of the snapshot.
     fn executable_snapshot(&mut self, entry: &Entry) -> ExecutableSnapshot {
         let vm = self.vm;
@@ -1535,9 +1650,15 @@ impl SnapshotBuilder<'_> {
         let feedback = executable.ensure_feedback();
         feedback.update_value_feedback();
         let call = self.snapshot.begin();
+        let mut calls_other_functions = false;
         for call in feedback.call_sites() {
+            calls_other_functions |= call.flags.get() & call_feedback_flags::OTHER_FUNCTIONS != 0;
             let row = self.call_feedback(call, entry);
             self.snapshot.push(row);
+        }
+        // NB: The feedback of the compiled executable itself is that of its own calls only.
+        if calls_other_functions && entry.depth > 0 {
+            self.note_callee_loads(entry, feedback);
         }
         let call = self.snapshot.end(call);
         let mut keyed_bits = 0;
@@ -1982,6 +2103,9 @@ pub(super) fn capture_snapshot<'d>(
         closure_templates: List::empty(),
         closure_samples: Vec::new(),
         sample_slots: Vec::new(),
+        constant_objects: HashSet::default(),
+        held_callees: HashMap::default(),
+        held_functions: Vec::new(),
         environment_templates: Vec::new(),
         bound_arguments: Vec::new(),
         lexical_environment_templates: List::empty(),
@@ -2042,6 +2166,9 @@ pub(super) fn capture_snapshot<'d>(
         }
         samples = core::mem::take(&mut builder.closure_samples);
     }
+    let mut held_functions = core::mem::take(&mut builder.held_functions);
+    held_functions.sort_unstable_by_key(HeldFunctionSnapshot::key);
+    builder.snapshot.held_functions = builder.snapshot.add(&held_functions);
     let mut runtime = super::runtime_info::runtime_info(vm, realm, allocation, defer_gc);
     runtime.storage_growth_stub = vm.jit.storage_growth_stub(&runtime, &builder.snapshot);
     // NB: Code that embeds the prototypes of the runtime info lists them as embedded cells.

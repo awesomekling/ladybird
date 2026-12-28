@@ -291,6 +291,29 @@ pub struct GlobalValueSnapshot {
     pub typed_array: Option<TypedArraySnapshot>,
 }
 
+/// A function that an object the code knows held as an own property when the snapshot was taken, where an inlining
+/// candidate has a call of several functions that loads its callee from objects of that shape. The call feedback of an inlined function mixes the callees of all
+/// its callers, so this is how code knows what a function calls that takes an object and calls a function it holds.
+/// Nothing tells when the property gets another value, so code that relies on it checks the callee.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldFunctionSnapshot {
+    /// The NaN-boxed object, and where its named properties hold the function.
+    pub holder: u64,
+    pub offset: u32,
+    pub function: CellId,
+    /// The snapshot executable of the function, if JIT code may inline its calls.
+    pub inline_executable: Option<u32>,
+    /// The function, if JIT code can call it directly and its calls need no function environment.
+    pub direct_call: OptionalRow<DirectCallTarget>,
+}
+
+impl HeldFunctionSnapshot {
+    /// What `Snapshot::held_functions` is sorted by.
+    pub fn key(&self) -> (u64, u32) {
+        (self.holder, self.offset)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TypedArraySnapshot {
     pub element: crate::ir::TypedArrayElement,
@@ -2786,6 +2809,7 @@ rows! {
     captured_bindings: (EnvironmentCoordinate, GlobalValueSnapshot),
     imports: ImportSnapshot,
     namespace_exports: NamespaceExportSnapshot,
+    held_functions: HeldFunctionSnapshot,
     object_shape_caches: Option<ShapeSnapshot>,
     closure_templates: Option<ClosureTemplateSnapshot>,
     lexical_environment_templates: Option<LexicalEnvironmentTemplateSnapshot>,
@@ -2808,6 +2832,8 @@ rows! {
 pub struct Snapshot {
     /// Index 0 is the function being compiled; the rest are inlining candidates.
     pub executables: Column<ExecutableSnapshot>,
+    /// Sorted by their keys.
+    pub held_functions: List<HeldFunctionSnapshot>,
     rows: RowBlock,
     pub runtime: RuntimeInfo,
     pub options: CompileOptions,
@@ -2828,6 +2854,7 @@ impl Snapshot {
     pub fn new() -> Self {
         Self {
             executables: Column::new(Self::MAX_EXECUTABLES, c"JIT snapshot executables"),
+            held_functions: List::empty(),
             rows: RowBlock::new(Self::MAX_ROW_BYTES, c"JIT snapshot rows"),
             runtime: RuntimeInfo::default(),
             options: CompileOptions::default(),
@@ -2839,6 +2866,7 @@ impl Snapshot {
     /// after this.
     pub fn clear(&mut self) {
         self.executables.clear();
+        self.held_functions = List::empty();
         self.rows.clear();
         self.runtime = RuntimeInfo::default();
         self.options = CompileOptions::default();

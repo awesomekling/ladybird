@@ -62,6 +62,7 @@ use crate::snapshot::CallFeedbackSnapshot;
 use crate::snapshot::CellId;
 use crate::snapshot::ConstructTarget;
 use crate::snapshot::Forwarding;
+use crate::snapshot::HeldFunctionSnapshot;
 use crate::snapshot::Intrinsic;
 use crate::snapshot::NativeCallTarget;
 use crate::snapshot::Snapshot;
@@ -967,6 +968,42 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let index = u32::try_from(self.graph.native_call_targets.len()).expect("target count fits in u32");
         self.graph.native_call_targets.push(target);
         index
+    }
+
+    /// Makes the callee of a `Call` that saw several functions a constant, if the code loaded it from an object it
+    /// knows, which held a function there at compile time (see `HeldFunctionSnapshot`): the callee is checked.
+    pub(super) fn speculate_held_callee(&mut self, call_feedback: u16, callee: Operand) -> Result<(), CompileFailure> {
+        let saw_other_functions = self
+            .call_feedback(call_feedback)
+            .is_some_and(|feedback| feedback.flags & call_feedback_flags::OTHER_FUNCTIONS != 0);
+        if !saw_other_functions || !self.may_speculate(ExitKind::BadCallTarget) {
+            return Ok(());
+        }
+        let Some(callee_state) = self.peek(callee) else {
+            return Ok(());
+        };
+        let load = self.graph.node(self.graph.unrefined(callee_state.node));
+        let Op::LoadNamed { offset, .. } = load.op else {
+            return Ok(());
+        };
+        let Some(holder) = self.graph.constant_value(load.inputs[0]) else {
+            return Ok(());
+        };
+        let held_functions = &self.snapshot[self.snapshot.held_functions];
+        let Ok(held) = held_functions.binary_search_by_key(&(holder, offset), HeldFunctionSnapshot::key) else {
+            return Ok(());
+        };
+        let held = held_functions[held];
+        let function = self.boxed_object(held.function);
+        if let Some(index) = held.inline_executable {
+            self.inlinable_functions.insert(function, index);
+        }
+        if let Some(target) = self.snapshot.optional(held.direct_call) {
+            self.direct_call_functions.insert(function, target);
+        }
+        self.check_callee(callee, held.function)?;
+        let constant = self.constant(function);
+        self.write(callee, constant)
     }
 
     /// Builds a `Call` of a function the code holds as a constant, like a

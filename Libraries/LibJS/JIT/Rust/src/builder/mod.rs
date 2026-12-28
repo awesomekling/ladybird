@@ -1886,7 +1886,10 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                 self.prepare_generic_call(instruction);
                 return self.build_first(&Self::CONSTRUCT_BUILDERS, instruction);
             }
-            Instruction::Call { .. } => {
+            Instruction::Call {
+                call_feedback, callee, ..
+            } => {
+                self.speculate_held_callee(call_feedback, callee)?;
                 self.prepare_generic_call(instruction);
                 if let Some(flow) = self.build_first(&Self::CALL_BUILDERS, instruction)? {
                     return Ok(Some(flow));
