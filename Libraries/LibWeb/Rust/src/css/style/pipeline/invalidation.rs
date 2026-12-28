@@ -108,6 +108,20 @@ pub(super) enum PositionKey {
     Tag(StyleAtomID),
 }
 
+impl PositionKey {
+    pub(super) const KINDS: usize = 4;
+
+    /// Which of the [`Self::KINDS`] kinds of keys this is.
+    pub(super) fn kind(self) -> usize {
+        match self {
+            Self::Any => 0,
+            Self::Class(_) => 1,
+            Self::Id(_) => 2,
+            Self::Tag(_) => 3,
+        }
+    }
+}
+
 /// How the elements a combinator reaches stand to the element left of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum ReachCombinator {

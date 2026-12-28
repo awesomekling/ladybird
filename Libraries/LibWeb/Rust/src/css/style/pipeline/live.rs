@@ -1462,8 +1462,10 @@ impl Live {
         let type_before =
             |node| type_on(TransactionFactSide::Before, node).or_else(|| type_on(TransactionFactSide::After, node));
         let type_now = |node| type_on(TransactionFactSide::After, node);
-        // OPTIMIZATION: Siblings carry much the same names, so what each position reaches is looked up once.
+        // OPTIMIZATION: Siblings carry much the same names, so what each position reaches is looked up once, and is at
+        //               hand for the name of each kind that was asked for last.
         let mut position_reaches: HashMap<Trigger, TriggerReach> = HashMap::default();
+        let mut last_position_reaches = [[None::<(PositionKey, TriggerReach)>; PositionKey::KINDS]; 4];
         for &parent in sibling_parents.iter().filter(|_| reads_positions.any()) {
             let flags = projection.structural_flags(parent);
             if !tree.is_live(parent) || !flags.contains(StructuralFlags::CHILDREN_READ_POSITIONS) {
@@ -1571,11 +1573,17 @@ impl Live {
                     if !moved {
                         continue;
                     }
-                    let mut add = |key| {
+                    let last_reaches = &mut last_position_reaches[usize::from(from_end) * 2 + usize::from(of_type)];
+                    let mut add = |key: PositionKey| {
                         let trigger = Trigger::Position { from_end, of_type, key };
-                        let reach = *position_reaches
-                            .entry(trigger)
-                            .or_insert_with(|| self.invalidation.reach_of(&trigger));
+                        let last = &mut last_reaches[key.kind()];
+                        let reach = match *last {
+                            Some((last_key, reach)) if last_key == key => reach,
+                            _ => *position_reaches
+                                .entry(trigger)
+                                .or_insert_with(|| self.invalidation.reach_of(&trigger)),
+                        };
+                        *last = Some((key, reach));
                         add_reaching(by_element, child, trigger, reach);
                     };
                     add(PositionKey::Any);
