@@ -1,0 +1,16 @@
+last folder: Last
+too deep: rejected
+too deep for a bookmark: rejected
+unrelated folder: other
+last folder children: 0
+created in last folder: false
+subtree too deep: rejected
+parent after rejection: toolbar_____
+moved after rejection: false
+parent after move: 61
+child followed folder: true
+edit failed: true
+unchanged after failure: true
+events after failure: false
+saved folder: Renamed in 60
+edit events: Renamed, 61 to 60
