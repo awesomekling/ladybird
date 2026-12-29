@@ -195,7 +195,6 @@ pub(super) fn generate_stub<M: PortableMacroAssembler>(
             deferred_allocations: ZoneVec::new_in(&zone),
             deferred_storage_growths: ZoneVec::new_in(&zone),
             deferred_equality_calls: ZoneVec::new_in(&zone),
-            deferred_missing_elements: ZoneVec::new_in(&zone),
             deferred_large_conversions: ZoneVec::new_in(&zone),
             absorbed_initializations: ZoneVec::new_in(&zone),
             inline_initializations: ZoneSet::new_in(&zone),

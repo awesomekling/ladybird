@@ -637,9 +637,9 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::ConcatenateStrings { .. } => plain.with_temps(3).saving_registers(),
         Op::IntegerToString => plain,
         Op::CheckAppendableArray => plain,
-        Op::LoadElementsLength => plain,
+        Op::LoadElementsLength | Op::LoadElementsCapacity => plain,
         // The object's elements.
-        Op::LoadElementsCapacity | Op::PopElement => plain.with_temps(1),
+        Op::PopElement => plain.with_temps(1),
         Op::AppendElement => plain.with_immediate(2).with_temps(1),
         Op::CallArrayPush | Op::CallStoreHoleyElement | Op::OpenArrayIteration => plain.saving_registers(),
         // The receiver, its shape or an object of its prototype chain, and the keys.
@@ -679,8 +679,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
 /// Whether the lowering of `op` leaves zeros in the high 32 bits of its `Repr::Int32` output. Code generation clears
 /// them after the other ones, and has the code check these where it verifies the lowerings.
 /// NB: Element accesses use int32 values as 64-bit indices, so an op belongs here only if the last instruction that
-///     writes its output is a 32-bit one on every path (which all of them are whose names in the macro assembler end in
-///     32, and the loads of up to 32 bits).
+///     writes its output clears the high bits on every path. This includes loads of up to 32 bits and, where
+///     `LoadElementsCapacity` skips the capacity load, the null storage pointer itself.
 pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
     matches!(
         op,
