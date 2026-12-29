@@ -46,3 +46,24 @@ if (alternate(left, [1.25, 2.25, 3.25], 4) !== 11.5) throw new Error("untaken pa
 // CHECK-PASS: refinement removal
 // CHECK-COUNT-2: CheckBounds
 // CHECK-COUNT-2: Uint32Min
+
+// A third array has its own count even after the first two share one.
+function triple(a, b, c, n) {
+    let v = 0;
+    for (let i = 0; i < n; ++i) v += a[i] + b[i] + c[i];
+    return v;
+}
+const a = new Uint8Array([1, 2, 3, 4]);
+const b = new Uint16Array([5, 6, 7, 8]);
+const c = new Int32Array([9, 10, 11, 12]);
+jit.prepare(triple);
+for (let i = 0; i < 16; ++i) triple(a, b, c, 4);
+jit.compile(triple);
+if (triple(a, b, c, 4) !== 78 || !Number.isNaN(triple(a, b, c.subarray(0, 3), 4))) throw new Error("short third array");
+
+// CHECK-FUNCTION: triple
+// CHECK-PASS: refinement removal
+// CHECK-COUNT-2: CheckLoopLimit
+// CHECK: loop:
+// CHECK-NOT: CheckBounds
+// CHECK: LoadElementAt TypedArray(Int32)

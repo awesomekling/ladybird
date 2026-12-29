@@ -330,13 +330,16 @@ fn guard_loop_limit(
         return;
     }
 
-    for &check in &graph.block(body).body {
+    let mut last_count = None;
+    for position in 0..graph.block(body).body.len() {
+        let check = graph.block(body).body[position];
         let data = graph.node(check);
         if data.op != Op::CheckBounds || data.inputs[0] != index {
             continue;
         }
         let count = data.inputs[1];
-        if count != limit {
+        // combine_bounds can give two checks the same count.
+        if count != limit && last_count != Some(count) {
             let available = |id: NodeId| {
                 block_of[id.index()].is_none_or(|block| dominators.dominates(BlockId::from_index(block), preheader))
             };
@@ -359,31 +362,28 @@ fn guard_loop_limit(
             block_of.push(Some(preheader.index()));
             graph.blocks[preheader.index()].body.push(guard);
         }
-        // This also covers a counter merged with an OSR entry.
-        if !graph.is_non_negative_int32(start) {
-            let guard = graph.add_node(Node {
-                op: Op::CheckNonNegativeInt32,
-                inputs: graph.list(&[start]),
-                repr: Some(Repr::Int32),
-                frame_state: Some(state),
-            });
-            block_of.push(Some(preheader.index()));
-            graph.blocks[preheader.index()].body.push(guard);
-            graph.speculatively_hoisted.push(guard);
-            graph.nodes[index.index()].inputs[0] = guard;
-        }
-        // combine_bounds can give two checks the same count.
-        let nodes = &graph.nodes;
-        graph.blocks[body.index()].body.retain(|node| {
-            let data = &nodes[node.index()];
-            if data.op == Op::CheckBounds && data.inputs[..] == [index, count] {
-                replacements.replace(*node, index);
-                return false;
-            }
-            true
-        });
-        break;
+        last_count = Some(count);
+        replacements.replace(check, index);
     }
+    if last_count.is_none() {
+        return;
+    }
+    // This also covers a counter merged with an OSR entry.
+    if !graph.is_non_negative_int32(start) {
+        let guard = graph.add_node(Node {
+            op: Op::CheckNonNegativeInt32,
+            inputs: graph.list(&[start]),
+            repr: Some(Repr::Int32),
+            frame_state: Some(state),
+        });
+        block_of.push(Some(preheader.index()));
+        graph.blocks[preheader.index()].body.push(guard);
+        graph.speculatively_hoisted.push(guard);
+        graph.nodes[index.index()].inputs[0] = guard;
+    }
+    graph.blocks[body.index()]
+        .body
+        .retain(|node| replacements.resolve(*node) == *node);
 }
 
 pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
