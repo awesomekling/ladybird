@@ -178,6 +178,7 @@ names every op.
 | Int32Compare | Int32 comparison as a bool. |
 | Int32RotateRight | An int32 rotated right by a constant count between 1 and 31. |
 | Int32ScaledAdd | The low 32 bits of `(x << k) + y` for shifts of 1, 2 or 3 bits. |
+| Int32WrappingNegate | The low 32 bits of `0 - x`, also used for `Math.imul(x, -1)`. |
 | Int32WrappingBinary | The low 32 bits of int32 `+`, `-`, `*` (`Math.imul`) and `>>>`; never exits. The builder uses this for unsigned shifts that clear the sign bit. The truncation pass also uses it where only the low 32 bits of a result matter. |
 | BoolToInt32 | The int32 0 or 1 of a bool, like ToInt32 of a boolean. |
 | TaggedEquals | Bit equality of tagged values, for values where that is strict equality. |

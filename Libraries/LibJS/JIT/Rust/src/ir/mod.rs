@@ -838,6 +838,8 @@ define_ops! {
         Int32WrappingBinary {
             op: BinaryOp,
         },
+        /// The low 32 bits of zero minus the int32 input, even for i32::MIN.
+        Int32WrappingNegate,
         /// The low 32 bits of `(input 0 << shift) + input 1` for two int32s and a shift of 1, 2 or 3.
         Int32ScaledAdd {
             shift: u8,

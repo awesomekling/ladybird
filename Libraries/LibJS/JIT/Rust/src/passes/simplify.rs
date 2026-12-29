@@ -609,6 +609,18 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                         let result = fold_int32_wrapping_binary(op, lhs, rhs);
                         Some(graph.typed_constant(u64::from(result.cast_unsigned()), Repr::Int32))
                     }
+                    (lhs, rhs)
+                        if matches!(
+                            (op, lhs, rhs),
+                            (BinaryOp::Sub, Some(0), _) | (BinaryOp::Mul, Some(-1), _) | (BinaryOp::Mul, _, Some(-1))
+                        ) =>
+                    {
+                        let input = if lhs.is_some() { inputs[1] } else { inputs[0] };
+                        let data = &mut graph.nodes[node.index()];
+                        data.op = Op::Int32WrappingNegate;
+                        data.inputs.assign(&[input]);
+                        continue;
+                    }
                     (None, Some(rhs)) if is_int32_identity(op, rhs, true) && may_stand_for_result(graph, inputs[0]) => {
                         Some(inputs[0])
                     }

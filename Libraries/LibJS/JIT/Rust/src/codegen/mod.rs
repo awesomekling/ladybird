@@ -2045,6 +2045,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::Int32Binary { op } => self.emit_int32_binary(node_id, *op),
             Op::Int32WrappingBinary { op } => self.emit_int32_wrapping_binary(node_id, *op),
+            Op::Int32WrappingNegate => self.masm.neg32(self.output(node_id), self.input(node_id, 0)),
             Op::Int32ScaledAdd { shift } => {
                 let (output, index) = (self.output(node_id), self.input(node_id, 0));
                 let scale = [Scale::One, Scale::Two, Scale::Four, Scale::Eight][*shift as usize];
