@@ -24,6 +24,7 @@ use ak::time::{Duration, UnixDateTime};
 
 mod entry;
 mod index;
+mod opening;
 mod sqlite;
 
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use index::{CacheIndex, Entry as CacheIndexEntry, OnEntryRemoved};
 pub use sqlite::{Database, Migration, MigrationMode, MigrationOutcome, Row, Statement, Value};
 
 use entry::OpenEntryState;
+use opening::{IndexSlot, open_index, remove_contents_of};
 
 /// Increment this version when a breaking change is made to the cache entry file format.
 /// Index-only schema changes are handled by the CacheIndex schema migrations instead.
@@ -51,6 +53,8 @@ pub enum Error {
     Message(&'static str),
     Io(std::io::Error),
     Database(String),
+    /// What is in the file of the database is not a database, or not a whole one.
+    DamagedDatabase(String),
 }
 
 impl fmt::Display for Error {
@@ -58,7 +62,7 @@ impl fmt::Display for Error {
         match self {
             Self::Message(message) => formatter.write_str(message),
             Self::Io(error) => error.fmt(formatter),
-            Self::Database(message) => formatter.write_str(message),
+            Self::Database(message) | Self::DamagedDatabase(message) => formatter.write_str(message),
         }
     }
 }
@@ -157,7 +161,7 @@ struct OpenCacheEntry {
 }
 
 struct State {
-    index: CacheIndex,
+    index: IndexSlot,
 
     open_cache_entries: HashMap<CacheDigest, Vec<OpenCacheEntry>>,
     requests_waiting_completion: HashMap<CacheDigest, Vec<Weak<dyn CacheRequest>>>,
@@ -243,50 +247,62 @@ impl DiskCache {
         cache_root: &Path,
         deferred_invoke: impl Fn(Box<dyn FnOnce()>) + 'static,
     ) -> Result<Option<Self>, Error> {
+        let cache_directory = Self::prepare_directory(mode, cache_root)?;
+        let Some(index) = open_index(mode, &cache_directory)? else {
+            return Ok(None);
+        };
+
+        let estimated_size_changed = Rc::new(Cell::new(false));
+        let index = IndexSlot::new(index, Rc::clone(&estimated_size_changed));
+        Ok(Some(Self::with_index(
+            mode,
+            cache_directory,
+            index,
+            estimated_size_changed,
+            deferred_invoke,
+        )))
+    }
+
+    /// As `create()`, except that another thread opens the index. If there is no index yet, requests go on without
+    /// waiting for one to be made, since nothing can be in it. If there is one, the first request waits for it. A cache
+    /// whose index turns out not to open has no entries and takes none.
+    pub fn create_and_open_index_in_background(
+        mode: Mode,
+        cache_root: &Path,
+        deferred_invoke: impl Fn(Box<dyn FnOnce()>) + 'static,
+    ) -> Result<Self, Error> {
+        let cache_directory = Self::prepare_directory(mode, cache_root)?;
+        let estimated_size_changed = Rc::new(Cell::new(false));
+        let index = IndexSlot::opening(mode, &cache_directory, Rc::clone(&estimated_size_changed))?;
+        Ok(Self::with_index(
+            mode,
+            cache_directory,
+            index,
+            estimated_size_changed,
+            deferred_invoke,
+        ))
+    }
+
+    fn prepare_directory(mode: Mode, cache_root: &Path) -> Result<PathBuf, Error> {
         let cache_directory = Self::directory_for(mode, cache_root);
 
         // Start with a clean slate in test mode. The index is in-memory, but the cache files themselves are leftover.
-        // The directory itself stays, as whoever launched this process may have set it up for the sandbox of this
-        // process, and a new directory in its place would not be set up.
-        if mode == Mode::Testing
-            && let Ok(leftovers) = std::fs::read_dir(&cache_directory)
-        {
-            for leftover in leftovers.flatten() {
-                let path = leftover.path();
-                let _ = if leftover.file_type().is_ok_and(|file_type| file_type.is_dir()) {
-                    std::fs::remove_dir_all(path)
-                } else {
-                    std::fs::remove_file(path)
-                };
-            }
+        if mode == Mode::Testing {
+            remove_contents_of(&cache_directory);
         }
 
         std::fs::create_dir_all(&cache_directory)?;
+        Ok(cache_directory)
+    }
 
-        let database = match mode {
-            Mode::Normal => Database::create(&cache_directory, INDEX_DATABASE)?,
-            Mode::Testing => Database::create_memory_backed()?,
-        };
-
-        if CacheIndex::migrate_schema(&database, MigrationMode::Apply)? == MigrationOutcome::DatabaseTooNew {
-            // Entry file names are derived from the cache key, so writing into the existing cache directory without its
-            // index would corrupt entries the newer build's index refers to. (A fresh memory-backed database always
-            // migrates, so this is necessarily Mode::Normal.)
-            eprintln!(
-                "Disk cache index was created by a newer Ladybird version; disabling disk cache for this session"
-            );
-            return Ok(None);
-        }
-
-        let mut index = CacheIndex::create(&database, &cache_directory)?;
-
-        let estimated_size_changed = Rc::new(Cell::new(false));
-        index.on_total_estimated_size_change = Some(Box::new({
-            let estimated_size_changed = Rc::clone(&estimated_size_changed);
-            move || estimated_size_changed.set(true)
-        }));
-
-        Ok(Some(Self {
+    fn with_index(
+        mode: Mode,
+        cache_directory: PathBuf,
+        index: IndexSlot,
+        estimated_size_changed: Rc<Cell<bool>>,
+        deferred_invoke: impl Fn(Box<dyn FnOnce()>) + 'static,
+    ) -> Self {
+        Self {
             shared: Rc::new(Shared {
                 mode,
                 cache_directory,
@@ -301,7 +317,7 @@ impl DiskCache {
                     write_in_background: None,
                 }),
             }),
-        }))
+        }
     }
 
     pub fn remove(mode: Mode, cache_root: &Path) {
@@ -390,6 +406,10 @@ impl DiskCache {
             return Ok(None);
         }
 
+        if !self.with_state(|state| state.index.takes_entries()) {
+            return Ok(None);
+        }
+
         let cache_key = create_cache_key(partition, url.as_bytes(), method);
 
         if self.check_if_cache_has_open_entry(request, &cache_key, CheckReaderEntries::Yes) {
@@ -452,7 +472,8 @@ impl DiskCache {
         }
 
         let index_entry = self.with_state(|state| {
-            state.index.find_entry(&cache_key, request_headers).map(|index_entry| {
+            let index = state.index.get_if_it_may_have_entries()?;
+            index.find_entry(&cache_key, request_headers).map(|index_entry| {
                 (
                     index_entry.vary_key,
                     index_entry.response_headers.clone(),
@@ -492,7 +513,7 @@ impl DiskCache {
             data_size,
             sent_authorization,
         ) else {
-            self.with_state(|state| state.index.remove_entry(&cache_key, &vary_key));
+            self.remove_index_entry(&cache_key, &vary_key);
             remove_entry_files(&self.shared.cache_directory, &cache_key, &vary_key);
 
             return Ok(None);
@@ -501,7 +522,7 @@ impl DiskCache {
         // Older versions stored responses that ask for credentials.
         if matches!(cache_entry.status_code(), 401 | 407) {
             drop(cache_entry);
-            self.with_state(|state| state.index.remove_entry(&cache_key, &vary_key));
+            self.remove_index_entry(&cache_key, &vary_key);
             remove_entry_files(&self.shared.cache_directory, &cache_key, &vary_key);
 
             return Ok(None);
@@ -583,6 +604,14 @@ impl DiskCache {
         self.add_open_entry(cache_entry.open_state(), request);
 
         Ok(Some(cache_entry))
+    }
+
+    fn remove_index_entry(&self, cache_key: &CacheDigest, vary_key: &CacheDigest) {
+        self.with_state(|state| {
+            if let Some(index) = state.index.get_if_it_may_have_entries() {
+                index.remove_entry(cache_key, vary_key);
+            }
+        });
     }
 
     fn add_open_entry(&self, entry: &Rc<OpenEntryState>, request: &Rc<dyn CacheRequest>) {
@@ -676,6 +705,9 @@ impl DiskCache {
                 ..
             } = state;
 
+            let Some(index) = index.get_if_it_may_have_entries() else {
+                return;
+            };
             index.remove_entries_exceeding_cache_limit(&mut |cache_key, vary_key| {
                 delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
             });
@@ -690,6 +722,9 @@ impl DiskCache {
                 ..
             } = state;
 
+            let Some(index) = index.get_if_it_may_have_entries() else {
+                return;
+            };
             index.remove_variants_exceeding_limit(cache_key, vary_key_to_keep, &mut |cache_key, vary_key| {
                 delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
             });
@@ -701,7 +736,12 @@ impl DiskCache {
     }
 
     pub fn estimate_cache_size_accessed_since(&self, since: UnixDateTime) -> CacheSizes {
-        self.with_state(|state| state.index.estimate_cache_size_accessed_since(since))
+        self.with_state(|state| {
+            let index = state.index.get_if_it_may_have_entries();
+            index.map_or_else(CacheSizes::default, |index| {
+                index.estimate_cache_size_accessed_since(since)
+            })
+        })
     }
 
     pub fn remove_entries_accessed_since(&self, since: UnixDateTime) {
@@ -719,6 +759,9 @@ impl DiskCache {
                 }
             }
 
+            let Some(index) = index.get_if_it_may_have_entries() else {
+                return;
+            };
             index.remove_entries_accessed_since(since, &mut |cache_key, vary_key| {
                 delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
             });
@@ -727,7 +770,10 @@ impl DiskCache {
 
     /// Supports least-recently-used eviction across disk caches sharing one size limit.
     pub fn access_profile(&self, granularity: Duration) -> Vec<CacheAccessBucket> {
-        self.with_state(|state| state.index.access_profile(granularity))
+        self.with_state(|state| {
+            let index = state.index.get_if_it_may_have_entries();
+            index.map_or_else(Vec::new, |index| index.access_profile(granularity))
+        })
     }
 
     pub fn remove_entries_accessed_before(&self, before: UnixDateTime) {
@@ -738,6 +784,9 @@ impl DiskCache {
                 ..
             } = state;
 
+            let Some(index) = index.get_if_it_may_have_entries() else {
+                return;
+            };
             index.remove_entries_accessed_before(before, &mut |cache_key, vary_key| {
                 delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
             });
@@ -745,7 +794,10 @@ impl DiskCache {
     }
 
     pub fn estimated_size(&self) -> u64 {
-        self.shared.state.borrow().index.total_estimated_size()
+        self.with_state(|state| {
+            let index = state.index.get_if_it_may_have_entries();
+            index.map_or(0, |index| index.total_estimated_size())
+        })
     }
 
     /// Sets what to call when the estimated size of the cache has changed. It is called once for all the changes that
@@ -772,6 +824,9 @@ impl DiskCache {
 
                 mark_open_entries_for_deletion(open_cache_entries, &cache_key);
 
+                let Some(index) = index.get_if_it_may_have_entries() else {
+                    continue;
+                };
                 index.remove_entries_for_cache_key(&cache_key, &mut |cache_key, vary_key| {
                     delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
                 });
@@ -787,6 +842,9 @@ impl DiskCache {
                 ..
             } = state;
 
+            let Some(index) = index.get_if_it_may_have_entries() else {
+                return;
+            };
             index.remove_entries_selected_by(cache_key, request_headers, &mut |cache_key, vary_key| {
                 delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
             });

@@ -1853,6 +1853,142 @@ mod disk_cache {
     const URL_A: &str = "https://b.example/a15233b41c58b0cc";
     const URL_B: &str = "https://a.example/3a0fafd1c5bfae49";
 
+    fn open_in_background(cache_root: &TemporaryDirectory) -> DiskCache {
+        DiskCache::create_and_open_index_in_background(Mode::Normal, &cache_root.path, |_| {}).unwrap()
+    }
+
+    fn index_is_being_made(disk_cache: &DiskCache) -> bool {
+        disk_cache.shared.state.borrow().index.is_being_made()
+    }
+
+    #[test]
+    fn requests_do_not_wait_for_a_new_index_to_be_made() {
+        let cache_root = TemporaryDirectory::new("requests_do_not_wait_for_a_new_index_to_be_made");
+        let disk_cache = open_in_background(&cache_root);
+        disk_cache.set_maximum_disk_cache_size(8000);
+
+        let url = "https://example.com/script.js";
+        let request_headers = HeaderList::new();
+        let response_headers = create_cacheable_response_headers();
+        let (_, request) = create_request();
+
+        assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_none());
+        assert_eq!(total_cache_size(&disk_cache), 0);
+        assert_eq!(disk_cache.estimated_size(), 0);
+        disk_cache.invalidate(&test_partition(), url);
+        disk_cache.remove_entries_accessed_since(UnixDateTime::earliest());
+
+        let mut writer = create_cache_entry(&disk_cache, &request, url, &request_headers);
+        writer
+            .write_status_and_reason(200, Some("OK"), &request_headers, &response_headers)
+            .unwrap();
+        writer.write_data(b"body").unwrap();
+        // The size limit holds already.
+        assert!(writer.write_data(&[b'a'; 1000]).is_err());
+
+        let mut writer = create_cache_entry(&disk_cache, &request, url, &request_headers);
+        writer
+            .write_status_and_reason(200, Some("OK"), &request_headers, &response_headers)
+            .unwrap();
+        writer.write_data(b"body").unwrap();
+        assert!(index_is_being_made(&disk_cache));
+
+        writer.flush(&request_headers).unwrap();
+        assert!(!index_is_being_made(&disk_cache));
+        let mut reader = open_cache_entry(&disk_cache, &request, url, &request_headers).unwrap();
+        assert_eq!(read_body(&reader.take_body_file().unwrap()), b"body");
+        assert!(disk_cache.estimated_size() > 0);
+    }
+
+    #[test]
+    fn requests_find_the_entries_of_an_index_opened_in_the_background() {
+        let cache_root = TemporaryDirectory::new("requests_find_the_entries_of_an_index_opened_in_the_background");
+        let url = "https://example.com/script.js";
+        let request_headers = HeaderList::new();
+        let (_, request) = create_request();
+
+        for _ in 0..2 {
+            let disk_cache = open_in_background(&cache_root);
+            store_cache_entry(
+                &disk_cache,
+                &request,
+                url,
+                &request_headers,
+                &create_cacheable_response_headers(),
+                b"body",
+            );
+            drop(disk_cache);
+
+            let disk_cache = open_in_background(&cache_root);
+            assert!(!index_is_being_made(&disk_cache));
+            let mut reader = open_cache_entry(&disk_cache, &request, url, &request_headers).unwrap();
+            assert_eq!(read_body(&reader.take_body_file().unwrap()), b"body");
+        }
+    }
+
+    #[test]
+    fn a_damaged_index_is_replaced() {
+        let cache_root = TemporaryDirectory::new("a_damaged_index_is_replaced");
+        let cache_directory = DiskCache::directory_for(Mode::Normal, &cache_root.path);
+        std::fs::create_dir_all(&cache_directory).unwrap();
+        std::fs::write(Database::path_in(&cache_directory, INDEX_DATABASE), [0xa5; 8192]).unwrap();
+        let leftover = cache_directory.join("leftover");
+        std::fs::write(&leftover, b"leftover").unwrap();
+
+        let disk_cache = open_in_background(&cache_root);
+        let url = "https://example.com/script.js";
+        let request_headers = HeaderList::new();
+        let (_, request) = create_request();
+        assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_none());
+        assert!(!leftover.exists());
+
+        store_cache_entry(
+            &disk_cache,
+            &request,
+            url,
+            &request_headers,
+            &create_cacheable_response_headers(),
+            b"body",
+        );
+        assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_some());
+    }
+
+    #[test]
+    fn the_cache_of_a_newer_version_is_left_alone() {
+        let cache_root = TemporaryDirectory::new("the_cache_of_a_newer_version_is_left_alone");
+        let cache_directory = DiskCache::directory_for(Mode::Normal, &cache_root.path);
+        {
+            let database = Database::create(&cache_directory, INDEX_DATABASE).unwrap();
+            database
+                .execute_raw("CREATE TABLE SchemaVersions (store TEXT PRIMARY KEY, version INTEGER NOT NULL);")
+                .unwrap();
+            database
+                .execute_raw("INSERT INTO SchemaVersions (store, version) VALUES ('CacheIndex', 99);")
+                .unwrap();
+        }
+        assert!(
+            DiskCache::create(Mode::Normal, &cache_root.path, |_| {})
+                .unwrap()
+                .is_none()
+        );
+
+        let disk_cache = open_in_background(&cache_root);
+        let request_headers = HeaderList::new();
+        let (_, request) = create_request();
+        // NB: A request that reloads does not look for an entry before it asks for one to write.
+        let entry = disk_cache.create_entry(
+            &request,
+            &test_partition(),
+            "https://example.com/script.js",
+            b"GET",
+            &request_headers,
+            UnixDateTime::now(),
+        );
+        assert!(matches!(entry, Ok(None)));
+        assert!(open_cache_entry(&disk_cache, &request, "https://example.com/", &request_headers).is_none());
+        assert_eq!(disk_cache.estimated_size(), 0);
+    }
+
     #[test]
     fn a_response_to_credentials_of_an_earlier_session_is_validated() {
         let cache_root = TemporaryDirectory::new("credentials-of-an-earlier-session");

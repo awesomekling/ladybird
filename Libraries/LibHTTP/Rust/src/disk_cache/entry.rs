@@ -245,8 +245,7 @@ impl CacheEntry {
         };
 
         let _ = std::fs::remove_file(path);
-        self.disk_cache
-            .with_state(|state| state.index.remove_entry(&self.cache_key, &self.vary_key));
+        self.disk_cache.remove_index_entry(&self.cache_key, &self.vary_key);
     }
 
     fn close_and_destroy_cache_entry(&self) {
@@ -255,6 +254,7 @@ impl CacheEntry {
 }
 
 const ENTRY_IS_CLOSED: Error = Error::Message("Cache entry is closed");
+const INDEX_IS_UNAVAILABLE: Error = Error::Message("Cache index is unavailable");
 const ENTRY_HAS_BEEN_DELETED: Error = Error::Message("Cache entry has been deleted");
 
 /// How much of an entry is held in memory before it is written to its file.
@@ -354,7 +354,8 @@ impl FinishedEntry {
         }
 
         let created = self.entry.disk_cache.with_state(|state| {
-            state.index.create_entry(
+            let index = state.index.get().ok_or(INDEX_IS_UNAVAILABLE)?;
+            index.create_entry(
                 &self.entry.cache_key,
                 &self.entry.vary_key,
                 &self.entry.url,
@@ -827,7 +828,8 @@ impl CacheEntryReader {
         // request rather than from the one that stored it.
         // https://httpwg.org/specs/rfc9111.html#freshening.responses
         let updated = self.entry.disk_cache.with_state(|state| {
-            state.index.update_response_headers(
+            let index = state.index.get().ok_or(INDEX_IS_UNAVAILABLE)?;
+            index.update_response_headers(
                 &self.entry.cache_key,
                 &self.entry.vary_key,
                 &self.response_headers,
@@ -902,9 +904,9 @@ impl CacheEntryReader {
             }
         } else {
             self.entry.disk_cache.with_state(|state| {
-                state
-                    .index
-                    .update_last_access_time(&self.entry.cache_key, &self.entry.vary_key);
+                if let Some(index) = state.index.get() {
+                    index.update_last_access_time(&self.entry.cache_key, &self.entry.vary_key);
+                }
             });
 
             SendProgress::Complete {
@@ -951,9 +953,9 @@ impl CacheEntryReader {
 
         let file = self.file.try_clone()?;
         self.entry.disk_cache.with_state(|state| {
-            state
-                .index
-                .update_last_access_time(&self.entry.cache_key, &self.entry.vary_key);
+            if let Some(index) = state.index.get() {
+                index.update_last_access_time(&self.entry.cache_key, &self.entry.vary_key);
+            }
         });
 
         Ok(CacheEntryBodyFile {

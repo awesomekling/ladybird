@@ -25,6 +25,8 @@ struct Sqlite3Statement {
 }
 
 const SQLITE_OK: c_int = 0;
+const SQLITE_CORRUPT: c_int = 11;
+const SQLITE_NOTADB: c_int = 26;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_UTF8: u8 = 1;
 
@@ -81,7 +83,11 @@ unsafe extern "C" {
 fn sql_error(error_code: c_int) -> Error {
     // SAFETY: SQLite has a string, which lives as long as the library does, for every error code.
     let message = unsafe { CStr::from_ptr(sqlite3_errstr(error_code)) };
-    Error::Database(message.to_string_lossy().into_owned())
+    let message = message.to_string_lossy().into_owned();
+    match error_code {
+        SQLITE_CORRUPT | SQLITE_NOTADB => Error::DamagedDatabase(message),
+        _ => Error::Database(message),
+    }
 }
 
 fn sql_try(result: c_int) -> Result<(), Error> {
@@ -131,6 +137,13 @@ pub enum Value<'a> {
     Integer(i64),
 }
 
+/// When SQLite waits for what it wrote to be on the disk.
+#[derive(Clone, Copy)]
+enum Syncing {
+    Never,
+    WhenCheckpointing,
+}
+
 pub struct Database {
     connection: Rc<Connection>,
     database_path: Option<PathBuf>,
@@ -138,13 +151,26 @@ pub struct Database {
 
 impl Database {
     pub fn create_memory_backed() -> Result<Self, Error> {
-        Self::open(c":memory:", None)
+        Self::open(c":memory:", None, Syncing::WhenCheckpointing)
+    }
+
+    /// Where the database `name` of a directory is.
+    pub fn path_in(directory: &Path, name: &str) -> PathBuf {
+        directory.join(format!("{name}.db"))
     }
 
     /// Opens the database `name` of a directory, creating either if it is not there.
+    ///
+    /// What is written to a new database is not flushed to the disk before `start_syncing()` is called. Making one takes
+    /// many flushes, and each can take milliseconds.
     pub fn create(directory: &Path, name: &str) -> Result<Self, Error> {
         std::fs::create_dir_all(directory)?;
-        let database_path = directory.join(format!("{name}.db"));
+        let database_path = Self::path_in(directory, name);
+        let syncing = if database_path.exists() {
+            Syncing::WhenCheckpointing
+        } else {
+            Syncing::Never
+        };
 
         #[cfg(unix)]
         let path_bytes = std::os::unix::ffi::OsStrExt::as_bytes(database_path.as_os_str()).to_vec();
@@ -152,10 +178,10 @@ impl Database {
         let path_bytes = database_path.to_string_lossy().into_owned().into_bytes();
         let path = CString::new(path_bytes).map_err(|_| Error::Message("Database path contains an embedded NUL"))?;
 
-        Self::open(&path, Some(database_path))
+        Self::open(&path, Some(database_path), syncing)
     }
 
-    fn open(filename: &CStr, database_path: Option<PathBuf>) -> Result<Self, Error> {
+    fn open(filename: &CStr, database_path: Option<PathBuf>, syncing: Syncing) -> Result<Self, Error> {
         let mut sql_database = ptr::null_mut();
         // SAFETY: The file name is a C string, and SQLite stores the connection through the pointer.
         let result = unsafe { sqlite3_open(filename.as_ptr(), &raw mut sql_database) };
@@ -170,14 +196,27 @@ impl Database {
         };
         sql_try(result)?;
 
+        // NB: This comes before the journal mode, as a new database is first written to when that is set.
+        database.set_syncing(syncing)?;
         // https://www.sqlite.org/pragma.html#pragma_journal_mode
         database.set_journal_mode_pragma()?;
-        // https://www.sqlite.org/pragma.html#pragma_synchronous
-        database.execute_raw("PRAGMA synchronous=NORMAL;")?;
         // https://www.sqlite.org/pragma.html#pragma_foreign_keys
         database.execute_raw("PRAGMA foreign_keys=OFF;")?;
 
         Ok(database)
+    }
+
+    /// Has a new database flushed to the disk like any other from now on.
+    pub fn start_syncing(&self) -> Result<(), Error> {
+        self.set_syncing(Syncing::WhenCheckpointing)
+    }
+
+    // https://www.sqlite.org/pragma.html#pragma_synchronous
+    fn set_syncing(&self, syncing: Syncing) -> Result<(), Error> {
+        self.execute_raw(match syncing {
+            Syncing::Never => "PRAGMA synchronous=OFF;",
+            Syncing::WhenCheckpointing => "PRAGMA synchronous=NORMAL;",
+        })
     }
 
     fn set_journal_mode_pragma(&self) -> Result<(), Error> {
