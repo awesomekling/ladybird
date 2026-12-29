@@ -485,7 +485,7 @@ fn verify_storage_uses(graph: &Graph, node_id: NodeId, errors: &mut Errors<'_>) 
         let data = graph.node(*input);
         if matches!(
             (&node.op, index),
-            (Op::LoadNamed { .. }, 1) | (Op::StoreNamed { .. }, 2)
+            (Op::LoadNamed { .. }, 1) | (Op::StoreNamed { .. } | Op::StoreBoxedDoubleNamed { .. }, 2)
         ) && data.op == Op::LoadNamedStorage
             && data.inputs.first() == node.inputs.first()
         {

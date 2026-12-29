@@ -345,9 +345,9 @@ accesses of DataViews for their view. Where the access only needs to keep the ow
 `InputConstraint::Anywhere` leaves it wherever it is. Appending and popping also update the
 object's length, so they need its address in a register.
 
-`LoadNamed` and `StoreNamed` operations can share a `LoadNamedStorage` within a block if the instructions
-between them have no effects and make no calls. This covers the checks and arithmetic in a property
-increment. Each access keeps the owning object as its first input.
+`LoadNamed`, `StoreNamed` and `StoreBoxedDoubleNamed` can share a `LoadNamedStorage` within a block
+if the instructions between them have no effects and make no calls. This covers the checks and
+arithmetic in a property increment. Each access keeps the owning object as its first input.
 
 The verifier rejects other uses of `LoadNamedStorage`, `LoadElementsStorage` and `TypedArrayDataAddress`, and accesses
 without their owner. A new op whose result is a derived address needs both the owner input on

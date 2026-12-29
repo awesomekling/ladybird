@@ -2436,9 +2436,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.store_input_in_cell(&slot, node_id, 1);
             }
             Op::StoreBoxedDoubleNamed { offset } => {
-                let storage = self.temp(node_id, 1);
-                let cell = self.cell_address_of(node_id, storage, 2);
-                let slot = self.load_named_property_slot(cell, storage, *offset)?;
+                let slot = self.named_slot(node_id, 2, self.temp(node_id, 1), *offset)?;
                 self.store_boxed_double_in_cell(slot, node_id, 1);
             }
             Op::AddNamed { offset, shape, .. } => self.emit_add_named(node_id, index, *offset, *shape)?,

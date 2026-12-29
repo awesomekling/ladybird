@@ -53,10 +53,13 @@ jit.compile(shiftPosition);
 
 // CHECK-FUNCTION: shiftPosition
 // CHECK-PASS: frame initialization
+// CHECK: [[STORAGE:v[0-9]+]]:pointer = LoadNamedStorage ([[POINT:v[0-9]+]],
+// CHECK-NEXT: LoadNamed +0 ([[POINT]], [[STORAGE]])
 // CHECK: [[X:v[0-9]+]]:float64 = Float64Add
-// CHECK-NEXT: StoreBoxedDoubleNamed +0 ({{v[0-9]+}}, [[X]],
+// CHECK-NEXT: StoreBoxedDoubleNamed +0 ([[POINT]], [[X]], [[STORAGE]])
+// CHECK: LoadNamed +1 ([[POINT]], [[STORAGE]])
 // CHECK: [[Y:v[0-9]+]]:float64 = Float64Add
-// CHECK-NEXT: StoreBoxedDoubleNamed +1 ({{v[0-9]+}}, [[Y]],
+// CHECK-NEXT: StoreBoxedDoubleNamed +1 ([[POINT]], [[Y]], [[STORAGE]])
 // CHECK-COUNT-0: BoxFloat64
 
 point.x = 0.25;

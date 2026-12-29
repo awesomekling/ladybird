@@ -494,7 +494,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
-                (Op::LoadNamed { .. } | Op::StoreNamed { .. }, _) => {
+                (Op::LoadNamed { .. } | Op::StoreNamed { .. } | Op::StoreBoxedDoubleNamed { .. }, _) => {
                     // A read-modify-write often has checks and arithmetic in
                     // between. Nothing may move or replace the storage.
                     if let Some(first) = last_named.replace(position)
