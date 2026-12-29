@@ -446,10 +446,12 @@ impl Op<'_> {
                 .with_properties(P::reading(Locations::ELEMENTS_AND_COUNTS))
                 .exiting(ExitKind::OutOfBounds),
             // NB: The last input keeps the owner of the storage alive.
-            Op::LoadElementAt { kind } => OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]))
-                .with_properties(P::reading(kind.locations())),
+            Op::LoadElementAt { kind } | Op::LoadElementAtByteOffset { kind } => {
+                OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]))
+                    .with_properties(P::reading(kind.locations()))
+            }
             // NB: Stores within the bounds change no element count.
-            Op::StoreElementAt { kind } => {
+            Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
                 let inputs = match kind.stored_repr() {
                     Repr::Float64 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer]),
                     Repr::Int32 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer]),
@@ -845,20 +847,17 @@ impl Op<'_> {
     /// keeps the owner of the storage alive until the access.
     pub fn storage_address_op(&self) -> Option<Op<'_>> {
         match self {
-            Op::LoadElementAt {
-                kind: ElementsKind::Packed | ElementsKind::Holey,
+            Op::LoadElementAt { kind }
+            | Op::StoreElementAt { kind }
+            | Op::LoadElementAtByteOffset { kind }
+            | Op::StoreElementAtByteOffset { kind } => Some(match kind {
+                ElementsKind::Packed | ElementsKind::Holey => Op::LoadElementsStorage,
+                ElementsKind::TypedArray(_) => Op::TypedArrayDataAddress,
+            }),
+            Op::LoadElementsCapacity | Op::AppendElement | Op::PopElement => Some(Op::LoadElementsStorage),
+            Op::LoadDataViewValue { .. } | Op::StoreDataViewValue { .. } | Op::AtomicsAccess { .. } => {
+                Some(Op::TypedArrayDataAddress)
             }
-            | Op::StoreElementAt {
-                kind: ElementsKind::Packed | ElementsKind::Holey,
-            }
-            | Op::LoadElementsCapacity
-            | Op::AppendElement
-            | Op::PopElement => Some(Op::LoadElementsStorage),
-            Op::LoadElementAt { .. }
-            | Op::StoreElementAt { .. }
-            | Op::LoadDataViewValue { .. }
-            | Op::StoreDataViewValue { .. }
-            | Op::AtomicsAccess { .. } => Some(Op::TypedArrayDataAddress),
             _ => None,
         }
     }

@@ -2132,8 +2132,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::CheckBounds => self.emit_check_bounds(node_id),
             Op::CheckBothBounds => self.emit_check_both_bounds(node_id),
             Op::LoadElementAtChecked => self.emit_load_element_at_checked(node_id),
-            Op::LoadElementAt { kind } => self.emit_load_element_at(node_id, *kind),
-            Op::StoreElementAt { kind } => self.emit_store_element_at(node_id, *kind),
+            Op::LoadElementAt { kind } | Op::LoadElementAtByteOffset { kind } => {
+                self.emit_load_element_at(node_id, *kind);
+            }
+            Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
+                self.emit_store_element_at(node_id, *kind);
+            }
             Op::LoadDataViewValue { element } => self.emit_load_data_view_value(node_id, *element),
             Op::LoadAtomicTypedArrayLength => self.emit_load_atomic_typed_array_length(node_id),
             Op::LoadAtomicTypedArrayDataOffset => self.emit_load_atomic_typed_array_data_offset(node_id),

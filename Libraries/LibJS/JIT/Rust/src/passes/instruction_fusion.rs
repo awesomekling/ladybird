@@ -23,6 +23,9 @@
 //! instruction on both targets. An additional constant fits in the same
 //! instruction on x86-64. A checked add must still detect overflow.
 //!
+//! An aligned byte offset shifted down by the element size and scaled
+//! back up by a typed array access is the byte offset itself.
+//!
 //! Complementary shifts joined by bitwise OR or XOR form a rotation.
 //!
 //! ToInt32 of a tagged number takes the low bits of an int32 directly.
@@ -103,6 +106,65 @@ fn fuse_checked_load(
     data.op = Op::LoadElementAtChecked;
     data.inputs.assign(&[object, index]);
     data.frame_state = frame_state;
+    true
+}
+
+/// Does `value` have at least `bits` trailing zeros? Only look through a
+/// few levels of address arithmetic. Wrapping preserves the low bits.
+fn aligned(graph: &Graph, value: NodeId, bits: u32, depth: u8) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    let aligned_constant = |constant: i32| constant.trailing_zeros() >= bits;
+    let node = graph.node(value);
+    let aligned_input = |input| aligned(graph, input, bits, depth - 1);
+    match node.op {
+        Op::Constant(_) => graph.int32_constant(value).is_some_and(aligned_constant),
+        Op::Int32ScaledAdd { shift, offset } => {
+            aligned_constant(offset)
+                && (u32::from(shift) >= bits || aligned_input(node.inputs[0]))
+                && aligned_input(node.inputs[1])
+        }
+        Op::Int32Binary { op } | Op::Int32WrappingBinary { op } => match op {
+            BinaryOp::LeftShift => graph
+                .int32_constant(node.inputs[1])
+                .is_some_and(|n| (n & 31) as u32 >= bits),
+            BinaryOp::Mul | BinaryOp::BitwiseAnd => graph.int32_constant(node.inputs[1]).is_some_and(aligned_constant),
+            BinaryOp::Add | BinaryOp::Sub => aligned_input(node.inputs[0]) && aligned_input(node.inputs[1]),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A typed array index is in bounds, hence nonnegative (the indexable
+/// length is at most 2^31). A matching right shift loses no high bits
+/// when scaled back up and, with an aligned offset, no low bits either.
+fn fuse_byte_offset(graph: &mut Graph, shift: NodeId, access: NodeId) -> bool {
+    let node = graph.node(access);
+    if node.inputs[1] != shift {
+        return false;
+    }
+    let (kind, op) = match node.op {
+        Op::LoadElementAt { kind } => (kind, Op::LoadElementAtByteOffset { kind }),
+        Op::StoreElementAt { kind } => (kind, Op::StoreElementAtByteOffset { kind }),
+        _ => unreachable!("only element accesses"),
+    };
+    let ElementsKind::TypedArray(element) = kind else {
+        return false;
+    };
+    let bits = element.size().ilog2();
+    let shift = graph.node(shift);
+    let Some(amount) = graph.int32_constant(shift.inputs[1]) else {
+        return false;
+    };
+    let base = shift.inputs[0];
+    if bits == 0 || (amount & 31) as u32 != bits || !aligned(graph, base, bits, 4) {
+        return false;
+    }
+    let node = &mut graph.nodes[access.index()];
+    node.op = op;
+    node.inputs[1] = base;
     true
 }
 
@@ -318,6 +380,15 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                         op: BinaryOp::RightShift,
                     },
                 ) => fuse_sign_extension,
+                (
+                    Op::Int32Binary {
+                        op: BinaryOp::RightShift,
+                    }
+                    | Op::Int32WrappingBinary {
+                        op: BinaryOp::UnsignedRightShift,
+                    },
+                    Op::LoadElementAt { .. } | Op::StoreElementAt { .. },
+                ) => fuse_byte_offset,
                 (Op::Uint32Min, _) => fuse_bounds,
                 (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,
                 (

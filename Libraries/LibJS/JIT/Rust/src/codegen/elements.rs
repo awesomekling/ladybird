@@ -251,9 +251,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     fn element_address(&mut self, node: NodeId, temp: Gpr, kind: ElementsKind) -> Address {
-        let scale = match kind {
-            ElementsKind::Packed | ElementsKind::Holey => Scale::Eight,
-            ElementsKind::TypedArray(element) => scale(element),
+        let scale = match (kind, &self.graph.node(node).op) {
+            (_, Op::LoadElementAtByteOffset { .. } | Op::StoreElementAtByteOffset { .. }) => Scale::One,
+            (ElementsKind::Packed | ElementsKind::Holey, _) => Scale::Eight,
+            (ElementsKind::TypedArray(element), _) => scale(element),
         };
         self.indexed_address(self.input(node, 0), self.input_value(node, 1), scale, temp)
     }

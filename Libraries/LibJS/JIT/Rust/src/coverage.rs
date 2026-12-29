@@ -56,7 +56,11 @@ impl fmt::Display for OpKey<'_, '_> {
         match op {
             Op::Int32Binary { op } | Op::Int32WrappingBinary { op } => write!(f, "{name}.{op:?}"),
             Op::Int32Compare { comparison } => write!(f, "{name}.{comparison:?}"),
-            Op::CheckElements { kind } | Op::LoadElementAt { kind } | Op::StoreElementAt { kind } => {
+            Op::CheckElements { kind }
+            | Op::LoadElementAt { kind }
+            | Op::StoreElementAt { kind }
+            | Op::LoadElementAtByteOffset { kind }
+            | Op::StoreElementAtByteOffset { kind } => {
                 write!(f, "{name}.{kind:?}")
             }
             Op::Generic { opcode, .. } | Op::CallSlowPath { opcode, .. } => {

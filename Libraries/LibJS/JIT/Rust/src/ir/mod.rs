@@ -978,6 +978,14 @@ define_ops! {
         StoreElementAt {
             kind: ElementsKind,
         },
+        /// Like `LoadElementAt` and `StoreElementAt`, but input 1 is the
+        /// zero-extended byte offset of the element, already scaled by its size.
+        LoadElementAtByteOffset {
+            kind: ElementsKind,
+        },
+        StoreElementAtByteOffset {
+            kind: ElementsKind,
+        },
         /// The value of `element` in the bytes of a DataView from input 1, a
         /// `Repr::Int32` byte index that must be below the view's
         /// `LoadTypedArrayLength` (its byte length), back to `element.size()`

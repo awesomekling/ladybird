@@ -475,7 +475,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckBounds => plain.with_immediate(0).with_immediate(1),
         Op::CheckBothBounds => plain.with_immediate(0),
         Op::LoadElementAtChecked => plain.with_immediate(1),
-        Op::LoadElementAt { .. } => LoweringInfo {
+        Op::LoadElementAt { .. } | Op::LoadElementAtByteOffset { .. } => LoweringInfo {
             in_place: if node.repr == Some(Repr::Float64) {
                 InPlace::Never
             } else {
@@ -484,7 +484,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain.with_immediate(1).keeping_owner_alive(2)
         },
         // The element address of clamping stores. Stores of integer and tagged constants store immediates.
-        Op::StoreElementAt { kind } => {
+        Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
             let info = plain
                 .with_immediate(1)
                 .with_temps(u8::from(store_takes_temp(*kind)))
@@ -721,6 +721,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::LoadAtomicTypedArrayLength
             | Op::LoadDataViewValue { .. }
             | Op::LoadElementAt { .. }
+            | Op::LoadElementAtByteOffset { .. }
             | Op::LoadElementsCapacity
             | Op::LoadElementsLength
             | Op::LoadPropertyIteratorKeyCount
