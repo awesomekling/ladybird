@@ -1,0 +1,4 @@
+crossorigin=null, after the handshake: 1 connection
+crossorigin=null, during the handshake: 1 connection
+crossorigin=anonymous, after the handshake: 1 connection
+crossorigin=anonymous, during the handshake: 1 connection

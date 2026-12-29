@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    // A request uses the connection that a preconnect made for it, whether that is ready or still connecting. Requests
+    // with and without credentials use separate connections, which the crossorigin attribute of the link tells apart.
+    asyncTest(async done => {
+        const server = httpTestServer();
+        const handshakeCount = async hostname =>
+            Number(await (await fetch(`${server.baseURL}/tls-handshake-count/${hostname}`)).text());
+
+        const scriptURL = await server.createEcho("GET", `/preconnect-connection-reuse-${uniqueID()}.js`, {
+            status: 200,
+            headers: {
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "no-store",
+                "Content-Type": "text/javascript",
+            },
+            body: "",
+        });
+        const scriptPath = new URL(scriptURL).pathname;
+
+        for (const crossOrigin of [null, "anonymous"]) {
+            for (const waitsForConnection of [true, false]) {
+                const hostname = uniqueLocalhostHostname("preconnect-connection-reuse");
+                const origin = `https://${hostname}:${internals.getHttpsEchoServerPort()}`;
+
+                const link = document.createElement("link");
+                link.rel = "preconnect";
+                link.crossOrigin = crossOrigin;
+                link.href = origin;
+                document.head.appendChild(link);
+                if (waitsForConnection) {
+                    while (!(await handshakeCount(hostname))) await timeout(10);
+                    // The server counts a handshake as it starts, so let the connection become ready.
+                    await timeout(100);
+                }
+
+                const script = document.createElement("script");
+                script.crossOrigin = crossOrigin;
+                script.src = `${origin}${scriptPath}`;
+                await new Promise((resolve, reject) => {
+                    script.onload = resolve;
+                    script.onerror = () => reject(new Error("The script failed to load"));
+                    document.head.appendChild(script);
+                });
+
+                const timing = waitsForConnection ? "after" : "during";
+                println(`crossorigin=${crossOrigin}, ${timing} the handshake: ${await handshakeCount(hostname)} connection`);
+            }
+        }
+        done();
+    });
+</script>
