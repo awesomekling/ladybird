@@ -1046,19 +1046,21 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let argument_registers = M::ARGUMENT_GPRS.len() as u32;
         let mut outgoing_bytes = 0;
         let mut record_bytes = 0;
-        // NB: Slow paths that do not continue write their frame state like
-        //     exits do (see `Codegen::leave_frame`).
-        let has_exits = self
-            .graph
-            .nodes
-            .iter()
-            .any(|node| node.op.exit_kind().is_some() || node.frame_state.is_some());
-        let needs_saves_area = (0..self.graph.blocks.len())
-            .flat_map(|block| self.graph.block_nodes(BlockId::from_index(block)))
-            .any(|node| self.uses_saves_area(node));
-        // NB: This sizes the record for the nodes that are no longer in any block too.
-        for node in &self.graph.nodes {
-            match lowering_info::lowering_info(node).record {
+        let mut has_exits = false;
+        let mut needs_saves_area = false;
+        let mut saved_floats = 0;
+        // Only nodes still in the blocks get code. Collect all their frame
+        // requirements in one walk, with one lowering lookup per node.
+        for id in self.graph.blocks.iter().flat_map(|block| block.nodes()) {
+            let node = self.graph.node(id);
+            let info = lowering_info::lowering_info(node);
+            // Slow paths that do not continue write their frame state like exits do.
+            has_exits = has_exits || node.frame_state.is_some() || node.op.can_eager_exit();
+            needs_saves_area = needs_saves_area || self.uses_saves_area(id, &info);
+            if info.clobbers == lowering_info::Clobbers::Unsaved {
+                saved_floats = saved_floats.max(self.saved_floats_of(id).len());
+            }
+            match info.record {
                 lowering_info::Record::None => {}
                 lowering_info::Record::Bytes(bytes) => record_bytes = record_bytes.max(bytes),
                 // NB: The inputs before the arguments are the callee and the `this` value.
@@ -1120,14 +1122,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             0
         };
         // NB: The words of the floating point registers follow those of the general purpose ones.
-        let saved_floats = (0..self.graph.blocks.len())
-            .flat_map(|block| self.graph.block_nodes(BlockId::from_index(block)))
-            .filter(|node| {
-                lowering_info::lowering_info(self.graph.node(*node)).clobbers == lowering_info::Clobbers::Unsaved
-            })
-            .map(|node| self.saved_floats_of(node).len())
-            .max()
-            .unwrap_or(0);
         let saves_bytes = if needs_saves_area {
             8 * (slow_path_calls::slow_path_saved_registers::<M>().len() + saved_floats) as u32
         } else {

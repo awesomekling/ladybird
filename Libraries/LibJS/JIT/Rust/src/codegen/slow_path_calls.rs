@@ -13,6 +13,7 @@ use ak::ZoneVec;
 use super::Codegen;
 use super::Register;
 use super::RegisterList;
+use super::lowering_info::LoweringInfo;
 use super::lowering_info::lowering_info;
 use super::register_of;
 use crate::CompileFailure;
@@ -294,15 +295,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Ok(Some(done))
     }
 
+    fn in_inlined_callee(&self, node: NodeId) -> bool {
+        self.graph
+            .node(node)
+            .frame_state
+            .is_some_and(|frame_state| self.graph.frame_state(frame_state).parent.is_some())
+    }
+
     /// Whether `node` runs in the published frames of the inlined calls it is
     /// in (see `emit_publish_frames()`): a slow path call or a call in an
     /// inlined callee that does not run without those frames.
     pub(super) fn publishes_frames(&self, node: NodeId) -> bool {
-        let node = self.graph.node(node);
-        let in_inlined_callee = node
-            .frame_state
-            .is_some_and(|frame_state| self.graph.frame_state(frame_state).parent.is_some());
-        in_inlined_callee && lowering_info(node).publishes_frames
+        self.in_inlined_callee(node) && lowering_info(self.graph.node(node)).publishes_frames
     }
 
     /// The address of word `index` of the saves area.
@@ -338,8 +342,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// Whether the code of `node` uses the saves area (see `LoweringInfo::uses_saves_area`), or publishes frames,
     /// which uses it too.
-    pub(super) fn uses_saves_area(&self, node: NodeId) -> bool {
-        lowering_info(self.graph.node(node)).uses_saves_area || self.publishes_frames(node)
+    pub(super) fn uses_saves_area(&self, node: NodeId, info: &LoweringInfo) -> bool {
+        info.uses_saves_area || (info.publishes_frames && self.in_inlined_callee(node))
     }
 
     /// A `SlowPathOutput` node: output `index` of the `CallSlowPath` node

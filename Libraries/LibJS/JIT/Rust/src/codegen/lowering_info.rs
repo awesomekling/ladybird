@@ -785,7 +785,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     pub(super) fn note_saves_area_use(&self) {
         if self.verify
             && let Some(node) = self.emitting
-            && !self.uses_saves_area(node)
+            && !self.uses_saves_area(node, &lowering_info(self.graph.node(node)))
         {
             self.undeclared_saves_area_uses.borrow_mut().push(node);
         }
