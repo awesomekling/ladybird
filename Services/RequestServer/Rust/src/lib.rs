@@ -288,6 +288,8 @@ mod entry {
             is_test_mode: ffi_options.is_test_mode,
             resource_substitutions,
             curl_wakes_all_pending_transfers: ffi_options.curl_wakes_all_pending_transfers,
+            // NB: Windows has other software inspect a file as it is opened.
+            opens_cache_files_on_another_thread: cfg!(windows),
             wait_for_cache_timeout: crate::request::WAIT_FOR_CACHE_TIMEOUT,
             maximum_wait_for_cache: crate::request::MAXIMUM_WAIT_FOR_CACHE,
             revalidation_stall_timeout: crate::request::REVALIDATION_STALL_TIMEOUT,

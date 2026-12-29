@@ -21,7 +21,7 @@ use libhttp_rust::cache::{
 use libhttp_rust::cookie::{ParsedCookie, parse_cookie};
 use libhttp_rust::disk_cache::{
     CacheEntryBodyFile, CacheEntryReader, CacheEntryWriter, CacheHasOpenEntry, CacheRequest, CacheStatus, DiskCache,
-    Mode as DiskCacheMode, OpenMode, RevalidationType, SendProgress,
+    Mode as DiskCacheMode, OpenMode, OpenedCacheEntryFile, RevalidationType, SendProgress,
 };
 use libhttp_rust::header::{Header, isomorphic_decode};
 use libhttp_rust::header_list::{HeaderList, HeaderListView};
@@ -89,6 +89,8 @@ pub type TransferLeaseKey = (i32, u64);
 enum State {
     /// Decide whether to service this request from cache or the network.
     Init,
+    /// Wait for another thread to open the file of a cached response.
+    OpenCacheFile,
     /// Read the cached response from disk.
     ReadCache,
     /// Wait for an existing cache entry to complete before proceeding.
@@ -123,6 +125,7 @@ impl State {
     fn name(self) -> &'static str {
         match self {
             Self::Init => "Init",
+            Self::OpenCacheFile => "OpenCacheFile",
             Self::ReadCache => "ReadCache",
             Self::WaitForCache => "WaitForCache",
             Self::FailedCacheOnly => "FailedCacheOnly",
@@ -459,6 +462,7 @@ pub struct Request {
     disk_cache: Option<DiskCache>,
     disk_cache_partition: Option<Vec<u16>>,
     cache_handle: Rc<CacheHandle>,
+    opened_cache_file: Option<OpenedCacheEntryFile>,
     cache_entry_reader: Option<CacheEntryReader>,
     cache_entry_writer: Option<CacheEntryWriter>,
     cache_mode: CacheMode,
@@ -1095,6 +1099,7 @@ impl Request {
                     is_revalidation_request: Cell::new(false),
                     last_activity_time: Cell::new(Some(Instant::now())),
                 }),
+                opened_cache_file: None,
                 cache_entry_reader: None,
                 cache_entry_writer: None,
                 cache_mode: parameters.cache_mode,
@@ -2482,6 +2487,8 @@ impl Request {
     fn process(&mut self) {
         match self.state {
             State::Init => self.handle_initial_state(),
+            // Whoever opened the file wakes the request.
+            State::OpenCacheFile => {}
             State::ReadCache => self.handle_read_cache_state(),
             State::WaitForCache => self.handle_wait_for_cache_state(),
             State::FailedCacheOnly => self.handle_failed_cache_only_state(),
@@ -2517,6 +2524,11 @@ impl Request {
         if self.cache_mode == CacheMode::NoStore {
             self.cache_status = CacheStatus::NotCached;
         } else if let Some(disk_cache) = self.disk_cache.clone() {
+            let opened_cache_file = self.opened_cache_file.take();
+            if opened_cache_file.is_none() && self.opens_cache_file_on_another_thread(&disk_cache) {
+                return;
+            }
+
             let partition = self
                 .disk_cache_partition
                 .clone()
@@ -2537,6 +2549,7 @@ impl Request {
                 &self.request_headers,
                 self.cache_mode,
                 open_mode,
+                opened_cache_file,
             );
             match cache_entry_reader {
                 Ok(cache_entry_reader) => {
@@ -2591,6 +2604,43 @@ impl Request {
         }
 
         self.transition_to_state(State::DnsLookup);
+    }
+
+    /// Has another thread open the file of the cache entry that this request is going to use, if there is one. The
+    /// request then starts over with the open file.
+    fn opens_cache_file_on_another_thread(&mut self, disk_cache: &DiskCache) -> bool {
+        if !self.server.options.opens_cache_files_on_another_thread {
+            return false;
+        }
+        let Some(partition) = &self.disk_cache_partition else {
+            return false;
+        };
+        let Some(file) = disk_cache.file_to_open_for_entry(
+            partition,
+            &self.cache_url(),
+            &self.method,
+            &self.request_headers,
+            self.cache_mode,
+        ) else {
+            return false;
+        };
+
+        self.transition_to_state(State::OpenCacheFile);
+        let this = self.this.clone();
+        tokio::task::spawn_local(async move {
+            // NB: Without the open file, the request opens it itself.
+            let opened_file = tokio::task::spawn_blocking(move || file.open()).await.ok();
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            let mut request = this.borrow_mut();
+            if request.state != State::OpenCacheFile {
+                return;
+            }
+            request.opened_cache_file = opened_file;
+            request.transition_to_state(State::Init);
+        });
+        true
     }
 
     /// Starts a background request that refreshes the stale stored response that this request is answered with.

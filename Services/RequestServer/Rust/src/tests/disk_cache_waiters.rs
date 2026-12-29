@@ -135,6 +135,31 @@ fn chunked_http_response(cache_control: &str, body: &[u8], piece_size: usize, in
     )
 }
 
+// The file of a cached response can be opened on another thread, and an expired response needs no file at all.
+#[test]
+fn requests_use_the_cache_when_another_thread_opens_its_files() {
+    let options = |options| Options {
+        opens_cache_files_on_another_thread: true,
+        ..options
+    };
+    run_cache_test(options, async |_service, mut client| {
+        let http_server = ScriptedHttpServer::start(|connection_index| {
+            let body = if connection_index == 0 { "hello" } else { "goodbye" };
+            Some(ServerResponse::at_once(http_response("max-age=60", body)))
+        });
+        let url = http_server.url("/resource");
+
+        start(&client, 1, &url);
+        expect_finished_without_error(&mut client, 1, "written-to-cache").await;
+        for request_id in 2..=3 {
+            start(&client, request_id, &url);
+        }
+        for request_id in 2..=3 {
+            expect_finished_without_error(&mut client, request_id, "read-from-cache").await;
+        }
+    });
+}
+
 // A request whose cache entry is held open by a request that never completes must not wait forever: it goes to
 // the network without the cache once the wait times out.
 #[test]

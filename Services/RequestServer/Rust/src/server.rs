@@ -102,6 +102,8 @@ pub struct Options {
     pub resource_substitutions: Option<ResourceSubstitutionMap>,
     /// Whether libcurl wakes every transfer that waits for a connection once one can take more of them.
     pub curl_wakes_all_pending_transfers: bool,
+    /// Whether opening the file of a cached response can take so long that other requests must not wait for it.
+    pub opens_cache_files_on_another_thread: bool,
     /// How long a request waits for a cache entry that another request has open and makes no progress with.
     pub wait_for_cache_timeout: std::time::Duration,
     /// How long a request waits for a cache entry that another request has open, however much progress that one makes.

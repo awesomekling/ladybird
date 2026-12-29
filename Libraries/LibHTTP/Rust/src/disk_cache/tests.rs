@@ -1257,6 +1257,7 @@ mod disk_cache {
                 request_headers,
                 cache_mode,
                 OpenMode::Read,
+                None,
             )
             .expect("Cache entry was unexpectedly open")
     }
@@ -1304,6 +1305,113 @@ mod disk_cache {
         disk_cache
             .estimate_cache_size_accessed_since(UnixDateTime::earliest())
             .total
+    }
+
+    fn file_to_open(disk_cache: &DiskCache, url: &str, request_headers: &HeaderList) -> Option<CacheEntryFile> {
+        disk_cache.file_to_open_for_entry(&test_partition(), url, b"GET", request_headers, CacheMode::Default)
+    }
+
+    fn open_cache_entry_with_file(
+        disk_cache: &DiskCache,
+        request: &Rc<dyn CacheRequest>,
+        url: &str,
+        request_headers: &HeaderList,
+        file: OpenedCacheEntryFile,
+    ) -> Option<CacheEntryReader> {
+        disk_cache
+            .open_entry(
+                request,
+                &test_partition(),
+                url,
+                b"GET",
+                request_headers,
+                CacheMode::Default,
+                OpenMode::Read,
+                Some(file),
+            )
+            .expect("Cache entry was unexpectedly open")
+    }
+
+    #[test]
+    fn another_thread_can_open_the_file_of_an_entry() {
+        let disk_cache = TestDiskCache::new("another_thread_can_open_the_file_of_an_entry");
+        let (_, request) = create_request();
+        let url = "https://example.com/resource";
+        let request_headers = create_cacheable_request_headers();
+        assert!(file_to_open(&disk_cache, url, &request_headers).is_none());
+
+        let store = |body: &[u8]| {
+            let response_headers = create_cacheable_response_headers();
+            store_cache_entry(&disk_cache, &request, url, &request_headers, &response_headers, body);
+        };
+        store(b"hello");
+        let file = file_to_open(&disk_cache, url, &request_headers).unwrap();
+        let opened_file = std::thread::spawn(move || file.open()).join().unwrap();
+        let mut reader = open_cache_entry_with_file(&disk_cache, &request, url, &request_headers, opened_file).unwrap();
+        assert_eq!(read_body(&reader.take_body_file().unwrap()), b"hello");
+
+        // The file of a response that was replaced in the meantime is not used for the new response.
+        let opened_file = file_to_open(&disk_cache, url, &request_headers).unwrap().open();
+        store(b"goodbye");
+        let mut reader = open_cache_entry_with_file(&disk_cache, &request, url, &request_headers, opened_file).unwrap();
+        assert_eq!(read_body(&reader.take_body_file().unwrap()), b"goodbye");
+
+        // An entry whose file is gone is no entry.
+        std::fs::remove_file(path_of_cache_entry(&disk_cache, url)).unwrap();
+        let opened_file = file_to_open(&disk_cache, url, &request_headers).unwrap().open();
+        assert!(open_cache_entry_with_file(&disk_cache, &request, url, &request_headers, opened_file).is_none());
+        assert_eq!(total_cache_size(&disk_cache), 0);
+    }
+
+    #[test]
+    fn no_file_is_opened_for_an_entry_that_is_being_written() {
+        let disk_cache = TestDiskCache::new("no_file_is_opened_for_an_entry_that_is_being_written");
+        let (_, request) = create_request();
+        let url = "https://example.com/resource";
+        let request_headers = create_cacheable_request_headers();
+        let response_headers = create_cacheable_response_headers();
+        store_cache_entry(
+            &disk_cache,
+            &request,
+            url,
+            &request_headers,
+            &response_headers,
+            b"hello",
+        );
+
+        let writer = create_cache_entry(&disk_cache, &request, url, &request_headers);
+        assert!(file_to_open(&disk_cache, url, &request_headers).is_none());
+        drop(writer);
+        assert!(file_to_open(&disk_cache, url, &request_headers).is_some());
+    }
+
+    #[test]
+    fn an_expired_entry_without_validators_is_removed_unopened() {
+        let disk_cache = TestDiskCache::new("an_expired_entry_without_validators_is_removed_unopened");
+        let (_, request) = create_request();
+        let url = "https://example.com/resource";
+        let request_headers = create_cacheable_request_headers();
+        let response_headers = headers(&[("Cache-Control", "max-age=0")]);
+        store_cache_entry(
+            &disk_cache,
+            &request,
+            url,
+            &request_headers,
+            &response_headers,
+            b"hello",
+        );
+
+        let path = path_of_cache_entry(&disk_cache, url);
+        assert!(path.exists());
+        assert!(file_to_open(&disk_cache, url, &request_headers).is_none());
+        // Requests that take a stale response still need the file.
+        let file_for_stale_use =
+            disk_cache.file_to_open_for_entry(&test_partition(), url, b"GET", &request_headers, CacheMode::ForceCache);
+        assert!(file_for_stale_use.is_some());
+
+        assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_none());
+        assert!(!path.exists());
+        assert_eq!(total_cache_size(&disk_cache), 0);
     }
 
     #[test]
@@ -1645,6 +1753,48 @@ mod disk_cache {
     }
 
     #[test]
+    fn an_entry_being_written_gives_way_to_a_request_that_has_no_use_for_it() {
+        let disk_cache = TestDiskCache::new("an_entry_being_written_gives_way_to_a_request_that_has_no_use_for_it");
+        let files = write_files_later(&disk_cache);
+        let (_, request) = create_request();
+        let url = "https://example.com/page";
+        let request_headers = create_cacheable_request_headers();
+        let expired = headers(&[("Cache-Control", "max-age=0")]);
+        let fresh = create_cacheable_response_headers();
+        let file_names = || std::fs::read_dir(disk_cache.cache_directory()).unwrap().count();
+
+        // Whether the files are written in order or not, the last response is the one that stays.
+        for newest_is_written_first in [false, true] {
+            store_cache_entry(&disk_cache, &request, url, &request_headers, &expired, b"old");
+            assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_none());
+            store_cache_entry(&disk_cache, &request, url, &request_headers, &fresh, b"new");
+            assert_eq!(files.borrow().len(), 2);
+            if newest_is_written_first {
+                files.borrow_mut().reverse();
+            }
+            write_next_file(&files);
+            write_next_file(&files);
+
+            let mut reader = open_cache_entry(&disk_cache, &request, url, &request_headers).unwrap();
+            assert_eq!(read_body(&reader.take_body_file().unwrap()), b"new");
+            assert_eq!(file_names(), 1);
+        }
+
+        // So it is if the old file gets its name before the entry is abandoned.
+        store_cache_entry(&disk_cache, &request, url, &request_headers, &expired, b"old");
+        let (write, written) = files.borrow_mut().remove(0);
+        let result = write();
+        store_cache_entry(&disk_cache, &request, url, &request_headers, &fresh, b"new");
+        written(result);
+        assert!(file_to_open(&disk_cache, url, &request_headers).is_none());
+        write_next_file(&files);
+
+        let mut reader = open_cache_entry(&disk_cache, &request, url, &request_headers).unwrap();
+        assert_eq!(read_body(&reader.take_body_file().unwrap()), b"new");
+        assert_eq!(file_names(), 1);
+    }
+
+    #[test]
     fn requests_wait_for_an_entry_whose_file_is_written_in_the_background() {
         let disk_cache = TestDiskCache::new("requests_wait_for_an_entry_whose_file_is_written_in_the_background");
         let files = write_files_later(&disk_cache);
@@ -1678,6 +1828,7 @@ mod disk_cache {
                     &request_headers,
                     CacheMode::Default,
                     OpenMode::Read,
+                    None,
                 )
             };
             assert!(matches!(open(), Err(CacheHasOpenEntry)));
@@ -1782,6 +1933,7 @@ mod disk_cache {
                 &request_headers,
                 CacheMode::Default,
                 OpenMode::Read,
+                None,
             );
             assert!(matches!(reader, Ok(None)));
         }

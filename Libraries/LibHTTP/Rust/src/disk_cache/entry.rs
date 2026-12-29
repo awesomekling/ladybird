@@ -4,13 +4,15 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{CACHE_VERSION, DiskCache, Error};
+use super::{CACHE_VERSION, DiskCache, Error, StoredResponse};
 use crate::cache::{
     CacheDigest, create_vary_key, is_cacheable_response, path_for_cache_entry, remove_connection_specific_fields,
     update_header_fields,
@@ -181,6 +183,66 @@ pub(super) struct OpenEntryState {
     pub(super) is_writer: bool,
     pub(super) is_open: Cell<bool>,
     pub(super) marked_for_deletion: Cell<bool>,
+    /// Set once the whole response is there, and only its file is still to be written.
+    pub(super) being_written: OnceCell<EntryBeingWritten>,
+}
+
+/// A response that is complete, whose file is being written in the background.
+pub(super) struct EntryBeingWritten {
+    pub(super) response: StoredResponse,
+    naming: Arc<FileNaming>,
+}
+
+impl EntryBeingWritten {
+    /// Gives up on the entry, whose file then does not stay. Gives what the file of an entry that takes its place has to
+    /// wait for.
+    pub(super) fn abandon(&self) -> Arc<FileNaming> {
+        self.naming.is_abandoned.store(true, Ordering::Relaxed);
+        Arc::clone(&self.naming)
+    }
+
+    pub(super) fn is_abandoned(&self) -> bool {
+        self.naming.is_abandoned.load(Ordering::Relaxed)
+    }
+}
+
+/// How the thread that writes a file gives it its name, which another file may be about to get as well.
+#[derive(Default)]
+pub(super) struct FileNaming {
+    is_abandoned: AtomicBool,
+    /// Held while the file gets its name, if it does.
+    lock: Mutex<()>,
+    /// That of the abandoned entry whose place this one takes.
+    predecessor: Option<Arc<FileNaming>>,
+}
+
+impl FileNaming {
+    fn wait_until_over(&self) {
+        if let Some(predecessor) = &self.predecessor {
+            predecessor.wait_until_over();
+        }
+        // NB: If this file has not come to its name yet, it is not going to get it, as it is abandoned.
+        drop(self.lock.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn name_file(&self, temporary_path: &Path, path: &Path) -> io::Result<()> {
+        let abandoned = || Err(io::Error::other("Cache entry has been abandoned"));
+
+        if let Some(predecessor) = &self.predecessor {
+            predecessor.wait_until_over();
+        }
+        let _lock = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_abandoned.load(Ordering::Relaxed) {
+            return abandoned();
+        }
+        std::fs::rename(temporary_path, path)?;
+        // NB: If the entry is abandoned after this, the file stays until another one takes its name.
+        if self.is_abandoned.load(Ordering::Relaxed) {
+            let _ = std::fs::remove_file(path);
+            return abandoned();
+        }
+        Ok(())
+    }
 }
 
 // A cache entry is an amalgamation of all information needed to reconstruct HTTP responses. It is created once we have
@@ -221,6 +283,7 @@ impl CacheEntry {
                 is_writer,
                 is_open: Cell::new(false),
                 marked_for_deletion: Cell::new(false),
+                being_written: OnceCell::new(),
             }),
             cache_key: *cache_key,
             vary_key: *vary_key,
@@ -299,14 +362,14 @@ impl UnfinishedFile {
         Ok(())
     }
 
-    /// Writes what is left, and gives the file its name. A file that this fails for is removed.
-    fn finish(mut self) -> io::Result<()> {
+    /// Writes what is left, and gives the file its name unless it was abandoned. A file that this fails for is removed.
+    fn finish(mut self, naming: &FileNaming) -> io::Result<()> {
         let result = self.write_buffer_to_file().and_then(|()| {
             self.file = None;
-            std::fs::rename(&self.temporary_path, &self.path)
+            naming.name_file(&self.temporary_path, &self.path)
         });
         if result.is_err() {
-            self.remove();
+            let _ = std::fs::remove_file(&self.temporary_path);
         }
         result
     }
@@ -339,8 +402,25 @@ struct FinishedEntry {
 }
 
 impl FinishedEntry {
+    fn stored_response(&self) -> StoredResponse {
+        StoredResponse {
+            vary_key: self.entry.vary_key,
+            response_headers: self.response_headers.clone(),
+            data_size: self.entry.cache_footer.data_size,
+            request_time: self.request_time,
+            response_time: self.response_time,
+            sent_authorization: self.request_sent_stored_authorization,
+            is_of_an_earlier_session: false,
+        }
+    }
+
     /// Makes the entry one that requests find, now that its file was written, and closes it.
     fn file_was_written(self, result: io::Result<()>) -> Result<(), Error> {
+        let being_written = self.entry.open_state.being_written.get();
+        if being_written.is_some_and(EntryBeingWritten::is_abandoned) {
+            return Err(Error::Message("Cache entry has been abandoned"));
+        }
+
         let result = result.map_err(Error::from).and_then(|()| self.create_index_entry());
         self.entry.close_and_destroy_cache_entry();
         result
@@ -387,6 +467,7 @@ pub struct CacheEntryWriter {
     entry: CacheEntry,
 
     file: Option<UnfinishedFile>,
+    predecessor: Option<Arc<FileNaming>>,
     response_headers: Option<HeaderList>,
     is_flushed: bool,
 
@@ -402,6 +483,7 @@ impl CacheEntryWriter {
         disk_cache: &DiskCache,
         cache_key: &CacheDigest,
         url: String,
+        predecessor: Option<Arc<FileNaming>>,
         request_time: UnixDateTime,
         current_time_offset_for_testing: Duration,
     ) -> Result<Self, Error> {
@@ -423,6 +505,7 @@ impl CacheEntryWriter {
                 cache_header,
             ),
             file: None,
+            predecessor,
             response_headers: None,
             is_flushed: false,
             request_time,
@@ -523,7 +606,11 @@ impl CacheEntryWriter {
         let cache_directory = self.entry.disk_cache.cache_directory();
         let path = path_for_cache_entry(cache_directory, &self.entry.cache_key, &self.entry.vary_key);
         let mut temporary_name = path.file_name().unwrap_or_default().to_owned();
-        temporary_name.push(".tmp");
+        // NB: The file of an abandoned entry may still be there under its temporary name.
+        match self.entry.disk_cache.shared.abandoned_entry_count.get() {
+            0 => temporary_name.push(".tmp"),
+            count => temporary_name.push(format!(".{count}.tmp")),
+        }
         let temporary_path = cache_directory.join(temporary_name);
 
         self.entry.path = Some(path.clone());
@@ -613,11 +700,19 @@ impl CacheEntryWriter {
             request_sent_stored_authorization: self.request_sent_stored_authorization,
         };
 
+        let naming = Arc::new(FileNaming {
+            predecessor: self.predecessor.take(),
+            ..FileNaming::default()
+        });
         let Some(write_in_background) = self.entry.disk_cache.write_in_background() else {
-            return finished_entry.file_was_written(file.finish());
+            return finished_entry.file_was_written(file.finish(&naming));
         };
+        let _ = self.entry.open_state.being_written.set(EntryBeingWritten {
+            response: finished_entry.stored_response(),
+            naming: Arc::clone(&naming),
+        });
         write_in_background(
-            Box::new(move || file.finish()),
+            Box::new(move || file.finish(&naming)),
             Box::new(move |result| {
                 let _ = finished_entry.file_was_written(result);
             }),
@@ -691,18 +786,21 @@ fn read_string(stream: &mut impl Read, size: u32) -> Result<String, Error> {
 }
 
 impl CacheEntryReader {
+    /// `file` is what opening the file of the entry gave.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn create(
         disk_cache: &DiskCache,
         cache_key: &CacheDigest,
         vary_key: &CacheDigest,
         expected_url: &str,
+        file: io::Result<File>,
         response_headers: HeaderList,
         data_size: u64,
         request_sent_authorization: bool,
     ) -> Result<Self, Error> {
         let path = path_for_cache_entry(disk_cache.cache_directory(), cache_key, vary_key);
 
-        let mut file = File::open(&path)?;
+        let mut file = file?;
 
         let result = (|| {
             let cache_header = CacheHeader::read_from_stream(&mut file)?;

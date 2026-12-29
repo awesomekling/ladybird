@@ -11,13 +11,14 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::cache::{
     CacheDigest, CacheLifetimeStatus, CacheMode, DEFAULT_MAXIMUM_DISK_CACHE_SIZE, TEST_CACHE_ENABLED_HEADER,
     cache_lifetime_status, calculate_age, calculate_freshness_lifetime, compute_current_time_offset_for_testing,
-    contains_cache_control_directive, create_cache_key, has_preconditions, is_cacheable_request, path_for_cache_entry,
-    request_permits_stale_responses,
+    contains_cache_control_directive, create_cache_key, create_vary_key, has_preconditions, is_cacheable_request,
+    path_for_cache_entry, request_permits_stale_responses,
 };
 use crate::header_list::{HeaderList, HeaderListView};
 use ak::time::{Duration, UnixDateTime};
@@ -39,7 +40,7 @@ pub use entry::{
 pub use index::{CacheIndex, Entry as CacheIndexEntry, OnEntryRemoved};
 pub use sqlite::{Database, Migration, MigrationMode, MigrationOutcome, Row, Statement, Value};
 
-use entry::OpenEntryState;
+use entry::{FileNaming, OpenEntryState};
 use opening::{IndexSlot, open_index, remove_contents_of};
 
 /// Increment this version when a breaking change is made to the cache entry file format.
@@ -155,6 +156,86 @@ pub type WriteInBackground = Rc<dyn Fn(FileWrite, FileWritten)>;
 pub type FileWrite = Box<dyn FnOnce() -> std::io::Result<()> + Send>;
 pub type FileWritten = Box<dyn FnOnce(std::io::Result<()>)>;
 
+/// What the index says of a stored response.
+struct StoredResponse {
+    vary_key: CacheDigest,
+    response_headers: HeaderList,
+    data_size: u64,
+    request_time: UnixDateTime,
+    response_time: UnixDateTime,
+    sent_authorization: bool,
+    is_of_an_earlier_session: bool,
+}
+
+impl StoredResponse {
+    // AD-HOC: The credentials of a session end with it, so a response to credentials that an earlier session stored is
+    //         validated before it is used.
+    fn validates_for_credentials(&self) -> bool {
+        self.sent_authorization && self.is_of_an_earlier_session
+    }
+
+    fn lifetime_status(
+        &self,
+        status_code: u32,
+        request_headers: &HeaderList,
+        current_time_offset_for_testing: Duration,
+    ) -> CacheLifetimeStatus {
+        let freshness_lifetime =
+            calculate_freshness_lifetime(status_code, &self.response_headers, current_time_offset_for_testing);
+        let current_age = calculate_age(
+            &self.response_headers,
+            self.request_time,
+            self.response_time,
+            current_time_offset_for_testing,
+        );
+        cache_lifetime_status(request_headers, &self.response_headers, freshness_lifetime, current_age)
+    }
+
+    fn may_be_used_once_expired(&self, cache_mode: CacheMode, request_headers: &HeaderList) -> bool {
+        !self.validates_for_credentials() && request_permits_stale_responses(cache_mode, request_headers)
+    }
+
+    /// Whether the request can do nothing with the response, whatever its status, which only its file has.
+    fn is_useless_for(
+        &self,
+        cache_mode: CacheMode,
+        request_headers: &HeaderList,
+        current_time_offset_for_testing: Duration,
+    ) -> bool {
+        // NB: No status makes a response stay fresh for longer.
+        const STATUS_THAT_STAYS_FRESH_LONGEST: u32 = 301;
+        !self.may_be_used_once_expired(cache_mode, request_headers)
+            && self.lifetime_status(
+                STATUS_THAT_STAYS_FRESH_LONGEST,
+                request_headers,
+                current_time_offset_for_testing,
+            ) == CacheLifetimeStatus::Expired
+    }
+}
+
+/// Which file of a cache entry a request is going to need. Opening it can take many milliseconds where other software
+/// inspects each file, so another thread can do that before the request asks for the entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheEntryFile {
+    path: PathBuf,
+    // NB: A response that replaced another has the same path.
+    request_time: UnixDateTime,
+    response_time: UnixDateTime,
+    data_size: u64,
+}
+
+impl CacheEntryFile {
+    pub fn open(self) -> OpenedCacheEntryFile {
+        let result = std::fs::File::open(&self.path);
+        OpenedCacheEntryFile { file: self, result }
+    }
+}
+
+pub struct OpenedCacheEntryFile {
+    file: CacheEntryFile,
+    result: std::io::Result<std::fs::File>,
+}
+
 struct OpenCacheEntry {
     entry: Rc<OpenEntryState>,
     request: Weak<dyn CacheRequest>,
@@ -183,6 +264,8 @@ struct Shared {
     // in use.
     estimated_size_changed: Rc<Cell<bool>>,
 
+    abandoned_entry_count: Cell<u64>,
+
     state: RefCell<State>,
 }
 
@@ -205,6 +288,13 @@ fn is_cache_only_request(cache_mode: CacheMode, request_headers: &HeaderList) ->
         || request_headers
             .get(b"Cache-Control")
             .is_some_and(|cache_control| contains_cache_control_directive(&cache_control, b"only-if-cached"))
+}
+
+fn may_use_stored_responses(method: &[u8], request_headers: &HeaderList, cache_mode: CacheMode) -> bool {
+    // AD-HOC: Client preconditions could make a 304 refer to a different representation. Let the origin evaluate them.
+    cache_mode != CacheMode::Reload
+        && is_cacheable_request(method, request_headers)
+        && !has_preconditions(request_headers)
 }
 
 fn remove_entry_files(cache_directory: &Path, cache_key: &CacheDigest, vary_key: &CacheDigest) {
@@ -308,6 +398,7 @@ impl DiskCache {
                 cache_directory,
                 deferred_invoke: Box::new(deferred_invoke),
                 estimated_size_changed,
+                abandoned_entry_count: Cell::new(0),
                 state: RefCell::new(State {
                     index,
                     open_cache_entries: HashMap::new(),
@@ -412,6 +503,9 @@ impl DiskCache {
 
         let cache_key = create_cache_key(partition, url.as_bytes(), method);
 
+        // NB: Whoever asks for a new entry does not use the stored one.
+        let predecessor = self.abandon_entry_being_written(&cache_key);
+
         if self.check_if_cache_has_open_entry(request, &cache_key, CheckReaderEntries::Yes) {
             return Err(CacheHasOpenEntry);
         }
@@ -424,6 +518,7 @@ impl DiskCache {
             self,
             &cache_key,
             url.to_owned(),
+            predecessor,
             request_start_time,
             current_time_offset_for_testing,
         ) else {
@@ -435,8 +530,122 @@ impl DiskCache {
         Ok(Some(cache_entry))
     }
 
+    /// Gives the file that `open_entry()` is going to open for the same request, or nothing if it opens none.
+    pub fn file_to_open_for_entry(
+        &self,
+        partition: &[u16],
+        url: &str,
+        method: &[u8],
+        request_headers: &HeaderList,
+        cache_mode: CacheMode,
+    ) -> Option<CacheEntryFile> {
+        if !may_use_stored_responses(method, request_headers, cache_mode) {
+            return None;
+        }
+
+        let cache_key = create_cache_key(partition, url.as_bytes(), method);
+        // NB: A request waits for an entry that is being written, whose file is a different one after that.
+        let is_being_written = self
+            .shared
+            .state
+            .borrow()
+            .open_cache_entries
+            .get(&cache_key)
+            .is_some_and(|open_entries| open_entries.iter().any(|open_entry| open_entry.entry.is_writer));
+        if is_being_written {
+            return None;
+        }
+
+        let stored_response = self.find_stored_response(&cache_key, request_headers)?;
+        if stored_response.is_useless_for(
+            cache_mode,
+            request_headers,
+            self.current_time_offset_for_testing(request_headers),
+        ) {
+            return None;
+        }
+        Some(self.file_of(&cache_key, &stored_response))
+    }
+
+    fn file_of(&self, cache_key: &CacheDigest, stored_response: &StoredResponse) -> CacheEntryFile {
+        CacheEntryFile {
+            path: path_for_cache_entry(&self.shared.cache_directory, cache_key, &stored_response.vary_key),
+            request_time: stored_response.request_time,
+            response_time: stored_response.response_time,
+            data_size: stored_response.data_size,
+        }
+    }
+
+    fn find_stored_response(&self, cache_key: &CacheDigest, request_headers: &HeaderList) -> Option<StoredResponse> {
+        self.with_state(|state| {
+            let index = state.index.get_if_it_may_have_entries()?;
+            index
+                .find_entry(cache_key, request_headers)
+                .map(|index_entry| StoredResponse {
+                    vary_key: index_entry.vary_key,
+                    response_headers: index_entry.response_headers.clone(),
+                    data_size: index_entry.data_size,
+                    request_time: index_entry.request_time,
+                    response_time: index_entry.response_time,
+                    sent_authorization: index_entry.sent_authorization,
+                    is_of_an_earlier_session: index_entry.is_of_an_earlier_session,
+                })
+        })
+    }
+
+    fn current_time_offset_for_testing(&self, request_headers: &HeaderList) -> Duration {
+        compute_current_time_offset_for_testing(self.shared.mode == Mode::Testing, request_headers)
+    }
+
+    /// The entry that waits for nothing but its file to be written, if no other request has the entry open.
+    fn entry_being_written(&self, cache_key: &CacheDigest) -> Option<Rc<OpenEntryState>> {
+        let state = self.shared.state.borrow();
+        match state.open_cache_entries.get(cache_key)?.as_slice() {
+            [open_entry] if open_entry.entry.being_written.get().is_some() => Some(Rc::clone(&open_entry.entry)),
+            _ => None,
+        }
+    }
+
+    fn entry_being_written_is_useless_for(
+        &self,
+        cache_key: &CacheDigest,
+        cache_mode: CacheMode,
+        request_headers: &HeaderList,
+    ) -> bool {
+        self.entry_being_written(cache_key).is_some_and(|entry| {
+            entry.being_written.get().is_some_and(|entry| {
+                create_vary_key(request_headers, &entry.response.response_headers) == Some(entry.response.vary_key)
+                    && entry.response.is_useless_for(
+                        cache_mode,
+                        request_headers,
+                        self.current_time_offset_for_testing(request_headers),
+                    )
+            })
+        })
+    }
+
+    fn abandon_entry_being_written(&self, cache_key: &CacheDigest) -> Option<Arc<FileNaming>> {
+        let entry = self.entry_being_written(cache_key)?;
+        let entry_being_written = entry.being_written.get()?;
+        let naming = entry_being_written.abandon();
+
+        let abandoned_entry_count = &self.shared.abandoned_entry_count;
+        abandoned_entry_count.set(abandoned_entry_count.get() + 1);
+        // The response had replaced what was stored before it.
+        self.remove_stored_response(cache_key, &entry_being_written.response.vary_key);
+        self.close_entry(&entry);
+        Some(naming)
+    }
+
+    fn remove_stored_response(&self, cache_key: &CacheDigest, vary_key: &CacheDigest) {
+        self.remove_index_entry(cache_key, vary_key);
+        remove_entry_files(&self.shared.cache_directory, cache_key, vary_key);
+    }
+
     /// Gives the stored response that the request may use, or nothing if there is none. The URL is serialized without
     /// its fragment.
+    ///
+    /// The file of the response is opened here, unless `opened_file` is that file.
     #[allow(clippy::too_many_arguments)]
     pub fn open_entry(
         &self,
@@ -447,21 +656,21 @@ impl DiskCache {
         request_headers: &HeaderList,
         cache_mode: CacheMode,
         open_mode: OpenMode,
+        opened_file: Option<OpenedCacheEntryFile>,
     ) -> Result<Option<CacheEntryReader>, CacheHasOpenEntry> {
-        if cache_mode == CacheMode::Reload {
-            return Ok(None);
-        }
-        if !is_cacheable_request(method, request_headers) {
-            return Ok(None);
-        }
-
-        // AD-HOC: Client preconditions could make a 304 refer to a different representation. Let the origin evaluate
-        //         them.
-        if has_preconditions(request_headers) {
+        if !may_use_stored_responses(method, request_headers, cache_mode) {
             return Ok(None);
         }
 
         let cache_key = create_cache_key(partition, url.as_bytes(), method);
+
+        // OPTIMIZATION: The request does not wait for a file that it would only remove. The new entry that it asks for
+        //               takes its place.
+        if open_mode == OpenMode::Read
+            && self.entry_being_written_is_useless_for(&cache_key, cache_mode, request_headers)
+        {
+            return Ok(None);
+        }
 
         let check_reader_entries = match open_mode {
             OpenMode::Read => CheckReaderEntries::No,
@@ -471,77 +680,46 @@ impl DiskCache {
             return Err(CacheHasOpenEntry);
         }
 
-        let index_entry = self.with_state(|state| {
-            let index = state.index.get_if_it_may_have_entries()?;
-            index.find_entry(&cache_key, request_headers).map(|index_entry| {
-                (
-                    index_entry.vary_key,
-                    index_entry.response_headers.clone(),
-                    index_entry.data_size,
-                    index_entry.request_time,
-                    index_entry.response_time,
-                    index_entry.sent_authorization,
-                    index_entry.is_of_an_earlier_session,
-                )
-            })
-        });
-        let Some((
-            vary_key,
-            response_headers,
-            data_size,
-            request_time,
-            response_time,
-            sent_authorization,
-            is_of_an_earlier_session,
-        )) = index_entry
-        else {
+        let Some(stored_response) = self.find_stored_response(&cache_key, request_headers) else {
             return Ok(None);
         };
-        // AD-HOC: The credentials of a session end with it, so a response to credentials that an earlier session stored
-        //         is validated before it is used.
-        let validates_for_credentials = sent_authorization && is_of_an_earlier_session;
+        let validates_for_credentials = stored_response.validates_for_credentials();
         if validates_for_credentials && is_cache_only_request(cache_mode, request_headers) {
             return Ok(None);
         }
 
+        let vary_key = stored_response.vary_key;
+        let current_time_offset_for_testing = self.current_time_offset_for_testing(request_headers);
+        // OPTIMIZATION: The file is not opened only to find that the response has to go.
+        if stored_response.is_useless_for(cache_mode, request_headers, current_time_offset_for_testing) {
+            self.remove_stored_response(&cache_key, &vary_key);
+            return Ok(None);
+        }
+
+        let file = self.file_of(&cache_key, &stored_response);
+        let opened_file = opened_file
+            .filter(|opened_file| opened_file.file == file)
+            .unwrap_or_else(|| file.open());
         let Ok(mut cache_entry) = CacheEntryReader::create(
             self,
             &cache_key,
             &vary_key,
             url,
-            response_headers,
-            data_size,
-            sent_authorization,
+            opened_file.result,
+            stored_response.response_headers.clone(),
+            stored_response.data_size,
+            stored_response.sent_authorization,
         ) else {
-            self.remove_index_entry(&cache_key, &vary_key);
-            remove_entry_files(&self.shared.cache_directory, &cache_key, &vary_key);
-
+            self.remove_stored_response(&cache_key, &vary_key);
             return Ok(None);
         };
 
         // Older versions stored responses that ask for credentials.
         if matches!(cache_entry.status_code(), 401 | 407) {
             drop(cache_entry);
-            self.remove_index_entry(&cache_key, &vary_key);
-            remove_entry_files(&self.shared.cache_directory, &cache_key, &vary_key);
-
+            self.remove_stored_response(&cache_key, &vary_key);
             return Ok(None);
         }
-
-        let current_time_offset_for_testing =
-            compute_current_time_offset_for_testing(self.shared.mode == Mode::Testing, request_headers);
-
-        let freshness_lifetime = calculate_freshness_lifetime(
-            cache_entry.status_code(),
-            cache_entry.response_headers(),
-            current_time_offset_for_testing,
-        );
-        let current_age = calculate_age(
-            cache_entry.response_headers(),
-            request_time,
-            response_time,
-            current_time_offset_for_testing,
-        );
 
         let revalidate_cache_entry = |cache_entry: &mut CacheEntryReader| {
             // We will hold an exclusive lock on the cache entry for revalidation requests.
@@ -553,11 +731,10 @@ impl DiskCache {
             Ok(())
         };
 
-        match cache_lifetime_status(
+        match stored_response.lifetime_status(
+            cache_entry.status_code(),
             request_headers,
-            cache_entry.response_headers(),
-            freshness_lifetime,
-            current_age,
+            current_time_offset_for_testing,
         ) {
             CacheLifetimeStatus::Fresh => {
                 if cache_mode == CacheMode::NoCache || validates_for_credentials {
@@ -575,7 +752,7 @@ impl DiskCache {
             }
 
             CacheLifetimeStatus::Expired => {
-                if validates_for_credentials || !request_permits_stale_responses(cache_mode, request_headers) {
+                if !stored_response.may_be_used_once_expired(cache_mode, request_headers) {
                     cache_entry.remove();
 
                     return Ok(None);
@@ -585,8 +762,7 @@ impl DiskCache {
             CacheLifetimeStatus::MustRevalidate => {
                 // NB: The "force-cache" and "only-if-cached" cache modes use a stored response "not paying attention to
                 //     staleness", which includes responses that must be revalidated.
-                if (validates_for_credentials || !request_permits_stale_responses(cache_mode, request_headers))
-                    && open_mode == OpenMode::Read
+                if !stored_response.may_be_used_once_expired(cache_mode, request_headers) && open_mode == OpenMode::Read
                 {
                     revalidate_cache_entry(&mut cache_entry)?;
                 }
