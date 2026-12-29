@@ -37,16 +37,19 @@ use ak::ZoneVec;
 
 pub fn run(graph: &mut Graph, work: &Zone) {
     let mut pending = ZoneVec::new_in(work);
-    for block in &graph.blocks {
-        for node in block.nodes() {
-            let node = graph.node(node);
-            if matches!(
-                node.op,
-                Op::ProbeKeyedCache { .. } | Op::ProbeKeyedStore { .. } | Op::ProbeHasProperty { .. }
-            ) {
+    let mut has_concatenations = false;
+    for &node in graph.blocks.iter().flat_map(|block| block.body.iter()) {
+        let node = graph.node(node);
+        match node.op {
+            Op::ProbeKeyedCache { .. } | Op::ProbeKeyedStore { .. } | Op::ProbeHasProperty { .. } => {
                 pending.push(node.inputs[1]);
             }
+            Op::ConcatenateStrings { key: false } => has_concatenations = true,
+            _ => {}
         }
+    }
+    if !has_concatenations || pending.is_empty() {
+        return;
     }
     let mut loop_phis = ZoneBitSet::new_in(graph.nodes.len(), work);
     for block in graph.blocks.iter().filter(|block| block.is_loop_header) {
