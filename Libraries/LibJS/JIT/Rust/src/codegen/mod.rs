@@ -983,7 +983,7 @@ fn landing_blocks<'a>(graph: &Graph, allocation: &Allocation, work: &'a Zone) ->
 ///
 /// OPTIMIZATION: The code of a block that jumps back to the header of a loop comes right before the code of that header,
 ///     where it falls into it. This saves a jump in each iteration, for one over that block where the loop is entered.
-///     Only the first such block of a header moves, no cold one does, and none does where that would add a jump to it.
+///     Only the first such block of a header moves, and no cold one does.
 fn code_order<'a>(graph: &Graph, landing_blocks: &[BlockId], work: &'a Zone) -> ZoneVec<'a, BlockId> {
     let block_count = graph.blocks.len();
     let has_code = |block: &BlockId| landing_blocks[block.index()] == *block;
@@ -1001,16 +1001,16 @@ fn code_order<'a>(graph: &Graph, landing_blocks: &[BlockId], work: &'a Zone) -> 
         if header >= latch || header.index() == 0 || graph.block(latch).is_cold || latches[header.index()].is_some() {
             continue;
         }
-        // Where the block before the latch goes on to it, it must branch to the latch or to the block after it, so that
-        // it falls into the one that it does not branch to.
+        // A branch to the latch and a later block can branch back to
+        // the latch directly. Any extra jump goes on the forward edge.
         let previous = graph.successors(blocks[position - 1]);
-        if previous.iter().any(|successor| lands_in(successor, latch)) {
-            let falls_into_next = blocks
-                .get(position + 1)
-                .is_some_and(|next| previous.iter().any(|successor| lands_in(successor, *next)));
-            if previous.len() != 2 || !falls_into_next {
-                continue;
-            }
+        if previous.iter().any(|successor| lands_in(successor, latch))
+            && (previous.len() != 2
+                || !previous
+                    .iter()
+                    .any(|successor| landing_blocks[successor.index()] > latch))
+        {
+            continue;
         }
         latches[header.index()] = Some(latch);
         moves[latch.index()] = true;
@@ -3133,24 +3133,25 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     }
 
     /// Branches to `if_true` where `condition` holds, and to `if_false`
-    /// otherwise. Where `if_true` comes next, the inverted condition branches
-    /// to `if_false` instead, so that control falls through to `if_true`.
+    /// otherwise. Fall through to the next block if possible. If neither
+    /// successor comes next, branch directly to the earlier one so that a
+    /// loop latch before the header needs no extra jump.
     fn emit_branch(&mut self, node: NodeId, condition: BranchCondition, if_true: BlockId, if_false: BlockId) {
         let true_landing = self.landing_blocks[if_true.index()];
-        let invert = self.next_block() == Some(true_landing) && self.landing_blocks[if_false.index()] != true_landing;
-        let target = if invert {
-            self.label(if_false)
+        let false_landing = self.landing_blocks[if_false.index()];
+        let invert = self.next_block() != Some(false_landing)
+            && (self.next_block() == Some(true_landing) || false_landing < true_landing);
+        let (target, other) = if invert {
+            (self.label(if_false), if_true)
         } else {
-            self.label(if_true)
+            (self.label(if_true), if_false)
         };
         if let BranchCondition::Float64(comparison) = condition {
             let condition = float64::double_condition(comparison);
             let condition = if invert { condition.invert() } else { condition };
             let (lhs, rhs) = (self.float_input(node, 0), self.float_input(node, 1));
             self.masm.branch_double(condition, lhs, rhs, target);
-            if !invert {
-                self.jump_to(if_false);
-            }
+            self.jump_to(other);
             return;
         }
         let input = self.input(node, 0);
@@ -3346,9 +3347,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 return;
             }
         }
-        if !invert {
-            self.jump_to(if_false);
-        }
+        self.jump_to(other);
     }
 
     fn emit_branch_truthy(&mut self, node: NodeId, if_true: BlockId, if_false: BlockId, fallback: BlockId) {
