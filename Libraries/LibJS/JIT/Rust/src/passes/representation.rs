@@ -16,9 +16,11 @@
 //! unboxing checks or branches.
 //!
 //! An unboxed phi's int32 checks become the phi itself, and its other users
-//! get one boxing of it at the start of its block. Exits take it unboxed.
+//! share a boxing at the nearest common dominator of the tagged uses.
+//! Exits take the phi unboxed.
 //! The boxings feeding it are left for dead code elimination.
 
+use super::dominators::Dominators;
 use super::edit;
 use super::edit::Replacements;
 use crate::code::Repr;
@@ -113,9 +115,10 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             }
         }
     }
+    let mut dominators = Dominators::new_in(work);
     for unboxed in &UNBOXED {
         let start = graph.nodes.len();
-        if unbox_phis(graph, unboxed, &phis, &users, work) {
+        if unbox_phis(graph, unboxed, &phis, &users, work, &mut dominators) {
             phis.retain(|phi| graph.node(*phi).repr == Some(Repr::Tagged));
             if phis.is_empty() {
                 return;
@@ -231,7 +234,14 @@ fn checkable_inputs<'w>(
 }
 
 /// Returns whether any phis were unboxed.
-fn unbox_phis(graph: &mut Graph, unboxed: &Unboxed, phis: &[NodeId], users: &[NodeId], work: &Zone) -> bool {
+fn unbox_phis(
+    graph: &mut Graph,
+    unboxed: &Unboxed,
+    phis: &[NodeId],
+    users: &[NodeId],
+    work: &Zone,
+    dominators: &mut Dominators,
+) -> bool {
     let count = graph.nodes.len();
     let mut candidates = ZoneBitSet::new_in(count, work);
     for phi in phis {
@@ -349,7 +359,7 @@ fn unbox_phis(graph: &mut Graph, unboxed: &Unboxed, phis: &[NodeId], users: &[No
     let mut replacements = Replacements::new(graph, work);
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
     let mut uses = ZoneVec::new_in(work);
-    for block in &graph.blocks {
+    for (block_index, block) in graph.blocks.iter().enumerate() {
         for &user in block.phis.iter().chain(&block.body).chain(&block.control) {
             let user_node = graph.node(user);
             for (index, &input) in user_node.inputs.iter().enumerate() {
@@ -368,17 +378,41 @@ fn unbox_phis(graph: &mut Graph, unboxed: &Unboxed, phis: &[NodeId], users: &[No
                 {
                     break;
                 }
-                uses.push((user, index, input));
+                // Phi inputs and refinements on a branch edge need the
+                // boxed value at the end of the predecessor.
+                let at = match user_node.op {
+                    Op::Phi => block.predecessors[index],
+                    Op::Refine { .. } => block.predecessors[0],
+                    _ => BlockId::from_index(block_index),
+                };
+                uses.push((user, index, input, at));
             }
         }
     }
 
-    // Adding a box inserts it at the start of the block holding the phi, which may be
-    // the block of the use itself. Wait until we are done walking the blocks.
     let mut boxes = ZoneMap::new_in(work);
-    for &(user, index, input) in &uses {
-        let boxed = *boxes.entry(input).or_insert_with(|| box_phi(graph, unboxed, input));
-        graph.nodes[user.index()].inputs[index] = boxed;
+    for &(user, index, input, at) in &uses {
+        let (boxed, block) = boxes
+            .entry(input)
+            .or_insert_with(|| (graph.add(unboxed.box_op.clone(), &[input], Some(Repr::Tagged)), at));
+        if *block != at {
+            // Walk up from the previous placement until we cover this use too.
+            dominators.ensure_numbered(graph);
+            while !dominators.dominates(*block, at) {
+                *block = dominators.idom(*block).expect("the phi dominates all its uses");
+            }
+        }
+        graph.nodes[user.index()].inputs[index] = *boxed;
+    }
+    for &(boxed, block) in boxes.values() {
+        // Refinements must stay at the start of their blocks.
+        let position = graph
+            .block(block)
+            .body
+            .iter()
+            .take_while(|&&id| matches!(graph.node(id).op, Op::Refine { .. }))
+            .count();
+        graph.blocks[block.index()].body.insert(position, boxed);
     }
     replacements.apply(graph);
     edit::remove_body_nodes(graph, &removed);
@@ -406,16 +440,4 @@ fn convert_int32(graph: &mut Graph, integer: NodeId) -> NodeId {
     let converted = graph.add(Op::Int32ToFloat64, &[integer], Some(Repr::Float64));
     graph.blocks[block].body.insert(position, converted);
     converted
-}
-
-/// Adds a boxing of `phi` at the start of its block.
-fn box_phi(graph: &mut Graph, unboxed: &Unboxed, phi: NodeId) -> NodeId {
-    let block = graph
-        .blocks
-        .iter()
-        .position(|block| block.phis.contains(&phi))
-        .expect("phis are in blocks");
-    let boxed = graph.add(unboxed.box_op.clone(), &[phi], Some(Repr::Tagged));
-    graph.blocks[block].body.insert(0, boxed);
-    boxed
 }

@@ -96,3 +96,70 @@ jit.compile(addActions);
 // CHECK-NEXT: [[I:v[0-9]+]]:int32 = Phi ([[START]], {{v[0-9]+}})
 // CHECK-NOT: CheckInt32 ({{v[0-9]+}})
 // CHECK: CheckBounds ([[I]], {{[^)]+}})
+
+// Both stores can share a single boxing on the taken path.
+function conditional(flag, left, right) {
+    const value = flag ? left | 0 : right | 0;
+    if (value < 0) return [value, value];
+    return null;
+}
+
+// The boxing has to reach both paths when both use the tagged value.
+function either(flag, left, right) {
+    const value = flag ? left | 0 : right | 0;
+    if (value < 0) return [value];
+    return { value };
+}
+
+for (const f of [conditional, either]) {
+    jit.prepare(f);
+    for (let i = 0; i < 16; ++i) f(i & 1, -4, 5);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: conditional
+// CHECK-PASS: representation selection
+// CHECK: [[VALUE:v[0-9]+]]:int32 = Phi
+// CHECK-NOT: BoxInt32 ([[VALUE]])
+// CHECK: Int32LessThan ([[VALUE]], #i32:0)
+// CHECK: [[BOX:v[0-9]+]] = BoxInt32 ([[VALUE]])
+// CHECK: InitializeElement [0] ({{v[0-9]+}}, [[BOX]])
+// CHECK: InitializeElement [1] ({{v[0-9]+}}, [[BOX]])
+
+// CHECK-FUNCTION: either
+// CHECK-PASS: representation selection
+// CHECK: [[VALUE:v[0-9]+]]:int32 = Phi
+// CHECK-NEXT: BoxInt32 ([[VALUE]])
+// CHECK: Int32LessThan ([[VALUE]], #i32:0)
+
+const pair = conditional(1, -5, 2);
+if (pair[0] !== -5 || pair[1] !== -5 || conditional(0, -5, 2) !== null || either(0, -5, 2).value !== 2)
+    throw new Error("Wrong tagged value");
+
+// All the stores after the loop need the same boxed value. Their common
+// dominator starts with a refinement of the index, which must stay first.
+function sumStore(n, out, index) {
+    let sum = 0.25;
+    for (let i = 0; i < n; ++i) sum += 0.5;
+    out[index] = sum;
+}
+jit.prepare(sumStore);
+for (let i = 0; i < 32; ++i) sumStore(i, i % 2 ? [0, , 0] : [0], i % 3);
+jit.compile(sumStore);
+
+// CHECK-FUNCTION: sumStore
+// CHECK-PASS: representation selection
+// CHECK: loop:
+// CHECK: [[SUM:v[0-9]+]]:float64 = Phi
+// CHECK-NOT: BoxFloat64 ([[SUM]])
+// CHECK: BranchBool
+// CHECK: RefineInt32Value
+// CHECK-NEXT: [[BOX:v[0-9]+]] = BoxFloat64 ([[SUM]])
+// CHECK: StoreElementAt Packed ({{v[0-9]+}}, {{v[0-9]+}}, [[BOX]],
+// CHECK: StoreElementAt Holey ({{v[0-9]+}}, {{v[0-9]+}}, [[BOX]],
+
+const out = [0, 0];
+sumStore(4, out, 0);
+sumStore(7, out, 2);
+sumStore(9, out, 4);
+if (out[0] !== 2.25 || out[2] !== 3.75 || out[4] !== 4.75) throw new Error("Wrong loop result");
