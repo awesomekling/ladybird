@@ -392,7 +392,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let cursor = StoreAddress::outside_heap(Address::new(allocator, info.local_cursor_offset as i32));
         let end = Address::new(allocator, info.local_end_offset as i32);
         let stride = Address::new(allocator, info.local_stride_offset as i32);
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         self.masm.load64(cell, &cursor);
         self.masm.branch64_memory(Condition::BelowOrEqual, &end, cell, slow);
         self.masm.load64(temp, &stride);

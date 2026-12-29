@@ -37,7 +37,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if self.runtime.card_table == 0 {
             return;
         }
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         // NB: The cell pattern is a run of high bits, so an unsigned comparison tests all of them at once.
         //     Compare to the last non-cell to avoid embedding a constant that looks like a tagged cell.
         let pattern = self.runtime.shifted_is_cell_pattern;

@@ -87,7 +87,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             fail,
         );
         let storage = Address::new(object, layout.object_indexed_storage_kind as i32);
-        let ok = self.masm.new_label();
+        let ok = self.masm.new_short_label();
         self.masm
             .branch8_memory_imm(Condition::Equal, &storage, layout.indexed_storage_kind_packed, ok);
         if kind == ElementsKind::Holey {
@@ -370,7 +370,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let source = self.input(node, 2);
         match element {
             TypedArrayElement::Uint8Clamped => {
-                let store = self.masm.new_label();
+                let store = self.masm.new_short_label();
                 self.masm.move32(scratch, source);
                 self.masm.branch32_imm(Condition::BelowOrEqual, scratch, 255, store);
                 // Out of range, a negative value stores zero. A positive

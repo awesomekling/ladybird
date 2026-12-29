@@ -114,7 +114,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if (none, packed) == (0, 1) {
             self.masm.branch8_memory_imm(Condition::Above, &storage, packed, exit);
         } else {
-            let known_kind = self.masm.new_label();
+            let known_kind = self.masm.new_short_label();
             self.masm
                 .branch8_memory_imm(Condition::Equal, &storage, packed, known_kind);
             self.masm.branch8_memory_imm(Condition::NotEqual, &storage, none, exit);

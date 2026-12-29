@@ -55,7 +55,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             assert!(value::CELL_TAG_BITS | 0b111 == u16::MAX);
         }
         let scratch = self.pinned.scratch;
-        let not_string = self.masm.new_label();
+        let not_string = self.masm.new_short_label();
         // NB: As signed numbers, NaN and the values that are neither doubles nor cells are greater than all others.
         self.masm.branch64_imm(
             Condition::GreaterThanOrEqual,
@@ -64,7 +64,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             low_bits,
         );
         if self.htmldda_objects_may_exist() {
-            let not_object = self.masm.new_label();
+            let not_object = self.masm.new_short_label();
             self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, not_object);
             self.emit_unbox_cell(scratch, value);
             self.branch_on_object_flags(

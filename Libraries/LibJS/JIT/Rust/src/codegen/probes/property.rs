@@ -304,7 +304,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.branch_test64(Condition::Zero, shape, u64::MAX, miss);
         self.branch_unless_prototype_chain_valid(shape, miss);
-        let holder_is_object = self.masm.new_label();
+        let holder_is_object = self.masm.new_short_label();
         self.masm.load64(
             scratch,
             &Address::new(entry, layout.property_lookup_cache_entry_prototype as i32),
@@ -361,7 +361,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.branch_unless_cacheable_for_property_absence(object, miss);
         let offsets = self.runtime.offsets;
         let layout = self.runtime.layout;
-        let (has_chain, done) = (self.masm.new_label(), self.masm.new_label());
+        let (has_chain, done) = (self.masm.new_short_label(), self.masm.new_short_label());
         self.masm.load64(shape, validity);
         self.masm.branch_test64(Condition::NonZero, shape, u64::MAX, has_chain);
         // Entries without a prototype chain validity are for shapes without
@@ -775,7 +775,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             | layout.object_flag_requires_slow_add_own_property
             | layout.object_flag_has_magical_length;
         self.branch_on_object_flags(Condition::NonZero, object, flags, miss);
-        let valid_chain = self.masm.new_label();
+        let valid_chain = self.masm.new_short_label();
         self.masm.load64(
             shape,
             &Address::new(
@@ -794,8 +794,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // The capacity of the inline or heap storage must hold every
         // property of the new shape.
-        let heap_storage = self.masm.new_label();
-        let check_capacity = self.masm.new_label();
+        let heap_storage = self.masm.new_short_label();
+        let check_capacity = self.masm.new_short_label();
         self.masm
             .load64(storage, &Address::new(object, offsets.object_named_properties as i32));
         // NB: Inline storage starts at one of two offsets, within the object. Heap storage is outside of it.
