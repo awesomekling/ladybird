@@ -22,6 +22,7 @@ use crate::ir::NodeId;
 use crate::ir::Op;
 use crate::ir::TypedArrayElement;
 use crate::ir::value;
+use crate::regalloc::Location;
 
 /// Clamping uses the scratch register for the value, so the address needs a separate temp.
 pub(super) fn store_takes_temp(kind: ElementsKind) -> bool {
@@ -331,7 +332,22 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         };
         let address = StoreAddress::outside_heap(slot);
         if kind.stored_repr() == Repr::Float64 {
-            let source = self.float_input(node, 2);
+            let source = match self.allocation.inputs(node)[2] {
+                Location::Constant(bits, _) => {
+                    let number = f64::from_bits(bits);
+                    // Leave NaN payloads to the target's conversion, as for a register store.
+                    if element == TypedArrayElement::Float32 && !number.is_nan() {
+                        return self.masm.store_imm32(&address, (number as f32).to_bits());
+                    }
+                    if bits == 0 {
+                        return self.masm.store_imm64(&address, 0);
+                    }
+                    let source = Self::lowering_fpr(0);
+                    self.masm.move_double_imm(source, number);
+                    source
+                }
+                _ => self.float_input(node, 2),
+            };
             if element == TypedArrayElement::Float32 {
                 self.masm.store_double_as_float(&address, source);
             } else {

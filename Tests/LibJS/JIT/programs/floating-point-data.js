@@ -86,3 +86,19 @@ try {
 } catch (error) {
     console.log(error.name);
 }
+
+// Observe the bits of constant stores, including the sign of zero and the rounding to single precision.
+function storeConstants(i) {
+    f[i] = -0;
+    f[i + 1] = 0.1;
+    f[i + 2] = 1e-45;
+    f[i + 3] = NaN;
+    d[i] = 0;
+    d[i + 1] = -0;
+    d[i + 2] = 0.1;
+}
+for (let i = 0; i < 500; ++i) storeConstants(i & 7);
+f.fill(1);
+d.fill(1);
+storeConstants(0);
+console.log(new Uint32Array(f.buffer, 0, 4).join(), new Uint32Array(d.buffer, 0, 6).join());

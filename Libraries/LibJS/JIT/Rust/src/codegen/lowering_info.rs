@@ -483,18 +483,12 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             },
             ..plain.with_immediate(1).keeping_owner_alive(2)
         },
-        // The element address of clamping stores. Stores of integer and tagged constants store immediates.
-        Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
-            let info = plain
-                .with_immediate(1)
-                .with_temps(u8::from(store_takes_temp(*kind)))
-                .keeping_owner_alive(3);
-            if kind.stored_repr() == Repr::Float64 {
-                info
-            } else {
-                info.with_immediate(2)
-            }
-        }
+        // A clamping store needs a temporary for the element address.
+        Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => plain
+            .with_immediate(1)
+            .with_immediate(2)
+            .with_temps(u8::from(store_takes_temp(*kind)))
+            .keeping_owner_alive(3),
         // The address of the first byte. Constant byte indices and byte orders are immediates.
         Op::LoadDataViewValue { .. } => plain
             .with_immediate(1)
