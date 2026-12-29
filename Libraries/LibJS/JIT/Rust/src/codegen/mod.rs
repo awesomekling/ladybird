@@ -1892,6 +1892,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             self.find_virtual_arguments_slots(node_id);
         }
         self.leave_frame = self.leave_frame_of(node_id);
+        // A comparison or store probe fused with a branch does not materialize its boolean.
+        let verify_boolean = self.verify
+            && node.repr == Some(Repr::Bool)
+            && self.fused_probe_failure.is_none()
+            && self.fused_comparison.is_none();
         match &node.op {
             Op::Constant(_) | Op::Phi | Op::VirtualObject { .. } | Op::Refine { .. } => {
                 unreachable!("constants, phis, virtual objects and refinements have no code")
@@ -2032,7 +2037,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::BoxBool => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
-                self.emit_box_bool(output, input);
+                self.masm.set_high16(output, input, value::BOOLEAN_TAG);
             }
             Op::Int32Binary { op } => self.emit_int32_binary(node_id, *op),
             Op::Int32WrappingBinary { op } => self.emit_int32_wrapping_binary(node_id, *op),
@@ -2484,10 +2489,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.float_output(node_id), self.input(node_id, 0));
                 self.masm.convert_int32_to_double(output, input);
             }
-            // NB: Booleans are 0 or 1 in the low 32 bits already.
+            // NB: Booleans are already zero-extended int32 values.
             Op::BoolToInt32 => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
-                self.masm.move32(output, input);
+                self.masm.move64(output, input);
             }
             Op::BoxFloat64 => self.emit_box_float64(node_id),
             Op::Float64Unary { op } => self.emit_float64_unary(node_id, *op),
@@ -2566,6 +2571,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             && let Some(Location::Register(register)) = allocation.output
         {
             self.extend_int32_output(node_id, Gpr(register));
+        }
+        if verify_boolean && let Some(Location::Register(register)) = allocation.output {
+            let valid = self.masm.new_label();
+            self.masm.branch64_imm(Condition::BelowOrEqual, Gpr(register), 1, valid);
+            self.masm.unreachable();
+            self.masm.bind(valid);
         }
         if let (Some(Location::Register(register)), Some(slot)) = (allocation.output, allocation.spill_slot) {
             self.emit_move(&Move {
@@ -3142,7 +3153,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let when = |condition: Condition| if invert { condition.invert() } else { condition };
         let scratch = self.pinned.scratch;
         match condition {
-            BranchCondition::Bool => self.masm.branch_test64(when(Condition::NonZero), input, 1, target),
+            BranchCondition::Bool => self.masm.branch32_imm(when(Condition::NotEqual), input, 0, target),
             BranchCondition::Int32(comparison) => {
                 let condition = when(speculation::int32_condition(comparison));
                 match self.input_value(node, 1) {

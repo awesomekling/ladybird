@@ -428,8 +428,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             may_leave_from_inlined_callee: true,
             ..plain
         },
-        Op::CheckInt32 | Op::CheckNumber | Op::CheckNumberToInt32 | Op::BoxBool => plain,
-        Op::BoxInt32 => LoweringInfo {
+        Op::CheckInt32 | Op::CheckNumber | Op::CheckNumberToInt32 => plain,
+        Op::BoxInt32 | Op::BoxBool => LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },

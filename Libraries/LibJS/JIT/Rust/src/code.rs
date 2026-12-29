@@ -450,6 +450,7 @@ pub enum Repr {
     /// The bits of an int32, with zeros in the high 32 bits, so that indices need no extension.
     Int32,
     Float64,
+    /// The word 0 or 1, also suitable as an int32.
     Bool,
     /// The address of a GC cell. In frame states, only as an environment of a
     /// closure the code never allocated (see `VirtualObjectDescriptorKind`).

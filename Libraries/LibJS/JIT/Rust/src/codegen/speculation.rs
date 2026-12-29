@@ -77,11 +77,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.set_high16(dst, int32, value::INT32_TAG);
     }
 
-    /// `dst` = the tagged boolean of the 0 or 1 in `boolean`.
-    pub(super) fn emit_box_bool(&mut self, dst: Gpr, boolean: Gpr) {
-        self.masm.zero_extend32_with_high16(dst, boolean, value::BOOLEAN_TAG);
-    }
-
     /// `dst` = the tagged value of the value of representation `repr` in
     /// register number `register` of either class.
     pub(super) fn emit_box_register(&mut self, dst: Gpr, register: u8, repr: Repr) {
@@ -103,7 +98,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 }
             }
             Repr::Int32 => self.masm.zero_extend32_with_high16(dst, value, value::INT32_TAG),
-            Repr::Bool => self.emit_box_bool(dst, value),
+            Repr::Bool => self.masm.zero_extend32_with_high16(dst, value, value::BOOLEAN_TAG),
             Repr::Float64 => {
                 let number = Self::lowering_fpr(0);
                 self.masm.move_gpr_to_double(number, value);

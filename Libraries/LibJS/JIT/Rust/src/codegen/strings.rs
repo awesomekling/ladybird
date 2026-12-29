@@ -319,7 +319,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 ComparisonUse::Value { done } => self.masm.jump(done),
                 ComparisonUse::Branch { if_true, if_false } => {
                     let (output, if_true, if_false) = (self.output(node), self.label(if_true), self.label(if_false));
-                    self.masm.branch_test64(Condition::NonZero, output, 1, if_true);
+                    self.masm.branch32_imm(Condition::NotEqual, output, 0, if_true);
                     self.masm.jump(if_false);
                 }
             }
