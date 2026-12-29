@@ -1324,10 +1324,7 @@ fn cold_blocks_cost_the_code_around_them_no_spills() {
     let phi = graph.block(join).phis[0];
     assert!(matches!(allocation.node(phi).output, Some(Location::Register(_))));
     assert_eq!(allocation.node(phi).spill_slot, None);
-    assert_eq!(
-        allocation.spill_slot_count, 1,
-        "only the cycle temp of the cold block's moves"
-    );
+    assert_eq!(allocation.spill_slot_count, 0, "the cold block's moves have no cycle");
 }
 
 /// Run `check` for each seed in `seeds`, spread over as many threads as there are cores.

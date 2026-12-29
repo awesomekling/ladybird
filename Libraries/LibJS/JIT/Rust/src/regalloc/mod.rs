@@ -1138,17 +1138,17 @@ impl<'w> Allocator<'_, 'w> {
         if self.parallel_moves.is_empty() {
             return Run::default();
         }
-        let temp = *cycle_temp.get_or_insert_with(|| {
-            let slot = self.allocation.spill_slot_count;
-            self.allocation.spill_slot_count += 1;
-            slot
-        });
+        // Reserve the next slot only when a parallel move actually needs it.
+        let temp = cycle_temp.unwrap_or(self.allocation.spill_slot_count);
         let start = self.allocation.moves.len();
-        resolve_parallel_moves(
+        let used_temp = resolve_parallel_moves(
             &mut self.parallel_moves,
             Location::Stack(temp),
             &mut self.allocation.moves,
         );
+        if used_temp && cycle_temp.is_none() {
+            *cycle_temp = Some(self.new_spill_slot());
+        }
         Run::new(start, self.allocation.moves.len())
     }
 }

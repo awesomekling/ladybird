@@ -14,8 +14,9 @@ use super::Move;
 /// Orders the moves `pending`, which happen in parallel (every source is read
 /// before any destination is written), into a sequence with the same effect, which it adds to `result`.
 /// Destinations must be distinct and must not be constants. Cycles are broken
-/// through `temp`, which must not appear in the moves. No move is left in `pending`.
-pub fn resolve_parallel_moves(pending: &mut ZoneVec<'_, Move>, temp: Location, result: &mut ZoneVec<'_, Move>) {
+/// through `temp`, which must not appear in the moves. Returns whether a cycle
+/// needed `temp`. No move is left in `pending`.
+pub fn resolve_parallel_moves(pending: &mut ZoneVec<'_, Move>, temp: Location, result: &mut ZoneVec<'_, Move>) -> bool {
     let mut kept = 0;
     for index in 0..pending.len() {
         let pending_move = pending[index];
@@ -27,6 +28,7 @@ pub fn resolve_parallel_moves(pending: &mut ZoneVec<'_, Move>, temp: Location, r
     pending.truncate(kept);
     debug_assert!(pending.iter().all(|m| !matches!(m.to, Location::Constant(..))));
     debug_assert!(pending.iter().all(|m| m.from != temp && m.to != temp));
+    let mut used_temp = false;
     while !pending.is_empty() {
         let ready = pending
             .iter()
@@ -40,6 +42,7 @@ pub fn resolve_parallel_moves(pending: &mut ZoneVec<'_, Move>, temp: Location, r
         }
         // Every destination is still needed as a source, so the moves form
         // cycles. Save one destination's value and read it from the temp.
+        used_temp = true;
         let saved = pending[0].to;
         result.push(Move { from: saved, to: temp });
         for pending_move in pending.iter_mut() {
@@ -48,6 +51,7 @@ pub fn resolve_parallel_moves(pending: &mut ZoneVec<'_, Move>, temp: Location, r
             }
         }
     }
+    used_temp
 }
 
 #[cfg(test)]
@@ -72,7 +76,8 @@ mod tests {
     fn resolve(moves: &[Move], temp: Location) -> Vec<Move> {
         let mut pending = ZoneVec::from_slice_in(moves, crate::test_zone());
         let mut result = ZoneVec::new_in(crate::test_zone());
-        resolve_parallel_moves(&mut pending, temp, &mut result);
+        let used_temp = resolve_parallel_moves(&mut pending, temp, &mut result);
+        assert_eq!(used_temp, result.iter().any(|m| m.to == temp));
         assert!(pending.is_empty());
         result.to_vec()
     }
