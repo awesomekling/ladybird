@@ -280,7 +280,7 @@ names every op.
 | LoadGlobalBinding | A binding of the global declarative environment; exits while uninitialized. |
 | StoreGlobalBinding | Stores a mutable global binding; exits while uninitialized. |
 | **Allocation** | |
-| AllocateObject, AllocateArray | A new plain object or packed array; nothing can see it before it is stored. |
+| AllocateObject, AllocateArray | A new plain object or packed array. Nothing can see it before it is stored. Instruction fusion can give an object the shape its first property additions establish and turn those stores into initializers. |
 | AllocateFunction, AllocateEnvironment | A new closure or lexical environment from its template. |
 | InitializeNamed, InitializeElement | Initializing stores into an object or array nothing else has seen. The allocation can store constants directly and omit the initial fill with `undefined` for fields initialized before any possible collection or exit. The runtime allocation path stores the same constants. |
 | VirtualObject | An object escape analysis removed, as frame states need it; in no block, no code. Names the `AllocateObject` it stands for, which is the same object at every site of the code. |

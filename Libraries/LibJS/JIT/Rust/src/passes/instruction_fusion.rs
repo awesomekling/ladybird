@@ -33,6 +33,7 @@
 use super::branch_fusion::count_uses;
 use super::edit;
 use crate::ir::BinaryOp;
+use crate::ir::BlockId;
 use crate::ir::BranchCondition;
 use crate::ir::Comparison;
 use crate::ir::ElementOffset;
@@ -403,6 +404,49 @@ fn fuse_number_conversion(graph: &mut Graph, check: NodeId, conversion: NodeId) 
     true
 }
 
+/// Allocate an object with the shape that its first property additions
+/// give it. Nothing can see the object or exit between these operations.
+/// The stores are then ordinary initializers, which the allocation can
+/// absorb when the values are constants.
+fn fold_initial_additions(graph: &mut Graph, block: BlockId, position: usize, object: NodeId) {
+    let Op::AllocateObject {
+        property_count: mut count,
+        reserve,
+        ..
+    } = graph.node(object).op
+    else {
+        unreachable!();
+    };
+    if count == reserve {
+        return;
+    }
+    let (block, start) = graph.after_allocation(block, position);
+    for &id in &graph.blocks[block.index()].body[start..] {
+        let node = &graph.nodes[id.index()];
+        if node.op == Op::CellAddress && node.inputs[0] == object {
+            continue;
+        }
+        let Op::AddNamed {
+            offset,
+            shape,
+            property_count,
+        } = node.op
+        else {
+            break;
+        };
+        if node.inputs[0] != object || offset != count || property_count > reserve {
+            break;
+        }
+        graph.nodes[object.index()].op = Op::AllocateObject {
+            shape,
+            property_count,
+            reserve,
+        };
+        graph.nodes[id.index()].op = Op::InitializeNamed { offset };
+        count = property_count;
+    }
+}
+
 pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
@@ -418,6 +462,10 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
+                (Op::AllocateObject { .. }, _) => {
+                    fold_initial_additions(graph, BlockId::from_index(index), position, input);
+                    continue;
+                }
                 (Op::Int32Compare { .. } | Op::Float64Compare { .. } | Op::TaggedEquals { .. }, _) => {
                     put_constant_last(graph, input);
                     continue;

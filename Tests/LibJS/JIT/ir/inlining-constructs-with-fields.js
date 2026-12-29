@@ -86,6 +86,7 @@ jit.compile(makeDefaultDerived);
 jit.compile(makeWithPrivateField);
 jit.compile(makeWithPrivateMethods);
 jit.compile(D);
+if (makeWithPrivateMethods().get() !== 1) throw new Error("missing private initializer");
 
 // CHECK-FUNCTION: makeBase
 // CHECK-PASS: graph building
@@ -154,6 +155,12 @@ jit.compile(D);
 // CHECK-NOT: CheckShape
 // CHECK: AddNamed +2
 // CHECK-NOT: CallSlowPath
+// CHECK-PASS: frame initialization
+// CHECK: [[INSTANCE:v\d+]] = AllocateObject {{.*}} with 3 properties, room for 3
+// CHECK: InitializeNamed +0 ([[INSTANCE]],
+// CHECK-NEXT: InitializeNamed +1 ([[INSTANCE]],
+// CHECK-NEXT: InitializeNamed +2 ([[INSTANCE]],
+// CHECK-NOT: AddNamed
 
 // CHECK-FUNCTION: D
 // CHECK-PASS: graph building

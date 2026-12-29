@@ -1099,11 +1099,11 @@ define_ops! {
             reserve: u32,
         },
         /// Stores input 1 into named property `offset` of the object in input
-        /// 0, made by an `AllocateObject` with a shape that has the property as
-        /// a writable data property, and seen by nothing but the code
-        /// initializing it (an object literal's own `InitObjectLiteralProperty`
-        /// instructions), so its shape is still that one. Input 2 may be the
-        /// `CellAddress` of input 0.
+        /// 0, made by an `AllocateObject` whose shape includes this slot.
+        /// Only the code initializing it has seen the object, so it still
+        /// has that shape. This includes object literal initializers and
+        /// the first property additions folded into an allocation. Optional input 2
+        /// is the `CellAddress` of input 0.
         InitializeNamed {
             offset: u32,
         },
@@ -2570,6 +2570,22 @@ impl<'z> Graph<'z> {
     #[inline]
     pub fn successors(&self, block: BlockId) -> Successors<'z> {
         self.control(block).op.successors()
+    }
+
+    /// Where initialization can start after an allocation. An inlined
+    /// constructor often starts with a jump into the constructor's body.
+    pub fn after_allocation(&self, block: BlockId, position: usize) -> (BlockId, usize) {
+        let data = self.block(block);
+        if position + 1 == data.body.len()
+            && let Some(control) = data.control
+            && let Op::Jump { target } = self.node(control).op
+            && target.index() > block.index()
+            && self.block(target).predecessors == [block]
+            && !self.block(target).is_loop_header
+        {
+            return (target, 0);
+        }
+        (block, position + 1)
     }
 
     pub fn add_node(&mut self, node: Node<'z>) -> NodeId {

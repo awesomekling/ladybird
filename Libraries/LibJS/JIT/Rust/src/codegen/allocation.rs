@@ -170,7 +170,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: Of several initializations of a property, the last one wins.
         //     If it is a constant, the allocation stores it, and none of
         //     them runs; otherwise they all run.
-        let rest = &self.graph.block(self.block).body[position + 1..];
+        let (block, start) = self.graph.after_allocation(self.block, position);
+        let rest = &self.graph.block(block).body[start..];
         let initialized = initializations_without_gc(self.graph, rest, node);
         let last_initialization = |index: u32| initialized.clone().rev().find(|(offset, _, _)| *offset == index);
         for index in 0..size_class.inline_capacity {
