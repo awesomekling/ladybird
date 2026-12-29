@@ -589,17 +589,13 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
                 info
             }
         }
-        Op::UnboxInt32
-        | Op::Int32Abs
-        | Op::Int32CountLeadingZeros
-        | Op::Int32Min
-        | Op::Int32Max
-        | Op::Uint32Min
-        | Op::Int32ToFloat64 => plain,
-        Op::BoolToInt32 | Op::Int32RotateRight { .. } => LoweringInfo {
-            in_place: InPlace::FirstInput,
-            ..plain
-        },
+        Op::Int32ToFloat64 => plain,
+        Op::UnboxInt32 | Op::BoolToInt32 | Op::Int32Abs | Op::Int32CountLeadingZeros | Op::Int32RotateRight { .. } => {
+            LoweringInfo {
+                in_place: InPlace::FirstInput,
+                ..plain
+            }
+        }
         // NB: Rounding reads its input after writing its output.
         Op::UnboxDouble
         | Op::BoxFloat64
@@ -619,7 +615,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },
-        Op::Float64Min | Op::Float64Max => LoweringInfo {
+        Op::Int32Min | Op::Int32Max | Op::Uint32Min | Op::Float64Min | Op::Float64Max => LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain
         },

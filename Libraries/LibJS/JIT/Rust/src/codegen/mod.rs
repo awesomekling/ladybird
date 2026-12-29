@@ -2466,7 +2466,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::Int32Abs => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 let positive = self.masm.new_label();
-                self.masm.move32(output, input);
+                if output != input {
+                    self.masm.move32(output, input);
+                }
                 self.masm
                     .branch32_imm(Condition::GreaterThanOrEqual, output, 0, positive);
                 self.masm.neg32(output, output);
