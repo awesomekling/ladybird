@@ -413,16 +413,11 @@ impl Assembler<'_> {
 
     /// `vcvtss2sd dst, upper, src`: widens a float to a double.
     pub fn vcvtss2sd(&mut self, dst: Fpr, upper: Fpr, src: Fpr) {
-        self.simd_instruction(
-            VexPrefix::Rep,
-            VexMap::Map0F,
-            false,
-            0x5a,
-            dst.0,
-            upper.0,
-            Rm::Reg(src.0),
-            0,
-        );
+        self.vcvtss2sd_from(dst, upper, Rm::Reg(src.0));
+    }
+
+    pub(super) fn vcvtss2sd_from(&mut self, dst: Fpr, upper: Fpr, src: Rm) {
+        self.simd_instruction(VexPrefix::Rep, VexMap::Map0F, false, 0x5a, dst.0, upper.0, src, 0);
     }
 
     /// `vcvtsd2ss dst, upper, src`: rounds a double to a float.

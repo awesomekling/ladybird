@@ -566,6 +566,14 @@ mod macro_assembler {
             "cmp edi, esi; cmovge edx, ecx" => |m| m.select32(Condition::LessThan, RDI, RSI, RDX, RDX, RCX);
             "call qword ptr [8]" => |m| m.call_absolute(0x1234_5678_9abc);
             "roundsd xmm0, xmm1, 0xb" => |m| m.trunc_double(XMM0, XMM1);
+            "movss xmm0, dword ptr [rax+4]; cvtss2sd xmm0, xmm0" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V2);
+                m.load_float_as_double(XMM0, &base(RAX, 4));
+            };
+            "vcvtss2sd xmm9, xmm15, dword ptr [r12+r13*4]" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V3);
+                m.load_float_as_double(XMM9, &indexed(R12, R13, Scale::Four, 0));
+            };
             "cvtsd2ss xmm0, xmm1; cvtss2sd xmm0, xmm0" => |m| m.round_double_to_float(XMM0, XMM1);
             "mov eax, ebx; bswap eax" => |m| m.byte_swap32(RAX, RBX);
             "bswap eax" => |m| m.byte_swap32(RAX, RAX);

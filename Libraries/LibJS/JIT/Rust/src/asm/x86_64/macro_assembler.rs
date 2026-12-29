@@ -675,8 +675,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn load_float_as_double(&mut self, dst: Fpr, address: &Address) {
-        self.assembler.movss_rm(dst, address);
-        self.assembler.cvtss2sd(dst, dst);
+        // Take the unused high bits from a scratch register to avoid depending on the previous
+        // value of dst. With SSE the separate load breaks that dependency.
+        if self.assembler.cpu_features().avx {
+            self.assembler.vcvtss2sd_from(dst, FP_SCRATCH, Rm::Mem(*address));
+        } else {
+            self.assembler.movss_rm(dst, address);
+            self.assembler.cvtss2sd(dst, dst);
+        }
     }
 
     fn store_double_as_float(&mut self, address: &StoreAddress, src: Fpr) {
