@@ -524,10 +524,8 @@ pub(super) enum Location {
     /// Binding `index` of the declarative environment at `environment`, a
     /// `Repr::Pointer`, which may be a global declarative environment.
     Binding { environment: NodeId, index: u32 },
-    /// An element count of `object`.
-    ElementCount { count: ElementCount, object: NodeId },
-    /// The cached storage offset of a typed array.
-    TypedArrayDataOffset { object: NodeId },
+    /// One of the fields describing the indexed storage of `object`.
+    ElementField { field: ElementField, object: NodeId },
     /// The time value of the Date object `object`.
     DateValue { object: NodeId },
     /// The entry of `key` in the Map `collection`, or in the WeakMap if `weak`.
@@ -546,24 +544,24 @@ pub(super) enum Location {
     },
 }
 
-/// The element counts of objects, which the op loading each names.
+/// The fields describing an object's elements, which the op loading each names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum ElementCount {
-    /// `Op::LoadElementsLength`.
+pub(super) enum ElementField {
     Length,
-    /// `Op::LoadElementsCapacity`.
     Capacity,
-    /// `Op::LoadTypedArrayLength`.
+    Storage,
     TypedArrayLength,
+    TypedArrayDataOffset,
 }
 
-impl ElementCount {
-    /// The count `op` loads, if it loads one.
+impl ElementField {
     pub fn loaded_by(op: &Op) -> Option<Self> {
         match op {
             Op::LoadElementsLength => Some(Self::Length),
             Op::LoadElementsCapacity => Some(Self::Capacity),
+            Op::LoadElementsStorage => Some(Self::Storage),
             Op::LoadTypedArrayLength => Some(Self::TypedArrayLength),
+            Op::LoadTypedArrayDataOffset => Some(Self::TypedArrayDataOffset),
             _ => None,
         }
     }
@@ -578,12 +576,10 @@ impl Location {
             Location::DirectGetter { .. } => Locations::HOST_FIELDS,
             Location::GlobalBinding { .. } => Locations::GLOBAL_BINDINGS,
             Location::Binding { .. } => Locations::BINDINGS.union(Locations::GLOBAL_BINDINGS),
-            Location::ElementCount {
-                count: ElementCount::TypedArrayLength,
-                ..
-            }
-            | Location::TypedArrayDataOffset { .. } => Locations::TYPED_ARRAY_STORAGE,
-            Location::ElementCount { .. } => Locations::ELEMENT_COUNTS,
+            Location::ElementField { field, .. } => match field {
+                ElementField::TypedArrayLength | ElementField::TypedArrayDataOffset => Locations::TYPED_ARRAY_STORAGE,
+                ElementField::Length | ElementField::Capacity | ElementField::Storage => Locations::ELEMENT_COUNTS,
+            },
             // NB: Which bytes the elements are depends on the storage too.
             Location::Element { kind, .. } => kind.locations().union(match kind {
                 ElementsKind::TypedArray(_) => Locations::TYPED_ARRAY_STORAGE,
@@ -597,9 +593,7 @@ impl Location {
     /// The object the location belongs to, if it is one's.
     fn object(self) -> Option<NodeId> {
         match self {
-            Location::Named { object, .. }
-            | Location::ElementCount { object, .. }
-            | Location::TypedArrayDataOffset { object } => Some(object),
+            Location::Named { object, .. } | Location::ElementField { object, .. } => Some(object),
             // NB: Typed arrays may share their buffers. Likewise a call may change a host field through
             //     another object, e.g. removing a node changes its siblings. Only native calls change the time
             //     value of a Date, and they may reach it through other objects. The same goes for the entries of
@@ -1394,8 +1388,8 @@ mod tests {
         facts.forget_named_properties_at(1);
         assert_eq!(facts.contents(named(a, 1)), None);
         assert_eq!(facts.contents(named(b, 2)), Some(a));
-        let elements = Location::ElementCount {
-            count: ElementCount::Length,
+        let elements = Location::ElementField {
+            field: ElementField::Length,
             object: a,
         };
         facts.set_contents(elements, count);

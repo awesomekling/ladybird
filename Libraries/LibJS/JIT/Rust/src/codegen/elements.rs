@@ -23,12 +23,9 @@ use crate::ir::Op;
 use crate::ir::TypedArrayElement;
 use crate::ir::value;
 
-/// Whether a `StoreElementAt` of `kind` takes a temp, for the address of the elements or of the element.
+/// Clamping uses the scratch register for the value, so the address needs a separate temp.
 pub(super) fn store_takes_temp(kind: ElementsKind) -> bool {
-    match kind {
-        ElementsKind::Packed | ElementsKind::Holey => true,
-        ElementsKind::TypedArray(element) => element == TypedArrayElement::Uint8Clamped,
-    }
+    kind == ElementsKind::TypedArray(TypedArrayElement::Uint8Clamped)
 }
 
 pub(super) fn scale(element: TypedArrayElement) -> Scale {
@@ -254,18 +251,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     fn element_address(&mut self, node: NodeId, temp: Gpr, kind: ElementsKind) -> Address {
-        let storage = self.input(node, 0);
-        let index = self.input_value(node, 1);
-        match kind {
-            ElementsKind::Packed | ElementsKind::Holey => {
-                let offset = self.runtime.layout.object_indexed_elements as i32;
-                self.masm.load64(temp, &Address::new(storage, offset));
-                self.indexed_address(temp, index, Scale::Eight, temp)
-            }
-            // NB: The storage is a `TypedArrayDataAddress`, from which the
-            //     zero-extended index stays within the cage or its guard.
-            ElementsKind::TypedArray(element) => self.indexed_address(storage, index, scale(element), temp),
-        }
+        let scale = match kind {
+            ElementsKind::Packed | ElementsKind::Holey => Scale::Eight,
+            ElementsKind::TypedArray(element) => scale(element),
+        };
+        self.indexed_address(self.input(node, 0), self.input_value(node, 1), scale, temp)
     }
 
     /// Check both bounds before reading the element. As in `LoadElementsCapacity`,
@@ -295,7 +285,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// A `LoadElementAt` node.
     pub(super) fn emit_load_element_at(&mut self, node: NodeId, kind: ElementsKind) {
         let ElementsKind::TypedArray(element) = kind else {
-            // NB: The output, which is in no input, holds the address of the elements first.
             let output = self.output(node);
             let address = self.element_address(node, output, kind);
             self.masm.load64(output, &address);
@@ -328,7 +317,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// A `StoreElementAt` node.
     pub(super) fn emit_store_element_at(&mut self, node: NodeId, kind: ElementsKind) {
         let scratch = self.pinned.scratch;
-        // NB: Stores of cells and clamped values use the scratch register for them.
+        // The write barrier of a tagged store can use the scratch register in its address.
         let temp = if store_takes_temp(kind) {
             self.temp(node, 0)
         } else {

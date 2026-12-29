@@ -19,10 +19,11 @@ jit.compile(fill);
 // CHECK: [[LENGTH:v[0-9]+]]:int32 = LoadElementsLength ([[ADDRESS]])
 // CHECK-NEXT: BranchIndexInBounds ([[INDEX:v[0-9]+]], [[LENGTH]])
 // CHECK-NOT: cold
-// CHECK: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[ADDRESS]])
+// CHECK: [[STORAGE:v[0-9]+]]:pointer = LoadElementsStorage ([[ADDRESS]])
+// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[STORAGE]], [[ADDRESS]])
 // CHECK-NEXT: BranchIndexInBounds ([[INDEX]], [[CAPACITY]])
 // CHECK-NOT: cold
-// CHECK: [[OLD:v[0-9]+]] = LoadElementAt Holey ([[ADDRESS]], [[INDEX]])
+// CHECK: [[OLD:v[0-9]+]] = LoadElementAt Holey ([[STORAGE]], [[INDEX]], [[ADDRESS]])
 // CHECK-NEXT: BranchTaggedEquals ([[OLD]], #empty)
 // CHECK-NOT: cold
 // CHECK: BranchHoleFillableArray ([[ADDRESS]])
@@ -30,7 +31,7 @@ jit.compile(fill);
 // CHECK: [[LAST:v[0-9]+]]:int32 = Int32WrappingSub ([[LENGTH]], #i32:1)
 // CHECK-NEXT: BranchIndexInBounds ([[INDEX]], [[LAST]])
 // CHECK-NOT: cold
-// CHECK: StoreElementAt Holey ([[ADDRESS]], [[INDEX]],
+// CHECK: StoreElementAt Holey ([[STORAGE]], [[INDEX]],
 // CHECK: cold:
 // CHECK-NOT: StoreElementAt
 // CHECK: CallStoreHoleyElement ([[ADDRESS]], [[INDEX]],

@@ -165,11 +165,11 @@ fn store_guard(graph: &Graph, loop_: &Loop, block_of: &[Option<usize>]) -> Optio
             if !data.op.properties().writes.intersects(Locations::ELEMENTS_AND_COUNTS) {
                 continue;
             }
-            match data.op {
-                Op::StoreElementAt { .. } | Op::CallStoreHoleyElement => {}
+            let base = graph.unrefined(match data.op {
+                Op::StoreElementAt { .. } => data.inputs[3],
+                Op::CallStoreHoleyElement => data.inputs[0],
                 _ => return None,
-            }
-            let base = graph.unrefined(data.inputs[0]);
+            });
             if address.replace(base).is_some_and(|other| other != base) {
                 return None;
             }
@@ -241,11 +241,11 @@ fn read_object(graph: &Graph, node: NodeId) -> Option<NodeId> {
         Op::CheckElements {
             kind: ElementsKind::Packed | ElementsKind::Holey,
         } => data.inputs[0],
-        Op::LoadElementsLength
-        | Op::LoadElementsCapacity
-        | Op::LoadElementAt {
+        Op::LoadElementsCapacity => object_at(graph, graph.unrefined(data.inputs[1]))?,
+        Op::LoadElementsLength | Op::LoadElementsStorage => object_at(graph, graph.unrefined(data.inputs[0]))?,
+        Op::LoadElementAt {
             kind: ElementsKind::Packed | ElementsKind::Holey,
-        } => object_at(graph, graph.unrefined(data.inputs[0]))?,
+        } => object_at(graph, graph.unrefined(data.inputs[2]))?,
         _ => return None,
     };
     Some(graph.unrefined(object))

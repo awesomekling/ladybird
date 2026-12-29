@@ -2546,6 +2546,13 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.load32(output, &Address::new(object, size));
             }
             Op::LoadElementsCapacity => self.emit_load_elements_capacity(node_id),
+            Op::LoadElementsStorage => {
+                let address = Address::new(
+                    self.input(node_id, 0),
+                    self.runtime.layout.object_indexed_elements as i32,
+                );
+                self.masm.load64(self.output(node_id), &address);
+            }
             Op::AppendElement => self.emit_append_element_node(node_id),
             Op::PopElement => self.emit_pop_element_node(node_id),
             Op::CallArrayPush => self.emit_call_array_push(node_id),

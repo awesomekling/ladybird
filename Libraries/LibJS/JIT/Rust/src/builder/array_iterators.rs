@@ -434,11 +434,11 @@ impl<'a> GraphBuilder<'a, '_> {
         //     Elements are accessed through the array (see
         //     `element_storage_and_bound()`).
         let in_bounds = BranchCondition::IndexInBounds;
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array], Some(Repr::Int32));
+        let (storage, capacity) = self.elements_and_capacity(array);
         let (room, no_room) = self.branch_with_cold_side(in_bounds, &[index, capacity], true);
         self.block = room;
         let stored_index = self.refine(in_bounds, true, &[index, capacity]);
-        let element = self.load_element(kind, array, stored_index);
+        let element = self.load_element(kind, storage, stored_index);
         let empty = self.constant(value::EMPTY);
         let is_empty = BranchCondition::TaggedEquals { equal: true };
         let (found, hole) = self.branch_with_cold_side(is_empty, &[element, empty], false);

@@ -956,16 +956,15 @@ define_ops! {
         /// Like `CheckBounds`, with two counts, the `Repr::Int32` inputs 1 and
         /// 2, which the index must both be below.
         CheckBothBounds,
+        /// The elements pointer of the object at the `Repr::Pointer` input 0.
+        /// Like a `TypedArrayDataAddress`, the pointer does not keep its owner alive.
+        LoadElementsStorage,
         /// Element input 1 (a `Repr::Int32` index, which must be below the
         /// object's `LoadElementsLength` and `LoadElementsCapacity`, or its
-        /// `LoadTypedArrayLength`) of the object at the `Repr::Pointer` input 0,
-        /// whose elements are of `kind`, in `kind.loaded_repr()`. For typed
-        /// arrays, input 0 is instead their `TypedArrayDataAddress`, and the
-        /// last input is the `Repr::Pointer` address of the typed array, which
-        /// no code reads: it keeps the typed array, and so the storage that
-        /// the data address points into, alive up to the access, wherever
-        /// the data address was computed. A hole of holey elements is the
-        /// empty value.
+        /// `LoadTypedArrayLength`) in the `LoadElementsStorage` or `TypedArrayDataAddress`
+        /// input 0. The last input is the address of the object, keeping it
+        /// alive up to the access, wherever the storage pointer was computed.
+        /// The result is in `kind.loaded_repr()`. A hole gives the empty value.
         LoadElementAt {
             kind: ElementsKind,
         },
@@ -973,12 +972,8 @@ define_ops! {
         /// against both the length and the capacity of input 0, exiting
         /// with `OutOfBounds` on failure. A hole still gives the empty value.
         LoadElementAtChecked,
-        /// Stores input 2, in `kind.stored_repr()`, as the element at index
-        /// input 1 (like for `LoadElementAt`) of the object at the
-        /// `Repr::Pointer` input 0, whose elements are of `kind`. For typed
-        /// arrays, input 0 is instead their `TypedArrayDataAddress`, and the
-        /// last input is the address of the typed array, like for
-        /// `LoadElementAt`.
+        /// Stores input 2, in `kind.stored_repr()`, at index input 1 in the storage
+        /// input 0. The last input keeps the owner alive, as for `LoadElementAt`.
         StoreElementAt {
             kind: ElementsKind,
         },
@@ -1469,23 +1464,20 @@ define_ops! {
         /// The number of indexed elements of the object at the `Repr::Pointer`
         /// input 0 (its array-like size), as a `Repr::Int32`.
         LoadElementsLength,
-        /// How many elements the packed or holey indexed storage of the object
-        /// at the `Repr::Pointer` input 0, which has such storage or none, has
-        /// room for, as a `Repr::Int32`: 0 without storage, and at most
-        /// `i32::MAX`.
+        /// The capacity of the packed or holey elements at input 0, as a
+        /// `Repr::Int32`. A null pointer has capacity zero. Input 1 keeps the
+        /// owner of the storage alive.
         LoadElementsCapacity,
-        /// Stores the tagged input 2 as the element of the object at the
-        /// `Repr::Pointer` input 0 at the `Repr::Int32` index input 1, which is
-        /// its number of elements and below their capacity, and counts the
-        /// element. The node's value is the new number of elements, as a
-        /// `Repr::Int32`.
+        /// Stores tagged input 2 in the storage at input 0 at the current
+        /// length (input 1, below capacity). Increments the length of the
+        /// object at input 3 and returns the new length as a `Repr::Int32`.
         AppendElement,
-        /// Takes the last element of the object at the `Repr::Pointer` input 0,
-        /// whose packed elements number one more than the `Repr::Int32` input 1,
-        /// which is below their capacity: stores the empty value in its place
-        /// and counts the elements as input 1, like the runtime does where it
-        /// keeps the elements (see `Object::truncate_indexed_elements()`). The
-        /// node's value is the element, as a tagged value.
+        /// Takes the last packed element from the storage at input 0 and
+        /// stores the empty value in its place. Input 1 is its index, below
+        /// capacity and one less than the length of the object at input 2.
+        /// Sets the length to that index, like the runtime does where it
+        /// keeps the elements (see `Object::truncate_indexed_elements()`).
+        /// The result is the element, as a tagged value.
         PopElement,
         /// `Array.prototype.push` of the tagged input 1 to the array input 0, of
         /// a kind `CheckAppendableArray` accepts, through

@@ -149,7 +149,7 @@ impl<'a> GraphBuilder<'a, '_> {
         (storage, index)
     }
 
-    /// `index`, refined to be in the bounds of the packed elements of the
+    /// The storage and `index`, refined to be in the bounds of the packed elements of the
     /// array `object` (at `address`), taking a slow path where it is not,
     /// except for the index of the next element: there, `value` becomes the
     /// next element like `Array.prototype.push` would append it, growing
@@ -161,7 +161,7 @@ impl<'a> GraphBuilder<'a, '_> {
         address: NodeId,
         index: NodeId,
         value: NodeId,
-    ) -> NodeId {
+    ) -> (NodeId, NodeId) {
         let length = self.emit(Op::LoadElementsLength, &[address], Some(Repr::Int32));
         let (inside, outside) = self.branch_both_ways(BranchCondition::IndexInBounds, &[index, length]);
         self.block = outside;
@@ -170,7 +170,7 @@ impl<'a> GraphBuilder<'a, '_> {
         self.assume_arrays_inherit_no_elements();
         let array = self.emit_checked(Op::CheckAppendableArray, &[object, address], None);
         let array_address = self.cell_address(array);
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array_address], Some(Repr::Int32));
+        let (storage, capacity) = self.elements_and_capacity(array_address);
         // NB: Lengths above i32::MAX are negative as int32 values, which an
         //     unsigned comparison keeps from passing as room for an element.
         //     Appends without room grow the elements through the runtime,
@@ -189,15 +189,16 @@ impl<'a> GraphBuilder<'a, '_> {
         let next_index = self.refine(room, true, &[next_index, capacity]);
         self.emit(
             Op::AppendElement,
-            &[array_address, next_index, value],
+            &[storage, next_index, value, array_address],
             Some(Repr::Int32),
         );
         self.end_hot_path(slow_paths, &[]);
 
         self.block = inside;
         let index = self.refine(BranchCondition::IndexInBounds, true, &[index, length]);
-        let capacity = self.emit(Op::LoadElementsCapacity, &[address], Some(Repr::Int32));
-        self.branch_to_slow_path(slow_paths, BranchCondition::IndexInBounds, &[index, capacity], true)
+        let (storage, capacity) = self.elements_and_capacity(address);
+        let index = self.branch_to_slow_path(slow_paths, BranchCondition::IndexInBounds, &[index, capacity], true);
+        (storage, index)
     }
 
     /// Ends the current block, where the object at `address` has no element
@@ -438,8 +439,7 @@ impl<'a> GraphBuilder<'a, '_> {
                         return;
                     }
                     let (storage, index) = if kind == ElementsKind::Packed && appends {
-                        let index = builder.element_index_or_append(slow_paths, object, address, index, stored);
-                        (address, index)
+                        builder.element_index_or_append(slow_paths, object, address, index, stored)
                     } else {
                         builder.element_index_in_bounds(slow_paths, kind, address, index)
                     };
@@ -476,7 +476,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let length = self.emit(Op::LoadElementsLength, &[address], Some(Repr::Int32));
         let index = self.branch_to_slow_path(slow_paths, in_bounds, &[index, length], true);
         // NB: Elements made with a length, like `new Array(length)`, have no room yet, and grow as they get filled.
-        let capacity = self.emit(Op::LoadElementsCapacity, &[address], Some(Repr::Int32));
+        let (storage, capacity) = self.elements_and_capacity(address);
         let (room, no_room) = self.branch_with_cold_side(in_bounds, &[index, capacity], true);
         self.block = no_room;
         // NB: Lengths above i32::MAX let negative int32 keys, which are no indices, pass as below the length.
@@ -492,7 +492,7 @@ impl<'a> GraphBuilder<'a, '_> {
 
         self.block = room;
         let index = self.refine(in_bounds, true, &[index, capacity]);
-        let old = self.emit(Op::LoadElementAt { kind }, &[address, index], Some(Repr::Tagged));
+        let old = self.load_element(kind, storage, index);
         let empty = self.constant(value::EMPTY);
         let (hole, element) = self.branch_both_ways(BranchCondition::TaggedEquals { equal: true }, &[old, empty]);
 
@@ -514,11 +514,11 @@ impl<'a> GraphBuilder<'a, '_> {
         self.end_hot_path(slow_paths, &[]);
         self.block = before_last;
         let index_before_last = self.refine(in_bounds, true, &[index, last]);
-        self.store_element(kind, address, index_before_last, value);
+        self.store_element(kind, storage, index_before_last, value);
         self.end_hot_path(slow_paths, &[]);
 
         self.block = element;
-        self.store_element(kind, address, index, value);
+        self.store_element(kind, storage, index, value);
         self.end_hot_path(slow_paths, &[]);
     }
 

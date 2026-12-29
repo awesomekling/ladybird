@@ -24,7 +24,6 @@ use crate::debug_text::DebugText;
 use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
-use crate::ir::ElementsKind;
 use crate::ir::Float64UnaryOp;
 use crate::ir::Node;
 use crate::ir::NodeId;
@@ -273,19 +272,11 @@ impl LoweringInfo {
         self
     }
 
-    /// An element access of `kind`, whose last input is the typed array it accesses if it accesses one (see
-    /// `keeping_view_alive()`).
-    fn keeping_typed_array_alive(self, kind: ElementsKind) -> Self {
-        match kind {
-            ElementsKind::TypedArray(_) => self.keeping_view_alive(),
-            _ => self,
-        }
-    }
-
-    /// An access of the storage of a typed array or a DataView, whose last input is the view: no code reads it, so it
-    /// stays wherever it is, where the garbage collector finds it up to the access (see `Op::LoadElementAt`).
-    fn keeping_view_alive(mut self) -> Self {
-        self.inputs.set(self.inputs.len() - 1, InputConstraint::Anywhere);
+    /// The last input keeps the owner of the storage alive. Since no code reads it,
+    /// it may stay wherever it is, where the garbage collector can find it.
+    fn keeping_owner_alive(mut self, index: usize) -> Self {
+        assert_eq!(index + 1, self.inputs.len());
+        self.inputs.set(index, InputConstraint::Anywhere);
         self
     }
 
@@ -483,13 +474,20 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckBounds => plain.with_immediate(0).with_immediate(1),
         Op::CheckBothBounds => plain.with_immediate(0),
         Op::LoadElementAtChecked => plain.with_immediate(1),
-        Op::LoadElementAt { kind } => plain.with_immediate(1).keeping_typed_array_alive(*kind),
-        // The elements or the element address. Stores of integer and tagged constants store immediates.
+        Op::LoadElementAt { .. } => LoweringInfo {
+            in_place: if node.repr == Some(Repr::Float64) {
+                InPlace::Never
+            } else {
+                InPlace::FirstInput
+            },
+            ..plain.with_immediate(1).keeping_owner_alive(2)
+        },
+        // The element address of clamping stores. Stores of integer and tagged constants store immediates.
         Op::StoreElementAt { kind } => {
             let info = plain
                 .with_immediate(1)
                 .with_temps(u8::from(store_takes_temp(*kind)))
-                .keeping_typed_array_alive(*kind);
+                .keeping_owner_alive(3);
             if kind.stored_repr() == Repr::Float64 {
                 info
             } else {
@@ -501,16 +499,16 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             .with_immediate(1)
             .with_immediate(2)
             .with_temps(1)
-            .keeping_view_alive(),
+            .keeping_owner_alive(3),
         // The zero-extended index, then the status of exclusive stores (see `atomic_rmw32()`).
-        Op::AtomicsAccess { .. } => plain.with_temps(1).keeping_view_alive(),
+        Op::AtomicsAccess { op, .. } => plain.with_temps(1).keeping_owner_alive(2 + op.operand_count()),
         Op::SpinLoopHint => plain,
         // The address of the first byte. Stores of swapped bytes swap them in the scratch register.
         Op::StoreDataViewValue { .. } => plain
             .with_immediate(1)
             .with_immediate(3)
             .with_temps(1)
-            .keeping_view_alive(),
+            .keeping_owner_alive(4),
         Op::CheckNotHole | Op::CheckInitialized | Op::CellAddress | Op::CheckElements { .. } | Op::CheckArray => plain,
         // The heap and a value.
         Op::AllocateObject { .. } => plain.with_temps(2).saving_registers(),
@@ -636,10 +634,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::ConcatenateStrings { .. } => plain.with_temps(3).saving_registers(),
         Op::IntegerToString => plain,
         Op::CheckAppendableArray => plain,
-        Op::LoadElementsLength | Op::LoadElementsCapacity => plain,
-        // The object's elements.
-        Op::PopElement => plain.with_temps(1),
-        Op::AppendElement => plain.with_immediate(2).with_temps(1),
+        Op::LoadElementsLength | Op::LoadElementsStorage => plain,
+        Op::LoadElementsCapacity => plain.keeping_owner_alive(1),
+        Op::PopElement => plain,
+        Op::AppendElement => plain.with_immediate(2),
         Op::CallArrayPush | Op::CallStoreHoleyElement | Op::OpenArrayIteration => plain.saving_registers(),
         // The receiver, its shape or an object of its prototype chain, and the keys.
         Op::OpenPropertyIteration => plain.with_temps(3).saving_registers(),
@@ -679,7 +677,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
 /// them after the other ones, and has the code check these where it verifies the lowerings.
 /// NB: Element accesses use int32 values as 64-bit indices, so an op belongs here only if the last instruction that
 ///     writes its output clears the high bits on every path. This includes loads of up to 32 bits and, where
-///     `LoadElementsCapacity` skips the capacity load, the null storage pointer itself. The 64-bit results of
+///     `LoadElementsCapacity` skips the capacity load, zero. The 64-bit results of
 ///     typed array length loads and ToUint8Clamp are capped at 2^31 and 255 respectively.
 pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
     matches!(

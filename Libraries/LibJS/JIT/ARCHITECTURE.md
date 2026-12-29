@@ -77,7 +77,7 @@ node against. Every pass decides what it may do with a node from its effects alo
 - **Memory.** `reads` and `writes`: sets of abstract locations (`ir::Locations`): `FRAME`,
   `NAMED_SLOTS` (property values), `SHAPES` (shapes and prototypes), `ELEMENTS` (element values),
   `BUFFER_BYTES` (what typed arrays and DataViews access),
-  `ELEMENT_COUNTS` (element storage kind, length and capacity), `TYPED_ARRAY_STORAGE` (typed array
+  `ELEMENT_COUNTS` (element storage kind, pointer, length and capacity), `TYPED_ARRAY_STORAGE` (typed array
   lengths and cached storage offsets, and the lengths and offsets of views and buffers), `GLOBAL_BINDINGS` and `BINDINGS` (the bindings of
   declarative environments), `ITERATORS` (the state of iterators), `COLLECTIONS` (the
   entries of Map, Set, WeakMap and WeakSet objects), `HOST_FIELDS` (fields of wrapped host objects
@@ -229,7 +229,8 @@ names every op.
 | LoadProxyTarget | The target of a proxy as an object value, which never changes. |
 | HasInPrototypeChain | Whether input 1 is on input 0's prototype chain (the loop of OrdinaryHasInstance and of `Object.prototype.isPrototypeOf`). |
 | LoadElementAtChecked | A load of a packed or holey element that first checks its unsigned index against both length and capacity. It exits with `OutOfBounds` if either check fails or the storage is missing. A hole still loads as the empty value. |
-| LoadElementAt, StoreElementAt | An element of a known elements kind at an index in bounds, without checks; holes load as the empty value. Typed arrays load int32 or float64 and store int32 (integer kinds) or float64; their accesses take the `TypedArrayDataAddress` of the typed array in place of the object, and address their element at it plus the zero-extended index, scaled. They also take the address of the typed array as their last input, which no code reads: it keeps the typed array alive up to the access (see 3.5). |
+| LoadElementsStorage | Loads the address of the packed or holey indexed elements of an object. It can be shared until a write that can change the storage. |
+| LoadElementAt, StoreElementAt | An element of a known elements kind at an index in bounds, without checks. Holes load as the empty value. Typed arrays load int32 or float64 and store int32 (integer kinds) or float64. The first input is the storage address (`LoadElementsStorage` or `TypedArrayDataAddress`), the second is a zero-extended index and the last keeps the owner alive (see 3.5). |
 | LoadDataViewValue | A value of a known type in the bytes of a DataView, from a byte index in bounds back to its first byte, without checks, in the byte order of a flag input (big-endian where it is zero): its bytes are swapped where the order is not that of the target, behind a branch where the flag is not constant. Integers load as the int32 of their bits, floats as float64. It takes the `TypedArrayDataAddress` and the address of the DataView, like typed array element accesses. |
 | StoreDataViewValue | Stores an int32 (the bits of integers) or a float64 as a value of a known type in the bytes of a DataView, like `LoadDataViewValue` loads one. |
 | AtomicsAccess | An atomic load, store, read-modify-write (add, sub, and, or, xor, exchange) or compare-exchange of the element of a known integer type of a typed array at an index in bounds, without checks, sequentially consistent with the other atomic accesses of every thread: what the functions of `Atomics` of those names do. Operands are int32 values of which the low bytes count; the value is the old element as an int32 (the bits of a Uint32, the others extended by their sign or zero). It takes the `TypedArrayDataAddress` of a `LoadAtomicTypedArrayDataOffset` and the address of the typed array, like typed array element accesses. Even loads write elements: another thread may have written any of them by the time a load synchronizes with it, so no load is reused or moved across it, and it stays in its loop. |
@@ -241,7 +242,8 @@ names every op.
 | LoadTypedArrayKind | The kind of a typed array (its element type), which never changes. |
 | TypedArrayDataAddress | The address of the elements of a typed array: the base of the primitive storage cage, a constant of the process, plus its storage offset (input 0, a `LoadTypedArrayDataOffset` or its `CheckTypedArrayStorage` where a fixed length bounds the index, a constant the code depends on (`TypedArrayStorage`, section 5), or a `LoadAtomicTypedArrayDataOffset`, which the verifier enforces) masked into the cage. Whatever the offset, accesses at a zero-extended 32-bit index scaled by at most 8 from it stay within the cage or the 32 GiB guard region LibGC reserves past it. It keeps no typed array alive: only typed array element accesses, their atomic accesses and DataView accesses may use it, with the view (see 3.5). |
 | CheckAppendableArray | Exits unless `push` can append to the array without observable steps. The value is the array, refined. |
-| LoadElementsLength, LoadElementsCapacity | The array-like size, and the room of packed or holey storage (which holey elements may have less of than their size). |
+| LoadElementsLength | The array-like size of the object. |
+| LoadElementsCapacity | The capacity of the packed or holey elements at input 0, or zero without storage. Holey elements can have less capacity than their array-like size. |
 | ProbePropertyCache | The cached data property (own or of an unchanged prototype chain), `undefined` for a missing one, or the empty value for a miss. For an accessor whose getter is a native getter the cache saw, reads the field of a direct getter after checking the receiver class, or returns the accessor, whose getter the graph calls. The runtime probes the other entries out of line. |
 | ProbeDirectIndexedGetter | A cached object at an integer index of a host object, or the empty value on a miss. |
 | ProbeKeyedCache | The data property (own or of an unchanged prototype chain), or `undefined` for a missing one, that the keyed cache or the VM's keyed cache has for the object and key; the empty value if none. For an accessor whose getter is a native getter the cache saw, reads the field of a direct getter, or returns the accessor, whose getter the graph calls. |
@@ -314,9 +316,9 @@ To be written: tagged values, unboxed int32, float64 and bool, pointers, where b
 
 The garbage collector scans the native stack and the saved registers conservatively. It finds a
 cell through a tagged value that holds it or through an address of the cell or into it (`CellAddress`,
-`StringAddress`, the environment pointers), and through nothing else: no address into memory that a
-cell owns but that is outside the cell, like the bytes of an ArrayBuffer in the primitive storage
-cage or the elements of an array.
+`StringAddress`, the environment pointers). The address of an ArrayBuffer's bytes in the primitive
+storage cage keeps no cell alive. The address of an array's elements points into a `ValueStorage`
+cell, but only the owning object visits the values in that storage.
 
 A cell is therefore alive in compiled code exactly as long as a value that holds it or its address
 is: an input of a node that is still to run, or a value of a frame state. A value computed from a
@@ -325,14 +327,16 @@ values freely: out of loops, onto other paths, past the last use of the cell the
 that last use is gone, the register allocator drops the cell, and the next allocation may free what
 the derived address points into.
 
-So the rule is: **a node that accesses memory through a derived address takes the cell that owns the
-memory as an input too.** The input generates no code (`InputConstraint::Anywhere`); it only makes
-the cell live up to the access, wherever the address was computed. `TypedArrayDataAddress` is the
-only derived address in the IR. The typed array `LoadElementAt` and `StoreElementAt`, `AtomicsAccess`, and the
-accesses of DataViews, take the address of the view as their last input, and the verifier rejects
-every other use of a `TypedArrayDataAddress`, as well as an access without its view. A new op whose value is an
-address the collector does not know needs the same two things: an owner input on everything that
-uses it, and a verifier rule that nothing else does.
+**A node that accesses memory through a derived address takes the cell that owns the
+memory as an input too.** `LoadElementsCapacity`, `LoadElementAt`, `StoreElementAt`, `AppendElement`
+and `PopElement` take the address of the object as their last input, as do `AtomicsAccess` and the
+accesses of DataViews for their view. Where the access only needs to keep the owner alive,
+`InputConstraint::Anywhere` leaves it wherever it is. Appending and popping also update the
+object's length, so they need its address in a register.
+
+The verifier rejects other uses of `LoadElementsStorage` and `TypedArrayDataAddress`, and accesses
+without their owner. A new op whose result is a derived address needs both the owner input on
+everything that uses it and a verifier rule that nothing else does.
 
 Within the lowering of one node, temps may hold such addresses (the elements of an array, the
 property storage of an object), as the object they belong to is an input of the node and stays

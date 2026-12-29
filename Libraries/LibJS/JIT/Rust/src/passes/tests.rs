@@ -330,12 +330,13 @@ fn element_counts_move_out_of_loops_that_only_store_elements() {
     graph.blocks[0].body.extend([object, address]);
     graph.blocks[0].control = Some(enter);
     let length = node(&mut graph, Op::LoadElementsLength, vec![address], Some(Repr::Int32));
+    let storage = node(&mut graph, Op::LoadElementsStorage, vec![address], Some(Repr::Pointer));
     let store = node(
         &mut graph,
         Op::StoreElementAt {
             kind: ElementsKind::Packed,
         },
-        vec![address, zero, object],
+        vec![storage, zero, object, address],
         None,
     );
     let more = node(
@@ -349,7 +350,7 @@ fn element_counts_move_out_of_loops_that_only_store_elements() {
         None,
     );
     graph.blocks[1].is_loop_header = true;
-    graph.blocks[1].body.extend([length, store]);
+    graph.blocks[1].body.extend([length, storage, store]);
     graph.blocks[1].control = Some(more);
     let ret = node(&mut graph, Op::Return, vec![object], None);
     graph.blocks[2].control = Some(ret);
@@ -357,6 +358,7 @@ fn element_counts_move_out_of_loops_that_only_store_elements() {
 
     run_with_dominators(super::licm::run, &mut graph);
     assert!(graph.blocks[0].body.contains(&length), "{:?}", graph.blocks);
+    assert!(graph.blocks[0].body.contains(&storage));
     assert_eq!(graph.blocks[1].body, vec![store]);
 }
 
@@ -655,13 +657,19 @@ fn elements_of_arrays_stay_known_across_stores_to_typed_arrays() {
         let other = node(&mut graph, Op::LoadSlot { slot: 1 }, vec![], Some(Repr::Tagged));
         let other_address = node(&mut graph, Op::CellAddress, vec![other], Some(Repr::Pointer));
         let zero = node(&mut graph, Op::Constant(0), vec![], Some(Repr::Int32));
+        let storage = node(&mut graph, Op::LoadElementsStorage, vec![address], Some(Repr::Pointer));
         let load_op = Op::LoadElementAt {
             kind: ElementsKind::Packed,
         };
-        let first = node(&mut graph, load_op.clone(), vec![address, zero], Some(Repr::Tagged));
+        let first = node(
+            &mut graph,
+            load_op.clone(),
+            vec![storage, zero, address],
+            Some(Repr::Tagged),
+        );
         graph.blocks[0]
             .body
-            .extend([array, address, other, other_address, first]);
+            .extend([array, address, other, other_address, storage, first]);
         let store_op = Op::StoreElementAt { kind: stored };
         let store = if stored == typed {
             let offset = node(
@@ -675,9 +683,16 @@ fn elements_of_arrays_stay_known_across_stores_to_typed_arrays() {
             graph.blocks[0].body.extend([offset, data]);
             node(&mut graph, store_op, vec![data, zero, number, other_address], None)
         } else {
-            node(&mut graph, store_op, vec![other_address, zero, other], None)
+            let data = node(
+                &mut graph,
+                Op::LoadElementsStorage,
+                vec![other_address],
+                Some(Repr::Pointer),
+            );
+            graph.blocks[0].body.push(data);
+            node(&mut graph, store_op, vec![data, zero, other, other_address], None)
         };
-        let second = node(&mut graph, load_op, vec![address, zero], Some(Repr::Tagged));
+        let second = node(&mut graph, load_op, vec![storage, zero, address], Some(Repr::Tagged));
         graph.blocks[0].body.extend([store, second]);
         let ret = node(&mut graph, Op::Return, vec![second], None);
         graph.blocks[0].control = Some(ret);
@@ -689,14 +704,18 @@ fn elements_of_arrays_stay_known_across_stores_to_typed_arrays() {
     }
 }
 
-/// An access of a typed array through its data address alone keeps nothing alive, so the verifier rejects it.
+/// An access through a storage address has to keep the owner alive.
 #[test]
-fn typed_array_accesses_without_their_typed_array_do_not_verify() {
+fn element_accesses_without_their_owner_do_not_verify() {
     use crate::ir::{ElementsKind, TypedArrayElement};
     let mut graph = Graph::default();
     graph.add_block(Block::default());
     let object = node(&mut graph, Op::LoadSlot { slot: 0 }, vec![], Some(Repr::Tagged));
     let address = node(&mut graph, Op::CellAddress, vec![object], Some(Repr::Pointer));
+    let other = node(&mut graph, Op::LoadSlot { slot: 1 }, vec![], Some(Repr::Tagged));
+    let other_address = node(&mut graph, Op::CellAddress, vec![other], Some(Repr::Pointer));
+    let zero = node(&mut graph, Op::Constant(0), vec![], Some(Repr::Int32));
+    let storage = node(&mut graph, Op::LoadElementsStorage, vec![address], Some(Repr::Pointer));
     let offset = node(
         &mut graph,
         Op::LoadTypedArrayDataOffset,
@@ -704,30 +723,34 @@ fn typed_array_accesses_without_their_typed_array_do_not_verify() {
         Some(Repr::Pointer),
     );
     let data = node(&mut graph, Op::TypedArrayDataAddress, vec![offset], Some(Repr::Pointer));
-    let zero = node(&mut graph, Op::Constant(0), vec![], Some(Repr::Int32));
-    let load = node(
-        &mut graph,
-        Op::LoadElementAt {
-            kind: ElementsKind::TypedArray(TypedArrayElement::Int32),
-        },
-        vec![data, zero],
-        Some(Repr::Int32),
-    );
-    let other = node(&mut graph, Op::LoadSlot { slot: 1 }, vec![], Some(Repr::Tagged));
-    let other_address = node(&mut graph, Op::CellAddress, vec![other], Some(Repr::Pointer));
     graph.blocks[0]
         .body
-        .extend([object, address, other, other_address, offset, data, load]);
+        .extend([object, address, other, other_address, storage, offset, data]);
     let ret = node(&mut graph, Op::Return, vec![object], None);
     graph.blocks[0].control = Some(ret);
-    assert!(verify(&graph).is_err());
-    graph.nodes[load.index()].inputs = graph.list(&[data, zero, data]);
-    assert!(verify(&graph).is_err());
-    // NB: Another typed array than the accessed one keeps the wrong one alive.
-    graph.nodes[load.index()].inputs = graph.list(&[data, zero, other_address]);
-    assert!(verify(&graph).is_err());
-    graph.nodes[load.index()].inputs = graph.list(&[data, zero, address]);
-    verify(&graph).unwrap();
+    for (kind, base, wrong_base) in [
+        (ElementsKind::Packed, storage, data),
+        (ElementsKind::TypedArray(TypedArrayElement::Int32), data, storage),
+    ] {
+        let load = node(
+            &mut graph,
+            Op::LoadElementAt { kind },
+            vec![base, zero],
+            Some(kind.loaded_repr()),
+        );
+        graph.blocks[0].body.push(load);
+        assert!(verify(&graph).is_err());
+        for inputs in [
+            [base, zero, base],
+            [base, zero, other_address],
+            [wrong_base, zero, address],
+        ] {
+            graph.nodes[load.index()].inputs = graph.list(&inputs);
+            assert!(verify(&graph).is_err());
+        }
+        graph.nodes[load.index()].inputs = graph.list(&[base, zero, address]);
+        verify(&graph).unwrap();
+    }
 }
 
 /// A branch on the kind of a value tells its edges which kind the value is,

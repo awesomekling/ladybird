@@ -17,11 +17,12 @@ jit.compile(fill);
 // CHECK: [[CHECKED:v[0-9]+]] = CheckAppendableArray ([[RECEIVER:v[0-9]+]], {{v[0-9]+}})
 // CHECK-NEXT: [[ARRAY:v[0-9]+]]:pointer = CellAddress ([[CHECKED]])
 // CHECK-NEXT: [[LENGTH:v[0-9]+]]:int32 = LoadElementsLength ([[ARRAY]])
-// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[ARRAY]])
+// CHECK-NEXT: [[STORAGE:v[0-9]+]]:pointer = LoadElementsStorage ([[ARRAY]])
+// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[STORAGE]], [[ARRAY]])
 // CHECK-NEXT: BranchIndexInBounds ([[LENGTH]], [[CAPACITY]]) -> [[ROOM:b[0-9]+]], [[GROW:b[0-9]+]]
 // CHECK: [[ROOM]] <- {{b[0-9]+}}:
 // CHECK-NEXT: [[INDEX:v[0-9]+]]:int32 = RefineIndexInBounds ([[LENGTH]], [[CAPACITY]])
-// CHECK-NEXT: [[NEW:v[0-9]+]]:int32 = AppendElement ([[ARRAY]], [[INDEX]], [[VALUE:v[0-9]+]])
+// CHECK-NEXT: [[NEW:v[0-9]+]]:int32 = AppendElement ([[STORAGE]], [[INDEX]], [[VALUE:v[0-9]+]], [[ARRAY]])
 // CHECK-NEXT: BoxInt32 ([[NEW]])
 // CHECK: [[GROW]] <- {{b[0-9]+}} cold:
 // CHECK-NEXT: CallArrayPush ([[CHECKED]], [[VALUE]])

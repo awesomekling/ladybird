@@ -20,8 +20,9 @@ if (jit.exitCount(drain) !== 0) throw new Error("the pops exited");
 // CHECK: CheckAppendableArray
 // CHECK: BranchInt32StrictlyEquals ([[LENGTH]], #i32:0)
 // CHECK: [[INDEX:v[0-9]+]]:int32 = Int32WrappingSub ([[LENGTH]], #i32:1)
-// CHECK: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity
+// CHECK: [[STORAGE:v[0-9]+]]:pointer = LoadElementsStorage ([[ARRAY:v[0-9]+]])
+// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[STORAGE]], [[ARRAY]])
 // CHECK: BranchIndexInBounds ([[INDEX]], [[CAPACITY]])
 // CHECK: BranchInt32LessThanEquals ([[CAPACITY]], #i32:1024)
-// CHECK: PopElement ({{v[0-9]+}}, [[INDEX]])
+// CHECK: PopElement ([[STORAGE]], [[INDEX]], [[ARRAY]])
 // CHECK: CallSlowPath Call

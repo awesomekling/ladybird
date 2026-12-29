@@ -230,15 +230,16 @@ jit.compile(pairs);
 // CHECK: [[OBJECT:v[0-9]+]] = CheckElements Packed
 // CHECK-NEXT: [[ADDRESS:v[0-9]+]]:pointer = CellAddress ([[OBJECT]])
 // CHECK-NEXT: [[LENGTH:v[0-9]+]]:int32 = LoadElementsLength ([[ADDRESS]])
-// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[ADDRESS]])
+// CHECK-NEXT: [[STORAGE:v[0-9]+]]:pointer = LoadElementsStorage ([[ADDRESS]])
+// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity ([[STORAGE]], [[ADDRESS]])
 // CHECK-NEXT: [[BOUND:v[0-9]+]]:int32 = Uint32Min ([[LENGTH]], [[CAPACITY]])
 // CHECK: loop:
 // CHECK: [[INDEX:v[0-9]+]]:int32 = CheckBounds ({{v[0-9]+}}, [[BOUND]])
-// CHECK-NEXT: LoadElementAt Packed ([[ADDRESS]], [[INDEX]])
+// CHECK-NEXT: LoadElementAt Packed ([[STORAGE]], [[INDEX]], [[ADDRESS]])
 // CHECK-NOT: CheckElements
 // CHECK-NOT: LoadElementsLength
 // CHECK: [[NEXT:v[0-9]+]]:int32 = CheckBounds ({{v[0-9]+}}, [[BOUND]])
-// CHECK-NEXT: LoadElementAt Packed ({{v[0-9]+}}, [[NEXT]])
+// CHECK-NEXT: LoadElementAt Packed ([[STORAGE]], [[NEXT]], {{v[0-9]+}})
 
 // The load can check an index against both length and capacity when nothing else needs the counts.
 

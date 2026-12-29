@@ -445,24 +445,15 @@ impl Op<'_> {
             Op::LoadElementAtChecked => OpInfo::pure(I::POINTER_INT32)
                 .with_properties(P::reading(Locations::ELEMENTS_AND_COUNTS))
                 .exiting(ExitKind::OutOfBounds),
-            // NB: Typed array accesses take the address of the typed array last, which keeps it alive.
-            Op::LoadElementAt { kind } => {
-                let inputs = match kind {
-                    ElementsKind::TypedArray(_) => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]),
-                    _ => I::POINTER_INT32,
-                };
-                OpInfo::pure(inputs).with_properties(P::reading(kind.locations()))
-            }
+            // NB: The last input keeps the owner of the storage alive.
+            Op::LoadElementAt { kind } => OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]))
+                .with_properties(P::reading(kind.locations())),
             // NB: Stores within the bounds change no element count.
             Op::StoreElementAt { kind } => {
-                let inputs = match (kind, kind.stored_repr()) {
-                    (ElementsKind::TypedArray(_), Repr::Float64) => {
-                        I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer])
-                    }
-                    (ElementsKind::TypedArray(_), _) => {
-                        I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer])
-                    }
-                    _ => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged]),
+                let inputs = match kind.stored_repr() {
+                    Repr::Float64 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer]),
+                    Repr::Int32 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer]),
+                    _ => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged, Repr::Pointer]),
                 };
                 OpInfo::pure(inputs).with_properties(P::writing(kind.locations()))
             }
@@ -714,21 +705,25 @@ impl Op<'_> {
             Op::CheckAppendableArray => {
                 OpInfo::check(ExitKind::SlowPath, I::OBJECT).with_properties(P::reading(Locations::ALL))
             }
-            Op::LoadElementsLength | Op::LoadElementsCapacity => {
+            Op::LoadElementsLength | Op::LoadElementsStorage => {
                 OpInfo::pure(I::POINTER).with_properties(P::reading(Locations::ELEMENT_COUNTS))
             }
-            Op::PopElement => OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32])).with_properties(P {
-                reads: Locations::ELEMENTS_AND_COUNTS,
-                writes: Locations::ELEMENTS_AND_COUNTS,
-                ..P::PURE
-            }),
-            Op::AppendElement => {
-                OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged])).with_properties(P {
+            Op::LoadElementsCapacity => {
+                OpInfo::pure(I::POINTER_2).with_properties(P::reading(Locations::ELEMENT_COUNTS))
+            }
+            Op::PopElement => {
+                OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer])).with_properties(P {
                     reads: Locations::ELEMENTS_AND_COUNTS,
                     writes: Locations::ELEMENTS_AND_COUNTS,
                     ..P::PURE
                 })
             }
+            Op::AppendElement => OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged, Repr::Pointer]))
+                .with_properties(P {
+                    reads: Locations::ELEMENTS_AND_COUNTS,
+                    writes: Locations::ELEMENTS_AND_COUNTS,
+                    ..P::PURE
+                }),
             Op::CallArrayPush => OpInfo::pure(I::TAGGED_2).with_properties(P {
                 reads: Locations::ELEMENTS_AND_COUNTS,
                 writes: Locations::ELEMENTS_AND_COUNTS,
@@ -839,20 +834,30 @@ impl Op<'_> {
         self.info().never_empty
     }
 
-    /// Whether the node accesses the storage of a typed array or a DataView
-    /// at its `TypedArrayDataAddress`, input 0, and takes the address of the
-    /// view as its last input, which keeps the view alive.
-    pub fn accesses_view_storage(&self) -> bool {
-        matches!(
-            self,
+    pub fn is_storage_address(&self) -> bool {
+        matches!(self, Op::LoadElementsStorage | Op::TypedArrayDataAddress)
+    }
+
+    /// The op that must produce the storage pointer at input 0. The last input
+    /// keeps the owner of the storage alive until the access.
+    pub fn storage_address_op(&self) -> Option<Op<'_>> {
+        match self {
             Op::LoadElementAt {
-                kind: ElementsKind::TypedArray(_),
-            } | Op::StoreElementAt {
-                kind: ElementsKind::TypedArray(_),
-            } | Op::LoadDataViewValue { .. }
-                | Op::StoreDataViewValue { .. }
-                | Op::AtomicsAccess { .. }
-        )
+                kind: ElementsKind::Packed | ElementsKind::Holey,
+            }
+            | Op::StoreElementAt {
+                kind: ElementsKind::Packed | ElementsKind::Holey,
+            }
+            | Op::LoadElementsCapacity
+            | Op::AppendElement
+            | Op::PopElement => Some(Op::LoadElementsStorage),
+            Op::LoadElementAt { .. }
+            | Op::StoreElementAt { .. }
+            | Op::LoadDataViewValue { .. }
+            | Op::StoreDataViewValue { .. }
+            | Op::AtomicsAccess { .. } => Some(Op::TypedArrayDataAddress),
+            _ => None,
+        }
     }
 }
 

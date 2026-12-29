@@ -66,23 +66,33 @@ fn fuse_bounds(graph: &mut Graph, bound: NodeId, check: NodeId) -> bool {
     true
 }
 
-/// The two loads before a fused bounds check and the element load after it.
+/// The length, storage and capacity loads before a fused bounds check and the element load after it.
 /// No instruction may separate them: the storage or counts could change.
-fn fuse_checked_load(graph: &mut Graph, length: NodeId, capacity: NodeId, check: NodeId, load: NodeId) -> bool {
+fn fuse_checked_load(
+    graph: &mut Graph,
+    length: NodeId,
+    storage: NodeId,
+    capacity: NodeId,
+    check: NodeId,
+    load: NodeId,
+) -> bool {
     let Op::LoadElementAt {
         kind: ElementsKind::Packed | ElementsKind::Holey,
     } = graph.node(load).op
     else {
         return false;
     };
-    let [object, index] = graph.node(load).inputs[..] else {
-        unreachable!("an ordinary element load has two inputs");
+    let [data, index, object] = graph.node(load).inputs[..] else {
+        unreachable!("an element load has three inputs");
     };
-    if graph.node(check).inputs[..] != [index, length, capacity]
+    if storage != data
+        || graph.node(storage).op != Op::LoadElementsStorage
+        || graph.node(storage).inputs[0] != object
+        || graph.node(check).inputs[..] != [index, length, capacity]
         || graph.node(length).op != Op::LoadElementsLength
         || graph.node(capacity).op != Op::LoadElementsCapacity
         || graph.node(length).inputs[0] != object
-        || graph.node(capacity).inputs[0] != object
+        || graph.node(capacity).inputs[..] != [storage, object]
         || graph.speculatively_hoisted.contains(&check)
     {
         return false;
@@ -90,6 +100,7 @@ fn fuse_checked_load(graph: &mut Graph, length: NodeId, capacity: NodeId, check:
     let frame_state = graph.node(check).frame_state;
     let data = &mut graph.nodes[load.index()];
     data.op = Op::LoadElementAtChecked;
+    data.inputs.assign(&[object, index]);
     data.frame_state = frame_state;
     true
 }
@@ -313,14 +324,16 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 removed.insert(input.index());
                 let body = &graph.blocks[index].body;
                 if graph.node(user).op == Op::CheckBothBounds
-                    && let [.., length, capacity] = body[..position]
+                    && let [.., length, storage, capacity] = body[..position]
                     && let Some(&load) = body.get(position + 2)
+                    && uses[storage.index()] == 2
                     && uses[length.index()] == 1
                     && uses[capacity.index()] == 1
-                    && fuse_checked_load(graph, length, capacity, user, load)
+                    && fuse_checked_load(graph, length, storage, capacity, user, load)
                 {
                     removed.insert(length.index());
                     removed.insert(capacity.index());
+                    removed.insert(storage.index());
                     removed.insert(user.index());
                 }
             }

@@ -217,16 +217,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `LoadElementsCapacity`: the capacity of packed or holey indexed
     /// storage, and 0 without storage.
     pub(in crate::codegen) fn emit_load_elements_capacity(&mut self, node: NodeId) {
-        let (object, output) = (self.input(node, 0), self.output(node));
-        let layout = self.runtime.layout;
+        let (storage, output) = (self.input(node, 0), self.output(node));
         let done = self.masm.new_label();
-        // A null storage pointer is already the right capacity, including the zero high bits.
-        self.masm
-            .load64(output, &Address::new(object, layout.object_indexed_elements as i32));
-        self.masm.branch_test64(Condition::Zero, output, u64::MAX, done);
+        self.masm.move_imm32(output, 0);
+        self.masm.branch_test64(Condition::Zero, storage, u64::MAX, done);
         // NB: The runtime allocates no storage whose capacity is not an int32.
-        self.masm
-            .load32(output, &Address::new(output, layout.indexed_elements_capacity));
+        self.masm.load32(
+            output,
+            &Address::new(storage, self.runtime.layout.indexed_elements_capacity),
+        );
         self.masm.bind(done);
     }
 
@@ -234,14 +233,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// number of elements, below their capacity, and counts it, which makes
     /// the new number the output.
     pub(in crate::codegen) fn emit_append_element_node(&mut self, node: NodeId) {
-        let (object, index) = (self.input(node, 0), self.input(node, 1));
-        let (elements, output) = (self.temp(node, 0), self.output(node));
+        let (elements, index, object) = (self.input(node, 0), self.input(node, 1), self.input(node, 3));
+        let output = self.output(node);
         let layout = self.runtime.layout;
         let size = StoreAddress::without_cells(Address::new(object, layout.object_indexed_array_like_size as i32));
         self.masm.add32_imm(output, index, 1);
         self.masm.store32(&size, output);
-        self.masm
-            .load64(elements, &Address::new(object, layout.object_indexed_elements as i32));
         let slot = M::address_with_extended_index32(elements, index, Scale::Eight, 0);
         self.store_input_in_cell(&slot, node, 2);
     }
@@ -250,19 +247,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// number of elements, stores the empty value in its place, and counts
     /// the elements as that number.
     pub(in crate::codegen) fn emit_pop_element_node(&mut self, node: NodeId) {
-        let (object, new_size) = (self.input(node, 0), self.input(node, 1));
-        let (element, output) = (self.temp(node, 0), self.output(node));
+        let (elements, new_size, object) = (self.input(node, 0), self.input(node, 1), self.input(node, 2));
+        let output = self.output(node);
         let layout = self.runtime.layout;
-        self.masm
-            .load64(element, &Address::new(object, layout.object_indexed_elements as i32));
-        let address = M::address_with_extended_index32(element, new_size, Scale::Eight, 0);
-        self.masm.load_effective_address(element, &address);
+        let address = M::address_with_extended_index32(elements, new_size, Scale::Eight, 0);
         self.masm.store32(
             &StoreAddress::without_cells(Address::new(object, layout.object_indexed_array_like_size as i32)),
             new_size,
         );
-        self.masm.load64(output, &Address::new(element, 0));
-        self.store_constant_value_in_cell(&Address::new(element, 0), value::EMPTY);
+        self.masm.load64(output, &address);
+        self.store_constant_value_in_cell(&address, value::EMPTY);
     }
 
     /// Puts the prototype of `object` in `dst`, or branches to `fail`

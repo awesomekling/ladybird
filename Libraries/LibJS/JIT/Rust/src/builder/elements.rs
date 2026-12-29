@@ -88,6 +88,13 @@ impl GraphBuilder<'_, '_> {
         }
     }
 
+    /// The storage address and capacity of an object with packed or holey elements.
+    pub(super) fn elements_and_capacity(&mut self, address: NodeId) -> (NodeId, NodeId) {
+        let storage = self.emit(Op::LoadElementsStorage, &[address], Some(Repr::Pointer));
+        let capacity = self.emit(Op::LoadElementsCapacity, &[storage, address], Some(Repr::Int32));
+        (storage, capacity)
+    }
+
     /// The storage of the elements of `kind` of the object at `address`,
     /// which element accesses take as their input 0, and the bound an index
     /// into them must be below. Packed and holey elements are accessed
@@ -110,9 +117,9 @@ impl GraphBuilder<'_, '_> {
         match kind {
             ElementsKind::Packed | ElementsKind::Holey => {
                 let length = count(self, Op::LoadElementsLength);
-                let capacity = count(self, Op::LoadElementsCapacity);
+                let (storage, capacity) = self.elements_and_capacity(address);
                 let bound = self.emit(Op::Uint32Min, &[length, capacity], Some(Repr::Int32));
-                (address, bound)
+                (storage, bound)
             }
             ElementsKind::TypedArray(_) => {
                 let fixed_length = self
@@ -166,56 +173,29 @@ impl GraphBuilder<'_, '_> {
             .map(|(_, array)| *array)
     }
 
-    /// The inputs of an access of the elements of `kind` with the `storage`
-    /// that `element_storage_and_bound()` gave, at `index` (and of `value`,
-    /// for a store). Accesses of typed arrays take the address of the typed
-    /// array last: their storage is a bare address into the cage, which
-    /// passes may compute long before the access (out of a loop, say), and
-    /// which keeps nothing alive.
-    fn element_access_inputs(
-        &self,
-        kind: ElementsKind,
-        storage: NodeId,
-        index: NodeId,
-        value: Option<NodeId>,
-    ) -> ([NodeId; 4], usize) {
-        let mut inputs = [storage, index, index, index];
-        let mut count = 2;
-        if let Some(value) = value {
-            inputs[count] = value;
-            count += 1;
+    /// The storage address itself does not keep its owner alive. Keep
+    /// the owner as an input of every access through the address.
+    fn storage_owner(&self, storage: NodeId) -> NodeId {
+        let data = self.graph.node(storage);
+        if data.op == Op::LoadElementsStorage {
+            return data.inputs[0];
         }
-        if let ElementsKind::TypedArray(_) = kind {
-            let data = self.graph.node(storage);
-            assert_eq!(
-                data.op,
-                Op::TypedArrayDataAddress,
-                "typed arrays are accessed at their data address"
-            );
-            inputs[count] = if let Some(address) = self.constant_storage_owners.get(&storage) {
-                *address
-            } else {
-                let mut offset = self.graph.node(data.inputs[0]);
-                if offset.op == Op::CheckTypedArrayStorage {
-                    offset = self.graph.node(offset.inputs[0]);
-                }
-                assert_eq!(
-                    offset.op,
-                    Op::LoadTypedArrayDataOffset,
-                    "a data address is that of a storage offset"
-                );
-                offset.inputs[0]
-            };
-            count += 1;
+        assert_eq!(data.op, Op::TypedArrayDataAddress);
+        if let Some(address) = self.constant_storage_owners.get(&storage) {
+            return *address;
         }
-        (inputs, count)
+        let mut offset = self.graph.node(data.inputs[0]);
+        if offset.op == Op::CheckTypedArrayStorage {
+            offset = self.graph.node(offset.inputs[0]);
+        }
+        assert_eq!(offset.op, Op::LoadTypedArrayDataOffset);
+        offset.inputs[0]
     }
 
     /// The element at `index` of the elements of `kind` with the `storage`
     /// that `element_storage_and_bound()` gave, with doubles boxed.
     pub(super) fn load_element(&mut self, kind: ElementsKind, storage: NodeId, index: NodeId) -> NodeId {
-        let (inputs, count) = self.element_access_inputs(kind, storage, index, None);
-        let inputs = &inputs[..count];
+        let inputs = &[storage, index, self.storage_owner(storage)];
         // OPTIMIZATION: A Uint32 element is read as its bits and converted, so that the uses that only want the bits
         //               back (bitwise operations, stores to integer typed arrays) take them without the double.
         if kind == ElementsKind::TypedArray(TypedArrayElement::Uint32) {
@@ -234,8 +214,8 @@ impl GraphBuilder<'_, '_> {
     /// Stores `value` at the checked `index` of the elements of `kind` with
     /// the `storage` that `element_storage_and_bound()` gave.
     pub(super) fn store_element(&mut self, kind: ElementsKind, storage: NodeId, index: NodeId, value: NodeId) {
-        let (inputs, count) = self.element_access_inputs(kind, storage, index, Some(value));
-        self.emit(Op::StoreElementAt { kind }, &inputs[..count], None);
+        let owner = self.storage_owner(storage);
+        self.emit(Op::StoreElementAt { kind }, &[storage, index, value, owner], None);
     }
 
     /// The storage of the checked object (see
@@ -356,7 +336,7 @@ impl GraphBuilder<'_, '_> {
         let (storage, index) = self.element_access(kind, base, property)?;
         // NB: Holes are filled by the slow path.
         if kind == ElementsKind::Holey {
-            let old = self.emit(Op::LoadElementAt { kind }, &[storage, index], Some(Repr::Tagged));
+            let old = self.load_element(kind, storage, index);
             self.emit_checked(Op::CheckNotHole, &[old], Some(Repr::Tagged));
         }
         self.store_element(kind, storage, index, value);

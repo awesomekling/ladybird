@@ -22,6 +22,7 @@
 //!   inputs, dominating the end of the predecessor the input flows in from);
 //! - nodes have as many inputs as their op takes, with the representations
 //!   it expects of them, and jumps have none;
+//! - uses of a derived storage address keep its owner alive;
 //! - no branch tests shapes (only `ShapeSwitch` does);
 //! - every node that can exit, eagerly or lazily, has a frame state, and frame states list
 //!   each slot once (with a value or as held by the frame), with values
@@ -304,10 +305,10 @@ fn verify_nodes<'w>(graph: &Graph, places: &[Option<Place>], work: &'w Zone) -> 
                 }
                 // NB: A phi of data addresses would hide them from the check
                 //     of their uses below.
-                if graph.node(*input).op == Op::TypedArrayDataAddress {
+                if graph.node(*input).op.is_storage_address() {
                     write!(
                         errors,
-                        "phi v{} of b{index} uses the typed array data address v{}, which keeps no typed array alive",
+                        "phi v{} of b{index} uses the storage address v{}, which keeps no owner alive",
                         phi.0, input.0
                     );
                 }
@@ -357,7 +358,9 @@ fn verify_nodes<'w>(graph: &Graph, places: &[Option<Place>], work: &'w Zone) -> 
                         );
                     }
                     // NB: Only the environments of virtual closures are cell addresses (see `VirtualObjectKind`).
-                    if graph.node(value).repr == Some(Repr::Pointer) && slot != crate::ir::VIRTUAL_OBJECT_PROPERTY {
+                    if graph.node(value).repr == Some(Repr::Pointer)
+                        && (slot != crate::ir::VIRTUAL_OBJECT_PROPERTY || graph.node(value).op.is_storage_address())
+                    {
                         write!(
                             errors,
                             "the frame state of v{} has the cell address v{} for slot {slot}",
@@ -436,82 +439,7 @@ fn verify_nodes<'w>(graph: &Graph, places: &[Option<Place>], work: &'w Zone) -> 
                     node.op.name()
                 );
             }
-            // NB: Typed-array element accesses take the storage offset from
-            //     its load or the check that it is valid, which they rely on.
-            if node.op.accesses_view_storage() && graph.node(node.inputs[0]).op != Op::TypedArrayDataAddress {
-                write!(
-                    errors,
-                    "v{} ({}) takes no typed array data address",
-                    node_id.0,
-                    node.op.name()
-                );
-            }
-            // NB: A data address keeps no typed array alive, and the garbage
-            //     collector knows no such address, so nothing but the
-            //     accesses that take the typed array with it may use one.
-            let accesses_typed_array = node.op.accesses_view_storage();
-            for (index, input) in node.inputs.iter().enumerate() {
-                if graph.node(*input).op == Op::TypedArrayDataAddress && !(accesses_typed_array && index == 0) {
-                    write!(
-                        errors,
-                        "v{} ({}) uses the typed array data address v{}, which keeps no typed array alive",
-                        node_id.0,
-                        node.op.name(),
-                        input.0
-                    );
-                }
-            }
-            if node.op.accesses_view_storage()
-                && let Some(&array) = node.inputs.last()
-            {
-                // NB: The typed array an address is of: the value it is the
-                //     cell address of, whatever refines it, or the constant
-                //     address itself.
-                let typed_array_at = |address: NodeId| match graph.node(address).op {
-                    Op::CellAddress => {
-                        let object = graph.unrefined(graph.node(address).inputs[0]);
-                        let constant = graph.constant_value(object).map(|bits| graph.cell_address_of(bits));
-                        Some((object, constant))
-                    }
-                    Op::Constant(bits) => Some((address, Some(bits))),
-                    _ => None,
-                };
-                let same_typed_array = |(a, a_address): (NodeId, Option<u64>),
-                                        (b, b_address): (NodeId, Option<u64>)| {
-                    a == b || a_address.is_some() && a_address == b_address
-                };
-                // NB: The data address is of a storage offset, which is
-                //     loaded from the typed array (see the check below).
-                let data = graph.node(node.inputs[0]);
-                let accessed = (data.op == Op::TypedArrayDataAddress)
-                    .then(|| graph.node(graph.unrefined(data.inputs[0])))
-                    .filter(|offset| {
-                        matches!(
-                            offset.op,
-                            Op::LoadTypedArrayDataOffset | Op::LoadAtomicTypedArrayDataOffset
-                        )
-                    })
-                    .and_then(|offset| typed_array_at(offset.inputs[0]));
-                match (typed_array_at(array), accessed) {
-                    (None, _) => {
-                        write!(
-                            errors,
-                            "v{} ({}) takes no typed array to keep alive",
-                            node_id.0,
-                            node.op.name()
-                        );
-                    }
-                    (Some(kept), Some(accessed)) if !same_typed_array(kept, accessed) => {
-                        write!(
-                            errors,
-                            "v{} ({}) keeps another typed array alive than the one it accesses",
-                            node_id.0,
-                            node.op.name()
-                        );
-                    }
-                    _ => {}
-                }
-            }
+            verify_storage_uses(graph, node_id, &mut errors);
             if node.op == Op::TypedArrayDataAddress
                 && !matches!(
                     graph.node(node.inputs[0]).op,
@@ -546,6 +474,84 @@ fn verify_nodes<'w>(graph: &Graph, places: &[Option<Place>], work: &'w Zone) -> 
         }
     }
     errors.finish()
+}
+
+/// A storage address does not keep its owner alive. Only an access that
+/// also takes the owning object can use one.
+fn verify_storage_uses(graph: &Graph, node_id: NodeId, errors: &mut Errors<'_>) {
+    let node = graph.node(node_id);
+    let expected = node.op.storage_address_op();
+    for (index, input) in node.inputs.iter().enumerate() {
+        if graph.node(*input).op.is_storage_address() && !(index == 0 && expected.is_some()) {
+            write!(
+                errors,
+                "v{} ({}) uses the storage address v{} without its owner",
+                node_id.0,
+                node.op.name(),
+                input.0
+            );
+        }
+    }
+    let (Some(expected), [storage, .., owner]) = (expected, &node.inputs[..]) else {
+        return;
+    };
+    let data = graph.node(*storage);
+    if data.op != expected {
+        write!(
+            errors,
+            "v{} ({}) takes no {}",
+            node_id.0,
+            node.op.name(),
+            expected.name()
+        );
+        return;
+    }
+    // Compare the values behind the cell addresses, including refined constants.
+    let object_at = |address: NodeId| {
+        let address = graph.unrefined(address);
+        match graph.node(address).op {
+            Op::CellAddress => {
+                let object = graph.unrefined(graph.node(address).inputs[0]);
+                let constant = graph.constant_value(object).map(|bits| graph.cell_address_of(bits));
+                Some((object, constant))
+            }
+            Op::Constant(bits) => Some((address, Some(bits))),
+            _ => None,
+        }
+    };
+    let Some((kept, bits)) = object_at(*owner) else {
+        write!(
+            errors,
+            "v{} ({}) takes no object to keep alive",
+            node_id.0,
+            node.op.name()
+        );
+        return;
+    };
+    let source = match data.op {
+        Op::LoadElementsStorage => data.inputs[0],
+        Op::TypedArrayDataAddress => {
+            let offset = graph.node(graph.unrefined(data.inputs[0]));
+            match offset.op {
+                Op::LoadTypedArrayDataOffset | Op::LoadAtomicTypedArrayDataOffset => offset.inputs[0],
+                // For a constant storage offset the owner is known only to the builder.
+                Op::Constant(_) => return,
+                _ => {
+                    write!(errors, "v{} takes no storage offset", storage.0);
+                    return;
+                }
+            }
+        }
+        _ => unreachable!(),
+    };
+    if !object_at(source).is_some_and(|(object, other)| object == kept || bits.is_some() && bits == other) {
+        write!(
+            errors,
+            "v{} ({}) keeps another object alive than the one it accesses",
+            node_id.0,
+            node.op.name()
+        );
+    }
 }
 
 /// Checks that frame states list each slot once.

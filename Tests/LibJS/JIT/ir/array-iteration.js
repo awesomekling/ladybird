@@ -32,7 +32,7 @@ if (sum([4, 5]) !== 9) throw new Error("wrong sum");
 // CHECK: OpenArrayIteration
 // CHECK: BranchNonNegativeInt32
 // CHECK: [[INDEX:v\d+]]:int32 = UnboxInt32
-// CHECK: LoadElementAt Holey ({{v\d+}}, [[INDEX]])
+// CHECK: LoadElementAt Holey ({{v\d+}}, [[INDEX]], {{v\d+}})
 // CHECK: BoxInt32
 
 // An inlined method with a for-of loop over an array starts the loop without

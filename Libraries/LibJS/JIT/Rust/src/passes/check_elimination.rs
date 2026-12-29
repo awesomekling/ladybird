@@ -43,7 +43,7 @@ use super::edit;
 use super::edit::Replacements;
 use super::facts::BranchKey;
 use super::facts::BranchKeys;
-use super::facts::ElementCount;
+use super::facts::ElementField;
 use super::facts::Established;
 use super::facts::Facts;
 use super::facts::Location;
@@ -771,6 +771,7 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
         | Op::LoadEnvironmentBinding { .. }
         | Op::LoadElementsLength
         | Op::LoadElementsCapacity
+        | Op::LoadElementsStorage
         | Op::LoadTypedArrayLength
         | Op::LoadTypedArrayDataOffset
         | Op::LoadDateValue
@@ -1118,17 +1119,10 @@ fn loaded_location(graph: &Graph, decisions: &Decisions, load: NodeId) -> Option
             key: input(1),
             weak: intrinsic == Intrinsic::WeakMapLookup,
         },
-        ref op => {
-            let count = ElementCount::loaded_by(op);
-            if count.is_none() && !matches!(op, Op::LoadTypedArrayDataOffset) {
-                return None;
-            }
-            let object = storage_object(graph, decisions, input(0));
-            match count {
-                Some(count) => Location::ElementCount { count, object },
-                None => Location::TypedArrayDataOffset { object },
-            }
-        }
+        ref op => Location::ElementField {
+            field: ElementField::loaded_by(op)?,
+            object: storage_object(graph, decisions, input(0)),
+        },
     })
 }
 
@@ -1143,8 +1137,8 @@ fn index_value(graph: &Graph, decisions: &Decisions, index: NodeId) -> NodeId {
     index
 }
 
-/// The object whose address or whose typed array data address is
-/// `address`, or `address` itself if it is none's.
+/// The object whose cell or storage address is `address`, or the address
+/// itself where the owner is unknown.
 fn storage_object(graph: &Graph, decisions: &Decisions, address: NodeId) -> NodeId {
     // NB: Before value numbering, an object may have several addresses,
     //     and every access of a typed array computes its data address.
@@ -1153,6 +1147,7 @@ fn storage_object(graph: &Graph, decisions: &Decisions, address: NodeId) -> Node
     let node = graph.node(address);
     match node.op {
         Op::CellAddress => decisions.value(graph, node.inputs[0]),
+        Op::LoadElementsStorage => storage_object(graph, decisions, decisions.value(graph, node.inputs[0])),
         Op::TypedArrayDataAddress => {
             let offset = graph.node(graph.unrefined(decisions.value(graph, node.inputs[0])));
             match offset.op {

@@ -859,7 +859,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let receiver = self.emit_checked(Op::CheckAppendableArray, &[receiver, address], Some(Repr::Tagged));
         let array = self.cell_address(receiver);
         let length = self.emit(Op::LoadElementsLength, &[array], Some(Repr::Int32));
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array], Some(Repr::Int32));
+        let (storage, capacity) = self.elements_and_capacity(array);
         // NB: One value fits where the length is below the capacity, compared
         //     unsigned so that lengths above i32::MAX (negative as int32
         //     values) never fit. More values need that much room between
@@ -890,7 +890,11 @@ impl<'a> GraphBuilder<'a, '_> {
             length
         };
         for &value in &values {
-            new_length = self.emit(Op::AppendElement, &[array, new_length, value], Some(Repr::Int32));
+            new_length = self.emit(
+                Op::AppendElement,
+                &[storage, new_length, value, array],
+                Some(Repr::Int32),
+            );
         }
         self.release_node_list(values);
         let new_length = self.emit(Op::BoxInt32, &[new_length], Some(Repr::Tagged));
@@ -950,7 +954,7 @@ impl<'a> GraphBuilder<'a, '_> {
             Some(Repr::Int32),
         );
         // NB: The last element is below the capacity of packed elements, which is 0 without indexed storage.
-        let capacity = self.emit(Op::LoadElementsCapacity, &[array], Some(Repr::Int32));
+        let (storage, capacity) = self.elements_and_capacity(array);
         let new_length = self.branch_to_slow_path(
             &mut slow_paths,
             BranchCondition::IndexInBounds,
@@ -985,7 +989,7 @@ impl<'a> GraphBuilder<'a, '_> {
         );
         let large = self.block;
         self.join_blocks(&[small, large]);
-        let element = self.emit(Op::PopElement, &[array, new_length], Some(Repr::Tagged));
+        let element = self.emit(Op::PopElement, &[storage, new_length, array], Some(Repr::Tagged));
         self.finish(slow_paths, element, dst).map(Some)
     }
 
@@ -2679,25 +2683,26 @@ impl<'a> GraphBuilder<'a, '_> {
             |builder, slow_paths, case, object| {
                 let kind = kinds[case];
                 let address = builder.cell_address(object);
-                let index = if kind == ElementsKind::Packed {
+                let (storage, index) = if kind == ElementsKind::Packed {
                     builder.element_index_or_append(slow_paths, object, address, index, value)
                 } else {
                     // NB: Filling a hole defines a new element, which takes an
                     //     extensible object. Filling the last one may make the
                     //     elements packed, which the slow path does.
                     builder.branch_to_slow_path(slow_paths, BranchCondition::Extensible, &[address], true);
-                    let (_, index) = builder.element_index_in_bounds(slow_paths, kind, address, index);
+                    let (storage, index) = builder.element_index_in_bounds(slow_paths, kind, address, index);
                     let length = builder.emit(Op::LoadElementsLength, &[address], Some(Repr::Int32));
                     let one = builder.int32_constant(1);
                     let last = builder.int32_binary(BinaryOp::Sub, length, one);
-                    builder.branch_to_slow_path(
+                    let index = builder.branch_to_slow_path(
                         slow_paths,
                         BranchCondition::Int32(Comparison::LessThan),
                         &[index, last],
                         true,
-                    )
+                    );
+                    (storage, index)
                 };
-                builder.emit(Op::StoreElementAt { kind }, &[address, index, value], None);
+                builder.store_element(kind, storage, index, value);
                 builder.end_hot_path(slow_paths, &[]);
             },
         );
