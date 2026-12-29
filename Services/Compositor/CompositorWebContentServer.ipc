@@ -124,7 +124,12 @@ endpoint CompositorWebContentServer
     webgl_read_back_drawing_buffer(Compositing::CanvasId canvas_id, Gfx::IntRect rect, Core::AnonymousBuffer pixels) => (Gfx::IntSize size)
 
     invalidate_wheel_event_listener_state(Web::CompositorContextId context_id, u64 generation) =|
-    invalidate_keyboard_scroll_state(Web::CompositorContextId context_id, u64 generation) => ()
+    // The memory holds the generation that a keyboard scroll state of the context has to be of, as a u64 that WebContent
+    // raises before it lets script go on or acknowledges an input. The compositor reads it for each key, so no key is
+    // handled for an earlier state from then on, although nothing waits for the compositor to hear of it.
+    share_keyboard_scroll_state_generation(Web::CompositorContextId context_id, Core::AnonymousBuffer generation) =|
+    // Has the compositor let go of the state too.
+    invalidate_keyboard_scroll_state(Web::CompositorContextId context_id, u64 generation) =|
     take_wheel_event_from_main_thread(Web::CompositorContextId context_id, Web::MouseEvent event, Compositing::AsyncScrollOperationTracking operation_tracking, Compositing::WheelEventRouting routing) => (Compositing::WheelEventAnswer answer)
     wheel_event_let_through(Web::CompositorContextId context_id, Compositing::WheelStepLetThrough step, Compositing::AsyncScrollOperationTracking operation_tracking) => (Compositing::WheelEventAnswer answer)
     wheel_event_canceled(Web::CompositorContextId context_id, u64 wheel_gesture_id) =|

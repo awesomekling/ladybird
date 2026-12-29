@@ -24,7 +24,7 @@ use crate::elastic_overscroll_controller::ElasticOverscrollController;
 use crate::frame_inputs::FrameInputs;
 use crate::host::{ContextTimer, Host, PendingFrame, PresentationId, WebContentClientId};
 use crate::input_event::is_keyboard_scroll_key;
-use crate::keyboard_scroll_controller::{KeyRelease, KeyStep, KeyboardScrollController};
+use crate::keyboard_scroll_controller::{KeyRelease, KeyStep, KeyboardScrollController, SharedGeneration};
 use crate::overlays::{ContextOverlays, DragImage, UIOverlays};
 use crate::presenting::pacing::PacedTickRequest;
 use crate::scroll_fling_controller::ScrollFlingController;
@@ -1179,6 +1179,9 @@ impl ContextState {
     pub fn invalidate_wheel_event_listener_state(&mut self, generation: u64) {
         self.wheel_gesture_routing
             .invalidate_wheel_event_listener_state(generation);
+    }
+    pub fn share_keyboard_scroll_state_generation(&mut self, generation: SharedGeneration) {
+        self.keyboard_scroll_controller.share_generation(generation);
     }
     pub fn invalidate_keyboard_scroll_state(&mut self, generation: u64) {
         self.keyboard_scroll_controller.invalidate_state(generation);

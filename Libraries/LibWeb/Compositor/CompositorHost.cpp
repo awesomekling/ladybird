@@ -8,6 +8,7 @@
 #include <AK/NonnullOwnPtr.h>
 #include <AK/Optional.h>
 #include <AK/Queue.h>
+#include <LibCore/AnonymousBuffer.h>
 #include <LibIPC/Decoder.h>
 #include <LibIPC/Encoder.h>
 #include <LibWeb/Compositor/CompositorConnection.h>
@@ -86,6 +87,18 @@ bool CompositorContextHandle::ready_for_frame()
 {
     m_host.flush_canvas_2d_stream();
     return m_host.compositor_connection();
+}
+
+void CompositorContextHandle::share_keyboard_scroll_state_generation(Core::AnonymousBuffer const& generation)
+{
+    auto* connection = m_host.compositor_connection();
+    if (!connection)
+        return;
+    auto connection_serial = RustFFI::compositor_connection_serial(connection);
+    if (m_connection_serial_with_keyboard_scroll_state_generation == connection_serial)
+        return;
+    RustFFI::compositor_connection_share_keyboard_scroll_state_generation(connection, m_context_id.value(), generation.handle().native(), generation.size());
+    m_connection_serial_with_keyboard_scroll_state_generation = connection_serial;
 }
 
 void CompositorContextHandle::invalidate_keyboard_scroll_state(u64 generation)

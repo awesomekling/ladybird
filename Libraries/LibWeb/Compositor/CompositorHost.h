@@ -15,6 +15,7 @@
 #include <AK/Vector.h>
 #include <LibCompositing/ResourceIds.h>
 #include <LibCompositing/Types.h>
+#include <LibCore/Forward.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/Point.h>
 #include <LibGfx/Rect.h>
@@ -77,6 +78,9 @@ public:
     void stop_presenting_to_client();
 
     void invalidate_wheel_event_listener_state(u64 generation);
+    // The memory holds the u64 generation that the keyboard scroll state of the context has to be of to scroll for a key.
+    // The compositor process is told of it once.
+    void share_keyboard_scroll_state_generation(Core::AnonymousBuffer const& generation);
     void invalidate_keyboard_scroll_state(u64 generation);
     String scroll_state_for_testing(Web::AsyncScrollNodeStableID stretched_scroller);
     void synchronize_for_testing();
@@ -103,6 +107,8 @@ private:
 
     CompositorHost& m_host;
     Web::CompositorContextId m_context_id;
+    // The connection that the compositor process was told on of the keyboard scroll state's generation.
+    Optional<u64> m_connection_serial_with_keyboard_scroll_state_generation;
 };
 
 class WEB_API CompositorHost {

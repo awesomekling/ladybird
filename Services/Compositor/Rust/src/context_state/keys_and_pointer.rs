@@ -14,7 +14,7 @@ impl ContextState {
             || self.overlays.ui_overlays().paused_debugger.is_some()
             || self.visibility != ContextVisibility::Visible
             || !is_keyboard_scroll_key(event.key, event.modifiers.0)
-            || !self.keyboard_scroll_controller.has_target()
+            || !self.keyboard_scroll_controller.can_scroll_target()
             || self.scene.visual_context_tree().is_none()
             || !self
                 .keyboard_scroll_controller

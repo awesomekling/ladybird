@@ -7,11 +7,13 @@
  */
 
 #include <AK/AnyOf.h>
+#include <AK/Atomic.h>
 #include <AK/SourceLocation.h>
 #include <AK/TemporaryChange.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibAudio/RecordStream.h>
 #include <LibCamera/CaptureStream.h>
+#include <LibCore/AnonymousBuffer.h>
 #include <LibFetch/Loader/ContentBlocker.h>
 #include <LibGC/Heap.h>
 #include <LibGC/HeapVector.h>
@@ -894,8 +896,13 @@ void Page::invalidate_compositor_keyboard_scroll_state()
         return;
     m_keyboard_scroll_state_is_current = false;
     ++m_keyboard_scroll_state_generation;
+    // The compositor compares this with the generation of its state for each key, so it handles none for the state that
+    // is out of date from here on: neither once script goes on, nor once an input that changed the focus is
+    // acknowledged. That way, this need not wait for the compositor.
+    if (m_shared_keyboard_scroll_state_generation.is_valid())
+        AK::atomic_store(m_shared_keyboard_scroll_state_generation.data<u64>(), m_keyboard_scroll_state_generation, AK::MemoryOrder::memory_order_release);
     if (has_local_traversable() && local_traversable()->has_compositor_context()) {
-        // No synchronous barrier is needed if the last publication already disabled keyboard scrolling.
+        // The compositor has no target to let go of if the last publication already disabled keyboard scrolling.
         if (m_keyboard_scroll_state_is_scrollable)
             local_traversable()->compositor_context().invalidate_keyboard_scroll_state(m_keyboard_scroll_state_generation);
         local_traversable()->set_needs_repaint();
@@ -943,6 +950,20 @@ void Page::keyboard_scroll_editability_changed(DOM::Document& document)
         invalidate_compositor_keyboard_scroll_state();
 }
 
+// Without the generation, the compositor may not scroll for keys.
+bool Page::share_keyboard_scroll_state_generation_with_compositor()
+{
+    if (!m_shared_keyboard_scroll_state_generation.is_valid()) {
+        auto buffer = Core::AnonymousBuffer::create_with_size(sizeof(u64));
+        if (buffer.is_error())
+            return false;
+        m_shared_keyboard_scroll_state_generation = buffer.release_value();
+        AK::atomic_store(m_shared_keyboard_scroll_state_generation.data<u64>(), m_keyboard_scroll_state_generation, AK::MemoryOrder::memory_order_release);
+    }
+    local_traversable()->compositor_context().share_keyboard_scroll_state_generation(m_shared_keyboard_scroll_state_generation);
+    return true;
+}
+
 Compositing::KeyboardScrollState Page::take_keyboard_scroll_state_for_compositor()
 {
     if (!has_local_traversable() || !local_traversable()->has_compositor_context())
@@ -956,6 +977,8 @@ Compositing::KeyboardScrollState Page::take_keyboard_scroll_state_for_compositor
     m_keyboard_scroll_focus_is_editable = document && DOM::RustFFI::rust_html_active_input_events_target(document.ptr(), nullptr);
     auto state = snapshot.state;
     state.generation = m_keyboard_scroll_state_generation;
+    if (state.target.has_value() && !share_keyboard_scroll_state_generation_with_compositor())
+        state.target = {};
     m_keyboard_scroll_state_is_scrollable = state.target.has_value();
     m_keyboard_scroll_state_is_current = true;
     return state;

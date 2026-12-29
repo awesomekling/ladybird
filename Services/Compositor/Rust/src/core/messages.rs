@@ -15,6 +15,7 @@ use crate::canvas_capture::CapturedContent;
 use crate::client_work_queues::Completed;
 use crate::context_state::ContextState;
 use crate::host::{PresentationId, WebContentClientId};
+use crate::keyboard_scroll_controller::SharedGeneration;
 use crate::prepared_web_content::{
     DisplayListReceptionFailure, ListConsistency, PreparedDisplayListUpdate, PreparedRasterization, PreparedSnapshot,
     PreparedVisualContextUpdate, PreparedWebContentMessage, Rasterization, RasterizationFailure,
@@ -58,21 +59,21 @@ use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
     DestroyWebglContext, DiscardPixelsOfStillImagesForTesting, DiscardPixelsOfStillImagesForTestingResponse,
     DragImageForTesting, DragImageForTestingResponse, GetPlaceholderCanvasPixels, GetPlaceholderCanvasPixelsResponse,
     HurryRenderingOpportunity, ImageDecoderIsInUse, ImageDecoderIsInUseResponse, InvalidateKeyboardScrollState,
-    InvalidateKeyboardScrollStateResponse, InvalidateWheelEventListenerState, PrepareRemoteDescendantsForScreenshot,
+    InvalidateWheelEventListenerState, PrepareRemoteDescendantsForScreenshot,
     PrepareRemoteDescendantsForScreenshotResponse, PresentFrame, RasterizeDisplayList, RasterizeDisplayListResponse,
     RasterizeDisplayListWithoutReply, ReadBackCanvas2dPixels, ReadBackCanvas2dPixelsResponse, RegisterEncodedImages,
     RegisterImageFrames, RegisterTypeface, ReleasePlaceholderCanvas, ReleaseSnapshot, ReleaseVideoFrameHold,
     RemoveVideoSink, RequestRenderingOpportunity, RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse,
     ScreenshotFrameReady, ScrollStateForTesting, ScrollStateForTestingResponse,
-    SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime, SetParentContext, ShowDragImage,
-    StillImagePixelsForTesting, StillImagePixelsForTestingResponse, StillImagesAwaitPixelsForTesting,
-    StillImagesAwaitPixelsForTestingResponse, StopCanvasCapture, StopPresentingToClient, SynchronizeForTesting,
-    SynchronizeForTestingResponse, TakeInputTraceForTesting, TakeInputTraceForTestingResponse,
-    TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse, TakeWheelEventFromMainThread,
-    TakeWheelEventFromMainThreadResponse, UnregisterImageFrame, UnregisterTypeface, UpdateCanvas2dStream,
-    UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer, WebglCommands,
-    WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse, WebglPresentCanvas,
-    WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
+    SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime, SetParentContext,
+    ShareKeyboardScrollStateGeneration, ShowDragImage, StillImagePixelsForTesting, StillImagePixelsForTestingResponse,
+    StillImagesAwaitPixelsForTesting, StillImagesAwaitPixelsForTestingResponse, StopCanvasCapture,
+    StopPresentingToClient, SynchronizeForTesting, SynchronizeForTestingResponse, TakeInputTraceForTesting,
+    TakeInputTraceForTestingResponse, TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse,
+    TakeWheelEventFromMainThread, TakeWheelEventFromMainThreadResponse, UnregisterImageFrame, UnregisterTypeface,
+    UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer,
+    WebglCommands, WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse,
+    WebglPresentCanvas, WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
     WebglReadBufferSubDataResponse, WebglReadPixels, WebglReadPixelsResponse, WebglSetCommandBuffer, WebglSyncCall,
     WebglSyncCallResponse, WheelEventCanceled, WheelEventLetThrough, WheelEventLetThroughResponse,
 };
@@ -1202,16 +1203,29 @@ impl compositor_web_content_server::Handler for MessagesFromWebContent<'_> {
         Ok(())
     }
 
-    fn invalidate_keyboard_scroll_state(
-        &mut self,
-        message: InvalidateKeyboardScrollState,
-    ) -> Result<InvalidateKeyboardScrollStateResponse, Misbehavior> {
+    fn invalidate_keyboard_scroll_state(&mut self, message: InvalidateKeyboardScrollState) -> Result<(), Misbehavior> {
         if self.context_is_owned_by_sender(message.context_id)? {
             self.core.update_context(message.context_id, |context| {
                 context.invalidate_keyboard_scroll_state(message.generation);
             });
         }
-        Ok(InvalidateKeyboardScrollStateResponse)
+        Ok(())
+    }
+
+    fn share_keyboard_scroll_state_generation(
+        &mut self,
+        message: ShareKeyboardScrollStateGeneration,
+    ) -> Result<(), Misbehavior> {
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            return Ok(());
+        }
+        let generation = SharedGeneration::map(&message.generation).ok_or(Misbehavior(
+            "WebContent shared a keyboard scroll state generation that its memory does not hold",
+        ))?;
+        self.core.update_context(message.context_id, |context| {
+            context.share_keyboard_scroll_state_generation(generation);
+        });
+        Ok(())
     }
 
     fn take_wheel_event_from_main_thread(

@@ -19,6 +19,7 @@ use libcompositing_rust::display_list::commands::{
 };
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::*;
 use libcompositing_rust::ipc_types::{Compositing_ScreenshotRequestId, Compositing_WindowResizingInProgress};
+use libcore_rust::anonymous_buffer::{AnonymousBuffer, RawSharedMemoryHandle};
 use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::{IntPoint, IntSize};
 use libipc_rust::cpp_connection::encode_for_cpp;
@@ -246,11 +247,26 @@ pub extern "C" fn compositor_connection_invalidate_keyboard_scroll_state(
     context_id: u64,
     generation: u64,
 ) {
-    // Input acknowledgments travel over a different connection. Finish invalidating before acknowledging an input that
-    // changed focus, so the UI cannot admit the next key against the previous target.
-    connection.request(InvalidateKeyboardScrollState {
+    connection.post(InvalidateKeyboardScrollState {
         context_id: CompositorContextId(context_id),
         generation,
+    });
+}
+
+/// # Safety
+///
+/// The memory must be open. The caller keeps it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn compositor_connection_share_keyboard_scroll_state_generation(
+    connection: &CompositorConnection,
+    context_id: u64,
+    generation: RawSharedMemoryHandle,
+    size: u64,
+) {
+    connection.post(ShareKeyboardScrollStateGeneration {
+        context_id: CompositorContextId(context_id),
+        // SAFETY: Guaranteed by the caller.
+        generation: unsafe { AnonymousBuffer::share_lent(generation, size) },
     });
 }
 

@@ -22,6 +22,7 @@
 #include <LibAudio/PlaybackGroupId.h>
 #include <LibCamera/Forward.h>
 #include <LibCompositing/Types.h>
+#include <LibCore/AnonymousBuffer.h>
 #include <LibCore/Forward.h>
 #include <LibGC/Root.h>
 #include <LibGC/Weak.h>
@@ -655,8 +656,12 @@ private:
     bool m_enable_primary_paste { true };
     bool m_offers_to_trust_self_signed_certificates { false };
     bool m_offers_to_trust_invalid_certificates { false };
+    bool share_keyboard_scroll_state_generation_with_compositor();
+
     u64 m_wheel_event_listener_state_generation { 0 };
     u64 m_keyboard_scroll_state_generation { 0 };
+    // Holds the generation where the compositor sees it. Invalid until a state is first taken for the compositor.
+    Core::AnonymousBuffer m_shared_keyboard_scroll_state_generation;
     bool m_keyboard_scroll_state_is_current { false };
     bool m_keyboard_scroll_state_is_scrollable { false };
     bool m_keyboard_scroll_focus_is_editable { false };
