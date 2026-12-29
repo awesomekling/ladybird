@@ -2737,6 +2737,7 @@ impl<'z> Graph<'z> {
     /// Like `known_tag()`, for the value that is input `index` of `node`, where a check that the input depended on may
     /// also tell.
     pub fn known_input_tag(&self, node: NodeId, index: usize) -> Option<u16> {
+        debug_assert!(index != 0 || self.node(node).op.tests_object());
         if index == 0 && node.index() < self.object_inputs.capacity() && self.object_inputs.contains(node.index()) {
             return Some(value::OBJECT_TAG);
         }

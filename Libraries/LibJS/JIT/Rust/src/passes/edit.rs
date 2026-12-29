@@ -101,7 +101,8 @@ pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
             let data = graph.node(*node);
             // Independent checks like a.length and a[i] may both use a itself.
             // Remember the last object checked here as well as direct refinements.
-            if let Some(&first) = data.inputs.first() {
+            if data.op.tests_object() {
+                let first = data.inputs[0];
                 if last_object == Some(first) || graph.is_refined_to_object(first) {
                     object_inputs.insert(node.index());
                 }

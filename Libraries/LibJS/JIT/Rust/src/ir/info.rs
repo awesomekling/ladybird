@@ -863,6 +863,26 @@ impl Op<'_> {
         )
     }
 
+    /// Whether a check or a probe can use the object tag of input 0.
+    #[inline]
+    pub fn tests_object(&self) -> bool {
+        self.checks_object()
+            || matches!(
+                self,
+                Op::HasInPrototypeChain
+                    | Op::ProbeKeyedCache { .. }
+                    | Op::ProbeKeyedStore { .. }
+                    | Op::ProbePropertyCache { .. }
+                    | Op::ProbePropertyStore { .. }
+                    | Op::ProbeFieldDefinition { .. }
+                    | Op::ProbeHasProperty { .. }
+                    | Op::Branch {
+                        condition: BranchCondition::ElementsKind(_) | BranchCondition::Date,
+                        ..
+                    }
+            )
+    }
+
     pub fn is_control(&self) -> bool {
         self.info().is_control
     }
