@@ -171,7 +171,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let state = layout.realm_random_number_generator_state as i32;
         let [function, realm, low, high, sum] = [0, 1, 2, 3, 4].map(|index| M::ARGUMENT_GPRS[index]);
         let output = self.float_output(node);
-        let (seed, done) = (self.masm.new_label(), self.masm.new_label());
+        let (seeded, done) = (self.masm.new_short_label(), self.masm.new_short_label());
 
         let input = self.input(node, 0);
         self.masm.move64(function, input);
@@ -180,7 +180,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(low, &Address::new(realm, state));
         self.masm.load64(high, &Address::new(realm, state + 8));
         self.masm.or64(sum, low, high);
-        self.masm.branch64_imm(Condition::Equal, sum, 0, seed);
+        self.masm.branch64_imm(Condition::NotEqual, sum, 0, seeded);
+        self.masm.call_absolute(address);
+        self.masm.move_double(output, M::ARGUMENT_FPRS[0]);
+        self.masm.jump(done);
+
+        self.masm.bind(seeded);
 
         // NB: The function is not needed from here on, so its register is free.
         let temp = function;
@@ -198,15 +203,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .store64(&StoreAddress::without_cells(Address::new(realm, state + 8)), low);
         self.masm.add64(sum, sum, low);
         // NB: The number is the low 53 bits, scaled to be less than 1.
-        self.masm.shl64_imm(sum, sum, 11);
-        self.masm.shr64_imm(sum, sum, 11);
+        self.masm.and64_imm(sum, sum, (1 << 53) - 1);
         self.masm.convert_int64_to_double(output, sum);
         self.masm.mul_double(output, output, 1.0 / (1u64 << 53) as f64);
-        self.masm.jump(done);
-
-        self.masm.bind(seed);
-        self.masm.call_absolute(address);
-        self.masm.move_double(output, M::ARGUMENT_FPRS[0]);
         self.masm.bind(done);
     }
 
