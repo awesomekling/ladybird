@@ -1043,21 +1043,21 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         });
     }
 
-    fn branch_test8_memory(&mut self, condition: Condition, address: &Address, target: Label) {
+    fn branch_test8_memory(&mut self, condition: Condition, address: &Address, mask: u8, target: Label) {
         debug_assert!(matches!(condition, Condition::Zero | Condition::NonZero));
         self.branch_group(|m| {
-            m.assembler.test8_mi(address, u8::MAX);
+            m.assembler.test8_mi(address, mask);
             m.assembler.jcc(condition_code(condition), target);
         });
     }
 
     fn branch_test16_memory(&mut self, condition: Condition, address: &Address, mask: u16, target: Label) {
         debug_assert!(matches!(condition, Condition::Zero | Condition::NonZero));
+        if let Ok(byte) = u8::try_from(mask) {
+            return self.branch_test8_memory(condition, address, byte, target);
+        }
         self.branch_group(|m| {
-            match u8::try_from(mask) {
-                Ok(byte) => m.assembler.test8_mi(address, byte),
-                Err(_) => m.assembler.test16_mi(address, mask),
-            }
+            m.assembler.test16_mi(address, mask);
             m.assembler.jcc(condition_code(condition), target);
         });
     }
