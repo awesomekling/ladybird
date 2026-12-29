@@ -1284,9 +1284,9 @@ impl RetainedState {
         // NB: A length relative to a metric of a first available font reads that font, so the faces still loading ahead
         //     of it start loading, as a rendered code point starts the load of the face it falls in. A font-size reads
         //     the parent's font, a root-relative length the document element's, and any other length the element's own.
-        let want_first_available_font_loads = |font: &crate::css::computed_value_types::FontValues| {
+        let want_first_available_font_load = |font: &crate::css::computed_value_types::FontValues| {
             if let Some(list) = font.frozen_font_list.list() {
-                list.want_first_available_font_loads();
+                list.want_first_available_font_load();
             }
         };
         // SAFETY: The payloads and views hold live font groups.
@@ -1301,16 +1301,16 @@ impl RetainedState {
                 .deref()
         };
         if reads_own_font_metric_lengths && let Some(font) = own_font() {
-            want_first_available_font_loads(font);
+            want_first_available_font_load(font);
         }
         if reads_parent_font_metric_lengths && let Some(parent_view) = &parent_view {
-            want_first_available_font_loads(view_font(parent_view));
+            want_first_available_font_load(view_font(parent_view));
         }
         if reads_root_font == RootFontReads::Metrics {
             match &parent_view {
                 None => {
                     if let Some(font) = own_font() {
-                        want_first_available_font_loads(font);
+                        want_first_available_font_load(font);
                     }
                 }
                 Some(_) => {
@@ -1318,7 +1318,7 @@ impl RetainedState {
                         std::iter::successors(Some(node), |&ancestor| self.projection.inheritance_parent(ancestor))
                             .last();
                     if let Some(root_view) = document_element.and_then(|root| records.assigned_record_view(root)) {
-                        want_first_available_font_loads(view_font(&root_view));
+                        want_first_available_font_load(view_font(&root_view));
                     }
                 }
             }

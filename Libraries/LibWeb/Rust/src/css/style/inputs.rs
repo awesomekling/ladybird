@@ -593,7 +593,7 @@ impl RetainedState {
     /// names for `node`, or for its pseudo-element `pseudo`, as the lengths that read their metrics
     /// would once they load: the element's or pseudo-element's own, its parent's, and the document
     /// element's.
-    pub(crate) fn want_first_available_font_loads_for(
+    pub(crate) fn want_first_available_font_load_for(
         &self,
         node: StyleNodeID,
         pseudo: Option<u8>,
@@ -604,7 +604,7 @@ impl RetainedState {
                 .and_then(|record| self.published_record_view(record))
                 .map(|view| view.font());
             if let Some(list) = font.and_then(|font| font.frozen_font_list.list()) {
-                list.want_first_available_font_loads();
+                list.want_first_available_font_load();
             }
         };
         let element_record =

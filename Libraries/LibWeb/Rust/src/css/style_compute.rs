@@ -6175,7 +6175,7 @@ fn finish_animation_sample(
     // https://drafts.csswg.org/css-values-4/#font-relative-lengths
     // NB: A registered custom property's keyframe value relative to a metric of the element's or the document
     //     element's first available font reads that font, as any other keyframe value does.
-    engine.want_first_available_font_loads_for(
+    engine.want_first_available_font_load_for(
         node,
         input.pseudo(),
         crate::css::animation::FontMetricReads {

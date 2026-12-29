@@ -1075,6 +1075,30 @@ impl FrozenEntry {
         self.font.is_none() && self.pending().is_some()
     }
 
+    /// Whether the entry is a face that is not to be loaded in search of an emoji which a font before it has as text.
+    ///
+    /// AD-HOC: The face is most likely a text font as well, and lists that name one for each script hold many megabytes
+    ///         of them. So as in other engines, such a face is only loaded if its `unicode-range` says that it has the
+    ///         character.
+    fn is_not_worth_loading_for_emoji(
+        &self,
+        presentation: EmojiPresentation,
+        live: bool,
+        ranges: &[UnicodeRange],
+    ) -> bool {
+        let has_yet_to_load = if live {
+            self.pending.is_some() && self.live_font().is_none()
+        } else {
+            self.awaits_fill()
+        };
+        // NB: A face without the descriptor has its initial value, which is all code points.
+        let tells_what_it_has = !self.ranges.is_empty()
+            && ranges[self.ranges.clone()]
+                .iter()
+                .all(|range| range.first > 0 || range.last < 0x10FFFF);
+        presentation.forced && presentation.is_emoji && has_yet_to_load && !tells_what_it_has
+    }
+
     fn selection<'a>(&'a self, ranges: &'a [UnicodeRange]) -> EntrySelection<'a> {
         EntrySelection {
             font: self.font(),
@@ -1782,6 +1806,12 @@ impl FrozenFontList {
         // 1. For each family in the font list, a face is chosen using the style selection rules defined in the
         //    previous section.
         for entry in &self.entries {
+            let has_text_form = longest_length == text.len();
+            if has_text_form
+                && entry.is_not_worth_loading_for_emoji(presentation, live_resolver.is_some(), &self.ranges)
+            {
+                continue;
+            }
             let Some(font) = self.author_font(entry, base, live_resolver, &mut display) else {
                 continue;
             };
@@ -1871,6 +1901,9 @@ impl FrozenFontList {
         let mut selected: Option<&FontHandle> = None;
 
         for entry in &self.entries {
+            if author_glyph_match.is_some() && entry.is_not_worth_loading_for_emoji(presentation, live, &self.ranges) {
+                continue;
+            }
             let Some(font) = self.author_font(entry, code_point, live_resolver, &mut display) else {
                 continue;
             };
@@ -2064,19 +2097,22 @@ impl FrozenFontList {
     }
 
     /// https://drafts.csswg.org/css-values-4/#font-relative-lengths
-    /// Wants the loads of the faces still loading ahead of the first available font, as a length
-    /// relative to a metric of that font (ex, cap, ch, ic, lh) reads the first of them that covers
-    /// U+0020 once it loads. The document requests them once the pass ends, as it does those a
-    /// render pass wants.
-    pub fn want_first_available_font_loads(&self) {
+    /// Wants the load of the first face still loading ahead of the first available font, as a length relative to a
+    /// metric of that font (ex, cap, ch, ic, lh) reads that face once it loads. The faces after it only matter if it
+    /// fails to load, and its failure has a style recomputed, which then wants the next one. The document requests the
+    /// load once the pass ends, as it does those a render pass wants.
+    pub fn want_first_available_font_load(&self) {
         const SPACE: u32 = 0x20;
-        for entry in self.entries.iter().filter(|entry| entry.covers(SPACE, &self.ranges)) {
-            if entry.font().is_some() {
-                return;
-            }
-            if let Some((face_id, _)) = entry.pending() {
-                self.note_wanted_pending_face(entry, face_id);
-            }
+        let entry = self
+            .entries
+            .iter()
+            .filter(|entry| entry.covers(SPACE, &self.ranges))
+            .find(|entry| entry.font().is_some() || entry.pending().is_some());
+        if let Some(entry) = entry
+            && entry.font().is_none()
+            && let Some((face_id, _)) = entry.pending()
+        {
+            self.note_wanted_pending_face(entry, face_id);
         }
     }
 

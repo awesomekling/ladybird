@@ -1,0 +1,5 @@
+FirstText: loaded
+SecondText: unloaded
+OtherRange: unloaded
+SaysItHasEmoji: loaded
+LastText: unloaded

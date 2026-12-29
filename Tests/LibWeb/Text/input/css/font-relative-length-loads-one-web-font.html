@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<style>
+    @font-face { font-family: FirstFace; src: url(../wpt-import/fonts/Ahem.ttf?first); }
+    @font-face { font-family: SecondFace; src: url(../wpt-import/fonts/Ahem.ttf?second); }
+    @font-face { font-family: BrokenFace; src: url(no-such-font.ttf); }
+    @font-face { font-family: AfterBrokenFace; src: url(../wpt-import/fonts/Ahem.ttf?after-broken); }
+    @font-face { font-family: LastFace; src: url(../wpt-import/fonts/Ahem.ttf?last); }
+    @font-face { font-family: NoSpaceFace; src: url(../wpt-import/fonts/Ahem.ttf?no-space); unicode-range: U+4E00-9FFF; }
+    @font-face { font-family: AfterNoSpaceFace; src: url(../wpt-import/fonts/Ahem.ttf?after-no-space); }
+    div { font-size: 40px; height: 1px; width: 10ch; }
+</style>
+<!-- None of these elements holds text, so only the length wants a face: the first available one of the list. -->
+<div id="first" style="font-family: FirstFace, SecondFace, serif"></div>
+<div id="broken" style="font-family: BrokenFace, AfterBrokenFace, LastFace, serif"></div>
+<div id="no-space" style="font-family: NoSpaceFace, AfterNoSpaceFace, serif"></div>
+<script src="../include.js"></script>
+<script>
+    asyncTest(async done => {
+        const faces = [...document.fonts];
+        const settled = () => faces.find(face => face.family === "AfterBrokenFace").status === "loaded";
+        await document.fonts.ready;
+        while (!settled()) {
+            await animationFrame();
+            await document.fonts.ready;
+        }
+        for (const face of faces)
+            println(`${face.family}: ${face.status}`);
+        for (const id of ["first", "broken", "no-space"])
+            println(`${id}: ${getComputedStyle(document.getElementById(id)).width}`);
+        done();
+    });
+</script>

@@ -8443,7 +8443,7 @@ pub(crate) fn resolve_published_animation_declarations(
         .as_ref()
         .is_some_and(|dependencies| dependencies.sibling_position);
     resolved._base_urls = base_urls;
-    engine.want_first_available_font_loads_for(node, pseudo, resolved.font_metric_reads);
+    engine.want_first_available_font_load_for(node, pseudo, resolved.font_metric_reads);
     PublishedAnimationDeclarations {
         resolved: Box::new(resolved),
         custom_properties,

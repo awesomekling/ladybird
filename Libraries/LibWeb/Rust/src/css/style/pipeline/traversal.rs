@@ -2448,7 +2448,7 @@ impl<'a> Scratch<'a> {
                     .as_ref()
             };
             if let Some(list) = font.and_then(|font| font.frozen_font_list.list()) {
-                list.want_first_available_font_loads();
+                list.want_first_available_font_load();
             }
         }
         if reads & FfiNodeRecordReads::ElementNumbers as u8 != 0 {
