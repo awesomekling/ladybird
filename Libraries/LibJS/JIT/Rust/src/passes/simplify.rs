@@ -11,6 +11,8 @@
 //! - Int32 operations that leave their left-hand side as it is, like
 //!   `x | 0`, become that value, and commutative ones take constants as
 //!   their right-hand sides.
+//! - Double operations with an identity constant go away. Division by a
+//!   power of two becomes multiplication when its reciprocal is exact.
 //! - Tests of the sign of int32 values that are never negative become
 //!   constants, and comparisons of the doubles of int32 values compare the
 //!   int32 values.
@@ -55,6 +57,43 @@ fn int32_of(graph: &Graph, node: NodeId) -> Option<i32> {
 fn float64_of(graph: &Graph, node: NodeId) -> Option<f64> {
     let bits = graph.constant_value(node)?;
     (graph.node(graph.unrefined(node)).repr == Some(Repr::Float64)).then(|| f64::from_bits(bits))
+}
+
+/// A normal power of two with a normal reciprocal scales the significand
+/// exactly. Multiplication then rounds just once, like the division.
+fn exact_reciprocal(divisor: f64) -> Option<f64> {
+    const FRACTION: u64 = (1 << 52) - 1;
+    if !divisor.is_normal() || divisor.to_bits() & FRACTION != 0 {
+        return None;
+    }
+    let reciprocal = divisor.recip();
+    reciprocal.is_normal().then_some(reciprocal)
+}
+
+fn simplify_float64_binary(graph: &mut Graph, node: NodeId, op: BinaryOp, lhs: NodeId, rhs: NodeId) -> Option<NodeId> {
+    // NB: Addition of +0 and subtraction of -0 both turn -0 into +0.
+    let identity: f64 = match op {
+        BinaryOp::Mul | BinaryOp::Div => 1.0,
+        BinaryOp::Add => -0.0,
+        BinaryOp::Sub => 0.0,
+        _ => unreachable!("only Add, Sub, Mul and Div are double operations"),
+    };
+    let constant = graph.constant_value(rhs);
+    if constant == Some(identity.to_bits()) {
+        return Some(lhs);
+    }
+    if matches!(op, BinaryOp::Add | BinaryOp::Mul) && graph.constant_value(lhs) == Some(identity.to_bits()) {
+        return Some(rhs);
+    }
+    if op == BinaryOp::Div
+        && let Some(reciprocal) = constant.map(f64::from_bits).and_then(exact_reciprocal)
+    {
+        let factor = graph.typed_constant(reciprocal.to_bits(), Repr::Float64);
+        let data = &mut graph.nodes[node.index()];
+        data.op = Op::Float64Binary { op: BinaryOp::Mul };
+        data.inputs[1] = factor;
+    }
+    None
 }
 
 /// ToInt32 of a number.
@@ -419,6 +458,7 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     | Op::CheckUint32IsInt32
                     | Op::CheckBounds
                     | Op::Int32ToFloat64
+                    | Op::Float64Binary { .. }
                     | Op::Float64ToInt32
                     | Op::Float64ToUint8Clamped
                     | Op::BoxInt32
@@ -497,6 +537,7 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     Op::CheckFloat64Int32 => Some(graph.node(inputs[0]).inputs[0]),
                     _ => dissolved_double(graph, inputs[0]),
                 },
+                Op::Float64Binary { op } => simplify_float64_binary(graph, node, op, inputs[0], inputs[1]),
                 Op::Float64ToInt32 if let Some(number) = float64_of(graph, inputs[0]) => {
                     Some(graph.typed_constant(u64::from(to_int32(number).cast_unsigned()), Repr::Int32))
                 }
