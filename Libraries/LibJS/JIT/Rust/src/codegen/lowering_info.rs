@@ -452,7 +452,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain.with_immediate(1)
         },
         Op::Int32Compare { .. } | Op::TaggedEquals { .. } => plain.with_immediate(1),
-        Op::CheckTypedArray | Op::CheckDate => plain,
+        // The tagged input supplies only the tag. Input 1 supplies the address.
+        Op::CheckTypedArray | Op::CheckDate | Op::CheckElements { .. } | Op::CheckArray | Op::CheckAppendableArray => {
+            plain.with_immediate(0)
+        }
         Op::CheckPropertyAbsenceCacheable => plain.with_temps(1),
         Op::CheckNonNegativeInt32
         | Op::CheckTypedArrayLength
@@ -503,7 +506,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             .with_immediate(3)
             .with_temps(1)
             .keeping_owner_alive(4),
-        Op::CheckNotHole | Op::CheckInitialized | Op::CellAddress | Op::CheckElements { .. } | Op::CheckArray => plain,
+        Op::CheckNotHole | Op::CheckInitialized | Op::CellAddress => plain,
         // The heap and a value.
         Op::AllocateObject { .. } => plain.with_temps(2).saving_registers(),
         // The element storage and a value.
@@ -645,7 +648,6 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         // The new rope string, its length and a temp.
         Op::ConcatenateStrings { .. } => plain.with_temps(3).saving_registers(),
         Op::IntegerToString => plain,
-        Op::CheckAppendableArray => plain,
         Op::LoadElementsLength | Op::LoadElementsStorage => plain,
         Op::LoadElementsCapacity => plain.keeping_owner_alive(1),
         Op::PopElement => plain,
