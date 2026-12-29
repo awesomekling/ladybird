@@ -441,6 +441,35 @@ pub(super) fn constant_number(graph: &Graph, node: NodeId) -> Option<f64> {
     }
 }
 
+/// A store can replace the last one to the same binding across pure computations.
+/// Stop at the first other store, read, or possible exit. This also keeps the
+/// ranges scanned for successive stores disjoint.
+fn remove_overwritten_binding(
+    graph: &Graph,
+    earlier: &[NodeId],
+    environment: NodeId,
+    index: u32,
+    removed: &mut ZoneBitSet,
+) {
+    for &id in earlier.iter().rev() {
+        if id.index() < removed.capacity() && removed.contains(id.index()) {
+            continue;
+        }
+        let node = graph.node(id);
+        if let Op::StoreEnvironmentBinding { index: other } = node.op {
+            if index == other && node.inputs[0] == environment {
+                removed.insert(id.index());
+            }
+            break;
+        }
+        let info = node.op.info();
+        let properties = info.properties();
+        if info.exit_kind.is_some() || !properties.reads.is_empty() || !properties.has_no_effects() {
+            break;
+        }
+    }
+}
+
 pub fn run(graph: &mut Graph, work: &Zone) {
     simplify(graph, true, work);
 }
@@ -478,6 +507,7 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
             if !matches!(
                 graph.node(node).op,
                 Op::CheckNumber
+                    | Op::StoreEnvironmentBinding { .. }
                     | Op::UnboxDouble
                     | Op::UnboxInt32
                     | Op::EmptyToUndefined
@@ -538,6 +568,11 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 (unrefined.op == op).then(|| unrefined.inputs[0])
             };
             let folded = match graph.node(node).op {
+                Op::StoreEnvironmentBinding { index: binding } => {
+                    let earlier = &graph.block(block).body.as_slice()[..index - 1];
+                    remove_overwritten_binding(graph, earlier, inputs[0], binding, &mut removed);
+                    continue;
+                }
                 // NB: Numeric constants are numbers.
                 Op::CheckNumber if let Some(number) = constant_number(graph, inputs[0]) => {
                     Some(graph.typed_constant(number.to_bits(), Repr::Float64))
