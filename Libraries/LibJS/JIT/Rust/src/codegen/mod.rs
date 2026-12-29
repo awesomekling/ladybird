@@ -2162,12 +2162,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     }
                 }
             }
-            Op::CheckBounds => self.emit_check_bounds(node_id),
-            Op::CheckLoopLimit => {
-                let exit = self.exit_site(node_id);
-                self.masm
-                    .branch32(Condition::Above, self.input(node_id, 0), self.input(node_id, 1), exit);
-            }
+            Op::CheckBounds => self.emit_check_bounds(node_id, Condition::AboveOrEqual, Condition::BelowOrEqual),
+            Op::CheckLoopLimit => self.emit_check_bounds(node_id, Condition::Above, Condition::Below),
             Op::CheckBothBounds => self.emit_check_both_bounds(node_id),
             Op::LoadElementAtChecked => self.emit_load_element_at_checked(node_id, index),
             Op::LoadElementAt { kind } | Op::LoadElementAtOffset { kind, .. } => {

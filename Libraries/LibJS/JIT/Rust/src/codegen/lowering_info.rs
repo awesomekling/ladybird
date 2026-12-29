@@ -475,7 +475,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain.with_immediate(0)
         },
         Op::CheckTypedArrayStorage => plain,
-        Op::CheckBounds => plain.with_immediate(0).with_immediate(1),
+        Op::CheckBounds | Op::CheckLoopLimit => plain.with_immediate(0).with_immediate(1),
         Op::CheckBothBounds => plain.with_immediate(0),
         Op::LoadElementAtChecked => plain.with_immediate(1),
         Op::LoadElementAt { .. } | Op::LoadElementAtOffset { .. } => LoweringInfo {
@@ -524,7 +524,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             output: OutputConstraint::Return,
             ..plain
         },
-        Op::CheckNoAlias | Op::CheckLoopLimit => plain,
+        Op::CheckNoAlias => plain,
         Op::CheckIdentityComparable => plain,
         Op::CheckObject | Op::CheckObjectOrNull => plain,
         // The function object.
