@@ -2401,7 +2401,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let storage = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
                 self.masm.load64(output, &storage);
                 if let Some(exit) = exit {
-                    self.emit_exit_if_accessor(&slot, exit);
+                    self.branch_if_accessor(&slot, exit);
                 }
                 self.masm.load64(output, &slot);
             }
@@ -2413,7 +2413,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let storage_field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
                 self.masm.load64(storage, &storage_field);
                 if let Some(exit) = exit {
-                    self.emit_exit_if_accessor(&slot, exit);
+                    self.branch_if_accessor(&slot, exit);
                 }
                 self.store_input_in_cell(&slot, node_id, 1);
             }
@@ -2867,15 +2867,15 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm.bind(other_shape);
     }
 
-    /// Branches to `exit` if `value` is an accessor.
-    fn emit_exit_if_accessor(&mut self, slot: &Address, exit: Label) {
+    /// Branches to `target` if the value in `slot` is an accessor.
+    fn branch_if_accessor(&mut self, slot: &Address, target: Label) {
         // NB: The tag is in the top 16 bits of the value in the slot.
         let tag = Address {
             displacement: slot.displacement + 6,
             ..*slot
         };
         self.masm
-            .branch16_memory_imm(Condition::Equal, &tag, value::ACCESSOR_TAG, exit);
+            .branch16_memory_imm(Condition::Equal, &tag, value::ACCESSOR_TAG, target);
     }
 
     /// Loads the accessor in the named property at `offset` of the object

@@ -1248,8 +1248,15 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn branch16_memory_imm(&mut self, condition: Condition, address: &Address, imm: u16, target: Label) {
-        self.load_store(MemOp::Ldrh, ADDRESS_SCRATCH.0, address);
-        self.branch_compare_imm(W32, condition, ADDRESS_SCRATCH, i64::from(imm), target);
+        // Sign extending both sides preserves equality and lets CMN take
+        // a small negative tag such as ACCESSOR_TAG as an immediate.
+        let (load, rhs) = if matches!(condition, Condition::Equal | Condition::NotEqual) && imm.cast_signed() < 0 {
+            (MemOp::LdrshW, i64::from(imm.cast_signed()))
+        } else {
+            (MemOp::Ldrh, i64::from(imm))
+        };
+        self.load_store(load, ADDRESS_SCRATCH.0, address);
+        self.branch_compare_imm(W32, condition, ADDRESS_SCRATCH, rhs, target);
     }
 
     fn branch32_memory(&mut self, condition: Condition, address: &Address, rhs: Gpr, target: Label) {

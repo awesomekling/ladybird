@@ -374,10 +374,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             u8::MAX,
             fail,
         );
-        // NB: The address uses the scratch register, so the tag check must not.
         let property = self.cached_property_address(&registers, object);
-        self.masm.load64(entry, &property);
-        self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, fail);
+        self.branch_if_accessor(&property, fail);
         self.store_input_in_cell(&property, node, 2);
         self.masm.jump(stored);
 

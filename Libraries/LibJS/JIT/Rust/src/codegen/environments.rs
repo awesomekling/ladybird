@@ -184,9 +184,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (cache, object) = (registers.cache, registers.object);
 
         let property = self.global_property_address(&registers);
-        // NB: The address uses `temp` and the scratch register; `object` is free.
-        self.masm.load64(object, &property);
-        self.branch_on_tag(Condition::Equal, object, value::ACCESSOR_TAG, object, slow);
+        self.branch_if_accessor(&property, slow);
         self.masm.branch_test8_memory(
             Condition::Zero,
             &Address::new(cache, layout.global_variable_cache_writes_data_property as i32),
