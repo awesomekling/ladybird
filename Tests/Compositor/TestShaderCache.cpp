@@ -195,7 +195,7 @@ TEST_CASE(warming_up_fills_the_cache_from_another_thread)
     auto after = cache.statistics();
     EXPECT(after.compiled > before.compiled);
     EXPECT_EQ(after.compiled_on_painting_thread, before.compiled_on_painting_thread);
-    outln("Compiled {} shaders ahead in {} ms, {} bytes in the cache", after.compiled - before.compiled, (MonotonicTime::now() - start).to_milliseconds(), after.bytes);
+    outln("Compiled {} shaders ahead in {} ms, {} bytes in the cache", after.shaders - before.shaders, (MonotonicTime::now() - start).to_milliseconds(), after.bytes);
 
     EXPECT(!Compositor::ShaderWarmUp::start());
 }

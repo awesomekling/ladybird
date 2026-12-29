@@ -9,6 +9,7 @@
 #include <Compositor/ShaderCache.h>
 #include <Compositor/ShaderWarmUp.h>
 #include <Compositor/SkiaBackendContext.h>
+#include <LibCore/System.h>
 
 #include <core/SkBitmap.h>
 #include <core/SkBlurTypes.h>
@@ -285,44 +286,71 @@ static sk_sp<SkSurface> create_surface(GrDirectContext& context, u32 flags)
     return SkSurfaces::RenderTarget(&context, skgpu::Budgeted::kNo, info, 0, &properties);
 }
 
+static constexpr size_t drawing_count = array_size(s_drawings);
+
+// The first is what most of the painting goes to, the second is like the surfaces that are shared with the browser.
+static constexpr Array<u32, 2> s_surface_flags { SkSurfaceProps::kDynamicMSAA_Flag, SkSurfaceProps::kDefault_Flag };
+
+// A step makes Skia compile the shaders of one drawing. The threads take the steps in this order: each drawing on each
+// surface, then each drawing in one render pass with a path. That makes Skia draw all of the pass with shaders for
+// multisampling, on the surfaces that allow it.
+static constexpr size_t steps_without_path = s_surface_flags.size() * drawing_count;
+static constexpr size_t step_count = steps_without_path + drawing_count;
+
+static size_t thread_count_for(unsigned processor_count)
+{
+    // More threads than this hardly help, as each has to make a context first. The first page is likely to be on its way,
+    // so at least half of the processors are left to it.
+    return clamp(processor_count / 2, 1u, 6u);
+}
+
 OwnPtr<ShaderWarmUp> ShaderWarmUp::start()
 {
     if (ShaderCache::the().is_warmed_up())
         return {};
     auto warm_up = adopt_own(*new ShaderWarmUp);
-    if (auto result = warm_up->m_thread->try_start(); result.is_error()) {
-        dbgln("Could not start the thread that compiles shaders ahead: {}", result.error());
-        return {};
+    for (auto& thread : warm_up->m_threads) {
+        if (auto result = thread->try_start(); result.is_error()) {
+            dbgln("Could not start a thread that compiles shaders ahead: {}", result.error());
+            break;
+        }
     }
     return warm_up;
 }
 
 ShaderWarmUp::ShaderWarmUp()
-    : m_thread(Threading::Thread::construct("ShaderWarmUp"sv, [this] -> intptr_t {
-        run();
-        return 0;
-    }))
 {
-    // The first page may be on its way already, so this must not take long, but it must not hold up painting either.
-    m_thread->set_qos(Core::Platform::ThreadQoS::Default);
+    auto thread_count = thread_count_for(Core::System::hardware_concurrency());
+    for (size_t i = 0; i < thread_count; ++i) {
+        auto thread = Threading::Thread::construct("ShaderWarmUp"sv, [this] -> intptr_t {
+            run();
+            return 0;
+        });
+        // One thread makes progress however busy the machine is. The others only take processors that nobody wants, so
+        // that they do not hold up the first page.
+        thread->set_qos(i == 0 ? Core::Platform::ThreadQoS::Default : Core::Platform::ThreadQoS::Utility);
+        m_threads.append(move(thread));
+    }
 }
 
 ShaderWarmUp::~ShaderWarmUp()
 {
     m_should_stop.store(true);
-    if (m_thread->needs_to_be_joined())
-        (void)m_thread->join();
+    for (auto& thread : m_threads) {
+        if (thread->needs_to_be_joined())
+            (void)thread->join();
+    }
 }
 
 void ShaderWarmUp::run()
 {
+    // Every thread has a context of its own, as a context belongs to one thread. The shaders all go to the one cache.
     auto backend = Gfx::SkiaBackendContext::create_gpu_backend_for_compiling_shaders();
     if (!backend)
         return;
     auto& context = *backend->sk_context();
 
-    // The first is what most of the painting goes to, the second is like the surfaces that are shared with the browser.
-    Array surfaces { create_surface(context, SkSurfaceProps::kDynamicMSAA_Flag), create_surface(context, SkSurfaceProps::kDefault_Flag) };
+    Array surfaces { create_surface(context, s_surface_flags[0]), create_surface(context, s_surface_flags[1]) };
     auto source = create_surface(context, SkSurfaceProps::kDefault_Flag);
     if (!surfaces[0] || !surfaces[1] || !source)
         return;
@@ -336,28 +364,28 @@ void ShaderWarmUp::run()
     };
     if (!ingredients.typeface || !ingredients.opaque_image || !ingredients.translucent_image || !ingredients.texture)
         return;
-
     for (auto& surface : surfaces) {
-        auto& canvas = *surface->getCanvas();
-        canvas.clear(SK_ColorWHITE);
-        for (auto drawing : s_drawings) {
-            if (m_should_stop.load())
-                return;
-            drawing(canvas, ingredients);
-            // Skia compiles what the drawing needs here.
-            context.flush(surface.get());
-        }
-
-        // A path makes Skia draw everything else in the same render pass with shaders for multisampling.
-        if (m_should_stop.load())
-            return;
-        for (auto drawing : s_drawings)
-            drawing(canvas, ingredients);
+        surface->getCanvas()->clear(SK_ColorWHITE);
         context.flush(surface.get());
     }
-    context.submit(GrSyncCpu::kYes);
 
-    ShaderCache::the().set_warmed_up();
+    while (!m_should_stop.load()) {
+        auto step = m_next_step.fetch_add(1);
+        if (step >= step_count)
+            break;
+        auto has_path = step >= steps_without_path;
+        auto& surface = has_path ? surfaces[0] : surfaces[step / drawing_count];
+        auto& canvas = *surface->getCanvas();
+        if (has_path)
+            canvas.drawPath(concave_path(), paint_with(SK_ColorRED));
+        s_drawings[step % drawing_count](canvas, ingredients);
+        // Skia compiles what the drawing needs here.
+        context.flush(surface.get());
+
+        if (m_finished_steps.fetch_add(1) + 1 == step_count)
+            ShaderCache::the().set_warmed_up();
+    }
+    context.submit(GrSyncCpu::kYes);
 }
 
 }
