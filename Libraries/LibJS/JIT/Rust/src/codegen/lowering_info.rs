@@ -679,17 +679,20 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
 /// them after the other ones, and has the code check these where it verifies the lowerings.
 /// NB: Element accesses use int32 values as 64-bit indices, so an op belongs here only if the last instruction that
 ///     writes its output clears the high bits on every path. This includes loads of up to 32 bits and, where
-///     `LoadElementsCapacity` skips the capacity load, the null storage pointer itself.
+///     `LoadElementsCapacity` skips the capacity load, the null storage pointer itself. The 64-bit results of
+///     typed array length loads and ToUint8Clamp are capped at 2^31 and 255 respectively.
 pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
     matches!(
         op,
         Op::AppendElement
             | Op::ArgumentCount
+            | Op::AtomicsAccess { .. }
             | Op::BoolToInt32
             | Op::CheckFloat64Int32
             | Op::CheckInt32
             | Op::CheckNumberToInt32
             | Op::Float64ToInt32
+            | Op::Float64ToUint8Clamped
             | Op::Int32Abs
             | Op::Int32Binary { .. }
             | Op::Int32CountLeadingZeros
@@ -701,13 +704,18 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::Int32ScaledAdd { .. }
             | Op::Int32WrappingBinary { .. }
             | Op::Int32WrappingNegate
+            | Op::LoadArrayIteratorIndex
+            | Op::LoadAtomicTypedArrayLength
             | Op::LoadDataViewValue { .. }
             | Op::LoadElementAt { .. }
             | Op::LoadElementsCapacity
             | Op::LoadElementsLength
+            | Op::LoadPropertyIteratorKeyCount
             | Op::LoadStringCodeUnit
+            | Op::LoadTypedArrayKind
             | Op::LoadTypedArrayLength
             | Op::StringLength
+            | Op::StringOrder
             | Op::Uint32Min
             | Op::UnboxInt32
     )
