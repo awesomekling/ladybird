@@ -474,7 +474,6 @@ fn scalar_doubles() {
         "orpd xmm6, xmm11" => |a| a.orpd(XMM6, XMM11);
         "minsd xmm0, xmm9" => |a| a.minsd(XMM0, XMM9);
         "maxsd xmm12, xmm1" => |a| a.maxsd(XMM12, XMM1);
-        "movmskpd r11d, xmm7" => |a| a.movmskpd(R11, XMM7);
         "movss xmm0, dword ptr [rax+4]" => |a| a.movss_rm(XMM0, &base(RAX, 4));
         "movss xmm9, dword ptr [r12+r13*4]" => |a| a.movss_rm(XMM9, &indexed(R12, R13, Scale::Four, 0));
         "movss dword ptr [rsp], xmm15" => |a| a.movss_mr(&base(RSP, 0), XMM15);

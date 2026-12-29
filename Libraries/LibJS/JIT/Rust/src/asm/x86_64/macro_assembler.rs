@@ -1532,34 +1532,21 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn branch_convert_double_to_int32_or_nan(&mut self, dst: Gpr, src: Fpr, fail: Label, nan: Label) {
-        self.assembler.cvttsd2si(W32, dst, src);
-        // CVTSI2SD preserves the upper half of the destination. Take it from the original
-        // double, which the integer already depends on, to avoid a dependency on FP_SCRATCH.
-        self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
-        if nan == fail {
-            // Compare all the bits of the round trip, including the sign of
-            // zero. The upper lanes match by construction, and no integer
-            // converts to a NaN.
-            self.assembler.xorpd(FP_SCRATCH, src);
-            self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
+        // When boxing a number, let fractions and NaNs skip both conversions.
+        // Rounding leaves exactly the integral values and infinities unchanged.
+        if nan != fail {
+            self.round_double_to_nearest(FP_SCRATCH, src);
+            self.assembler.ucomisd(FP_SCRATCH, src);
             self.assembler.jcc(Cond::NotEqual, fail);
-            return;
+            self.assembler.jcc(Cond::Parity, nan);
         }
-        self.assembler.ucomisd(FP_SCRATCH, src);
-        // Unordered operands set the zero flag too, so only ordered ones are not equal.
+        self.assembler.cvttsd2si(W32, dst, src);
+        // Compare all the bits of the round trip, including the sign of zero.
+        // CVTSI2SD takes its upper lane from src, so that lane always matches.
+        self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
+        self.assembler.xorpd(FP_SCRATCH, src);
+        self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
         self.assembler.jcc(Cond::NotEqual, fail);
-        self.assembler.jcc(Cond::Parity, nan);
-        let done = self.assembler.new_label();
-        self.branch_group(|m| {
-            m.assembler.test_rr(W32, dst, dst);
-            m.assembler.jcc_short(Cond::NotEqual, done);
-        });
-        self.assembler.movmskpd(SCRATCH, src);
-        self.branch_group(|m| {
-            m.assembler.test_ri(W32, SCRATCH, 1);
-            m.assembler.jcc(Cond::NotEqual, fail);
-        });
-        self.assembler.bind(done);
     }
 
     fn truncate_double_to_int64(&mut self, dst: Gpr, src: Fpr) {

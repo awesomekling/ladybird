@@ -1414,9 +1414,4 @@ impl<'a> Assembler<'a> {
     pub fn cvtsd2ss(&mut self, dst: Fpr, src: Fpr) {
         self.sse_rr(Prefix::Repne, false, &[0x0f, 0x5a], dst.0, src.0);
     }
-
-    /// `movmskpd r32, xmm`: the sign bits of both lanes in bits 0 and 1.
-    pub fn movmskpd(&mut self, dst: Gpr, src: Fpr) {
-        self.sse_rr(Prefix::OperandSize, false, &[0x0f, 0x50], dst.0, src.0);
-    }
 }

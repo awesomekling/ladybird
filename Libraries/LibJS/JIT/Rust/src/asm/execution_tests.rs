@@ -1484,11 +1484,21 @@ fn double_conversions() {
         (0.0, 0),
         (-0.0, 1),
         (0.5, 1),
-        (4e9, 1),
+        (f64::from_bits(1), 1),
+        (2147483647.0, 0),
+        (2147483648.0, 1),
+        (-2147483648.0, 0),
+        (-2147483649.0, 1),
+        (f64::INFINITY, 1),
+        (f64::NEG_INFINITY, 1),
         (f64::NAN, 2),
         (-f64::NAN, 2),
     ] {
-        assert_eq!(function(value).status, status, "{value}");
+        let result = function(value);
+        assert_eq!(result.status, status, "{value}");
+        if status == 0 {
+            assert_eq!(result.value, u64::from(value as i32 as u32), "{value}");
+        }
     }
 
     let code = assemble(|masm| {
