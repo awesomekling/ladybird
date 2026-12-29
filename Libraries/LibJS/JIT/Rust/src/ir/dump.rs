@@ -408,6 +408,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
             inputs.after(f, format_args!("StoreNamed +{offset}"))?;
             f.write_str(if *holds_data { " data" } else { "" })
         }
+        Op::StoreBoxedDoubleNamed { offset } => inputs.after(f, format_args!("StoreBoxedDoubleNamed +{offset}")),
         Op::AddNamed { offset, shape, .. } => inputs.after(f, format_args!("AddNamed +{offset} to {shape:#x}")),
         Op::ShapeSwitch { shapes, targets } => {
             inputs.after(f, format_args!("ShapeSwitch"))?;

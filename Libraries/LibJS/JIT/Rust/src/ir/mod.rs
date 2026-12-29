@@ -1296,6 +1296,11 @@ define_ops! {
             offset: u32,
             holds_data: bool,
         },
+        /// A StoreNamed to a known data property, boxing the float64
+        /// input 1 directly into its slot.
+        StoreBoxedDoubleNamed {
+            offset: u32,
+        },
 
         // Control nodes. Each block ends with exactly one of these.
         Jump {

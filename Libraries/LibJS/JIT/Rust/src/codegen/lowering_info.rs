@@ -547,6 +547,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain.with_object_address(1)
         },
+        // The boxed number and the storage pointer, which must survive boxing.
+        Op::StoreBoxedDoubleNamed { .. } => plain.with_object_address(2).with_temps(2),
         // The object's property storage goes in the scratch register.
         Op::InitializeNamed { .. } | Op::AddNamed { .. } | Op::StoreNamed { .. } => {
             plain.with_immediate(1).with_object_address(2)

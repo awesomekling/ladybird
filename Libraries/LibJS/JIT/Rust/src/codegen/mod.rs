@@ -2426,10 +2426,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::LoadNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
                 let output = self.output(node_id);
-                let slot = self.named_property_address(output, *offset)?;
                 let cell = self.cell_address_of(node_id, output, 1);
-                let storage = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
-                self.masm.load64(output, &storage);
+                let slot = self.load_named_property_slot(cell, output, *offset)?;
                 if let Some(exit) = exit {
                     self.branch_if_accessor(&slot, exit);
                 }
@@ -2438,14 +2436,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::StoreNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
                 let storage = self.pinned.scratch;
-                let slot = self.named_property_address(storage, *offset)?;
                 let cell = self.cell_address_of(node_id, storage, 2);
-                let storage_field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
-                self.masm.load64(storage, &storage_field);
+                let slot = self.load_named_property_slot(cell, storage, *offset)?;
                 if let Some(exit) = exit {
                     self.branch_if_accessor(&slot, exit);
                 }
                 self.store_input_in_cell(&slot, node_id, 1);
+            }
+            Op::StoreBoxedDoubleNamed { offset } => {
+                let storage = self.temp(node_id, 1);
+                let cell = self.cell_address_of(node_id, storage, 2);
+                let slot = self.load_named_property_slot(cell, storage, *offset)?;
+                self.store_boxed_double_in_cell(slot, node_id, 1);
             }
             Op::AddNamed { offset, shape, .. } => self.emit_add_named(node_id, *offset, *shape)?,
             Op::ShapeSwitch { shapes, targets } => {
@@ -2735,6 +2737,14 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         Ok(Address::new(values, checked_i32(8 * u64::from(index))?))
     }
 
+    /// Loads the property storage of `cell` into `storage` and returns the
+    /// address of the slot at `offset` in it.
+    fn load_named_property_slot(&mut self, cell: Gpr, storage: Gpr, offset: u32) -> Result<Address, CompileFailure> {
+        let field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
+        self.masm.load64(storage, &field);
+        self.named_property_address(storage, offset)
+    }
+
     /// The address of named property `offset` in the storage at `storage`.
     fn named_property_address(&self, storage: Gpr, offset: u32) -> Result<Address, CompileFailure> {
         Ok(Address::new(storage, checked_i32(8 * u64::from(offset))?))
@@ -2875,9 +2885,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let shape_field = Address::new(cell, offsets.object_shape as i32);
         self.store_constant_compressed_cell_in_cell(&shape_field, shape.compressed());
         let storage = self.pinned.scratch;
-        self.masm
-            .load64(storage, &Address::new(cell, offsets.object_named_properties as i32));
-        let slot = self.named_property_address(storage, offset)?;
+        let slot = self.load_named_property_slot(cell, storage, offset)?;
         self.store_input_in_cell(&slot, node_id, 1);
         Ok(())
     }
@@ -2926,9 +2934,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         exit: Label,
     ) -> Result<Address, CompileFailure> {
         let cell = self.cell_address_of(node, dst, 1);
-        let storage = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
-        self.masm.load64(dst, &storage);
-        let slot = self.named_property_address(dst, offset)?;
+        let slot = self.load_named_property_slot(cell, dst, offset)?;
         self.masm.load64(dst, &slot);
         self.branch_on_tag(Condition::NotEqual, dst, value::ACCESSOR_TAG, self.pinned.scratch, exit);
         self.emit_unbox_cell(dst, dst);

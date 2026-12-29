@@ -102,6 +102,13 @@ impl NodeProperties {
         ..Self::PURE
     };
 
+    /// Stores to a property an object already has, leaving its shape alone.
+    const STORE_NAMED: Self = Self {
+        reads: Locations::NAMED_SLOTS,
+        writes: Locations::NAMED_SLOTS,
+        ..Self::PURE
+    };
+
     /// Stores or adds a named property through a cache.
     const STORE_PROBE: Self = Self {
         reads: Locations::NAMED,
@@ -602,18 +609,16 @@ impl Op<'_> {
                 writes: Locations::NAMED,
                 ..P::PURE
             }),
-            // NB: Stores to a property an object has change no shape.
             Op::StoreNamed { holds_data, .. } => {
-                let info = OpInfo::pure(I::OBJECT_VALUE).with_properties(P {
-                    reads: Locations::NAMED_SLOTS,
-                    writes: Locations::NAMED_SLOTS,
-                    ..P::PURE
-                });
+                let info = OpInfo::pure(I::OBJECT_VALUE).with_properties(P::STORE_NAMED);
                 if *holds_data {
                     info
                 } else {
                     info.exiting(ExitKind::BadShape)
                 }
+            }
+            Op::StoreBoxedDoubleNamed { .. } => {
+                OpInfo::pure(I::Exactly(&[Repr::Tagged, Repr::Float64, Repr::Pointer])).with_properties(P::STORE_NAMED)
             }
             Op::Jump { .. } | Op::Unreachable => OpInfo::control(I::NONE),
             Op::Branch { condition, .. } => OpInfo::control(I::Exactly(condition.input_reprs())),

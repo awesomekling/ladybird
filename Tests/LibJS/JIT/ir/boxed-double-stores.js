@@ -40,3 +40,45 @@ jit.compile(copyAndReturn);
 // CHECK: [[BOX:v[0-9]+]] = BoxFloat64
 // CHECK: StoreElementAt Packed ({{v[0-9]+}}, {{v[0-9]+}}, [[BOX]],
 // CHECK: Return ([[BOX]])
+
+function shiftPosition(point, dx, dy) {
+    point.x += dx;
+    point.y += dy;
+}
+
+const point = { x: 0.1, y: 0.7 };
+jit.prepare(shiftPosition);
+for (let i = 0; i < 16; ++i) shiftPosition(point, 0.5, -0.5);
+jit.compile(shiftPosition);
+
+// CHECK-FUNCTION: shiftPosition
+// CHECK-PASS: frame initialization
+// CHECK: [[X:v[0-9]+]]:float64 = Float64Add
+// CHECK-NEXT: StoreBoxedDoubleNamed +0 ({{v[0-9]+}}, [[X]],
+// CHECK: [[Y:v[0-9]+]]:float64 = Float64Add
+// CHECK-NEXT: StoreBoxedDoubleNamed +1 ({{v[0-9]+}}, [[Y]],
+// CHECK-COUNT-0: BoxFloat64
+
+point.x = 0.25;
+point.y = -0;
+shiftPosition(point, 1.25, -0);
+if (point.x !== 1.5 || !Object.is(point.y, -0)) throw new Error("Wrong coordinates");
+shiftPosition(point, NaN, Infinity);
+if (!Number.isNaN(point.x) || point.y !== Infinity) throw new Error("Wrong non-finite coordinates");
+
+function storeAndKeep(point, dx) {
+    const x = point.x + dx;
+    point.x = x;
+    return x;
+}
+
+point.x = 0.1;
+jit.prepare(storeAndKeep);
+for (let i = 0; i < 16; ++i) storeAndKeep(point, 0.5);
+jit.compile(storeAndKeep);
+
+// CHECK-FUNCTION: storeAndKeep
+// CHECK-PASS: frame initialization
+// CHECK: [[BOX:v[0-9]+]] = BoxFloat64
+// CHECK-NEXT: StoreNamed +0 ({{v[0-9]+}}, [[BOX]],
+// CHECK: Return ([[BOX]])

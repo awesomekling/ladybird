@@ -314,9 +314,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             let offset = u64::from(self.runtime.object_allocation.plain_inline_storage_offset) + 8 * u64::from(offset);
             Address::new(object, super::checked_i32(offset)?)
         } else {
-            let storage_field = Address::new(object, self.runtime.offsets.object_named_properties as i32);
-            self.masm.load64(storage, &storage_field);
-            self.named_property_address(storage, offset)?
+            self.load_named_property_slot(object, storage, offset)?
         };
         self.store_input_in_cell(&slot, node, 1);
         Ok(())

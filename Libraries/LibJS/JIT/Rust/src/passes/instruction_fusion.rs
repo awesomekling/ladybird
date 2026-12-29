@@ -325,6 +325,24 @@ fn fuse_rotation(graph: &mut Graph, shift: NodeId, user: NodeId, uses: &[u32], r
     true
 }
 
+fn fuse_named_store(graph: &mut Graph, boxed: NodeId, store: NodeId) -> bool {
+    let number = graph.node(boxed).inputs[0];
+    let data = &mut graph.nodes[store.index()];
+    let Op::StoreNamed {
+        offset,
+        holds_data: true,
+    } = data.op
+    else {
+        return false;
+    };
+    if data.inputs[1] != boxed {
+        return false;
+    }
+    data.op = Op::StoreBoxedDoubleNamed { offset };
+    data.inputs[1] = number;
+    true
+}
+
 fn fuse_number_conversion(graph: &mut Graph, check: NodeId, conversion: NodeId) -> bool {
     // A speculative check must still report a Hoisted exit at the original node.
     if graph.node(conversion).inputs[0] != check || graph.speculatively_hoisted.contains(&check) {
@@ -387,6 +405,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                     Op::LoadElementAt { .. } | Op::StoreElementAt { .. },
                 ) => fuse_byte_offset,
                 (Op::Uint32Min, _) => fuse_bounds,
+                (Op::BoxFloat64, Op::StoreNamed { .. }) => fuse_named_store,
                 (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,
                 (
                     Op::Int32Binary {
