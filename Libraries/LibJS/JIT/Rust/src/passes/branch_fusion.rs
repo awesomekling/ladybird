@@ -55,27 +55,25 @@ fn mirrored(comparison: Comparison) -> Comparison {
     }
 }
 
-/// How many nodes and frame states use each node.
+/// Count uses by nodes, and by each distinct frame state once. Fusion
+/// only needs to know whether any frame state needs the value.
 pub(super) fn count_uses<'w>(graph: &Graph, work: &'w Zone) -> ZoneVec<'w, u32> {
     let mut uses = ZoneVec::from_elem_in(0u32, graph.nodes.len(), work);
-    let mut frame_state_uses = ZoneVec::from_elem_in(0u32, graph.frame_states.len(), work);
+    let seen = work.alloc_slice_fill(graph.frame_states.len(), false);
     for block in &graph.blocks {
         for node in block.nodes() {
             let data = graph.node(node);
             for &input in &data.inputs {
                 uses[input.index()] += 1;
             }
-            if let Some(frame_state) = data.frame_state {
-                frame_state_uses[frame_state.index()] += 1;
+            if let Some(frame) = data.frame_state
+                && !seen[frame.index()]
+            {
+                seen[frame.index()] = true;
+                for (_, value) in graph.frame_state_values(frame, work) {
+                    uses[value.index()] += 1;
+                }
             }
-        }
-    }
-    for (id, &count) in frame_state_uses.iter().enumerate() {
-        if count == 0 {
-            continue;
-        }
-        for (_, value) in graph.frame_state_values(crate::ir::FrameStateId(id as u32), work) {
-            uses[value.index()] += count;
         }
     }
     uses
