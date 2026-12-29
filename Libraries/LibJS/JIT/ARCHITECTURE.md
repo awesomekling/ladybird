@@ -702,7 +702,9 @@ The exit counts as nothing learned, and not towards discarding the code.
 The check is two instructions, which costs a loop of a few instructions up to 18% of them. So
 interrupt check elimination removes it from small innermost loops without calls that count: a
 branch on every iteration tests an int32 that changes by a constant on every back edge against a
-bound in that direction. A loop whose constant start and bound say it runs under 5000 times (V8's
+bound in that direction. A test for equality must exit on a match and compare the updated counter
+with a constant. The counter must have one constant start and one step that lands exactly on the
+bound. A loop whose constant start and bound say it runs under 5000 times (V8's
 bound for the same thing) goes wherever it is. Any other counting loop ends within 2^32 iterations,
 like a builtin that goes through a huge array, and only goes where it has a loop around it: an edge
 path from its exits back to its header, whose back edge keeps a check. An interrupt can thus take as

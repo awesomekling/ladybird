@@ -83,3 +83,39 @@ jit.compile(nested);
 // CHECK-COUNT-2: CheckInterrupt
 // CHECK-PASS: interrupt check elimination
 // CHECK-COUNT-1: CheckInterrupt
+
+// An equality test only bounds a wrapping loop if the counter reaches the limit exactly.
+// A second condition keeps the loop that skips its limit finite for this test.
+function reachesEnd() {
+    let i = 16;
+    do {
+        i = (i - 4) | 0;
+    } while (i !== 0);
+    return i;
+}
+function skipsEnd(n) {
+    let i = 0;
+    do {
+        i = (i + 2) | 0;
+        if (i > n) break;
+    } while (i !== 15);
+    return i;
+}
+jit.prepare(reachesEnd);
+jit.prepare(skipsEnd);
+for (let i = 0; i < 10; ++i) {
+    reachesEnd();
+    skipsEnd(20);
+}
+jit.compile(reachesEnd);
+jit.compile(skipsEnd);
+
+// CHECK-FUNCTION: reachesEnd
+// CHECK-PASS: graph building
+// CHECK: CheckInterrupt
+// CHECK-PASS: interrupt check elimination
+// CHECK-COUNT-0: CheckInterrupt
+
+// CHECK-FUNCTION: skipsEnd
+// CHECK-PASS: interrupt check elimination
+// CHECK: CheckInterrupt

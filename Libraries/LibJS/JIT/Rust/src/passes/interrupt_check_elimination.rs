@@ -20,8 +20,10 @@
 //! A loop counts if a header phi changes by a constant on every back edge,
 //! towards a bound that a branch tests on every iteration: an int32 only has
 //! so many values, and the addition exits on overflow. One that wraps around
-//! instead (`(i + 1) | 0`) only counts if it steps by one and the bound is one
-//! it never steps past. The branch is what matters even where the addition
+//! instead (`(i + 1) | 0`) must never step past the bound. A step of one
+//! suffices for a strict inequality. For an equality test we prove that the
+//! steps from a constant start land on the bound exactly.
+//! The branch is what matters even where the addition
 //! exits on overflow: only the check's frame state keeps a counter alive that
 //! nothing else uses, without which the loop would not count anything.
 
@@ -112,6 +114,19 @@ fn tested_bound(
             (false, true) => false,
             _ => return None,
         };
+        let bound = graph.unrefined(compare.inputs[1]);
+        if let Some(equal) = comparison.equality() {
+            // A loop like `do { i = (i + 4) | 0 } while (i != end)` must land exactly on end.
+            // Require one constant start and one back edge, testing the updated counter.
+            let [start, update] = graph.node(phi).inputs[..] else {
+                return None;
+            };
+            if equal == stays_in_loop_if_true || update != next || counter != graph.unrefined(next) {
+                return None;
+            }
+            let distance = i64::from(graph.int32_constant(bound)?) - i64::from(graph.int32_constant(start)?);
+            return (distance.signum() == step.signum() && distance % step == 0).then_some(bound);
+        }
         let is_strict = match (step > 0, comparison, stays_in_loop_if_true) {
             (true, Comparison::LessThan, true)
             | (true, Comparison::GreaterThanEquals, false)
@@ -123,7 +138,7 @@ fn tested_bound(
             | (false, Comparison::LessThan, false) => false,
             _ => return None,
         };
-        (exits_on_overflow || (is_strict && step.abs() == 1)).then(|| graph.unrefined(compare.inputs[1]))
+        (exits_on_overflow || (is_strict && step.abs() == 1)).then_some(bound)
     })
 }
 
