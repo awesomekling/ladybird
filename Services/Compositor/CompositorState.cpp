@@ -88,6 +88,17 @@ ErrorOr<void> CompositorState::connect_to_browser(StringView mach_server_name, O
     return {};
 }
 
+#ifdef USE_DIRECTX
+void CompositorState::prepare_webgl()
+{
+    if (!m_skia_backend_context)
+        return;
+    m_webgl_preparation = WebGLPreparation::start(*m_skia_backend_context, [this](RustFFI::WebGLCapabilities* capabilities) {
+        RustFFI::compositor_core_webgl_is_ready(m_core, capabilities);
+    });
+}
+#endif
+
 CompositorState::PresentedContext::PresentedContext(CompositorState const& state, DrawnResources const& page, DrawnResources const& overlays)
     : page_painter_resources(state.m_skia_backend_context, page, page_raster_cache)
     , overlay_painter_resources(state.m_skia_backend_context, overlays, overlay_raster_cache)
@@ -98,6 +109,7 @@ CompositorState::~CompositorState()
 {
 #ifdef USE_DIRECTX
     m_gpu_completion_fence = nullptr;
+    m_webgl_preparation = nullptr;
 #endif
     if (m_gpu_completion_timer) {
         m_gpu_completion_timer->on_timeout = {};

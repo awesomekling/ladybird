@@ -15,7 +15,7 @@ list(APPEND TEST_SOURCES
 )
 
 if (HAS_DIRECTX)
-    list(APPEND TEST_SOURCES TestShaderCache.cpp)
+    list(APPEND TEST_SOURCES TestShaderCache.cpp TestWebGLPreparation.cpp)
     target_link_libraries(TestCompositor PRIVATE LibCore LibFileSystem)
 endif()
 

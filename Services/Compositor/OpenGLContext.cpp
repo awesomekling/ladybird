@@ -1012,6 +1012,20 @@ void OpenGLContext::make_current()
 #endif
 }
 
+void OpenGLContext::make_current_without_drawing_buffer()
+{
+#ifdef ENABLE_WEBGL
+    eglMakeCurrent(m_impl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_impl->context);
+#endif
+}
+
+void OpenGLContext::release_current_thread()
+{
+#ifdef ENABLE_WEBGL
+    eglReleaseThread();
+#endif
+}
+
 void OpenGLContext::flush_drawing_buffer()
 {
 #ifdef ENABLE_WEBGL

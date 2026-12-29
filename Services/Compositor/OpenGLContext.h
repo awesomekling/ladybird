@@ -62,6 +62,10 @@ public:
     ~OpenGLContext();
 
     void make_current();
+    // For queries that do not depend on the drawing buffer, which is not allocated for them.
+    void make_current_without_drawing_buffer();
+    // Leaves the thread without a current context, so that another one can use the contexts it used.
+    static void release_current_thread();
 
     // Makes everything drawn so far visible to readers of the drawing buffer's surface.
     void flush_drawing_buffer();

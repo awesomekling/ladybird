@@ -11,6 +11,9 @@
 #include <Compositor/SkiaBackendContext.h>
 #include <Compositor/SkiaUtils.h>
 #include <Compositor/VideoFrameSkia.h>
+#ifdef USE_DIRECTX
+#    include <Compositor/WebGLPreparation.h>
+#endif
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ColorSpace.h>
 #include <LibGfx/DecodedImageFrame.h>
@@ -89,7 +92,14 @@ CanvasHost::~CanvasHost() = default;
 
 bool CanvasHost::create_webgl_context(Compositing::CanvasId canvas_id, OpenGLContext::WebGLVersion version, OpenGLContext::DrawingBufferOptions options, Gfx::IntSize size)
 {
+#ifdef USE_DIRECTX
+    WebGLPreparation::wait_until_done();
+#endif
     auto gl_context = OpenGLContext::create(m_skia_backend_context, version, options);
+#ifdef USE_DIRECTX
+    if (!gl_context && WebGLPreparation::let_go_of_display())
+        gl_context = OpenGLContext::create(m_skia_backend_context, version, options);
+#endif
     if (!gl_context)
         return false;
     gl_context->set_size(size);

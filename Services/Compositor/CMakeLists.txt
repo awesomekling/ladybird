@@ -50,7 +50,7 @@ if (HAS_FONTCONFIG)
 endif()
 
 if (HAS_DIRECTX)
-    target_sources(compositorservice PRIVATE Direct3DCompletionFence.cpp ShaderCache.cpp ShaderWarmUp.cpp SkiaDirect3DMemoryAllocator.cpp)
+    target_sources(compositorservice PRIVATE Direct3DCompletionFence.cpp ShaderCache.cpp ShaderWarmUp.cpp SkiaDirect3DMemoryAllocator.cpp WebGLPreparation.cpp)
     target_link_libraries(compositorservice PRIVATE LibCrypto LibFileSystem LibThreading)
 endif()
 

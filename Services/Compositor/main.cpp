@@ -203,6 +203,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto compositor_state = Compositor::CompositorState::create(move(skia_backend_context), enable_test_mode);
     TRY(compositor_state->connect_to_browser(mach_server_name, gpu_device_identity, gpu_render_node));
+#if defined(USE_DIRECTX)
+    compositor_state->prepare_webgl();
+#endif
 
     if (stats_log)
         stats_log->start_sampling([](JsonObject& values) {

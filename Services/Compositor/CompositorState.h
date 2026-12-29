@@ -22,6 +22,9 @@
 #include <Compositor/SkiaBackendContext.h>
 #include <Compositor/SkiaPainter.h>
 #include <Compositor/VSyncScheduler.h>
+#ifdef USE_DIRECTX
+#    include <Compositor/WebGLPreparation.h>
+#endif
 #include <LibCompositing/Forward.h>
 #include <LibCompositing/Types.h>
 #include <LibCore/Forward.h>
@@ -44,6 +47,11 @@ public:
 
     // Takes over the connection to the Browser that this process was started with, and tells the Browser of the GPU.
     ErrorOr<void> connect_to_browser(StringView mach_server_name, Optional<Gfx::GpuDeviceIdentity> const&, Optional<Gfx::DrmRenderNode> const&);
+
+#ifdef USE_DIRECTX
+    // Has the first WebGL contexts of pages wait for less, and WebContent wait for none.
+    void prepare_webgl();
+#endif
 
     RefPtr<Gfx::SkiaBackendContext> skia_backend_context() const { return m_skia_backend_context; }
 
@@ -108,6 +116,7 @@ private:
     RefPtr<Core::Timer> m_gpu_completion_timer;
 #ifdef USE_DIRECTX
     OwnPtr<Direct3DCompletionFence> m_gpu_completion_fence;
+    OwnPtr<WebGLPreparation> m_webgl_preparation;
 #endif
 
     // The logic of the compositor, which is Rust (compositor_core): the contexts, their scrolling and input, and when and
