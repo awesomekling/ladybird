@@ -12,6 +12,7 @@
 use ak::ZoneVec;
 
 use super::Codegen;
+use super::InputValue;
 use super::call::ConstantField;
 use super::call::Field;
 use super::call::NewMemory;
@@ -33,11 +34,13 @@ use crate::snapshot::CellSlot;
 use crate::snapshot::CellSlotHolds;
 use crate::snapshot::SampleSlot;
 
+#[derive(Clone, Copy)]
 pub(super) enum Initialization {
     /// The allocation already stored the constant.
     Absorbed,
-    /// The named property is still inline.
-    Inline,
+    /// The named property is still inline. A fresh store uses a value
+    /// available at allocation with no intervening calls.
+    Inline { fresh: bool },
 }
 
 /// The runtime call that allocates what an allocation node allocates.
@@ -184,10 +187,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             };
             fields.push((info.plain_inline_storage_offset + 8 * index, 8, Field::Value(value)));
         }
+        // In the initial run of stores, only CellAddress may intervene.
+        // Every stored value was live during the allocation or is the
+        // object itself. Even if the allocating call collected at its end
+        // and made the object old, those values are old too.
+        let mut consecutive = rest.iter().filter(|&&id| self.graph.node(id).op != Op::CellAddress);
         for (offset, initialization, _) in initialized.clone() {
+            let fresh = consecutive.next() == Some(&initialization);
             let kind = match last_initialization(offset) {
                 Some((_, _, Some(_))) => Initialization::Absorbed,
-                _ => Initialization::Inline,
+                _ => Initialization::Inline { fresh },
             };
             self.initializations.insert(initialization, kind);
         }
@@ -305,15 +314,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let storage = self.pinned.scratch;
         // A computed key can move the named properties out of line, but
         // only after the initializers right after the allocation.
-        let inline_storage = match self.initializations.get(&node) {
-            Some(Initialization::Absorbed) => return Ok(()),
-            Some(Initialization::Inline) => true,
-            None => false,
-        };
+        let initialization = self.initializations.get(&node).copied();
+        if matches!(initialization, Some(Initialization::Absorbed)) {
+            return Ok(());
+        }
         let object = self.cell_address_of(node, storage, 2);
-        let slot = if inline_storage {
+        let slot = if let Some(Initialization::Inline { fresh }) = initialization {
             let offset = u64::from(self.runtime.object_allocation.plain_inline_storage_offset) + 8 * u64::from(offset);
-            Address::new(object, super::checked_i32(offset)?)
+            let offset = super::checked_i32(offset)?;
+            if fresh {
+                let slot = self.masm.new_cell(object).at(offset);
+                match self.input_value(node, 1) {
+                    InputValue::Constant(bits) => self.store_value(&slot, bits),
+                    InputValue::Register(value) => self.masm.store64(&slot, value),
+                }
+                return Ok(());
+            }
+            Address::new(object, offset)
         } else {
             self.load_named_property_slot(object, storage, offset)?
         };
