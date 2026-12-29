@@ -35,5 +35,10 @@ jit.compile(counter);
 // CHECK-NEXT: osr entry at pc [[NEXT]]: [[RESUME]]
 // CHECK-PASS: dead code elimination
 // CHECK-NOT: EmptyToUndefined
+// CHECK: [[BOXED:v[0-9]+]] = BoxInt32
+// CHECK-NEXT: StoreSlot l0 ([[BOXED]])
+// CHECK-NEXT: Suspend
+// CHECK-NEXT: Return ([[BOXED]])
+// CHECK-NOT: EmptyToUndefined
 
 console.log([...counter(3)].join());

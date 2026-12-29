@@ -381,6 +381,7 @@ fn unbox_phis(
     let mut replacements = Replacements::new(graph, work);
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
     let mut uses = ZoneVec::new_in(work);
+    let mut stores = ZoneVec::new_in(work);
     for (block_index, block) in graph.blocks.iter().enumerate() {
         for &user in block.phis.iter().chain(&block.body).chain(&block.control) {
             let user_node = graph.node(user);
@@ -394,10 +395,11 @@ fn unbox_phis(
                     removed.insert(user.index());
                     break;
                 }
-                if (user_node.op == Op::Phi && is_candidate(&candidates, user))
-                    || user_node.op == unboxed.box_op
-                    || matches!(user_node.op, Op::StoreSlot { .. })
-                {
+                if matches!(user_node.op, Op::StoreSlot { .. }) {
+                    stores.push((user, input, BlockId::from_index(block_index)));
+                    break;
+                }
+                if (user_node.op == Op::Phi && is_candidate(&candidates, user)) || user_node.op == unboxed.box_op {
                     break;
                 }
                 // Phi inputs and refinements on a branch edge need the
@@ -425,6 +427,15 @@ fn unbox_phis(
             }
         }
         graph.nodes[user.index()].inputs[index] = *boxed;
+    }
+    // StoreSlot can box its input itself. If we already have to box it
+    // in this block (e.g. to yield it), use the same value for both.
+    for (store, input, at) in stores {
+        if let Some(&(boxed, block)) = boxes.get(&input)
+            && block == at
+        {
+            graph.nodes[store.index()].inputs[0] = boxed;
+        }
     }
     for &(boxed, block) in boxes.values() {
         // Refinements must stay at the start of their blocks.
