@@ -59,6 +59,7 @@ mod entry {
     use libipc_rust::startup_transport::take_over_startup_transport;
     use std::ffi::CString;
     use std::path::{Path, PathBuf};
+    use std::rc::Rc;
 
     use crate::curl_sys::{CURL_GLOBAL_DEFAULT, CURLE_OK, curl_global_init};
     use crate::resource_substitution::ResourceSubstitutionMap;
@@ -233,6 +234,14 @@ mod entry {
                 .ok()
                 .flatten()
         });
+        if let Some(disk_cache) = &disk_cache {
+            disk_cache.set_write_in_background(Rc::new(|write, written| {
+                let write = tokio::task::spawn_blocking(write);
+                tokio::task::spawn_local(async move {
+                    written(write.await.unwrap_or_else(|error| Err(std::io::Error::other(error))));
+                });
+            }));
+        }
         let disk_cache_directory = disk_cache
             .as_ref()
             .map(|disk_cache| path_bytes(disk_cache.cache_directory()));

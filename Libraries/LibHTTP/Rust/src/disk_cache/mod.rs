@@ -146,6 +146,11 @@ pub struct CacheHasOpenEntry;
 /// Runs a function later, once whatever is running now is done.
 pub type DeferredInvoke = Box<dyn Fn(Box<dyn FnOnce()>)>;
 
+/// Runs a function that writes a file on another thread, and then gives its result to a function on this one.
+pub type WriteInBackground = Rc<dyn Fn(FileWrite, FileWritten)>;
+pub type FileWrite = Box<dyn FnOnce() -> std::io::Result<()> + Send>;
+pub type FileWritten = Box<dyn FnOnce(std::io::Result<()>)>;
+
 struct OpenCacheEntry {
     entry: Rc<OpenEntryState>,
     request: Weak<dyn CacheRequest>,
@@ -161,6 +166,8 @@ struct State {
     unblocked_requests: Vec<Weak<dyn CacheRequest>>,
 
     on_estimated_size_change: Option<Rc<dyn Fn()>>,
+
+    write_in_background: Option<WriteInBackground>,
 }
 
 struct Shared {
@@ -291,6 +298,7 @@ impl DiskCache {
                     requests_waiting_completion: HashMap::new(),
                     unblocked_requests: Vec::new(),
                     on_estimated_size_change: None,
+                    write_in_background: None,
                 }),
             }),
         }))
@@ -298,6 +306,16 @@ impl DiskCache {
 
     pub fn remove(mode: Mode, cache_root: &Path) {
         let _ = std::fs::remove_dir_all(Self::directory_for(mode, cache_root));
+    }
+
+    /// Has the files of entries written by `write_in_background` once their responses are complete, rather than by
+    /// whoever completes them. Creating a file can take many milliseconds where other software inspects each one.
+    pub fn set_write_in_background(&self, write_in_background: WriteInBackground) {
+        self.shared.state.borrow_mut().write_in_background = Some(write_in_background);
+    }
+
+    fn write_in_background(&self) -> Option<WriteInBackground> {
+        self.shared.state.borrow().write_in_background.clone()
     }
 
     pub fn mode(&self) -> Mode {

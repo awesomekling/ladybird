@@ -1727,21 +1727,6 @@ impl Request {
 
         if outcome == DiskCacheEntryOutcome::Incomplete {
             cache_entry_writer.remove_incomplete_entry();
-        } else if self.delivers_response_to_client()
-            && self.export.is_none()
-            && !self.response_body_was_filtered
-            && cache_entry_writer.body_size() >= page_size()
-        {
-            // The client may still be reading the response through its pipe, which this file doesn't replace.
-            if let Ok(body_file) = cache_entry_writer.flush_and_take_body_file(&self.request_headers) {
-                self.client
-                    .post(request_client::messages::RequestCachedBodyFileAvailable {
-                        request_id: self.request_id,
-                        fd: file_to_send(body_file.file),
-                        offset: body_file.offset,
-                        size: body_file.size,
-                    });
-            }
         } else {
             let _ = cache_entry_writer.flush(&self.request_headers);
         }

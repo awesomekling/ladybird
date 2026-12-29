@@ -6,8 +6,8 @@
 
 use std::cell::Cell;
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::{CACHE_VERSION, DiskCache, Error};
@@ -188,6 +188,7 @@ pub(super) struct OpenEntryState {
 // on disk is:
 //
 //     [CacheHeader][URL][ReasonPhrase][Data][CacheFooter]
+#[derive(Clone)]
 struct CacheEntry {
     disk_cache: DiskCache,
     open_state: Rc<OpenEntryState>,
@@ -256,16 +257,137 @@ impl CacheEntry {
 const ENTRY_IS_CLOSED: Error = Error::Message("Cache entry is closed");
 const ENTRY_HAS_BEEN_DELETED: Error = Error::Message("Cache entry has been deleted");
 
-/// A cache entry that a request is storing a response in. The entry closes when the response is flushed to it or
-/// anything fails, and nothing can be done with a closed entry. A writer that goes away while its entry is open
-/// removes what it wrote.
+/// How much of an entry is held in memory before it is written to its file.
+const MAXIMUM_BUFFERED_SIZE: usize = 1024 * 1024;
+
+/// The file of an entry that is being written. It has a temporary name until all of it is there.
+struct UnfinishedFile {
+    path: PathBuf,
+    temporary_path: PathBuf,
+
+    /// The file, once anything has been written to it.
+    file: Option<File>,
+    /// What comes after that, or everything if there is no file yet.
+    buffer: Vec<u8>,
+}
+
+impl UnfinishedFile {
+    fn new(path: PathBuf, temporary_path: PathBuf) -> Self {
+        Self {
+            path,
+            temporary_path,
+            file: None,
+            buffer: Vec::new(),
+        }
+    }
+
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        self.buffer.extend_from_slice(data);
+        if self.buffer.len() > MAXIMUM_BUFFERED_SIZE {
+            self.write_buffer_to_file()?;
+        }
+        Ok(())
+    }
+
+    fn write_buffer_to_file(&mut self) -> io::Result<()> {
+        let file = match &mut self.file {
+            Some(file) => file,
+            None => self.file.insert(create_new_file(&self.temporary_path)?),
+        };
+        file.write_all(&self.buffer)?;
+        self.buffer.clear();
+        Ok(())
+    }
+
+    /// Writes what is left, and gives the file its name. A file that this fails for is removed.
+    fn finish(mut self) -> io::Result<()> {
+        let result = self.write_buffer_to_file().and_then(|()| {
+            self.file = None;
+            std::fs::rename(&self.temporary_path, &self.path)
+        });
+        if result.is_err() {
+            self.remove();
+        }
+        result
+    }
+
+    fn remove(mut self) {
+        if self.file.take().is_some() {
+            let _ = std::fs::remove_file(&self.temporary_path);
+        }
+    }
+}
+
+fn create_new_file(path: &Path) -> io::Result<File> {
+    let _ = std::fs::remove_file(path);
+
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    options.open(path)
+}
+
+/// An entry whose file has everything, but may not be written yet.
+struct FinishedEntry {
+    entry: CacheEntry,
+    request_headers: HeaderList,
+    response_headers: HeaderList,
+    request_time: UnixDateTime,
+    response_time: UnixDateTime,
+    request_sent_stored_authorization: bool,
+}
+
+impl FinishedEntry {
+    /// Makes the entry one that requests find, now that its file was written, and closes it.
+    fn file_was_written(self, result: io::Result<()>) -> Result<(), Error> {
+        let result = result.map_err(Error::from).and_then(|()| self.create_index_entry());
+        self.entry.close_and_destroy_cache_entry();
+        result
+    }
+
+    fn create_index_entry(&self) -> Result<(), Error> {
+        // NB: The entry may have been deleted while its file was written.
+        if self.entry.is_marked_for_deletion() {
+            self.entry.remove();
+            return Err(ENTRY_HAS_BEEN_DELETED);
+        }
+
+        let created = self.entry.disk_cache.with_state(|state| {
+            state.index.create_entry(
+                &self.entry.cache_key,
+                &self.entry.vary_key,
+                &self.entry.url,
+                &self.request_headers,
+                &self.response_headers,
+                self.entry.cache_footer.data_size,
+                self.request_time,
+                self.response_time,
+                self.request_sent_stored_authorization,
+            )
+        });
+        if let Err(error) = created {
+            self.entry.remove();
+            return Err(error);
+        }
+
+        self.entry
+            .disk_cache
+            .remove_variants_exceeding_limit(&self.entry.cache_key, &self.entry.vary_key);
+        self.entry.disk_cache.remove_entries_exceeding_cache_limit();
+        Ok(())
+    }
+}
+
+/// A cache entry that a request is storing a response in. The entry closes once the response that was flushed to it is
+/// in its file, or when anything fails. Nothing can be done with a flushed or closed entry. A writer that goes away
+/// before that removes what it wrote.
 pub struct CacheEntryWriter {
     entry: CacheEntry,
 
-    file: Option<BufWriter<File>>,
-    temporary_path: Option<PathBuf>,
+    file: Option<UnfinishedFile>,
     response_headers: Option<HeaderList>,
-    data_offset: u64,
+    is_flushed: bool,
 
     request_time: UnixDateTime,
     response_time: UnixDateTime,
@@ -300,9 +422,8 @@ impl CacheEntryWriter {
                 cache_header,
             ),
             file: None,
-            temporary_path: None,
             response_headers: None,
-            data_offset: 0,
+            is_flushed: false,
             request_time,
             response_time: request_time,
             request_sent_stored_authorization: false,
@@ -317,6 +438,10 @@ impl CacheEntryWriter {
 
     pub(super) fn open_state(&self) -> &Rc<OpenEntryState> {
         &self.entry.open_state
+    }
+
+    fn can_write(&self) -> bool {
+        self.entry.is_open() && !self.is_flushed
     }
 
     pub fn cache_key(&self) -> &CacheDigest {
@@ -338,7 +463,7 @@ impl CacheEntryWriter {
         request_headers: &HeaderList,
         received_response_headers: &HeaderList,
     ) -> Result<(), Error> {
-        if !self.entry.is_open() {
+        if !self.can_write() {
             return Err(ENTRY_IS_CLOSED);
         }
 
@@ -400,37 +525,29 @@ impl CacheEntryWriter {
         temporary_name.push(".tmp");
         let temporary_path = cache_directory.join(temporary_name);
 
-        self.entry.path = Some(path);
-        self.temporary_path = Some(temporary_path.clone());
+        self.entry.path = Some(path.clone());
 
         // NB: We store a response that is already stale too, even one that has no validator to revalidate it with. A
         //     request whose cache mode is "force-cache" or "only-if-cached" uses a stored response "not paying
         //     attention to staleness". A history traversal is such a request, and it can only show the page as it was
         //     if the response is here.
 
-        let _ = std::fs::remove_file(&temporary_path);
-
-        let mut options = File::options();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
-        let mut file = BufWriter::new(options.open(&temporary_path)?);
-
-        self.entry.cache_header.write_to_stream(&mut file)?;
-        file.write_all(self.entry.url.as_bytes())?;
+        let mut start_of_file = Vec::new();
+        self.entry.cache_header.write_to_stream(&mut start_of_file)?;
+        start_of_file.extend_from_slice(self.entry.url.as_bytes());
         if let Some(reason_phrase) = reason_phrase {
-            file.write_all(reason_phrase.as_bytes())?;
+            start_of_file.extend_from_slice(reason_phrase.as_bytes());
         }
-        self.data_offset = CacheHeader::STORED_SIZE
-            + u64::from(self.entry.cache_header.url_size)
-            + u64::from(self.entry.cache_header.reason_phrase_size);
+
+        let mut file = UnfinishedFile::new(path, temporary_path);
+        file.write(&start_of_file)?;
         self.file = Some(file);
 
         Ok(())
     }
 
     pub fn write_data(&mut self, data: &[u8]) -> Result<(), Error> {
-        if !self.entry.is_open() {
+        if !self.can_write() {
             return Err(ENTRY_IS_CLOSED);
         }
 
@@ -451,7 +568,7 @@ impl CacheEntryWriter {
         }
 
         let result = match &mut self.file {
-            Some(file) => file.write_all(data).map_err(Error::from),
+            Some(file) => file.write(data).map_err(Error::from),
             None => Err(Error::Message("Cache entry has no status")),
         };
         if result.is_err() {
@@ -463,119 +580,62 @@ impl CacheEntryWriter {
         Ok(())
     }
 
-    /// Finishes the entry, which makes it one that requests find, and closes it.
+    /// Finishes the entry, which makes it one that requests find, and closes it. If the disk cache writes files in the
+    /// background, that happens once the file is written. The entry stays open until then, so requests for it wait.
     pub fn flush(&mut self, request_headers: &HeaderList) -> Result<(), Error> {
-        self.flush_impl(request_headers, false).map(|_| ())
-    }
-
-    /// Finishes and closes the entry as `flush()` does, and gives the file that has the stored body.
-    pub fn flush_and_take_body_file(&mut self, request_headers: &HeaderList) -> Result<CacheEntryBodyFile, Error> {
-        self.flush_impl(request_headers, true)?
-            .ok_or(Error::Message("Cache entry has no body file"))
-    }
-
-    fn flush_impl(
-        &mut self,
-        request_headers: &HeaderList,
-        take_body_file: bool,
-    ) -> Result<Option<CacheEntryBodyFile>, Error> {
-        if !self.entry.is_open() {
+        if !self.can_write() {
             return Err(ENTRY_IS_CLOSED);
         }
 
-        let result = self.finish_file_and_create_index_entry(request_headers, take_body_file);
-        self.entry.close_and_destroy_cache_entry();
-        result
-    }
-
-    fn finish_file_and_create_index_entry(
-        &mut self,
-        request_headers: &HeaderList,
-        take_body_file: bool,
-    ) -> Result<Option<CacheEntryBodyFile>, Error> {
         if self.entry.is_marked_for_deletion() {
-            self.remove_incomplete_temporary_file();
+            self.remove_incomplete_entry();
             return Err(ENTRY_HAS_BEEN_DELETED);
         }
-        let (Some(path), Some(temporary_path), Some(mut file), Some(response_headers)) = (
-            self.entry.path.clone(),
-            self.temporary_path.clone(),
-            self.file.take(),
-            self.response_headers.take(),
-        ) else {
-            self.remove_incomplete_temporary_file();
-            return Err(Error::Message("Cache entry has no status"));
-        };
 
         self.entry.cache_footer.header_hash = self.entry.cache_header.hash();
+        let mut footer = Vec::new();
+        self.entry.cache_footer.write_to_stream(&mut footer)?;
 
-        let moved = self
-            .entry
-            .cache_footer
-            .write_to_stream(&mut file)
-            .and_then(|()| file.flush())
-            .and_then(|()| {
-                drop(file);
-                std::fs::rename(&temporary_path, &path)
-            });
-        if let Err(error) = moved {
-            self.remove_incomplete_temporary_file();
-            return Err(error.into());
-        }
+        let (Some(mut file), Some(response_headers)) = (self.file.take(), self.response_headers.take()) else {
+            self.remove_incomplete_entry();
+            return Err(Error::Message("Cache entry has no status"));
+        };
+        file.buffer.extend_from_slice(&footer);
 
-        let body_file = if take_body_file {
-            Some(CacheEntryBodyFile {
-                file: File::open(&path)?,
-                offset: self.data_offset,
-                size: self.entry.cache_footer.data_size,
-            })
-        } else {
-            None
+        self.is_flushed = true;
+        let finished_entry = FinishedEntry {
+            entry: self.entry.clone(),
+            request_headers: request_headers.clone(),
+            response_headers,
+            request_time: self.request_time,
+            response_time: self.response_time,
+            request_sent_stored_authorization: self.request_sent_stored_authorization,
         };
 
-        let created = self.entry.disk_cache.with_state(|state| {
-            state.index.create_entry(
-                &self.entry.cache_key,
-                &self.entry.vary_key,
-                &self.entry.url,
-                request_headers,
-                &response_headers,
-                self.entry.cache_footer.data_size,
-                self.request_time,
-                self.response_time,
-                self.request_sent_stored_authorization,
-            )
-        });
-        if let Err(error) = created {
-            self.entry.remove();
-            return Err(error);
-        }
-
-        self.entry
-            .disk_cache
-            .remove_variants_exceeding_limit(&self.entry.cache_key, &self.entry.vary_key);
-        self.entry.disk_cache.remove_entries_exceeding_cache_limit();
-
-        Ok(body_file)
+        let Some(write_in_background) = self.entry.disk_cache.write_in_background() else {
+            return finished_entry.file_was_written(file.finish());
+        };
+        write_in_background(
+            Box::new(move || file.finish()),
+            Box::new(move |result| {
+                let _ = finished_entry.file_was_written(result);
+            }),
+        );
+        Ok(())
     }
 
     /// Gives up on the entry: removes what was written to it, and closes it.
     pub fn remove_incomplete_entry(&mut self) {
-        self.remove_incomplete_temporary_file();
+        if let Some(file) = self.file.take() {
+            file.remove();
+        }
         self.entry.close_and_destroy_cache_entry();
-    }
-
-    fn remove_incomplete_temporary_file(&self) {
-        let Some(temporary_path) = &self.temporary_path else {
-            return;
-        };
-        let _ = std::fs::remove_file(temporary_path);
     }
 }
 
 impl Drop for CacheEntryWriter {
     fn drop(&mut self) {
-        if self.entry.is_open() {
+        if self.can_write() {
             self.remove_incomplete_entry();
         }
     }

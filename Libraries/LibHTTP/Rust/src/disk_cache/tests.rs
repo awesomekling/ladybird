@@ -1629,23 +1629,91 @@ mod disk_cache {
         assert!(open_cache_entry(&disk_cache, &request, url, &english).is_some());
     }
 
+    /// Has the cache leave the files of entries to `write_next_file()`.
+    fn write_files_later(disk_cache: &DiskCache) -> Rc<RefCell<Vec<(FileWrite, FileWritten)>>> {
+        let files = Rc::new(RefCell::new(Vec::new()));
+        disk_cache.set_write_in_background(Rc::new({
+            let files = Rc::clone(&files);
+            move |write, written| files.borrow_mut().push((write, written))
+        }));
+        files
+    }
+
+    fn write_next_file(files: &RefCell<Vec<(FileWrite, FileWritten)>>) {
+        let (write, written) = files.borrow_mut().remove(0);
+        written(std::thread::spawn(write).join().unwrap());
+    }
+
     #[test]
-    fn flush_returns_readable_body_file() {
-        let disk_cache = TestDiskCache::new("flush_returns_readable_body_file");
+    fn requests_wait_for_an_entry_whose_file_is_written_in_the_background() {
+        let disk_cache = TestDiskCache::new("requests_wait_for_an_entry_whose_file_is_written_in_the_background");
+        let files = write_files_later(&disk_cache);
         let (_, request) = create_request();
+        let (waiting_test_request, waiting_request) = create_request();
 
         let url = "https://example.com/script.js";
         let request_headers = create_cacheable_request_headers();
         let response_headers = create_cacheable_response_headers();
 
-        let mut writer = create_cache_entry(&disk_cache, &request, url, &request_headers);
-        writer
-            .write_status_and_reason(200, Some("OK"), &request_headers, &response_headers)
-            .unwrap();
-        writer.write_data(b"console.log('hello');").unwrap();
+        // One body fits in the buffer, and the other one does not.
+        for body_size in [5, 3 * 1024 * 1024 + 1] {
+            let body = vec![b'a'; body_size];
+            let mut writer = create_cache_entry(&disk_cache, &request, url, &request_headers);
+            writer
+                .write_status_and_reason(200, Some("OK"), &request_headers, &response_headers)
+                .unwrap();
+            for chunk in body.chunks(64 * 1024) {
+                writer.write_data(chunk).unwrap();
+            }
+            writer.flush(&request_headers).unwrap();
+            assert!(writer.write_data(b"more").is_err());
+            drop(writer);
 
-        let body_file = writer.flush_and_take_body_file(&request_headers).unwrap();
-        assert_eq!(read_body(&body_file), b"console.log('hello');");
+            let open = || {
+                disk_cache.open_entry(
+                    &waiting_request,
+                    &test_partition(),
+                    url,
+                    b"GET",
+                    &request_headers,
+                    CacheMode::Default,
+                    OpenMode::Read,
+                )
+            };
+            assert!(matches!(open(), Err(CacheHasOpenEntry)));
+            let times_unblocked = waiting_test_request.unblocked_count.get();
+
+            write_next_file(&files);
+            disk_cache.run_deferred_functions();
+            assert_eq!(waiting_test_request.unblocked_count.get(), times_unblocked + 1);
+
+            let body_file = open().unwrap().unwrap().take_body_file().unwrap();
+            assert_eq!(read_body(&body_file), body);
+        }
+    }
+
+    #[test]
+    fn an_entry_deleted_while_its_file_is_written_is_not_found() {
+        let disk_cache = TestDiskCache::new("an_entry_deleted_while_its_file_is_written_is_not_found");
+        let files = write_files_later(&disk_cache);
+        let (_, request) = create_request();
+
+        let url = "https://example.com/script.js";
+        let request_headers = create_cacheable_request_headers();
+        store_cache_entry(
+            &disk_cache,
+            &request,
+            url,
+            &request_headers,
+            &create_cacheable_response_headers(),
+            b"hello",
+        );
+
+        disk_cache.invalidate(&test_partition(), url);
+        write_next_file(&files);
+
+        assert!(open_cache_entry(&disk_cache, &request, url, &request_headers).is_none());
+        assert_eq!(std::fs::read_dir(disk_cache.cache_directory()).unwrap().count(), 0);
     }
 
     #[test]
@@ -1663,7 +1731,11 @@ mod disk_cache {
             .unwrap();
         writer.write_data(b"console.log('old');").unwrap();
 
-        let old_body_file = writer.flush_and_take_body_file(&request_headers).unwrap();
+        writer.flush(&request_headers).unwrap();
+        let old_body_file = open_cache_entry(&disk_cache, &request, url, &request_headers)
+            .unwrap()
+            .take_body_file()
+            .unwrap();
         assert_eq!(read_body(&old_body_file), b"console.log('old');");
 
         store_cache_entry(
