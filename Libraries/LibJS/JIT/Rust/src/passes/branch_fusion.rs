@@ -21,10 +21,11 @@
 //! is a constant or a branch before it decides it, so that its comparison
 //! fuses with the branch there. So does a block that only branches on a
 //! boolean from before its one predecessor jumps to it, like one that follows
-//! an inlined call.
+//! an inlined call. A truthiness test on a tagged phi can also move to
+//! its predecessors if at most one still needs the test.
 
 use super::edit;
-use crate::code::Repr;
+use super::simplify::constant_truthiness;
 use crate::ir::Block;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
@@ -89,11 +90,14 @@ fn count_boolean_branch_uses<'w>(graph: &Graph, work: &'w Zone) -> ZoneVec<'w, u
     uses
 }
 
-/// The truth of `condition` in `block`, if a branch on it decides it there:
+/// The truth of `condition` in `block`, if constant or a branch decides it there:
 /// a branch on it that one side reaches `block` from, through blocks of one
 /// predecessor each (like the true side of an `||`, which tests the same
 /// boolean again where the paths join).
 fn decided_truth(graph: &Graph, block: BlockId, condition: NodeId) -> Option<bool> {
+    if let Some(bits) = graph.constant_value(condition) {
+        return constant_truthiness(bits, graph.node(condition).repr?);
+    }
     let mut block = block;
     // NB: Blocks of one predecessor each form a cycle only where no entry
     //     reaches them, so a walk longer than the blocks gives up.
@@ -103,7 +107,7 @@ fn decided_truth(graph: &Graph, block: BlockId, condition: NodeId) -> Option<boo
         };
         let control = graph.control(*predecessor);
         if let Op::Branch {
-            condition: BranchCondition::Bool,
+            condition: BranchCondition::Bool | BranchCondition::Truthy,
             if_true,
             if_false,
         } = control.op
@@ -117,19 +121,17 @@ fn decided_truth(graph: &Graph, block: BlockId, condition: NodeId) -> Option<boo
     None
 }
 
-/// Makes the predecessors of each block that only branches on a phi of
-/// booleans, which nothing else uses, branch on their input of the phi
-/// themselves (through a new block on each edge, which jumps on), or jump
-/// to the target of a constant one or one that a branch decides. The one
-/// predecessor of a block without phis branches on the boolean itself.
-fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool {
+/// A block that only branches on a single-use phi hands the branch to
+/// each predecessor, on its own input of the phi. Where that decides the
+/// branch, the predecessor jumps to the target directly. A block without
+/// phis can hand its branch to its sole predecessor.
+fn thread_truth_tests(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool {
     let block_count = graph.blocks.len();
     // NB: A block whose jump becomes a branch gets the two blocks of its edges. It then jumps nowhere, so it gets
     //     no more.
     let mut new_blocks: ZoneVec<Option<[BlockId; 2]>> = ZoneVec::from_elem_in(None, block_count, work);
     let mut threaded = ZoneBitSet::new_in(block_count, work);
-    let mut predecessors = ZoneVec::new_in(work);
-    let mut inputs = ZoneVec::new_in(work);
+    let mut incoming = ZoneVec::new_in(work);
     // Work backwards: threading a branch across a jump can expose a branch on a boolean phi.
     for block in (0..block_count).rev() {
         let data = &graph.blocks[block];
@@ -137,7 +139,7 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
             continue;
         };
         let Op::Branch {
-            condition: BranchCondition::Bool,
+            condition: test @ (BranchCondition::Bool | BranchCondition::Truthy),
             if_true,
             if_false,
         } = graph.node(control).op
@@ -145,11 +147,11 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
             continue;
         };
         let condition = graph.node(control).inputs[0];
-        match data.phis.as_slice() {
-            [phi] if *phi == condition && uses[phi.index()] == 1 => inputs.assign(&graph.node(*phi).inputs),
-            [] if data.predecessors.len() == 1 => inputs.assign(&[condition]),
+        let inputs = match data.phis.as_slice() {
+            [phi] if *phi == condition && uses[phi.index()] == 1 => graph.node(*phi).inputs.as_slice(),
+            [] if data.predecessors.len() == 1 => core::slice::from_ref(&condition),
             _ => continue,
-        }
+        };
         let block_id = BlockId::from_index(block);
         let jumps_here = |predecessor: &BlockId| {
             graph.control(*predecessor).op == Op::Jump { target: block_id } && predecessor.index() < block
@@ -162,12 +164,15 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
         {
             continue;
         }
-        predecessors.assign(&data.predecessors);
-        for (predecessor, input) in predecessors.iter().copied().zip(inputs.iter().copied()) {
-            let truth = (graph.node(input).repr == Some(Repr::Bool))
-                .then(|| graph.constant_value(input).map(|bits| bits != 0))
-                .flatten()
-                .or_else(|| decided_truth(graph, predecessor, input));
+        incoming.clear();
+        for (&predecessor, &input) in data.predecessors.iter().zip(inputs) {
+            incoming.push((predecessor, input, decided_truth(graph, predecessor, input)));
+        }
+        // Do not duplicate the type dispatch and helper of a tagged test.
+        if test == BranchCondition::Truthy && incoming.iter().filter(|(_, _, truth)| truth.is_none()).nth(1).is_some() {
+            continue;
+        }
+        for &(predecessor, input, truth) in &incoming {
             let predecessor_control = graph.control_id(predecessor);
             if let Some(truth) = truth {
                 let target = if truth { if_true } else { if_false };
@@ -176,7 +181,7 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
                 continue;
             }
             // A single predecessor can take over the branch and both of its edges.
-            if predecessors.len() == 1 {
+            if incoming.len() == 1 {
                 graph.blocks[predecessor.index()].control = Some(control);
                 graph.nodes[control.index()].inputs.assign(&[input]);
                 for target in [if_true, if_false] {
@@ -198,7 +203,7 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
             });
             let data = &mut graph.nodes[predecessor_control.index()];
             data.op = Op::Branch {
-                condition: BranchCondition::Bool,
+                condition: test,
                 if_true: edges[0],
                 if_false: edges[1],
             };
@@ -268,23 +273,25 @@ fn add_predecessor(graph: &mut Graph, target: BlockId, predecessor: BlockId, lik
 }
 
 pub fn run(graph: &mut Graph, work: &Zone) {
-    let has_bool_branch = graph.blocks.iter().any(|block| {
-        block.control.is_some_and(|control| {
-            matches!(
-                graph.node(control).op,
-                Op::Branch {
-                    condition: BranchCondition::Bool,
-                    ..
-                }
-            )
+    let can_fuse = graph.blocks.iter().any(|block| {
+        block.control.is_some_and(|control| match graph.node(control).op {
+            Op::Branch {
+                condition: BranchCondition::Bool,
+                ..
+            } => true,
+            Op::Branch {
+                condition: BranchCondition::Truthy,
+                ..
+            } => block.body.is_empty() && block.phis.as_slice() == graph.node(control).inputs.as_slice(),
+            _ => false,
         })
     });
-    if !has_bool_branch {
+    if !can_fuse {
         return;
     }
     // NB: Threading moves the uses of each phi's inputs to the branches.
     let mut uses = count_uses(graph, work);
-    if thread_boolean_branches(graph, &uses, work) {
+    if thread_truth_tests(graph, &uses, work) {
         // NB: Fusion removes comparisons whose uses are all branches, so it
         //     counts them again, without the blocks threading dropped.
         uses = count_uses(graph, work);

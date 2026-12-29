@@ -75,3 +75,26 @@ if (repeated(0n, 1) !== 7 || repeated(Symbol(), 1) !== 13 || repeated("x", 0) !=
 // CHECK: BranchTruthy ([[X:v\d+]])
 // CHECK: BranchTruthy
 // CHECK-NOT: BranchTruthy ([[X]])
+
+// When the left operand is truthy, the test after the join is redundant.
+function threadOr(a) {
+    let count = 0;
+    for (let i = 0; i < a.length; ++i) {
+        const x = a[i] || a[2];
+        if (x) ++count;
+    }
+    return count;
+}
+const entries = [null, true, Symbol(), 0n, -1n, "", "a", {}];
+jit.prepare(threadOr);
+for (let i = 0; i < 10; ++i) threadOr(entries);
+jit.compile(threadOr);
+if (threadOr(entries) !== 8 || threadOr([false, {}, null, 2n]) !== 2) throw new Error("wrong count");
+
+// CHECK-FUNCTION: threadOr
+// CHECK-PASS: branch fusion
+// CHECK: [[FALLBACK:v\d+]] = LoadElementAt Packed
+// CHECK: [[VALUE:v\d+]] = LoadElementAt Packed
+// CHECK: BranchTruthy ([[VALUE]])
+// CHECK-NOT: Phi
+// CHECK: BranchTruthy ([[FALLBACK]])
