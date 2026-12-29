@@ -1490,6 +1490,15 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         // CVTSI2SD preserves the upper half of the destination. Take it from the original
         // double, which the integer already depends on, to avoid a dependency on FP_SCRATCH.
         self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
+        if nan == fail {
+            // Compare all the bits of the round trip, including the sign of
+            // zero. The upper lanes match by construction, and no integer
+            // converts to a NaN.
+            self.assembler.xorpd(FP_SCRATCH, src);
+            self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
+            self.assembler.jcc(Cond::NotEqual, fail);
+            return;
+        }
         self.assembler.ucomisd(FP_SCRATCH, src);
         // Unordered operands set the zero flag too, so only ordered ones are not equal.
         self.assembler.jcc(Cond::NotEqual, fail);

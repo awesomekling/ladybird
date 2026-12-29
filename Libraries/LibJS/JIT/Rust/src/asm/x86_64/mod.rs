@@ -1351,6 +1351,11 @@ impl<'a> Assembler<'a> {
         self.sse_rr(Prefix::OperandSize, false, &[0x0f, 0x57], dst.0, src.0);
     }
 
+    /// `ptest lhs, rhs`: sets ZF if no bit is set in both operands.
+    pub fn ptest(&mut self, lhs: Fpr, rhs: Fpr) {
+        self.sse_rr(Prefix::OperandSize, false, &[0x0f, 0x38, 0x17], lhs.0, rhs.0);
+    }
+
     pub fn orpd(&mut self, dst: Fpr, src: Fpr) {
         self.sse_rr(Prefix::OperandSize, false, &[0x0f, 0x56], dst.0, src.0);
     }

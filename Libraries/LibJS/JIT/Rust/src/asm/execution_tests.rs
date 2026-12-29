@@ -1468,7 +1468,11 @@ fn double_conversions() {
 
     let code = assemble(|masm| {
         let fail = masm.new_label();
-        masm.branch_convert_double_to_int32(RAX, XMM0, fail);
+        // Leave nonzero bits above the scalar. Only the low 64 bits
+        // should matter when comparing the double with its round trip.
+        masm.load_imm128(XMM1, (u128::MAX << 64) | u128::from(1.0f64.to_bits()));
+        masm.mul_double(XMM1, XMM1, XMM0);
+        masm.branch_convert_double_to_int32(RAX, XMM1, fail);
         masm.move_imm64(RDX, 0);
         masm.ret();
         masm.bind(fail);
