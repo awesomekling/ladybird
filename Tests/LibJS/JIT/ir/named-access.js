@@ -98,3 +98,21 @@ if (pair.x !== 2 || pair.y !== 1) throw new Error("failed to swap fields");
 // CHECK-NEXT: [[Y:v\d+]] = LoadNamed +1 ([[O]], [[S]])
 // CHECK-NEXT: StoreNamed +0 ([[O]], [[Y]], [[S]])
 // CHECK-NEXT: StoreNamed +1 ([[O]], [[X]], [[S]])
+
+function increment(o) {
+    o.x++;
+}
+const counter = { x: 0 };
+jit.prepare(increment);
+for (let i = 0; i < 10; ++i) increment(counter);
+jit.compile(increment);
+increment(counter);
+if (counter.x !== 11) throw new Error("failed to increment field");
+
+// CHECK-FUNCTION: increment
+// CHECK-PASS: frame initialization
+// CHECK: [[S:v\d+]]:pointer = LoadNamedStorage ([[O:v\d+]],
+// CHECK-NEXT: [[X:v\d+]] = LoadNamed +0 ([[O]], [[S]])
+// CHECK-NEXT: CheckInt32 ([[X]])
+// CHECK: Int32Add
+// CHECK: StoreNamed +0 ([[O]], {{v\d+}}, [[S]])

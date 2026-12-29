@@ -1273,7 +1273,8 @@ define_ops! {
             descriptor: &'static DirectGetter,
         },
         /// The property storage of the object in input 0 at the cell address
-        /// in input 1. Shared only by consecutive accesses to the same object.
+        /// in input 1. Shared by accesses to the same object with no calls
+        /// or effects in between.
         LoadNamedStorage,
         /// Loads the named property at `offset` of the object in input 0. Exits
         /// if the property holds an accessor, unless checks before it ensure

@@ -449,9 +449,8 @@ fn fold_initial_additions(graph: &mut Graph, block: BlockId, position: usize, ob
     }
 }
 
-/// Consecutive reads and writes of existing properties cannot move or
-/// replace the object's storage. Leave the owner on every access. Only
-/// the first pair needs to insert a load, later pairs reuse it as well.
+/// Share the storage of two accesses to existing properties. Leave the
+/// owner on every access. Only the first pair needs to insert a load.
 fn share_named_storage(graph: &mut Graph, first: NodeId, second: NodeId) -> Option<NodeId> {
     let [object, .., address] = graph.node(first).inputs[..] else {
         return None;
@@ -483,6 +482,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     let mut body = ZoneVec::new_in(work);
     for index in 0..graph.blocks.len() {
         let mut copied = 0;
+        let mut last_named = None;
         if let Some(control) = graph.blocks[index].control {
             put_constant_last(graph, control);
         }
@@ -494,11 +494,19 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
-                (Op::LoadNamed { .. } | Op::StoreNamed { .. }, Op::LoadNamed { .. } | Op::StoreNamed { .. }) => {
-                    if let Some(storage) = share_named_storage(graph, input, user) {
-                        body.extend_from_slice(&graph.blocks[index].body[copied..position]);
+                (Op::LoadNamed { .. } | Op::StoreNamed { .. }, _) => {
+                    // A read-modify-write often has checks and arithmetic in
+                    // between. Nothing may move or replace the storage.
+                    if let Some(first) = last_named.replace(position)
+                        && block.body[first + 1..position].iter().all(|&id| {
+                            let properties = graph.node(id).op.properties();
+                            !properties.is_call && properties.has_no_effects()
+                        })
+                        && let Some(storage) = share_named_storage(graph, block.body[first], input)
+                    {
+                        body.extend_from_slice(&graph.blocks[index].body[copied..first]);
                         body.push(storage);
-                        copied = position;
+                        copied = first;
                     }
                     continue;
                 }

@@ -228,7 +228,7 @@ names every op.
 | AssumeLegacyArgumentsUnread | After an instruction whose calls may run code reading the legacy `arguments` of inlined frames; escape analysis makes it an `AssumeValid` or removes it (section 4, "Legacy arguments"). |
 | **Object memory** | |
 | LoadNamed | A named property at an offset; exits for accessors, unless the shape check of its object input ensures that it `holds_data` (the own property is writable in the checked shape, and accessor properties never are). Loads from prototypes always check: no check guards their constant object as an input, so they could move above their guards. |
-| LoadNamedStorage | The property storage pointer shared by adjacent loads and stores of existing properties on the same object. |
+| LoadNamedStorage | The property storage pointer shared by loads and stores of existing properties on the same object. |
 | StoreNamed | Stores an existing named property. Exits for accessors unless it `holds_data` like a `LoadNamed`. |
 | StoreBoxedDoubleNamed | A `StoreNamed` to a known data property that boxes its float64 input directly into the slot. |
 | AddNamed | Adds a property to a fresh object. For consecutive additions to the same object, only the last stores the new shape. |
@@ -345,9 +345,9 @@ accesses of DataViews for their view. Where the access only needs to keep the ow
 `InputConstraint::Anywhere` leaves it wherever it is. Appending and popping also update the
 object's length, so they need its address in a register.
 
-Adjacent `LoadNamed` and `StoreNamed` operations can share a `LoadNamedStorage` once instruction fusion
-has established that nothing can move or replace the storage between them. They keep the owning object
-as their first input.
+`LoadNamed` and `StoreNamed` operations can share a `LoadNamedStorage` within a block if the instructions
+between them have no effects and make no calls. This covers the checks and arithmetic in a property
+increment. Each access keeps the owning object as its first input.
 
 The verifier rejects other uses of `LoadNamedStorage`, `LoadElementsStorage` and `TypedArrayDataAddress`, and accesses
 without their owner. A new op whose result is a derived address needs both the owner input on
