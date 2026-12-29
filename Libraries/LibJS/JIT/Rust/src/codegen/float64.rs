@@ -40,16 +40,34 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// `CheckNumber`: the double of a tagged number, which exits for other
     /// values.
-    pub(in crate::codegen) fn emit_check_number(&mut self, node: NodeId) {
+    pub(in crate::codegen) fn emit_check_number(&mut self, node: NodeId, index: usize) {
         let (input, output) = (self.input(node, 0), self.float_output(node));
-        let (other, done) = (self.masm.new_label(), self.masm.new_short_label());
+        let paired = self.paired_number.take();
+        let other = self.masm.new_label();
+        let done = paired.unwrap_or_else(|| self.masm.new_short_label());
         // Every non-double is a NaN as a double. Ordered doubles skip the int32 conversion,
         // int32 values fall through it, and only the other NaNs need the deferred check.
         let load = self.pending_tagged_load.take();
         if let Some(address) = load {
             self.masm.load_double(output, &address);
-        } else {
+        } else if paired.is_none() {
             self.masm.move_gpr_to_double(output, input);
+            // Comparing the operands to each other checks both for NaN.
+            // If either is unordered, check and convert them individually.
+            if let Some(&next) = self.graph.block(self.block).body.get(index + 1)
+                && self.graph.node(next).op == Op::CheckNumber
+                && self.graph.node(next).frame_state == self.graph.node(node).frame_state
+                && self.stress.exit_countdown == 0
+                && self.allocation.node(node).spill_slot.is_none()
+                && self.allocation.node(next).moves_before.is_empty()
+                && self.float_output(next) != output
+            {
+                let both = self.masm.new_short_label();
+                let rhs = self.float_output(next);
+                self.masm.move_gpr_to_double(rhs, self.input(next, 0));
+                self.masm.branch_double(DoubleCondition::Ordered, output, rhs, both);
+                self.paired_number = Some(both);
+            }
         }
         self.masm.branch_double(DoubleCondition::Ordered, output, output, done);
         if load.is_some() {

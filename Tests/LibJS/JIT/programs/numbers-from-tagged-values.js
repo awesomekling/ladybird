@@ -10,6 +10,16 @@ function scaleAndKeep(array) {
 }
 const describe = value => (Object.is(value, -0) ? "-0" : String(value));
 
+// When two number checks share an ordered comparison, either or both
+// operands can still need conversion. A NaN itself is already a number.
+const product = (x, y) => x * y;
+for (let i = 0; i < 2_000; ++i) product(i + 0.25, i - 0.5);
+const factors = [0.25, -5, -0, NaN, Infinity, 4];
+for (const x of factors) {
+    for (const y of factors) console.log(describe(product(x, y)));
+}
+console.log(describe(product(1.5, "2")), describe(product(true, 2.5)));
+
 const values = [
     0,
     -0,

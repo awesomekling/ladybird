@@ -442,6 +442,9 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     /// The preceding load left the address of the tagged input for the
     /// next CheckNumber or CheckInt32 to read directly.
     pending_tagged_load: Option<Address>,
+    /// Two adjacent CheckNumber nodes can share a test for two ordered doubles.
+    /// The first has already loaded both doubles and branches past the second.
+    paired_number: Option<Label>,
     /// The target of the branch on the result of the cache probe being
     /// emitted, which the probe branches to itself where it finds nothing
     /// (see `fused_probe_branch()`).
@@ -600,6 +603,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         spare_bytes: ZoneVec::new_in(work),
         invalidation_points: ZoneVec::new_in(work),
         pending_tagged_load: None,
+        paired_number: None,
         fused_probe_failure: None,
         fused_comparison: None,
         verify,
@@ -2046,7 +2050,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.load32(self.output(node_id), &address);
             }
             Op::CheckFloat64Int32 => self.emit_check_float64_int32(node_id),
-            Op::CheckNumber => self.emit_check_number(node_id),
+            Op::CheckNumber => self.emit_check_number(node_id, index),
             Op::CheckNoAlias => {
                 let exit = self.exit_site(node_id);
                 self.masm
