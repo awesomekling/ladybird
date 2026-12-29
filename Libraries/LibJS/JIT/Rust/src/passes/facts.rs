@@ -490,10 +490,8 @@ impl Kinds {
             //     kind may fail them.
             BranchCondition::NonNegativeInt32 => Some((Self::INT32, Self::ALL)),
             BranchCondition::ElementsKind(_) => Some((Self::OBJECT, Self::ALL)),
-            // NB: Only objects can be like `undefined` (`document.all`).
-            BranchCondition::Nullish | BranchCondition::Undefined => {
-                Some((Self(Self::OTHER.0 | Self::OBJECT.0), Self::ALL))
-            }
+            // These test the actual tags. Loose equality handles document.all separately.
+            BranchCondition::Nullish | BranchCondition::Undefined => Some((Self::OTHER, Self::ALL)),
             _ => None,
         }
     }
@@ -782,6 +780,11 @@ impl<'w> Facts<'w> {
 
     pub fn value_kind(&self, value: NodeId) -> Option<ValueKind> {
         self.kinds.get(&value)?.kind()
+    }
+
+    /// The empty value, like undefined, belongs to `Kinds::OTHER`.
+    pub fn is_non_empty(&self, value: NodeId) -> bool {
+        self.kinds(value).intersect(Kinds::OTHER) == Kinds(0)
     }
 
     fn kinds(&self, value: NodeId) -> Kinds {
@@ -1490,6 +1493,7 @@ mod tests {
         // that is neither is no int32.
         let integer_or_boolean = NodeId(6);
         facts.set_passed(integer_or_boolean, BranchCondition::Int32OrBoolean);
+        assert!(facts.is_non_empty(integer_or_boolean));
         assert_eq!(
             facts.decides(&graph, integer_or_boolean, BranchCondition::Nullish),
             Some(false)
@@ -1504,10 +1508,13 @@ mod tests {
         );
         let neither = NodeId(7);
         facts.set_failed(neither, BranchCondition::Int32OrBoolean);
+        assert!(!facts.is_non_empty(neither));
         assert_eq!(facts.decides(&graph, neither, BranchCondition::Int32Value), Some(false));
         let object = NodeId(2);
         facts.set_passed(object, BranchCondition::ElementsKind(ElementsKind::Packed));
         assert!(facts.is_object(object));
+        assert_eq!(facts.decides(&graph, object, BranchCondition::Nullish), Some(false));
+        assert_eq!(facts.decides(&graph, object, BranchCondition::Undefined), Some(false));
         assert_eq!(
             facts.decides(&graph, object, BranchCondition::ElementsKind(ElementsKind::Holey)),
             Some(true)

@@ -608,7 +608,7 @@ fn visit_value_branch<'f>(
     //     is initialized, which a store of it checks).
     if let BranchCondition::TaggedEquals { equal } = condition
         && graph.constant_value(inputs[1]) == Some(value::EMPTY)
-        && facts.value_kind(inputs[0]).is_some()
+        && facts.is_non_empty(inputs[0])
     {
         let target = if equal { if_false } else { if_true };
         decisions.controls.push((control, NewControl::Jump { target }));
@@ -730,6 +730,10 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
             } else if !remove {
                 facts.set_shapes(object, shapes);
             }
+        }
+        Op::EmptyToUndefined if facts.is_non_empty(input(0)) => {
+            remove = true;
+            replacement = Some(node.inputs[0]);
         }
         // NB: Values that pass are int32 values.
         Op::CheckInt32 => facts.set_value_kind(input(0), ValueKind::Int32),
