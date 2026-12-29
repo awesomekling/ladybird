@@ -1022,10 +1022,10 @@ impl<'a> Assembler<'a> {
 
     // Control flow.
 
-    /// `jcc label`, rel8 when the label is bound and in range, rel32 otherwise.
+    /// `jcc label`, rel8 for short forward jumps and backward jumps in range, rel32 otherwise.
     pub fn jcc(&mut self, cond: Cond, label: Label) {
         self.branch_group(|a| {
-            if a.backward_rel8_reaches(label, 2) {
+            if a.use_rel8(label, 2) {
                 a.jcc_short(cond, label);
             } else {
                 a.buffer.emit_bytes(&[0x0f, 0x80 | cond as u8, 0, 0, 0, 0]);
@@ -1039,10 +1039,10 @@ impl<'a> Assembler<'a> {
         self.branch_group(|a| a.emit_rel8(label, 0x70 | cond as u8));
     }
 
-    /// `jmp label`, rel8 when the label is bound and in range, rel32 otherwise.
+    /// `jmp label`, rel8 for short forward jumps and backward jumps in range, rel32 otherwise.
     pub fn jmp(&mut self, label: Label) {
         self.branch_group(|a| {
-            if a.backward_rel8_reaches(label, 2) {
+            if a.use_rel8(label, 2) {
                 a.jmp_short(label);
             } else {
                 a.buffer.emit_bytes(&[0xe9, 0, 0, 0, 0]);
@@ -1054,7 +1054,8 @@ impl<'a> Assembler<'a> {
     /// Like `jmp()`, but takes no code if `label` is bound right after it.
     pub fn jmp_unless_next(&mut self, label: Label) {
         self.jmp(label);
-        self.buffer.note_jump(5, label);
+        self.buffer
+            .note_jump(if self.buffer.is_short_target(label) { 2 } else { 5 }, label);
     }
 
     /// `jmp rel8 label`. Fails at bind or finish time if out of range.
@@ -1112,10 +1113,11 @@ impl<'a> Assembler<'a> {
         });
     }
 
-    fn backward_rel8_reaches(&self, label: Label, instruction_size: usize) -> bool {
-        self.buffer
-            .label_offset(label)
-            .is_some_and(|target| FixupKind::X86Rel8.reaches(self.offset() + instruction_size - 1, target))
+    fn use_rel8(&self, label: Label, instruction_size: usize) -> bool {
+        match self.buffer.label_offset(label) {
+            Some(target) => FixupKind::X86Rel8.reaches(self.offset() + instruction_size - 1, target),
+            None => self.buffer.is_short_target(label),
+        }
     }
 
     fn emit_rel8(&mut self, label: Label, opcode: u8) {

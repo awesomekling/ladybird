@@ -171,6 +171,12 @@ pub trait PortableMacroAssembler: Sized {
     fn new<'a>(code: &'a mut Column<u8>, work: &'a Zone) -> Self::In<'a>;
     fn offset(&self) -> usize;
     fn new_label(&mut self) -> Label;
+    /// A target just a few instructions ahead. On x86-64 all forward
+    /// branches to it must fit a signed 8-bit displacement, including
+    /// padding, or finishing the code fails.
+    fn new_short_label(&mut self) -> Label {
+        self.new_label()
+    }
     fn bind(&mut self, label: Label);
     fn label_offset(&self, label: Label) -> Option<usize>;
     /// Emits no-ops that a jump can replace once the code is installed (see

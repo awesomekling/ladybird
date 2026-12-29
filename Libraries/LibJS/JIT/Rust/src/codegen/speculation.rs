@@ -173,7 +173,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     return;
                 }
                 // A zero product is -0 if either operand is negative.
-                let nonzero = self.masm.new_label();
+                let nonzero = self.masm.new_short_label();
                 self.masm.branch_test32(Condition::NonZero, output, u32::MAX, nonzero);
                 self.masm.or32(scratch, lhs, rhs);
                 self.masm.branch32_imm(Condition::LessThan, scratch, 0, exit);
@@ -231,7 +231,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let lhs_number = Self::lowering_fpr(0);
         let rhs_number = match rhs {
             InputValue::Register(rhs) => {
-                let divide = self.masm.new_label();
+                let divide = self.masm.new_short_label();
                 self.masm.branch32_imm(Condition::Equal, rhs, 0, exit);
                 // A single set bit includes INT_MIN, which works too: its mask is INT_MAX.
                 self.masm.sub32_imm(output, rhs, 1);

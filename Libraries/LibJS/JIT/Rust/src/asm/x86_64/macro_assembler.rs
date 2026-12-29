@@ -521,6 +521,10 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.new_label()
     }
 
+    fn new_short_label(&mut self) -> Label {
+        self.assembler.buffer_mut().make_label(true)
+    }
+
     fn bind(&mut self, label: Label) {
         self.pool.note_label();
         self.assembler.bind(label);

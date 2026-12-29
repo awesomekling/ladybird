@@ -168,7 +168,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Boxes a double the way `JS::Value(double)` does: as an int32 if it is
     /// one (but not -0), and with NaN canonicalized.
     pub(super) fn box_number(&mut self, dst: Gpr, number: Fpr) {
-        let (not_int32, nan, done) = (self.masm.new_label(), self.masm.new_label(), self.masm.new_label());
+        let (not_int32, nan, done) = (
+            self.masm.new_short_label(),
+            self.masm.new_short_label(),
+            self.masm.new_short_label(),
+        );
         self.masm
             .branch_convert_double_to_int32_or_nan(dst, number, not_int32, nan);
         self.masm.xor64_imm_of_u48(dst, dst, value::tagged(value::INT32_TAG));

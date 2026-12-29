@@ -42,7 +42,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// values.
     pub(in crate::codegen) fn emit_check_number(&mut self, node: NodeId) {
         let (input, output) = (self.input(node, 0), self.float_output(node));
-        let (other, done) = (self.masm.new_label(), self.masm.new_label());
+        let (other, done) = (self.masm.new_label(), self.masm.new_short_label());
         // Every non-double is a NaN as a double. Ordered doubles skip the int32 conversion,
         // int32 values fall through it, and only the other NaNs need the deferred check.
         self.masm.move_gpr_to_double(output, input);
@@ -86,7 +86,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             Float64UnaryOp::F16round => self.masm.round_double_to_half(output, input),
             Float64UnaryOp::Sign => {
                 let zero = Self::lowering_fpr(0);
-                let (negative, done) = (self.masm.new_label(), self.masm.new_label());
+                let (negative, done) = (self.masm.new_short_label(), self.masm.new_short_label());
                 self.masm.move_double_imm(zero, 0.0);
                 self.masm.move_double(output, input);
                 // NB: NaN and the zeros are their own sign, which the output
@@ -105,7 +105,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
             Float64UnaryOp::Round => {
                 let fraction = Self::lowering_fpr(0);
-                let done = self.masm.new_label();
+                let done = self.masm.new_short_label();
                 // Rounding to nearest preserves the sign of zero, including for -0.5. Math.round
                 // differs only on ties rounded down. The difference is exact for finite inputs
                 // and is NaN for infinities and NaN, which keep their rounded value.
@@ -244,7 +244,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // A zero remainder has the dividend's sign. Multiplying an infinite
         // or NaN dividend by zero also gives the required NaN.
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         self.masm.branch_double(DoubleCondition::NotEqual, output, 0.0, done);
         self.masm.mul_double(output, input, 0.0);
         self.masm.bind(done);
@@ -271,14 +271,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// truncate to an int64 whose low half it is.
     pub(in crate::codegen) fn emit_number_to_int32(&mut self, node: NodeId) {
         let (input, output) = (self.number_to_int32_input(node), self.output(node));
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         if self.graph.node(node).op == Op::CheckNumberToInt32 {
             let exit = self.exit_site(node);
             let tagged = self.input(node, 0);
             self.masm.move32(output, tagged);
             self.branch_on_tag(Condition::Equal, tagged, value::INT32_TAG, self.pinned.scratch, done);
             // The remaining numbers are ordered doubles and the canonical NaN.
-            let convert = self.masm.new_label();
+            let convert = self.masm.new_short_label();
             self.masm.move_gpr_to_double(input, tagged);
             self.masm.branch_double(DoubleCondition::Ordered, input, input, convert);
             self.masm
@@ -332,7 +332,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(in crate::codegen) fn emit_float64_to_uint8_clamped(&mut self, node: NodeId) {
         let (input, output) = (self.float_input(node, 0), self.output(node));
         let temp = Self::lowering_fpr(0);
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         // 1. Let number be ? ToNumber(argument).
         // 2. If number is NaN, return +0𝔽.
         // 3. Let mv be the extended mathematical value of number.

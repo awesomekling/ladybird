@@ -103,6 +103,7 @@ enum LabelState {
     /// Not bound yet; the head of the list of fixups referencing it.
     Unbound {
         first_fixup: u32,
+        short: bool,
     },
     Bound(u32),
 }
@@ -254,9 +255,20 @@ impl<'a> CodeBuffer<'a> {
     }
 
     pub fn new_label(&mut self) -> Label {
+        self.make_label(false)
+    }
+
+    pub(super) fn make_label(&mut self, short: bool) -> Label {
         let label = Label(u32::try_from(self.labels.len()).expect("too many labels"));
-        self.labels.push(LabelState::Unbound { first_fixup: NO_FIXUP });
+        self.labels.push(LabelState::Unbound {
+            first_fixup: NO_FIXUP,
+            short,
+        });
         label
+    }
+
+    pub(super) fn is_short_target(&self, label: Label) -> bool {
+        matches!(self.labels[label.0 as usize], LabelState::Unbound { short: true, .. })
     }
 
     /// The offset a label is bound to, if it is bound.
@@ -302,7 +314,7 @@ impl<'a> CodeBuffer<'a> {
         }
         let offset = self.offset();
         let state = &mut self.labels[label.0 as usize];
-        let LabelState::Unbound { first_fixup } = *state else {
+        let LabelState::Unbound { first_fixup, .. } = *state else {
             panic!("label bound twice");
         };
         *state = LabelState::Bound(Self::offset_u32(offset));
@@ -329,16 +341,18 @@ impl<'a> CodeBuffer<'a> {
                 self.patch(at, kind, target as usize);
                 None
             }
-            LabelState::Unbound { first_fixup } => {
+            LabelState::Unbound {
+                ref mut first_fixup, ..
+            } => {
                 let id = u32::try_from(self.fixups.len()).expect("too many fixups");
                 self.fixups.push(Fixup {
                     at: Self::offset_u32(at),
                     kind,
                     label,
-                    next: first_fixup,
+                    next: *first_fixup,
                     resolved: false,
                 });
-                *state = LabelState::Unbound { first_fixup: id };
+                *first_fixup = id;
                 Some(id)
             }
         }
@@ -380,13 +394,11 @@ impl<'a> CodeBuffer<'a> {
         while self.fixups.len() > checkpoint.fixup_count {
             let fixup = self.fixups.pop().expect("there are fixups past the checkpoint");
             let state = &mut self.labels[fixup.label.0 as usize];
-            debug_assert!(
-                matches!(*state, LabelState::Unbound { first_fixup } if first_fixup as usize == self.fixups.len()),
-                "a label was bound after the checkpoint"
-            );
-            *state = LabelState::Unbound {
-                first_fixup: fixup.next,
+            let LabelState::Unbound { first_fixup, .. } = state else {
+                panic!("a label was bound after the checkpoint");
             };
+            debug_assert_eq!(*first_fixup as usize, self.fixups.len());
+            *first_fixup = fixup.next;
         }
         self.cell_places.truncate(checkpoint.cell_place_count);
         let kept = checkpoint.offset.min(self.bytes.len());

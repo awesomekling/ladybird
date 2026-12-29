@@ -218,7 +218,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// storage, and 0 without storage.
     pub(in crate::codegen) fn emit_load_elements_capacity(&mut self, node: NodeId) {
         let (storage, output) = (self.input(node, 0), self.output(node));
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         self.masm.move_imm32(output, 0);
         self.masm.branch_test64(Condition::Zero, storage, u64::MAX, done);
         // NB: The runtime allocates no storage whose capacity is not an int32.

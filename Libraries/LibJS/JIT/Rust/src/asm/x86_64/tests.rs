@@ -531,6 +531,28 @@ mod macro_assembler {
     }
 
     #[test]
+    fn short_forward_jumps_survive_padding_and_dropping_the_last_jump() {
+        let (mut code, work) = (crate::asm::test_code(), crate::asm::test_work());
+        let mut masm = MacroAssembler::new(&mut code, &work);
+        masm.assembler.pad_branches = true;
+        let label = masm.new_short_label();
+        masm.assembler.nops(28);
+        masm.branch32_imm(Condition::Equal, RAX, 0, label);
+        masm.jump(label);
+        masm.bind(label);
+        assert_eq!(masm.offset(), 36);
+        // A later reference to the same label can be far away.
+        masm.assembler.nops(128);
+        masm.jump(label);
+        let end = masm.finish().unwrap();
+        assert_eq!(
+            disassembler::x86_64(&code[32..36]).join("; "),
+            "test eax, eax; je short 4"
+        );
+        assert_eq!(end, 36 + 128 + 5);
+    }
+
+    #[test]
     fn high_bits_are_replaced_without_a_copy_on_cpus_with_bmi1() {
         for (cpu_features, expected) in [
             (
