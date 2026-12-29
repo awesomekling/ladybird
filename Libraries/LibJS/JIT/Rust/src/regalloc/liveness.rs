@@ -65,16 +65,15 @@ pub(super) struct ValueLiveness<'w> {
     /// The defining block of each allocated value, or `NO_DEFINITION`.
     blocks: ZoneVec<'w, u32>,
     // NB: Only fill() reads what is below.
-    /// The uses of values as inputs, as the value in the high half and the position in the low half.
-    use_pairs: ZoneVec<'w, u64>,
+    /// The entries of `uses` and then `live_in`, with the list index in
+    /// the high half and its element in the low half.
+    pairs: ZoneVec<'w, u64>,
     /// Where the walks up start: the value in the high half and the block in the low half.
     seeds: ZoneVec<'w, u64>,
     /// For each block, the value (plus one) that was last found live into it.
     marks: ZoneVec<'w, u32>,
     /// The blocks a walk up has still to pass.
     pending: ZoneVec<'w, u32>,
-    /// What the walks found: the block in the high half and the value in the low half, in the order of the values.
-    in_pairs: ZoneVec<'w, u64>,
     /// For each frame state, the allocated values that a node uses through it, as a part of `frame_uses`.
     frame_runs: ZoneVec<'w, Run>,
     frame_uses: ZoneVec<'w, NodeId>,
@@ -160,11 +159,10 @@ impl<'w> ValueLiveness<'w> {
             pressure: ZoneVec::with_capacity_in(size.blocks, work),
             uses: Lists::with_capacity_in(size.nodes, size.inputs, work),
             blocks: ZoneVec::from_elem_in(NO_DEFINITION, size.nodes, work),
-            use_pairs: ZoneVec::with_capacity_in(size.inputs, work),
+            pairs: ZoneVec::with_capacity_in(size.inputs, work),
             seeds: ZoneVec::with_capacity_in(size.inputs, work),
             marks: ZoneVec::from_elem_in(0, size.blocks, work),
             pending: ZoneVec::with_capacity_in(size.blocks, work),
-            in_pairs: ZoneVec::new_in(work),
             frame_runs: ZoneVec::from_elem_in(NOT_LISTED, size.frame_states, work),
             frame_uses: ZoneVec::new_in(work),
             live: ZoneVec::from_elem_in(0, size.nodes, work),
@@ -228,7 +226,7 @@ impl<'w> ValueLiveness<'w> {
 
     fn note_use(&mut self, value: NodeId, position: u32, block: usize) -> Result<(), CompileFailure> {
         self.uses.count(value.index());
-        self.use_pairs.push(pair(value.0, position));
+        self.pairs.push(pair(value.0, position));
         self.add_seed(value, block)
     }
 
@@ -258,7 +256,7 @@ impl<'w> ValueLiveness<'w> {
         }
         *mark = value + 1;
         self.live_in.count(block as usize);
-        self.in_pairs.push(pair(block, value));
+        self.pairs.push(pair(block, value));
         true
     }
 
@@ -280,6 +278,7 @@ impl<'w> ValueLiveness<'w> {
         // The uses of each value: where it is an input, and the blocks it is used in that are not its own.
         self.uses.begin_counts(graph.nodes.len());
         for (index, block) in graph.blocks.iter().enumerate() {
+            let mut last_frame = None;
             for node_id in block.body.iter().chain(&block.control) {
                 let node = graph.node(*node_id);
                 let position = self.positions[node_id.index()];
@@ -288,7 +287,12 @@ impl<'w> ValueLiveness<'w> {
                         self.note_use(*input, position, index)?;
                     }
                 }
-                if let Some(frame) = node.frame_state {
+                // Checks often share a frame. Its values start the same
+                // walks from every use of the frame in this block.
+                if let Some(frame) = node.frame_state
+                    && last_frame != Some(frame)
+                {
+                    last_frame = Some(frame);
                     self.list_frame_uses(graph, frame, work)?;
                     for use_index in self.frame_runs[frame.index()].range() {
                         self.add_seed(self.frame_uses[use_index], index)?;
@@ -309,10 +313,11 @@ impl<'w> ValueLiveness<'w> {
 
         // We collected the uses in linear order, so the positions of each value come out sorted.
         self.uses.end_counts(0);
-        for &entry in &self.use_pairs {
+        for &entry in &self.pairs {
             self.uses.fill(high(entry) as usize, low(entry));
         }
         self.uses.end_fill();
+        self.pairs.clear();
         self.live.fill(0);
 
         // Walk up from the uses of each value, as far as the block of its definition.
@@ -346,11 +351,11 @@ impl<'w> ValueLiveness<'w> {
                 }
             }
             // NB: How many blocks a value is live into is known only when its walk is done.
-            check_items(self.in_pairs.len())?;
+            check_items(self.pairs.len())?;
         }
         // NB: The pairs are in the order of the values, so the list of each block comes out sorted.
         self.live_in.end_counts(NodeId(0));
-        for &pair in &self.in_pairs {
+        for &pair in &self.pairs {
             self.live_in.fill(high(pair) as usize, NodeId(low(pair)));
         }
         self.live_in.end_fill();
