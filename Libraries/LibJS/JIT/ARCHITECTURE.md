@@ -166,6 +166,7 @@ names every op.
 | CheckInt32 | Input 0 as an int32; exits unless it is one. |
 | CheckFloat64Int32 | The float64 input 0 as an int32; exits unless it is one (-0 is none). What an int32 check of a boxed double becomes once checks of doubles no longer go. |
 | CheckNumber | Input 0 as a float64; exits unless it is a number. |
+| CheckNumberToInt32 | ToInt32 of a tagged number, with the exit of the `CheckNumber` it absorbs. |
 | EmptyToUndefined | Input 0 with the empty value replaced by `undefined`. |
 | CellAddress | The cell pointer of a tagged value, shared by the nodes accessing the object. |
 | UnboxInt32, UnboxDouble | The int32 or float64 of a tagged value that a branch established is an int32 or a double. |
@@ -520,7 +521,7 @@ unreachable. Each one keeps the graph valid (`passes/verify.rs`), and IR tests i
 | Refinement removal | Every use of a refined value becomes a use of the value itself; `Refine` nodes go away and checks lose their values; value numbering then merges what differed only in refinements (section 3.2), and dead code elimination removes what only the merged checks' frame states kept alive. |
 | Frame initialization | Moves `InitializeFrame` to the first node that observes the frame's slots on each path, and puts `PublishFrame` before nodes that only need the frame visible (allocations, calls in inlined callees) where it may not be yet. |
 | Frame state cleanup | Drops the frame states no node uses. |
-| Instruction fusion | A wrapping addition of a single-use left shift becomes an `Int32ScaledAdd`. A branch on the result of a bitwise AND tests the bits directly if it is the only use. A check of an index against the smaller of two bounds, which nothing else uses, compares the index with each of them, which takes one comparison less than finding the smaller one. |
+| Instruction fusion | A conversion to int32 that alone uses the result of a number check takes the bits of a tagged int32 directly. A wrapping addition of a single-use left shift becomes an `Int32ScaledAdd`. A branch on the result of a bitwise AND tests the bits directly if it is the only use. A check of an index against the smaller of two bounds, which nothing else uses, compares the index with each of them, which takes one comparison less than finding the smaller one. |
 | Cold block layout | Moves the cold blocks after all others. |
 
 ## 7. Register allocation

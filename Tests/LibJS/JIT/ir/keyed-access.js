@@ -106,8 +106,7 @@ jit.compile(storeNumber);
 
 // CHECK-FUNCTION: storeNumber
 // CHECK-PASS: frame initialization
-// CHECK: [[NUMBER:v[0-9]+]]:float64 = CheckNumber
-// CHECK-NEXT: [[INTEGER:v[0-9]+]]:int32 = Float64ToInt32 ([[NUMBER]])
+// CHECK: [[INTEGER:v[0-9]+]]:int32 = CheckNumberToInt32
 // CHECK: CheckElements TypedArray(Int32)
 // CHECK: CheckBounds
 // CHECK: StoreElementAt TypedArray(Int32)

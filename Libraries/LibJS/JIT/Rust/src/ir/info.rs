@@ -395,7 +395,7 @@ impl Op<'_> {
                 .never_empty(),
             Op::CallForwardingArguments { .. } => OpInfo::pure(I::NONE).with_properties(P::RUNS_ANYTHING),
             Op::CheckInt32 => OpInfo::pure(I::TAGGED).exiting(ExitKind::NotInt32),
-            Op::CheckNumber => OpInfo::pure(I::TAGGED).exiting(ExitKind::BadType),
+            Op::CheckNumber | Op::CheckNumberToInt32 => OpInfo::pure(I::TAGGED).exiting(ExitKind::BadType),
             Op::BoxInt32 => OpInfo::pure(I::INT32).never_empty(),
             Op::BoxBool => OpInfo::pure(I::BOOL).never_empty(),
             Op::Int32Binary { op } => {

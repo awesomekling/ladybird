@@ -12,6 +12,7 @@ use crate::CompileFailure;
 use crate::asm::Address;
 use crate::asm::Condition;
 use crate::asm::DoubleCondition;
+use crate::asm::Fpr;
 use crate::asm::Gpr;
 use crate::asm::Label;
 use crate::asm::PortableMacroAssembler;
@@ -23,6 +24,7 @@ use crate::ir::Comparison;
 use crate::ir::Float64Function;
 use crate::ir::Float64UnaryOp;
 use crate::ir::NodeId;
+use crate::ir::Op;
 use crate::ir::value;
 
 const SIGN_BIT: u64 = 1 << 63;
@@ -239,16 +241,38 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .compare_double_set(double_condition(comparison), output, lhs, rhs);
     }
 
-    /// `Float64ToInt32`: ToInt32 of a double. Doubles in the int64 range
+    fn number_to_int32_input(&self, node: NodeId) -> Fpr {
+        if self.graph.node(node).op == Op::CheckNumberToInt32 {
+            // The deferred conversion needs the double and uses lowering registers 0 and 1.
+            Self::lowering_fpr(2)
+        } else {
+            self.float_input(node, 0)
+        }
+    }
+
+    /// ToInt32 of a double or a tagged number. Doubles in the int64 range
     /// truncate to an int64 whose low half it is.
-    pub(in crate::codegen) fn emit_float64_to_int32(&mut self, node: NodeId) {
-        let (input, output) = (self.float_input(node, 0), self.output(node));
+    pub(in crate::codegen) fn emit_number_to_int32(&mut self, node: NodeId) {
+        let (input, output) = (self.number_to_int32_input(node), self.output(node));
+        let done = self.masm.new_label();
+        if self.graph.node(node).op == Op::CheckNumberToInt32 {
+            let exit = self.exit_site(node);
+            let tagged = self.input(node, 0);
+            self.masm.move32(output, tagged);
+            self.branch_on_tag(Condition::Equal, tagged, value::INT32_TAG, self.pinned.scratch, done);
+            // The remaining numbers are ordered doubles and the canonical NaN.
+            let convert = self.masm.new_label();
+            self.masm.move_gpr_to_double(input, tagged);
+            self.masm.branch_double(DoubleCondition::Ordered, input, input, convert);
+            self.masm
+                .branch64_imm(Condition::NotEqual, tagged, value::CANONICAL_NAN as i64, exit);
+            self.masm.bind(convert);
+        }
         let large = self.masm.new_label();
         if self.masm.branch_double_to_int32_modular(output, input, large) {
-            let done = self.masm.new_label();
-            self.masm.bind(done);
             self.deferred_large_conversions.push((node, large, done));
         }
+        self.masm.bind(done);
     }
 
     /// The conversions of doubles out of the int64 range, for which x - floor(x
@@ -258,7 +282,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         for (node, large, done) in self.deferred_large_conversions.take() {
             self.annotate(CodeAnnotation::Deferred(node));
             self.masm.bind(large);
-            let (input, output) = (self.float_input(node, 0), self.output(node));
+            let (input, output) = (self.number_to_int32_input(node), self.output(node));
             let (multiple, constant) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
             self.masm.move_double_imm(constant, 2f64.powi(-32));
             self.masm.mul_double(multiple, input, constant);

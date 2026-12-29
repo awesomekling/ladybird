@@ -1776,7 +1776,7 @@ pub(crate) mod property_access {
                 TypedArrayElement::Float32 | TypedArrayElement::Float64 => {
                     assert!(!text.contains("Float64ToInt32"), "{text}");
                 }
-                _ => assert!(text.contains("Float64ToInt32"), "{text}"),
+                _ => assert!(text.contains("CheckNumberToInt32"), "{text}"),
             }
             assert!(!text.contains("CallSlowPath"), "{text}");
             snapshot.executables[0].exit_sites = snapshot.add(&[(0, ExitKind::BadType), (0, ExitKind::OutOfBounds)]);

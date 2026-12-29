@@ -19,6 +19,8 @@
 //!
 //! A wrapping add of a value shifted left by 1, 2 or 3 bits is one
 //! instruction on both targets. A checked add must still detect overflow.
+//!
+//! ToInt32 of a tagged number takes the low bits of an int32 directly.
 
 use super::branch_fusion::count_uses;
 use super::edit;
@@ -109,6 +111,20 @@ fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
     true
 }
 
+fn fuse_number_conversion(graph: &mut Graph, check: NodeId, conversion: NodeId) -> bool {
+    // A speculative check must still report a Hoisted exit at the original node.
+    if graph.node(conversion).inputs[0] != check || graph.speculatively_hoisted.contains(&check) {
+        return false;
+    }
+    let input = graph.node(check).inputs[0];
+    let frame_state = graph.node(check).frame_state;
+    let data = &mut graph.nodes[conversion.index()];
+    data.op = Op::CheckNumberToInt32;
+    data.inputs[0] = input;
+    data.frame_state = frame_state;
+    true
+}
+
 pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
@@ -122,6 +138,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
                 (Op::Uint32Min, _) => fuse_bounds,
+                (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,
                 (
                     Op::Int32Binary {
                         op: BinaryOp::LeftShift,

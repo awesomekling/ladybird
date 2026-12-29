@@ -817,6 +817,8 @@ define_ops! {
         /// The number input 0 as a `Repr::Float64`. Exits with
         /// `ExitKind::BadType` unless it is a number.
         CheckNumber,
+        /// ToInt32 of a tagged number, exiting like `CheckNumber` for any other value.
+        CheckNumberToInt32,
         /// The tagged value of the `Repr::Int32` input 0.
         BoxInt32,
         /// The tagged boolean of the `Repr::Bool` input 0.

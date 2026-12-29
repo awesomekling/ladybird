@@ -2509,7 +2509,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.select32(condition, lhs, rhs, output, lhs, rhs);
             }
             Op::Float64Compare { comparison } => self.emit_float64_compare(node_id, *comparison),
-            Op::Float64ToInt32 => self.emit_float64_to_int32(node_id),
+            Op::Float64ToInt32 | Op::CheckNumberToInt32 => self.emit_number_to_int32(node_id),
             Op::Float64ToUint8Clamped => self.emit_float64_to_uint8_clamped(node_id),
             Op::Uint32ToFloat64 => self.emit_uint32_to_float64(node_id),
             Op::StringsEqual { equal } => self.emit_strings_equal(node_id, *equal, false, false),
