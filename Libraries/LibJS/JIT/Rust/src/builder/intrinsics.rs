@@ -1552,10 +1552,11 @@ impl<'a> GraphBuilder<'a, '_> {
         }
         let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
         let value = self.read(this_value)?;
+        let address = self.cell_address(value);
         let date = if self.may_speculate(ExitKind::BadType) {
-            self.emit_checked(Op::CheckDate, &[value], Some(Repr::Tagged))
+            self.emit_checked(Op::CheckDate, &[value, address], Some(Repr::Tagged))
         } else {
-            self.branch_to_slow_path(&mut slow_paths, BranchCondition::Date, &[value], true)
+            self.branch_to_slow_path(&mut slow_paths, BranchCondition::Date, &[value, address], true)
         };
         let address = self.cell_address(date);
         let mut number = self.emit(Op::LoadDateValue, &[address], Some(Repr::Float64));

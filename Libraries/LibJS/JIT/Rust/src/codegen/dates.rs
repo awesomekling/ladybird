@@ -8,18 +8,15 @@
 //! values.
 
 use super::Codegen;
-use crate::asm::{Address, Condition, Gpr, Label, PortableMacroAssembler};
+use crate::asm::{Address, Condition, Label, PortableMacroAssembler};
 use crate::ir::{NodeId, value};
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
-    /// Continues where `value` is a Date object, with its address in
-    /// `object`, and branches to `fail` otherwise. Date objects are the
-    /// cells of one class, which has no subclasses.
-    fn branch_unless_date(&mut self, value: Gpr, object: Gpr, fail: Label) {
+    /// Date objects are the cells of one class, which has no subclasses.
+    fn branch_unless_date(&mut self, node: NodeId, fail: Label) {
+        self.branch_unless_input_has_tag(node, 0, value::OBJECT_TAG, fail);
         let scratch = self.pinned.scratch;
-        self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, fail);
-        self.emit_unbox_cell(object, value);
-        self.emit_load_class(scratch, object);
+        self.emit_load_class(scratch, self.input(node, 1));
         self.masm.branch64_imm(
             Condition::NotEqual,
             scratch,
@@ -31,20 +28,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// A `CheckDate` node.
     pub(super) fn emit_check_date(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
-        let (value, object) = (self.input(node, 0), self.temp(node, 0));
-        self.branch_unless_date(value, object, exit);
+        self.branch_unless_date(node, exit);
     }
 
     /// A branch on `BranchCondition::Date`: to `target` where it holds, or
     /// where it does not, with `invert`.
     pub(super) fn emit_branch_on_date(&mut self, node: NodeId, target: Label, invert: bool) {
-        let (value, object) = (self.input(node, 0), self.temp(node, 0));
         if invert {
-            self.branch_unless_date(value, object, target);
+            self.branch_unless_date(node, target);
             return;
         }
         let other = self.masm.new_label();
-        self.branch_unless_date(value, object, other);
+        self.branch_unless_date(node, other);
         self.masm.jump(target);
         self.masm.bind(other);
     }

@@ -113,9 +113,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// A `CheckTypedArray` node.
     pub(super) fn emit_check_typed_array(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
-        let object = self.temp(node, 0);
-        self.unbox_object_input_or_branch(object, node, 0, exit);
-        self.branch_unless_typed_array(object, exit);
+        self.branch_unless_input_has_tag(node, 0, value::OBJECT_TAG, exit);
+        self.branch_unless_typed_array(self.input(node, 1), exit);
     }
 
     /// A `CheckArray` node. The magical length flag is set when an array is

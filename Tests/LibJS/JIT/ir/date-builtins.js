@@ -33,7 +33,9 @@ if (timeOf(new Date(21)) !== 42) throw new Error("wrong time");
 
 // CHECK-FUNCTION: timeOf
 // CHECK-PASS: global value numbering
-// CHECK: [[DATE:v[0-9]+]] = CheckDate ([[D:v[0-9]+]])
+// CHECK: CheckObject ([[D:v[0-9]+]])
+// CHECK: [[RAW:v[0-9]+]]:pointer = CellAddress ([[D]])
+// CHECK: [[DATE:v[0-9]+]] = CheckDate ([[D]], [[RAW]])
 // CHECK-NEXT: [[ADDRESS:v[0-9]+]]:pointer = CellAddress ([[DATE]])
 // CHECK-NEXT: [[TIME:v[0-9]+]]:float64 = LoadDateValue ([[ADDRESS]])
 // CHECK-NOT: CheckDate
@@ -103,9 +105,11 @@ jit.compile(timeOrThrow);
 // CHECK-FUNCTION: timeOrThrow
 // CHECK-PASS: graph building
 // CHECK-NOT: CheckDate
-// CHECK: BranchDate ([[D:v[0-9]+]]) -> [[HOT:b[0-9]+]], [[COLD:b[0-9]+]]
+// CHECK: CheckObject ([[D:v[0-9]+]])
+// CHECK: [[RAW:v[0-9]+]]:pointer = CellAddress ([[D]])
+// CHECK: BranchDate ([[D]], [[RAW]]) -> [[HOT:b[0-9]+]], [[COLD:b[0-9]+]]
 // CHECK: [[HOT]] <- {{b[0-9]+}}:
-// CHECK-NEXT: [[DATE:v[0-9]+]] = RefineDate ([[D]])
+// CHECK-NEXT: [[DATE:v[0-9]+]] = RefineDate ([[D]], [[RAW]])
 // CHECK-NEXT: [[ADDRESS:v[0-9]+]]:pointer = CellAddress ([[DATE]])
 // CHECK-NEXT: {{v[0-9]+}}:float64 = LoadDateValue ([[ADDRESS]])
 // CHECK: [[COLD]] <- {{b[0-9]+}} cold:

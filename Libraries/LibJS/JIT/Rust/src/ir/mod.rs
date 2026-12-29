@@ -180,8 +180,8 @@ pub enum BranchCondition {
     /// The input is the `Repr::Pointer` of an object: is it a Proxy exotic
     /// object?
     ProxyObject,
-    /// The input is a tagged value: is it a Date object, like `Op::CheckDate`
-    /// checks?
+    /// Is input 0 a Date object, like `Op::CheckDate` checks? Input 1
+    /// is its `CellAddress`.
     Date,
     /// The input is the `Repr::Pointer` of an object: is it a DataView?
     DataView,
@@ -909,14 +909,15 @@ define_ops! {
             kind: ElementsKind,
         },
         /// Exits with `ExitKind::BadElements` unless input 0 is a typed array,
-        /// of any kind.
+        /// of any kind. Input 1 is its `CellAddress`.
         CheckTypedArray,
         /// Exits with `ExitKind::BadType` unless input 0 is an object with
         /// the magical length property of an array. Input 1 is its
         /// `CellAddress`.
         CheckArray,
         /// Exits with `ExitKind::BadType` unless input 0 is a Date object,
-        /// one with a `[[DateValue]]` internal slot, of any realm.
+        /// one with a `[[DateValue]]` internal slot, of any realm. Input 1
+        /// is its `CellAddress`.
         CheckDate,
         /// Exits with `ExitKind::BadShape` unless the object in input 0 has no
         /// other properties than those of its shape, for the names a

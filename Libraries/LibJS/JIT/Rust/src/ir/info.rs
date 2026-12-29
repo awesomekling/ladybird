@@ -421,10 +421,10 @@ impl Op<'_> {
             Op::CheckElements { .. } => {
                 OpInfo::check(ExitKind::BadElements, I::OBJECT).with_properties(P::reading(Locations::ELEMENT_COUNTS))
             }
-            Op::CheckTypedArray => OpInfo::check(ExitKind::BadElements, I::TAGGED),
+            Op::CheckTypedArray => OpInfo::check(ExitKind::BadElements, I::OBJECT),
             Op::CheckArray => OpInfo::check(ExitKind::BadType, I::OBJECT),
             // NB: The class of an object never changes.
-            Op::CheckDate => OpInfo::check(ExitKind::BadType, I::TAGGED),
+            Op::CheckDate => OpInfo::check(ExitKind::BadType, I::OBJECT),
             // NB: Any code may revoke the proxy.
             Op::LoadProxyHandler => OpInfo::pure(I::POINTER)
                 .with_properties(P::reading(Locations::ALL))
@@ -916,7 +916,6 @@ impl BranchCondition {
             | BranchCondition::Int32OrBoolean
             | BranchCondition::Double
             | BranchCondition::String
-            | BranchCondition::Date
             | BranchCondition::Builtin(_)
             | BranchCondition::Accessor { .. } => &[Repr::Tagged],
             BranchCondition::IndexInBounds | BranchCondition::Int32(_) | BranchCondition::Int32Test { .. } => {
@@ -937,7 +936,9 @@ impl BranchCondition {
             | BranchCondition::HoldsValidWatchpointSet
             | BranchCondition::ResolvedString => &[Repr::Pointer],
             BranchCondition::PropertyIteratorCacheValid => &[Repr::Pointer, Repr::Pointer],
-            BranchCondition::ElementsKind(_) | BranchCondition::Shape(_) => &[Repr::Tagged, Repr::Pointer],
+            BranchCondition::Date | BranchCondition::ElementsKind(_) | BranchCondition::Shape(_) => {
+                &[Repr::Tagged, Repr::Pointer]
+            }
             BranchCondition::Float64(_) => &[Repr::Float64, Repr::Float64],
             BranchCondition::TaggedEquals { .. } | BranchCondition::IdentityComparable => &[Repr::Tagged, Repr::Tagged],
         }

@@ -208,9 +208,9 @@ names every op.
 | CheckPrototypeChainValid | Exits unless a prototype chain validity cell is still valid. |
 | CheckAccessorFunction | Exits unless an accessor property holds a given getter or setter. The value is the object, refined. |
 | CheckElements | Exits unless the object has elements of a kind. The value is the object, refined. |
-| CheckTypedArray | Exits unless the object is a typed array, of any kind. The value is the object, refined. |
+| CheckTypedArray | Exits unless input 0 is a typed array, of any kind. Input 1 is its `CellAddress`. The value is input 0, refined. |
 | CheckArray | Exits unless the object has an array's magical length property, independent of its elements storage kind. The value is the object, refined. |
-| CheckDate | Exits unless input 0 is a Date object, of any realm. The value is input 0, refined. |
+| CheckDate | Exits unless input 0 is a Date object, of any realm. Input 1 is its `CellAddress`. The value is input 0, refined. |
 | CheckNonNegativeInt32 | Exits unless the int32 input is nonnegative, guarding unsigned lengths above i32::MAX before boxing. The value is the input, refined. |
 | CheckTypedArrayLength | Exits unless the cached length is a positive int32. A zero can mean that the length has to be computed. |
 | CheckUint32IsInt32 | Exits unless the int32 input, the bits of a uint32, is an int32 too: what a `CheckFloat64Int32` of the double of the uint32 checks. The value is the input, refined. |

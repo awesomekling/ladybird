@@ -462,7 +462,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             self.write(dst, result)?;
             return Ok(true);
         }
-        let typed_array = self.emit_checked(Op::CheckTypedArray, &[object], Some(Repr::Tagged));
+        let address = self.cell_address(object);
+        let typed_array = self.emit_checked(Op::CheckTypedArray, &[object, address], Some(Repr::Tagged));
         let address = self.cell_address(typed_array);
         let length = self.emit(Op::LoadTypedArrayLength, &[address], Some(Repr::Int32));
         let length = if let Some(paths) = &mut slow_paths {

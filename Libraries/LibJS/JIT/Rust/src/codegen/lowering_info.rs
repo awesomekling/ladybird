@@ -457,8 +457,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain.with_immediate(1)
         },
         Op::Int32Compare { .. } | Op::TaggedEquals { .. } => plain.with_immediate(1),
-        // The object's address.
-        Op::CheckTypedArray | Op::CheckDate => plain.with_temps(1),
+        Op::CheckTypedArray | Op::CheckDate => plain,
         Op::CheckPropertyAbsenceCacheable => plain.with_temps(1),
         Op::CheckNonNegativeInt32
         | Op::CheckTypedArrayLength
@@ -774,9 +773,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::Int32Test { .. }
         | BranchCondition::Float64(_)
         | BranchCondition::TaggedEquals { .. } => plain.with_immediate(1),
-        // The address of the object.
-        BranchCondition::Date => plain.with_temps(1),
-        BranchCondition::HoleFillableArray => plain,
+        BranchCondition::Date | BranchCondition::HoleFillableArray => plain,
         // The object's prototypes.
         BranchCondition::PlainArrayPrototypeChain => plain.with_temps(1),
         // The object's shape.
