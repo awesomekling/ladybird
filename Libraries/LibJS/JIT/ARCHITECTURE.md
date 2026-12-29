@@ -179,6 +179,7 @@ names every op.
 | Int32RotateRight | An int32 rotated right by a constant count between 1 and 31. |
 | Int32SignExtend8, Int32SignExtend16 | The low 8 or 16 bits of an int32, sign-extended to 32 bits. |
 | Int32ScaledAdd | The low 32 bits of `(x << k) + y` for shifts of 1, 2 or 3 bits. |
+| Int32MulNoNegativeZero | An int32 product that checks for overflow and whose operands' ranges rule out -0. |
 | Int32WrappingNegate | The low 32 bits of `0 - x`, also used for `Math.imul(x, -1)`. |
 | Int32WrappingBinary | The low 32 bits of int32 `+`, `-`, `*` (`Math.imul`) and `>>>`; never exits. The builder uses this for unsigned shifts that clear the sign bit. The truncation pass also uses it where only the low 32 bits of a result matter. |
 | BoolToInt32 | The int32 0 or 1 of a bool, like ToInt32 of a boolean. |

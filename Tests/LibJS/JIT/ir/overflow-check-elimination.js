@@ -141,14 +141,14 @@ for (const [f, x] of [
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32WrappingAdd
 
-// Two unsigned words can overflow, and negating a byte can make -0.
+// Two unsigned words can overflow but cannot make -0. Negating a byte can.
 // CHECK-FUNCTION: multiplyWords
 // CHECK-PASS: bounds check elimination
-// CHECK: Int32Mul
+// CHECK: Int32MulNoNegativeZero
 
 // CHECK-FUNCTION: negateByte
 // CHECK-PASS: bounds check elimination
-// CHECK: Int32Mul
+// CHECK: Int32Mul (
 
 bytes[0] = 255;
 words.fill(65535);
@@ -156,6 +156,19 @@ if (incrementByte(bytes) !== 256 || clzPlusOne(0) !== 33 || multiplyWords(words)
     throw new Error("Wrong arithmetic on bounded integers");
 bytes[0] = 0;
 if (!Object.is(negateByte(bytes), -0)) throw new Error("Lost negative zero");
+
+function signedWordProduct(x, y) {
+    return (x >> 16) * (y >>> 1);
+}
+jit.prepare(signedWordProduct);
+for (let i = 0; i < 10; ++i) signedWordProduct(i << 16, i);
+jit.compile(signedWordProduct);
+
+// CHECK-FUNCTION: signedWordProduct
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Mul (
+
+if (!Object.is(signedWordProduct(-65536, 0), -0)) throw new Error("Lost negative zero from a signed product");
 
 // Neither a positive factor nor squaring a signed value can produce -0.
 function signedProducts(x, y) {

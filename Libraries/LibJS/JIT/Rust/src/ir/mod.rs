@@ -831,6 +831,9 @@ define_ops! {
         Int32Binary {
             op: BinaryOp,
         },
+        /// The product of two int32s whose ranges rule out -0.
+        /// Still exits with `ExitKind::Overflow` on signed overflow.
+        Int32MulNoNegativeZero,
         /// The low 32 bits of `input 0 op input 1` of two `Repr::Int32` inputs,
         /// as a `Repr::Int32`, for Add, Sub, Mul and UnsignedRightShift. Never
         /// exits: the truncation pass makes the int32 operations whose users only

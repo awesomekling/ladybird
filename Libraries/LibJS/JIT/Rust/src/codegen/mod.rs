@@ -2047,6 +2047,15 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.set_high16(output, input, value::BOOLEAN_TAG);
             }
             Op::Int32Binary { op } => self.emit_int32_binary(node_id, *op),
+            Op::Int32MulNoNegativeZero => {
+                let exit = self.exit_site(node_id);
+                self.masm.branch_mul32_overflow(
+                    self.output(node_id),
+                    self.input(node_id, 0),
+                    self.input(node_id, 1),
+                    exit,
+                );
+            }
             Op::Int32WrappingBinary { op } => self.emit_int32_wrapping_binary(node_id, *op),
             Op::Int32WrappingNegate => self.masm.neg32(self.output(node_id), self.input(node_id, 0)),
             Op::Int32ScaledAdd { shift, offset } => {

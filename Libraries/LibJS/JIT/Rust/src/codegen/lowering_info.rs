@@ -425,6 +425,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },
+        Op::Int32MulNoNegativeZero => LoweringInfo {
+            in_place: InPlace::EitherInput,
+            ..plain
+        },
         // NB: Comparisons and int32 arithmetic take a constant right-hand side as an immediate.
         // Products and remainders still need the operands to check for negative zero.
         Op::Int32Binary {
@@ -711,6 +715,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::Int32CountLeadingZeros
             | Op::Int32Max
             | Op::Int32Min
+            | Op::Int32MulNoNegativeZero
             | Op::Int32RotateRight { .. }
             | Op::Int32SignExtend8
             | Op::Int32SignExtend16

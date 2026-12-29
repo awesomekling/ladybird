@@ -29,8 +29,8 @@
 //! anything. Where the entry checks it to be an int32, it is checked to be
 //! below the loop's bound there too, once, unless such a check exited there
 //! before: the loop keeps it below the bound anyway. Those checks are only
-//! added where a bounds check, a rewritten shift or an operation that stops
-//! checking for overflow relies on them, including through the counts of
+//! added where a bounds check, a rewritten shift or a simplified arithmetic
+//! operation relies on them, including through the counts of
 //! the bounds checks that bound its operands.
 //!
 //! With the same ranges, `((x << k) + c) >> k` becomes `x + (c >> k)` where
@@ -45,6 +45,7 @@
 //! typed arrays, and from the bounds checks of
 //! accesses (and the branches on an index being in bounds) that dominate
 //! the operation: an index is below the elements' count there.
+//! Even when a product might overflow, ranges can still rule out -0.
 
 use ak::Zone;
 use ak::ZoneVec;
@@ -678,6 +679,39 @@ fn entering_counters<'w>(
     entering
 }
 
+enum ArithmeticReduction {
+    Wrapping,
+    UncheckedAbs,
+    CheckProductOverflow,
+}
+
+/// Which checks can go away given the operand ranges?
+fn reduce_arithmetic(
+    graph: &Graph,
+    node: &Node,
+    mut operand: impl FnMut(NodeId) -> Option<Range>,
+) -> Option<ArithmeticReduction> {
+    let lhs = operand(node.inputs[0])?;
+    let op = match node.op {
+        Op::Int32AbsChecked => return (lhs.min > Range::INT32.min).then_some(ArithmeticReduction::UncheckedAbs),
+        Op::Int32Binary { op } => op,
+        _ => unreachable!("only int32 arithmetic is collected"),
+    };
+    let rhs = operand(node.inputs[1])?;
+    // Only zero times a negative number produces -0. This rules out squares, too.
+    let non_square_product = op == BinaryOp::Mul && node.inputs[0] != node.inputs[1];
+    if non_square_product && ((lhs.min < 0 && rhs.contains(0)) || (rhs.min < 0 && lhs.contains(0))) {
+        return None;
+    }
+    let (min, max) = lhs.arithmetic(op, rhs);
+    if Range::new(min, max).is_some() {
+        return Some(ArithmeticReduction::Wrapping);
+    }
+    // Products of two registers normally check for -0 after the multiply.
+    (non_square_product && graph.int32_constant(node.inputs[1]).is_none())
+        .then_some(ArithmeticReduction::CheckProductOverflow)
+}
+
 pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut phi_blocks = ZoneMap::new_in(work);
     let mut checks = ZoneVec::new_in(work);
@@ -787,14 +821,14 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             .filter_map(|shift| ranges.unscaled(shift).map(|(value, offset)| (shift, value, offset))),
     );
 
-    let mut exact = ZoneVec::new_in(work);
+    let mut reduced = ZoneVec::new_in(work);
     let mut guard_roots = ZoneVec::new_in(work);
     for (node, block, position) in arithmetic.iter().copied() {
         let node_data = graph.node(node);
         let start = guard_roots.len();
         // NB: Every dominating bounds check narrows the range of an
         //     operand further.
-        let mut operand = |input: NodeId| {
+        let reduction = reduce_arithmetic(graph, node_data, |input| {
             let mut range = ranges.of(input);
             let dominating = bounded.get(&graph.unrefined(input)).into_iter().flatten().filter(
                 |(check_block, check_position, _)| {
@@ -816,36 +850,21 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 }
             }
             range
-        };
-        let is_exact = match node_data.op {
-            Op::Int32AbsChecked => operand(node_data.inputs[0]).is_some_and(|range| range.min > Range::INT32.min),
-            Op::Int32Binary { op } => {
-                let operands = operand(node_data.inputs[0]).and_then(|lhs| Some((lhs, operand(node_data.inputs[1])?)));
-                operands.is_some_and(|(lhs, rhs)| {
-                    // Only zero times a negative number produces -0. This rules out squares, too.
-                    let can_be_negative_zero = op == BinaryOp::Mul
-                        && node_data.inputs[0] != node_data.inputs[1]
-                        && ((lhs.min < 0 && rhs.contains(0)) || (rhs.min < 0 && lhs.contains(0)));
-                    let (min, max) = lhs.arithmetic(op, rhs);
-                    !can_be_negative_zero && Range::new(min, max).is_some()
-                })
-            }
-            _ => unreachable!("only int32 arithmetic is collected"),
-        };
-        if is_exact {
-            exact.push(node);
+        });
+        if let Some(reduction) = reduction {
+            reduced.push((node, reduction));
         } else {
             guard_roots.truncate(start);
         }
     }
-    if passing.is_empty() && scaled.is_empty() && exact.is_empty() {
+    if passing.is_empty() && scaled.is_empty() && reduced.is_empty() {
         return;
     }
     let mut guards = ZoneVec::new_in(work);
     if !entering.is_empty() {
         guard_roots.extend(passing[implied..].iter().map(|check| graph.node(*check).inputs[0]));
         guard_roots.extend(scaled[from_checks..].iter().map(|(shift, ..)| *shift));
-        guard_roots.extend(exact.iter().copied());
+        guard_roots.extend(reduced.iter().map(|(node, _)| *node));
         let used = ranges.dependencies(&mut guard_roots, work);
         guards.extend(
             entering
@@ -896,12 +915,14 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             sum.inputs.assign(&[value, offset]);
         }
     }
-    for node in exact.iter().copied() {
-        if graph.node(node).op == Op::Int32AbsChecked {
-            graph.nodes[node.index()].op = Op::Int32Abs;
-            graph.nodes[node.index()].frame_state = None;
-        } else {
-            super::edit::make_wrapping(graph, node);
+    for (node, reduction) in &reduced {
+        match reduction {
+            ArithmeticReduction::UncheckedAbs => {
+                graph.nodes[node.index()].op = Op::Int32Abs;
+                graph.nodes[node.index()].frame_state = None;
+            }
+            ArithmeticReduction::Wrapping => super::edit::make_wrapping(graph, *node),
+            ArithmeticReduction::CheckProductOverflow => graph.nodes[node.index()].op = Op::Int32MulNoNegativeZero,
         }
     }
     replacements.apply(graph);

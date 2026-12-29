@@ -406,6 +406,7 @@ impl Op<'_> {
                     info
                 }
             }
+            Op::Int32MulNoNegativeZero => OpInfo::pure(I::INT32_2).exiting(ExitKind::Overflow),
             Op::Int32WrappingBinary { .. } | Op::Int32ScaledAdd { .. } | Op::Int32Compare { .. } => {
                 OpInfo::pure(I::INT32_2)
             }
