@@ -703,7 +703,14 @@ mod macro_assembler {
                 m.assembler.cpu_features = Some(CpuFeatures::X86_64_V3);
                 m.mul_double(XMM0, XMM1, 0.5);
             };
-            "movsd xmm15, qword ptr [0x18]; movapd xmm2, xmm3; xorpd xmm2, xmm15" => |m| m.neg_double(XMM2, XMM3);
+            "movapd xmm0, xmm1; xorps xmm0, xmmword ptr [0x10]" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V2);
+                m.neg_double(XMM0, XMM1);
+            };
+            "vandps xmm0, xmm1, xmmword ptr [0x10]" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V3);
+                m.abs_double(XMM0, XMM1);
+            };
             "cvttsd2si eax, xmm0; movapd xmm15, xmm0; cvtsi2sd xmm15, eax; xorpd xmm15, xmm0; ptest xmm15, xmm15; jne short 0" => |m| {
                 m.assembler.pad_branches = false;
                 m.assembler.cpu_features = Some(CpuFeatures::X86_64_V2);

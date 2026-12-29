@@ -1487,17 +1487,13 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn neg_double(&mut self, dst: Fpr, src: Fpr) {
-        let label = self.constant(1 << 63);
-        self.assembler.movsd_r_label(FP_SCRATCH, label);
-        self.move_double(dst, src);
-        self.assembler.xorpd(dst, FP_SCRATCH);
+        let label = self.constant128(1 << 63);
+        self.assembler.vbitwise_r_label(BitwiseOp::Xor, dst, src, label);
     }
 
     fn abs_double(&mut self, dst: Fpr, src: Fpr) {
-        let label = self.constant(!(1 << 63));
-        self.assembler.movsd_r_label(FP_SCRATCH, label);
-        self.move_double(dst, src);
-        self.assembler.andpd(dst, FP_SCRATCH);
+        let label = self.constant128(!(1 << 63));
+        self.assembler.vbitwise_r_label(BitwiseOp::And, dst, src, label);
     }
 
     fn convert_int32_to_double(&mut self, dst: Fpr, src: Gpr) {
