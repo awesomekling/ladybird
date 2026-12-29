@@ -889,6 +889,14 @@ mod macro_assembler {
             "clz w0, w1" => |m| m.count_leading_zeros32(X0, X1);
             "negs w17, w1; csel w0, w1, w17, mi" => |m| m.abs32(X0, X1, None);
             "fcvt s0, d1; fcvt d0, s0" => |m| m.round_double_to_float(D0, D1);
+            "mov w0, #0x0" => |m| m.mul32_imm(X0, X1, 0);
+            "mov w0, w1" => |m| m.mul32_imm(X0, X1, 1);
+            "lsl w0, w1, #0x2" => |m| m.mul32_imm(X0, X1, 4);
+            "lsl w0, w1, #0x1f" => |m| m.mul32_imm(X0, X1, 1 << 31);
+            "add w0, w1, w1, lsl #0x1" => |m| m.mul32_imm(X0, X1, 3);
+            "add w0, w1, w1, lsl #0x3" => |m| m.mul32_imm(X0, X1, 9);
+            "add w0, w1, w1, lsl #0x1f" => |m| m.mul32_imm(X0, X1, (1 << 31) + 1);
+            "mov w17, #0x6; mul w0, w1, w17" => |m| m.mul32_imm(X0, X1, 6);
             "add w0, w1, w2, lsl #0x2" => |m| m.add32_scaled(X0, X1, X2, Scale::Four, 0);
             "add w0, w1, w2; add w0, w0, #0x28" => |m| m.add32_scaled(X0, X1, X2, Scale::One, 40);
             "rev w0, w1" => |m| m.byte_swap32(X0, X1);

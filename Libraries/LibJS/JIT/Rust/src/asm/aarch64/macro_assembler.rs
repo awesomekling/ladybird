@@ -1017,8 +1017,19 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn mul32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32) {
-        self.mov_imm(W32, VALUE_SCRATCH, u64::from(imm));
-        self.assembler.mul(W32, dst, lhs, VALUE_SCRATCH);
+        // A wrapping multiply by 2^k or 2^k + 1 needs only a
+        // shift or an ADD with a shifted operand.
+        if imm == 0 {
+            self.move_imm32(dst, 0);
+        } else if imm.is_power_of_two() {
+            self.shl32_imm(dst, lhs, imm.trailing_zeros() as u8);
+        } else if (imm - 1).is_power_of_two() {
+            self.assembler
+                .add(W32, dst, lhs, lhs, Shift::Lsl, (imm - 1).trailing_zeros() as u8);
+        } else {
+            self.mov_imm(W32, VALUE_SCRATCH, u64::from(imm));
+            self.assembler.mul(W32, dst, lhs, VALUE_SCRATCH);
+        }
     }
 
     fn mul64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr) {
