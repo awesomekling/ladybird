@@ -10,6 +10,7 @@
 
 pub mod allocation;
 pub mod big_int_operations;
+pub mod callee_cache;
 pub mod calls;
 pub mod code;
 pub mod compile_queue;
@@ -201,6 +202,8 @@ pub struct JitState {
     pub(crate) unprofiled_dispatch_table: Option<Box<DispatchTable>>,
     /// Where calls of executables enter, and their JIT code (see `entry_table`). Only made while the JIT is on.
     pub(crate) entry_table: Option<entry_table::JitEntryTable>,
+    /// What the call stub knows about the functions it called (see `callee_cache`).
+    pub(crate) callee_cache: callee_cache::CalleeCache,
     /// The free lists call stubs pop function environments from (see `allocation::FunctionEnvironmentFreeLists`).
     pub(crate) function_environment_free_lists: allocation::FunctionEnvironmentFreeLists,
     /// The memory the VM's JIT code lives in.
@@ -271,6 +274,7 @@ impl JitState {
             warming_up_dispatch_table,
             unprofiled_dispatch_table,
             entry_table,
+            callee_cache: callee_cache::CalleeCache::default(),
             function_environment_free_lists: allocation::FunctionEnvironmentFreeLists::default(),
             code_allocator: Rc::default(),
             data_allocator: Rc::default(),

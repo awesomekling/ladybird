@@ -39,6 +39,7 @@ enum InputValue {
     Register(Gpr),
     Constant(u64),
 }
+pub use call_stub::CalleeCacheEntry;
 pub use call_stub::generate_call_stub;
 pub use call_stub::generate_construct_stub;
 pub use entry::generate_entry_trampoline;

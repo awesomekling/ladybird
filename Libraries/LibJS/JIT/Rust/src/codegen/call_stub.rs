@@ -26,6 +26,8 @@
 //! returns a slow path control word: a continuation at the next pc once the
 //! result is in the destination slot, or what the runtime returned.
 
+use core::mem::offset_of;
+
 use ak::Column;
 use ak::ZoneVec;
 
@@ -78,6 +80,60 @@ mod local {
     /// The new target of a construct.
     pub const NEW_TARGET: u32 = 64;
     pub const SIZE: u32 = 80;
+}
+
+/// What the call stub remembers about a function it called and can call again without the help of the runtime, in one
+/// cache line (see `DynamicCallLayout::callee_cache`). Calls find the entry of a function by its address.
+#[repr(C, align(64))]
+pub struct CalleeCacheEntry {
+    /// The bits of the function's value.
+    pub callee: u64,
+    realm: u64,
+    function: u64,
+    executable: u64,
+    environment: u64,
+    /// The address of the executable's entry in the JIT entry table.
+    entry_address: u64,
+    /// The slots of a frame that has all formal parameters and no more arguments than that.
+    slot_count: u32,
+    formal_parameter_count: u32,
+    /// The slots before the arguments.
+    registers_and_locals_and_constants_count: u32,
+    /// How calls bind their `this` value, one of `this_binding`.
+    this_binding: u32,
+}
+
+const _: () = assert!(size_of::<CalleeCacheEntry>() == 1 << CALLEE_CACHE_ENTRY_SHIFT);
+
+const CALLEE_CACHE_ENTRY_SHIFT: u8 = 6;
+
+/// The size of the smallest function objects is 1 << this, so the bits of their addresses below it say little.
+const FUNCTION_ADDRESS_SHIFT: u8 = 5;
+
+mod this_binding {
+    /// The function does not use its `this` value.
+    pub const UNUSED: u32 = 0;
+    /// The function is strict.
+    pub const AS_IS: u32 = 1;
+    /// The function is sloppy, and the stub only calls it with objects.
+    pub const OBJECT: u32 = 2;
+}
+
+impl CalleeCacheEntry {
+    pub fn with_callee(callee: u64) -> Self {
+        Self {
+            callee,
+            realm: 0,
+            function: 0,
+            executable: 0,
+            environment: 0,
+            entry_address: 0,
+            slot_count: 0,
+            formal_parameter_count: 0,
+            registers_and_locals_and_constants_count: 0,
+            this_binding: this_binding::UNUSED,
+        }
+    }
 }
 
 /// Generates the call stub, or nothing if the runtime lacks a helper it
@@ -425,6 +481,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         let machine_frame = self.frame;
         self.masm.emit_prologue(&machine_frame);
+        if !construct && layout.callee_cache != 0 {
+            self.emit_stub_cached_call(leave)?;
+        }
         for (offset, register) in [
             (local::CALLEE, callee_value),
             (local::THIS, this_argument),
@@ -592,7 +651,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let receiver = registers[5];
         let scratch = self.pinned.scratch;
         let vm = self.pinned.vm;
-        let frame = self.pinned.frame;
         let vm_field = |offset: u32| StoreAddress::outside_heap(Address::new(vm, offset as i32));
         let slot = |index: u32| offsets.execution_context_slots + 8 * index;
 
@@ -640,6 +698,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_stub_load_function_data();
             self.emit_decompress_cell(executable_register);
         } else {
+            if !async_callee && layout.callee_cache != 0 {
+                self.emit_stub_remember_callee();
+            }
             // NB: An arrow that resolves `this` through its captured environment
             //     can use that environment as is unless it needs bindings of its own.
             self.masm.store_imm64(&environment_local, 0);
@@ -844,18 +905,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: The frame has the function, whose register is free from here on.
         self.emit_stub_copy_arguments(scratch, temp, function_register, receiver);
         // The formal parameters not passed, up to formal_count.
-        let fill = self.masm.new_label();
-        let filled = self.masm.new_label();
-        self.masm.branch32(Condition::Equal, temp, formal_count, filled);
-        self.masm.move_imm64(receiver, value::UNDEFINED);
-        self.masm.bind(fill);
-        self.masm.store64(
-            &StoreAddress::outside_heap(Address::indexed(scratch, temp, Scale::Eight, 0)),
-            receiver,
-        );
-        self.masm.add32_imm(temp, temp, 1);
-        self.masm.branch32(Condition::NotEqual, temp, formal_count, fill);
-        self.masm.bind(filled);
+        self.emit_stub_fill_arguments(scratch, temp, formal_count, receiver);
 
         // Enter the callee through its executable's entry in the JIT entry
         // table, with its frame (in callee_frame) as the second argument: its
@@ -872,6 +922,22 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             return Ok(());
         }
         self.emit_stub_enter_frame(other);
+
+        self.emit_stub_leave_frame(async_callee, leave);
+        Ok(())
+    }
+
+    /// After the callee whose frame is in the frame local returned to the stub: pops the frame if it is done, and
+    /// jumps to `leave` with a control word in the first return register. With `async_callee`, the runtime finishes the
+    /// call of an async function.
+    fn emit_stub_leave_frame(&mut self, async_callee: bool, leave: Label) {
+        let runtime = self.runtime;
+        let offsets = runtime.offsets;
+        let registers = M::ARGUMENT_GPRS;
+        let temp = registers[2];
+        let (vm, frame) = (self.pinned.vm, self.pinned.frame);
+        let vm_field = |offset: u32| StoreAddress::outside_heap(Address::new(vm, offset as i32));
+        let frame_local = self.stub_local(local::FRAME);
 
         // The callee returned: pop its frame like the interpreter's Return.
         let [value_register, status] = [M::RETURN_GPRS[0], M::RETURN_GPRS[1]];
@@ -905,8 +971,295 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load32(registers[2], &pcs_local);
         self.masm.call_absolute(runtime.finish_direct_call);
         self.masm.jump(leave);
+    }
 
+    /// Computes the address of the entry of the function value `callee` in the callee cache. Clobbers `temp`.
+    fn emit_callee_cache_entry_address(&mut self, dst: Gpr, callee: Gpr, temp: Gpr) {
+        let layout = self.runtime.dynamic_calls;
+        self.masm.shr64_imm(dst, callee, FUNCTION_ADDRESS_SHIFT);
+        self.masm.and32_imm(dst, dst, layout.callee_cache_index_mask);
+        self.masm.shl64_imm(dst, dst, CALLEE_CACHE_ENTRY_SHIFT);
+        self.masm.move_imm64(temp, layout.callee_cache);
+        self.masm.add64(dst, dst, temp);
+    }
+
+    /// Writes the callee cache's entry of the function that `emit_stub_function_call()` calls, unless the function
+    /// needs an environment. The executable is not null and decoded. Clobbers registers[1] to registers[3].
+    fn emit_stub_remember_callee(&mut self) {
+        let offsets = self.runtime.offsets;
+        let layout = self.runtime.dynamic_calls;
+        let registers = M::ARGUMENT_GPRS;
+        let (executable, entry, temp, other, function, metadata) = (
+            registers[0],
+            registers[1],
+            registers[2],
+            registers[3],
+            registers[4],
+            registers[5],
+        );
+        let scratch = self.pinned.scratch;
+        let field = |offset: usize| StoreAddress::outside_heap(Address::new(entry, offset as i32));
+        let done = self.masm.new_label();
+        self.masm.branch_test64(
+            Condition::NonZero,
+            metadata,
+            layout.metadata_function_environment_needed,
+            done,
+        );
+
+        // NB: An executable without a slot of its own enters through slot 0, which the entry has no way to say.
+        self.masm
+            .load32(temp, &Address::new(executable, layout.executable_jit_entry_slot as i32));
+        self.masm.and32_imm(temp, temp, layout.jit_entry_slot_mask);
+        self.masm.move_imm64(other, layout.jit_entry_table);
+        self.masm.branch64_memory(
+            Condition::NotEqual,
+            &Address::indexed(other, temp, Scale::Eight, layout.jit_entry_table_owners as i32),
+            executable,
+            done,
+        );
+        self.masm
+            .load_effective_address(other, &Address::indexed(other, temp, Scale::Eight, 0));
+        let callee_local = self.stub_local(local::CALLEE);
+        self.masm.load64(temp, &callee_local);
+        self.emit_callee_cache_entry_address(entry, temp, scratch);
+
+        self.masm.load32(
+            scratch,
+            &Address::new(
+                executable,
+                layout.executable_registers_and_locals_and_constants_count as i32,
+            ),
+        );
+        // NB: The metadata has the formal parameter count in its low bits.
+        let formal_count = field(offset_of!(CalleeCacheEntry, formal_parameter_count));
+        let base_count = field(offset_of!(CalleeCacheEntry, registers_and_locals_and_constants_count));
+        let entry_address = field(offset_of!(CalleeCacheEntry, entry_address));
+        self.masm.branch_add32_overflow(temp, scratch, metadata, done);
+        self.masm
+            .store32(&field(offset_of!(CalleeCacheEntry, slot_count)), temp);
+        self.masm.store32(&formal_count, metadata);
+        self.masm.store32(&base_count, scratch);
+        self.masm.store64(&entry_address, other);
+        self.masm.load64(temp, &callee_local);
+        self.masm.store64(&field(offset_of!(CalleeCacheEntry, callee)), temp);
+        self.masm
+            .store64(&field(offset_of!(CalleeCacheEntry, function)), function);
+        self.masm
+            .store64(&field(offset_of!(CalleeCacheEntry, executable)), executable);
+        self.emit_load_compressed_cell(
+            temp,
+            &Address::new(function, offsets.ecmascript_function_environment as i32),
+        );
+        self.masm
+            .store64(&field(offset_of!(CalleeCacheEntry, environment)), temp);
+        // NB: The stub only gets here with a function of the current realm.
+        self.masm
+            .load64(temp, &Address::new(self.pinned.vm, offsets.vm_current_realm as i32));
+        self.masm.store64(&field(offset_of!(CalleeCacheEntry, realm)), temp);
+
+        let bound = self.masm.new_label();
+        self.masm.move_imm32(temp, this_binding::UNUSED);
+        self.masm
+            .branch_test64(Condition::Zero, metadata, layout.metadata_uses_this, bound);
+        self.masm.move_imm32(temp, this_binding::AS_IS);
+        self.masm
+            .branch_test64(Condition::NonZero, metadata, layout.metadata_strict, bound);
+        self.masm.move_imm32(temp, this_binding::OBJECT);
+        self.masm.bind(bound);
+        self.masm
+            .store32(&field(offset_of!(CalleeCacheEntry, this_binding)), temp);
+        self.masm.bind(done);
+    }
+
+    /// The start of the call stub: calls a function that the callee cache has with everything its frame needs from its
+    /// entry, and jumps to `leave`. Continues after it, with the inputs of the stub in their registers and nothing
+    /// observable done, for all other callees, calls with more arguments than formal parameters, and full stacks.
+    fn emit_stub_cached_call(&mut self, leave: Label) -> Result<(), CompileFailure> {
+        let offsets = self.runtime.offsets;
+        let registers = M::ARGUMENT_GPRS;
+        let [callee_value, this_value, argument_count, pcs, dst, entry] = [
+            registers[0],
+            registers[1],
+            registers[2],
+            registers[3],
+            registers[4],
+            registers[5],
+        ];
+        let scratch = self.pinned.scratch;
+        let (vm, frame) = (self.pinned.vm, self.pinned.frame);
+        let vm_field = |offset: u32| StoreAddress::outside_heap(Address::new(vm, offset as i32));
+        let cached = |offset: usize| Address::new(entry, offset as i32);
+        let slot = |index: u32| offsets.execution_context_slots + 8 * index;
+        let miss = self.masm.new_label();
+
+        self.emit_callee_cache_entry_address(entry, callee_value, scratch);
+        self.masm.branch64_memory(
+            Condition::NotEqual,
+            &cached(offset_of!(CalleeCacheEntry, callee)),
+            callee_value,
+            miss,
+        );
+        self.masm.load64(scratch, &cached(offset_of!(CalleeCacheEntry, realm)));
+        self.masm
+            .branch64_memory(Condition::NotEqual, &vm_field(offsets.vm_current_realm), scratch, miss);
+        self.masm
+            .load32(scratch, &cached(offset_of!(CalleeCacheEntry, formal_parameter_count)));
+        self.masm.branch32(Condition::Below, scratch, argument_count, miss);
+        self.emit_native_stack_check(miss);
+        let binding = cached(offset_of!(CalleeCacheEntry, this_binding));
+        let (this_is_bound, uses_this) = (self.masm.new_label(), self.masm.new_label());
+        self.masm
+            .branch32_memory_imm(Condition::NotEqual, &binding, this_binding::OBJECT as i32, uses_this);
+        self.branch_on_tag(Condition::NotEqual, this_value, value::OBJECT_TAG, scratch, miss);
+        self.masm.bind(uses_this);
+
+        // Allocate the frame on the interpreter stack.
+        let callee_frame = callee_value;
+        let stack_full = self.masm.new_label();
+        self.masm
+            .load64(callee_frame, &vm_field(offsets.vm_interpreter_stack_top));
+        self.masm
+            .load32(scratch, &cached(offset_of!(CalleeCacheEntry, slot_count)));
+        self.masm.load_effective_address(
+            scratch,
+            &Address::indexed(
+                callee_frame,
+                scratch,
+                Scale::Eight,
+                offsets.execution_context_slots as i32,
+            ),
+        );
+        self.masm.branch64_memory(
+            Condition::Below,
+            &vm_field(offsets.vm_interpreter_stack_limit),
+            scratch,
+            stack_full,
+        );
+        self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), scratch);
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
+            &binding,
+            this_binding::UNUSED as i32,
+            this_is_bound,
+        );
+        self.masm.move_imm64(this_value, value::EMPTY);
+        self.masm.bind(this_is_bound);
+
+        // Stack traces show the caller at its call.
+        self.masm.store32(
+            &StoreAddress::outside_heap(Address::new(frame, offsets.execution_context_program_counter as i32)),
+            pcs,
+        );
+        for (offset, register) in [(local::PCS, pcs), (local::DST, dst), (local::FRAME, callee_frame)] {
+            let address = self.stub_local(offset);
+            self.masm.store64(&address, register);
+        }
+
+        // Fill in the frame like the interpreter's call fast path.
+        let field = |offset: u32| StoreAddress::outside_heap(Address::new(callee_frame, offset as i32));
+        for (offset, source) in [
+            (
+                offsets.execution_context_function,
+                offset_of!(CalleeCacheEntry, function),
+            ),
+            (
+                offsets.execution_context_executable,
+                offset_of!(CalleeCacheEntry, executable),
+            ),
+            (
+                offsets.execution_context_lexical_environment,
+                offset_of!(CalleeCacheEntry, environment),
+            ),
+        ] {
+            self.masm.load64(scratch, &cached(source));
+            self.masm.store64(&field(offset), scratch);
+        }
+        self.masm
+            .load32(scratch, &cached(offset_of!(CalleeCacheEntry, slot_count)));
+        self.masm.store32(&field(offsets.execution_context_slot_count), scratch);
+        self.masm
+            .store64(&field(offsets.execution_context_this_value), this_value);
+        self.masm.store64(&field(slot(THIS_VALUE_REGISTER)), this_value);
+        self.masm.store64(&field(offsets.execution_context_caller_frame), frame);
+        self.masm
+            .store32(&field(offsets.execution_context_passed_argument_count), argument_count);
+        self.masm.shr64_imm(pcs, pcs, 32);
+        self.masm
+            .store32(&field(offsets.execution_context_caller_return_pc), pcs);
+        self.masm.store32(&field(offsets.execution_context_caller_dst_raw), dst);
+        let mut constants = self.spare_fields.take();
+        constants.clear();
+        constants.extend(self.new_frame_constants(true));
+        // NB: Frames get their id when the debugger first needs it.
+        constants.push((offsets.execution_context_frame_id, 8, Field::Bits(0)));
+        for register in (0..RESERVED_REGISTER_COUNT).filter(|register| *register != THIS_VALUE_REGISTER) {
+            constants.push((slot(register), 8, Field::Value(value::EMPTY)));
+        }
+        self.emit_constant_fields_with_vector(
+            NewMemory::Frame(callee_frame),
+            scratch,
+            &mut constants,
+            Some(M::ARGUMENT_FPRS[0]),
+            &[],
+        )?;
+        self.spare_fields = constants;
+
+        // Copy the arguments passed, and fill the other formal parameters with undefined.
+        let (destination, index, formal_count) = (this_value, dst, pcs);
+        self.masm.load32(
+            destination,
+            &cached(offset_of!(CalleeCacheEntry, registers_and_locals_and_constants_count)),
+        );
+        self.masm.load_effective_address(
+            destination,
+            &Address::indexed(
+                callee_frame,
+                destination,
+                Scale::Eight,
+                offsets.execution_context_slots as i32,
+            ),
+        );
+        self.emit_stub_copy_arguments(destination, argument_count, index, scratch);
+        self.masm.load32(
+            formal_count,
+            &cached(offset_of!(CalleeCacheEntry, formal_parameter_count)),
+        );
+        self.masm
+            .store32(&field(offsets.execution_context_argument_count), formal_count);
+        self.emit_stub_fill_arguments(destination, argument_count, formal_count, scratch);
+
+        // Enter the callee, see `emit_stub_enter_frame()`.
+        self.masm
+            .load64(entry, &cached(offset_of!(CalleeCacheEntry, entry_address)));
+        self.masm.load64(entry, &Address::new(entry, 0));
+        self.masm.move64(registers[1], callee_frame);
+        self.masm.move64(registers[0], vm);
+        self.masm.call_register(entry);
+        self.emit_stub_leave_frame(false, leave);
+
+        self.masm.bind(stack_full);
+        self.masm
+            .load64(callee_value, &cached(offset_of!(CalleeCacheEntry, callee)));
+        self.masm.bind(miss);
         Ok(())
+    }
+
+    /// Stores undefined for the formal parameters from `count`, which it clobbers, up to `formal_count` to
+    /// `destination`, the address of the first one. Clobbers `temp`.
+    fn emit_stub_fill_arguments(&mut self, destination: Gpr, count: Gpr, formal_count: Gpr, temp: Gpr) {
+        let fill = self.masm.new_label();
+        let filled = self.masm.new_label();
+        self.masm.branch32(Condition::Equal, count, formal_count, filled);
+        self.masm.move_imm64(temp, value::UNDEFINED);
+        self.masm.bind(fill);
+        self.masm.store64(
+            &StoreAddress::outside_heap(Address::indexed(destination, count, Scale::Eight, 0)),
+            temp,
+        );
+        self.masm.add32_imm(count, count, 1);
+        self.masm.branch32(Condition::NotEqual, count, formal_count, fill);
+        self.masm.bind(filled);
     }
 
     /// Enters the frame in the second argument register, which runs the

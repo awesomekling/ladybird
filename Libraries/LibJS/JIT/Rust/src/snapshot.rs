@@ -2223,6 +2223,11 @@ pub struct DynamicCallLayout {
     /// Where the table keeps the address of each slot's executable, as a
     /// byte offset from its entries.
     pub jit_entry_table_owners: u32,
+    /// The address of the entries of the callee cache (`CalleeCacheEntry`), in which the call stub remembers the
+    /// functions it called, or 0 without one. A collection clears it.
+    pub callee_cache: u64,
+    /// Indices of entries are masked with this, which keeps them inside the cache.
+    pub callee_cache_index_mask: u32,
     pub metadata_can_inline_call: u64,
     /// The flag of async functions whose calls run in an inline frame that returns the function's promise (see
     /// `RuntimeOffsets::execution_context_returns_promise_to_caller`). The call stub leaves the calls of async

@@ -2947,6 +2947,8 @@ unsafe extern "C" fn sweep(context: *mut c_void) {
     let vm = unsafe { &*context.cast::<Vm>() };
     // SAFETY: LibGC runs sweep callbacks once the marks are final, before it sweeps the cells that died.
     let sweep = unsafe { Sweep::new(vm) };
+    #[cfg(feature = "jit")]
+    vm.jit.callee_cache.clear();
     vm.code_flushing.finish_pass(vm, &sweep);
     crate::parser::release_idle_reparse_contexts();
     // NB: The VM has no heap anymore when this runs for the last collection of a heap that goes away.

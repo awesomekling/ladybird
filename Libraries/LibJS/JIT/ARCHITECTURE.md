@@ -574,6 +574,14 @@ property storage. The last two are called from places where any register can hol
 keep all of them but the pinned scratch register, through which they get their one argument. Without
 its stub, an exit dumps the registers itself, and storage grows in the runtime.
 
+The call stub remembers the functions it can call without the help of the runtime in the VM's callee
+cache (`jit/callee_cache.rs`): an entry of one cache line, found by the address of the function, has
+all that the frame of a call takes from the function, its shared data and its executable, and the
+address of the JIT entry table's entry to enter it through. So a call of a remembered function
+compares the callee with the entry and touches none of these cells. Entries are not traced, and only
+stay true until the next collection, which can move a function or flush its executable: the VM's
+sweep callback clears them all.
+
 To be written: per-op lowering, slow path calling conventions and the operand record, the call
 stub, cache probes, the allocation contract, the entry and exit stubs.
 
