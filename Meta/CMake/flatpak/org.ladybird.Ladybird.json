@@ -829,6 +829,10 @@
         {
           "type": "patch",
           "path": "../vcpkg/overlay-ports/curl/reuse-preconnected-connections.patch"
+        },
+        {
+          "type": "patch",
+          "path": "../vcpkg/overlay-ports/curl/start-backup-connections.patch"
         }
       ],
       "config-opts": [

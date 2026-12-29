@@ -6,8 +6,10 @@
 #        allocator that RequestServer gives curl.
 # FIXME: Send reuse-preconnected-connections.patch upstream. It lets RequestServer use the connection of a preconnect
 #        for the requests that follow.
-# NB: This is vcpkg's own curl port with five more patches. To update curl, update the version in vcpkg.json here.
-set(ladybird_curl_patches "${CMAKE_CURRENT_LIST_DIR}/wake-all-pending-transfers.patch" "${CMAKE_CURRENT_LIST_DIR}/wait-for-http2-stream-limit.patch" "${CMAKE_CURRENT_LIST_DIR}/pass-through-unknown-content-codings.patch" "${CMAKE_CURRENT_LIST_DIR}/allocate-decoders-with-memory-callbacks.patch" "${CMAKE_CURRENT_LIST_DIR}/reuse-preconnected-connections.patch")
+# FIXME: Send start-backup-connections.patch upstream. It keeps a connection whose packets get lost from holding up every
+#        request to its host until the system gives up on it.
+# NB: This is vcpkg's own curl port with six more patches. To update curl, update the version in vcpkg.json here.
+set(ladybird_curl_patches "${CMAKE_CURRENT_LIST_DIR}/wake-all-pending-transfers.patch" "${CMAKE_CURRENT_LIST_DIR}/wait-for-http2-stream-limit.patch" "${CMAKE_CURRENT_LIST_DIR}/pass-through-unknown-content-codings.patch" "${CMAKE_CURRENT_LIST_DIR}/allocate-decoders-with-memory-callbacks.patch" "${CMAKE_CURRENT_LIST_DIR}/reuse-preconnected-connections.patch" "${CMAKE_CURRENT_LIST_DIR}/start-backup-connections.patch")
 set(CURRENT_PORT_DIR "${VCPKG_ROOT_DIR}/ports/curl")
 
 macro(vcpkg_from_github)
