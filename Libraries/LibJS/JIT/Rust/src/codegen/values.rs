@@ -38,9 +38,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.branch_test16_memory(condition, &flags, mask, target);
     }
 
-    /// Branch on objects, strings and doubles inline. Continue with a
-    /// test of the low 32 bits for booleans, int32s, undefined, null
-    /// and NaN. Only other cells need the runtime helper.
+    /// Branch on objects, strings, symbols and doubles inline. Continue
+    /// with a test of the low 32 bits for booleans, int32s, undefined,
+    /// null and NaN. Only BigInts need the runtime helper.
     pub(super) fn emit_truthiness(&mut self, node: NodeId, if_true: Label, if_false: Label) {
         let value = self.input(node, 0);
         let low_bits = self.masm.new_label();
@@ -88,14 +88,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.jump(if_false);
         self.masm.bind(not_string);
-        // NB: As unsigned numbers, cells are greater than all other values. The doubles that get here are falsy only as
-        //     +0 and -0.
-        self.masm.branch64_imm(
-            Condition::AboveOrEqual,
-            value,
-            value::tagged(value::CELL_TAG_BITS) as i64,
-            fallback,
-        );
+        self.masm
+            .branch_extracted_high16(Condition::Equal, scratch, value::BIGINT_TAG, fallback);
+        // The remaining values are doubles other than NaN and symbols.
+        // Only +0 and -0 are falsy. A symbol's tag alone passes this test.
         self.masm.branch_test64(Condition::NonZero, value, !(1 << 63), if_true);
         self.masm.jump(if_false);
         self.masm.bind(low_bits);

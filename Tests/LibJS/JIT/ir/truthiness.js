@@ -16,7 +16,7 @@ if (elementOr(data, 0) !== 65536 || elementOr(data, 2) !== 2) throw new Error("w
 // CHECK: BranchInt32StrictlyInequals ([[ELEMENT]], #i32:0)
 
 // Both integer and floating point values live across the truthiness
-// helper for BigInts and symbols. Exercise both ways out of the helper.
+// helper for BigInts. Exercise both ways out of it and the symbol fast path.
 function weigh(values, step) {
     let mask = 0;
     let sum = 0.25;
