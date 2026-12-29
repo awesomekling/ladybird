@@ -61,3 +61,31 @@ for (const x of [0, -0, Infinity, -Infinity, NaN, 1.5, Number.MIN_VALUE, 3 * Num
     if (!Object.is(scale(x), x * 0.5)) throw new Error("scale");
 }
 if (tinyDivisor(Number.MIN_VALUE) !== 1) throw new Error("overflowing reciprocal");
+
+function exactEighth(x) {
+    return x / 8;
+}
+function fractionalEighth(x) {
+    return x / 8;
+}
+jit.prepare(exactEighth);
+jit.prepare(fractionalEighth);
+for (let i = 0; i < 10; ++i) {
+    exactEighth(i * 8);
+    fractionalEighth(i);
+}
+jit.compile(exactEighth);
+jit.compile(fractionalEighth);
+
+// CHECK-FUNCTION: exactEighth
+// CHECK-PASS: frame initialization
+// CHECK: Int32DivPowerOfTwo 3
+// CHECK-NOT: Float64Mul
+
+// CHECK-FUNCTION: fractionalEighth
+// CHECK-PASS: frame initialization
+// CHECK: Float64Mul
+
+for (const x of [0, -8, -0x80000000, 0x7ffffff8, -3, 5, -0]) {
+    if (!Object.is(exactEighth(x), x / 8) || !Object.is(fractionalEighth(x), x / 8)) throw new Error("eighth");
+}

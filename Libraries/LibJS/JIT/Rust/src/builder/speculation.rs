@@ -763,6 +763,21 @@ impl<'a> GraphBuilder<'a, '_> {
         }
         match operation {
             Operation::Exponentiate { .. } => return Ok(None),
+            Operation::Binary {
+                op: BinaryOp::Div,
+                dst,
+                lhs,
+                rhs: OperationInput::Int32(divisor),
+            } if divisor > 1
+                && divisor.cast_unsigned().is_power_of_two()
+                && self.may_speculate_int32(instruction, true) =>
+            {
+                // Division records Int32Overflow for fractional results. Guard that the quotient stays integral.
+                let lhs = self.read_int32(lhs)?;
+                let shift = divisor.trailing_zeros() as u8;
+                let result = self.emit_checked(Op::Int32DivPowerOfTwo { shift }, &[lhs], Some(Repr::Int32));
+                self.write(dst, result)?;
+            }
             Operation::Binary { op, dst, lhs, rhs } => {
                 if op == BinaryOp::Div || !self.may_speculate_int32(instruction, op.int32_can_overflow()) {
                     return Ok(None);

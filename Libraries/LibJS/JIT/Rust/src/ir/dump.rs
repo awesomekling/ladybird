@@ -244,6 +244,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         Op::Int32WrappingBinary { op } => inputs.after(f, format_args!("Int32Wrapping{op:?}")),
         Op::Int32ScaledAdd { shift, offset } => inputs.after(f, format_args!("Int32ScaledAdd {shift} offset {offset}")),
         Op::Int32RotateRight { amount } => inputs.after(f, format_args!("Int32RotateRight {amount}")),
+        Op::Int32DivPowerOfTwo { shift } => inputs.after(f, format_args!("Int32DivPowerOfTwo {shift}")),
         Op::Int32Compare { comparison } => inputs.after(f, format_args!("Int32{comparison:?}")),
         Op::StrictlyEquals { equal: true } => inputs.after(f, format_args!("StrictlyEquals")),
         Op::StrictlyEquals { equal: false } => inputs.after(f, format_args!("StrictlyInequals")),

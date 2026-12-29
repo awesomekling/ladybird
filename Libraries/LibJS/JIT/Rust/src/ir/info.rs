@@ -649,7 +649,7 @@ impl Op<'_> {
                 })
             },
             Op::UnboxInt32 | Op::UnboxDouble => OpInfo::pure(I::TAGGED),
-            Op::Int32AbsChecked => OpInfo::pure(I::INT32).exiting(ExitKind::Overflow),
+            Op::Int32AbsChecked | Op::Int32DivPowerOfTwo { .. } => OpInfo::pure(I::INT32).exiting(ExitKind::Overflow),
             Op::Int32Abs
             | Op::Int32CountLeadingZeros
             | Op::Int32RotateRight { .. }

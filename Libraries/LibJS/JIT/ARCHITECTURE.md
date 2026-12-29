@@ -177,6 +177,7 @@ names every op.
 | Uint32ToFloat64 | The float64 of the bits of an int32 as an unsigned integer, like those of `>>>`. |
 | Int32Compare | Int32 comparison as a bool. |
 | Int32RotateRight | An int32 rotated right by a constant count between 1 and 31. |
+| Int32DivPowerOfTwo | Exact int32 division by a positive power of two. Exits if any bit shifted out is set. |
 | Int32SignExtend8, Int32SignExtend16 | The low 8 or 16 bits of an int32, sign-extended to 32 bits. |
 | Int32ScaledAdd | The low 32 bits of `(x << k) + y + offset` for a constant offset and shifts of 0 to 3 bits. |
 | Int32MulNoNegativeZero | An int32 product that checks for overflow and whose operands' ranges rule out -0. |
