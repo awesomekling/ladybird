@@ -567,32 +567,36 @@ static Optional<Process&> process_of_client(IPC::ConnectionBase const& client)
     return result;
 }
 
-// Asks a server that was launched only for this what its decoders can decode, and ends it once it has answered.
+// Ends a server that has nothing left to do.
+static void end_unused_server(IPC::ConnectionBase& server)
+{
+    // The server exits with this connection, unless it is stuck, as a VideoDecoderServer can be in the driver. It can be if
+    // it has not answered yet, and also in letting go of the GPU.
+    if (auto process = process_of_client(server); process.has_value())
+        Application::process_manager().force_exit_after_timeout(process->child_id(), helper_response_timeout.to_milliseconds());
+    server.shutdown();
+}
+
 template<typename ServerType>
-static void query_decoder_capabilities_and_end_server(NonnullRefPtr<ServerType> server, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
+static void query_decoder_capabilities(NonnullRefPtr<ServerType> server, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
 {
     IPC::RequestTerms terms;
     terms.time_limit = helper_response_timeout;
-    auto end_server_on_reply = [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
-        if (reply.is_error() && reply.error() == IPC::ReplyError::TimedOut) {
+    auto handle_reply = [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
+        if (reply.is_error() && reply.error() == IPC::ReplyError::TimedOut)
             end_unresponsive_helper(*server);
-        } else {
-            // The server exits with this connection, unless it is stuck, as a VideoDecoderServer can be in the driver. It
-            // can be if it has not answered yet, as when shut_down_video_decoder_servers() ended the connection, and also
-            // in letting go of the GPU.
-            if (auto process = process_of_client(*server); process.has_value())
-                Application::process_manager().force_exit_after_timeout(process->child_id(), helper_response_timeout.to_milliseconds());
-            server->shutdown();
-        }
         on_reply(move(reply));
     };
-    server->async_decoder_capabilities({ move(end_server_on_reply), move(terms) });
+    server->async_decoder_capabilities({ move(handle_reply), move(terms) });
 }
 
 ErrorOr<void> query_media_server_decoder_capabilities(Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
 {
     auto server = TRY(launch_media_server_process({}, IsPrivate::No, MayBeInspected::No));
-    query_decoder_capabilities_and_end_server(move(server), move(on_reply));
+    query_decoder_capabilities(server, [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
+        end_unused_server(*server);
+        on_reply(move(reply));
+    });
     return {};
 }
 
@@ -604,9 +608,9 @@ static NeverDestroyed<RecentLossCounter> s_recent_video_decoder_server_losses {
     3u, AK::Duration::from_seconds(45), AK::Duration::from_seconds(15)
 };
 
-// A server that is only asked what it can decode has a count of its own, so that losing it does not keep pages from
-// decoding. The next one is asked only once the last one is given up, so each loss counts.
-static NeverDestroyed<RecentLossCounter> s_recent_video_decoder_capabilities_query_losses {
+// A server that no MediaServer uses yet has a count of its own, so that losing it does not keep pages from decoding.
+// There is only one at a time, so each loss counts.
+static NeverDestroyed<RecentLossCounter> s_recent_unused_video_decoder_server_losses {
     3u, AK::Duration::from_seconds(45), AK::Duration::zero()
 };
 
@@ -633,7 +637,7 @@ ErrorOr<NonnullRefPtr<VideoDecoderServerControlClient>> launch_video_decoder_ser
 {
     // The MediaServers decode in software instead until enough time has passed without losses.
     auto is_for_decoding = purpose == VideoDecoderServerPurpose::Decoding;
-    auto& recent_losses = is_for_decoding ? *s_recent_video_decoder_server_losses : *s_recent_video_decoder_capabilities_query_losses;
+    auto& recent_losses = is_for_decoding ? *s_recent_video_decoder_server_losses : *s_recent_unused_video_decoder_server_losses;
     if (recent_losses.is_at_maximum(MonotonicTime::now_coarse()))
         return Error::from_string_literal("VideoDecoderServers were lost too often recently");
 
@@ -659,11 +663,14 @@ ErrorOr<NonnullRefPtr<VideoDecoderServerControlClient>> launch_video_decoder_ser
     return server;
 }
 
-ErrorOr<void> query_video_decoder_capabilities(Optional<Gfx::GpuDeviceIdentity> const& gpu_device_identity, Optional<Gfx::DrmRenderNode> gpu_render_node, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
+void query_video_decoder_capabilities(NonnullRefPtr<VideoDecoderServerControlClient> server, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
 {
-    auto server = TRY(launch_video_decoder_server_process({}, IsPrivate::No, gpu_device_identity, gpu_render_node, VideoDecoderServerPurpose::CapabilitiesQuery));
-    query_decoder_capabilities_and_end_server(move(server), move(on_reply));
-    return {};
+    query_decoder_capabilities(move(server), move(on_reply));
+}
+
+void end_unused_video_decoder_server(VideoDecoderServerControlClient& server)
+{
+    end_unused_server(server);
 }
 
 void shut_down_video_decoder_servers()
@@ -983,10 +990,35 @@ static void end_unresponsive_video_decoder_server(RefPtr<VideoDecoderServerContr
     controller = nullptr;
 }
 
+// Gives the MediaServer the spare server, if there is one.
+static RefPtr<VideoDecoderServerControlClient> take_spare_video_decoder_server(u64 owner_child_id)
+{
+    // The MediaServers decode in software until enough time has passed without losses, as when launching a server.
+    auto& recent_losses = *s_recent_video_decoder_server_losses;
+    if (recent_losses.is_at_maximum(MonotonicTime::now_coarse()))
+        return nullptr;
+
+    auto server = Application::the().take_spare_video_decoder_server();
+    if (!server)
+        return nullptr;
+    // From here on, losing it counts as losing a server that decodes.
+    s_video_decoder_server_launches->set(server->child_id(), { &recent_losses, recent_losses.current_epoch() });
+    if (auto process = process_of_client(*server); process.has_value()) {
+        process->set_owner_child_id(owner_child_id);
+        process->set_title({});
+    }
+    return server;
+}
+
 static ErrorOr<void> connect_new_video_decoder_server_client(RefPtr<VideoDecoderServerControlClient>& controller, u64 owner_child_id, IsPrivate is_private, Application::CompositorGpuDevice const& gpu_device, IPC::ChannelEnd<VideoDecoderServerEndpoint> client, IPC::Reply<> reply)
 {
     // A server serves one client and exits with it, so each client gets a server of its own.
-    controller = TRY(launch_video_decoder_server_process(owner_child_id, is_private, gpu_device.identity, gpu_device.render_node, VideoDecoderServerPurpose::Decoding));
+    // A private session gets none that was launched before it asked.
+    controller = is_private == IsPrivate::Yes ? nullptr : take_spare_video_decoder_server(owner_child_id);
+    if (!controller)
+        controller = TRY(launch_video_decoder_server_process(owner_child_id, is_private, gpu_device.identity, gpu_device.render_node, VideoDecoderServerPurpose::Decoding));
+    if (is_private == IsPrivate::No)
+        Application::the().replace_spare_video_decoder_server_once_idle();
     controller->async_connect_new_client(client, expect_helper_to_reply(*controller, move(reply)));
     return {};
 }

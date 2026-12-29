@@ -21,6 +21,7 @@
 #include <LibCore/Environment.h>
 #include <LibCore/File.h>
 #include <LibCore/ImmutableBytes.h>
+#include <LibCore/Platform/MemoryPressure.h>
 #include <LibCore/StandardPaths.h>
 #include <LibCore/StatsLog.h>
 #include <LibCore/System.h>
@@ -114,6 +115,7 @@
 #include <LibWebView/UpdateCheck.h>
 #include <LibWebView/UserAgent.h>
 #include <LibWebView/Utilities.h>
+#include <LibWebView/VideoDecoderServerControlClient.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
@@ -425,6 +427,7 @@ Application::~Application()
         m_spare_process_timer->stop();
     m_spare_process_timer = nullptr;
     m_spare_web_content_process.clear();
+    m_spare_video_decoder_server.clear();
 
     PictureInPictureManager::the().destroy_all_windows();
 
@@ -3013,6 +3016,10 @@ void Application::launch_next_spare_process()
         launch_spare_processes_once_idle();
         return;
     }
+    if (launch_spare_video_decoder_server_if_wanted()) {
+        launch_spare_processes_once_idle();
+        return;
+    }
     launch_spare_web_content_process();
 }
 
@@ -3657,6 +3664,8 @@ void Application::update_video_decoder_capabilities()
                 return;
 
             auto environment = video_decoder_environment();
+            if (m_spare_video_decoder_server.has_value() && m_spare_video_decoder_server->environment != environment)
+                end_spare_video_decoder_server();
             if (m_video_decoder_capabilities.has_value()) {
                 if (m_video_decoder_capabilities->environment == environment) {
                     answer_video_decoder_capabilities_requests();
@@ -3669,7 +3678,21 @@ void Application::update_video_decoder_capabilities()
 
             if (exchange(m_is_querying_video_decoder_capabilities, true))
                 return;
-            auto result = query_video_decoder_capabilities(environment.gpu_device.identity, environment.gpu_device.render_node, [this, environment](IPC::ReplyOr<ByteBuffer> reply) {
+            auto server_or_error = launch_video_decoder_server_process({}, IsPrivate::No, environment.gpu_device.identity, environment.gpu_device.render_node, VideoDecoderServerPurpose::BeforeDecoding);
+            if (server_or_error.is_error()) {
+                warnln("Unable to ask a VideoDecoderServer what it can decode: {}", server_or_error.error());
+                m_is_querying_video_decoder_capabilities = false;
+                answer_video_decoder_capabilities_requests();
+                return;
+            }
+            // The server can be used for decoding even before it has answered, which it does first.
+            auto server = server_or_error.release_value();
+            auto becomes_the_spare = keeps_spare_video_decoder_server();
+            if (becomes_the_spare)
+                set_spare_video_decoder_server(server, environment);
+            query_video_decoder_capabilities(server, [this, environment, server, becomes_the_spare](IPC::ReplyOr<ByteBuffer> reply) {
+                if (!becomes_the_spare)
+                    end_unused_video_decoder_server(server);
                 m_is_querying_video_decoder_capabilities = false;
                 // The GPU or the features may have changed in the meantime. An answer for the old ones is not kept, and
                 // the requests wait for a server that answers for the current ones.
@@ -3687,13 +3710,72 @@ void Application::update_video_decoder_capabilities()
                     set_video_decoder_capabilities(VideoDecoderCapabilities { environment, reply.release_value() });
                 answer_video_decoder_capabilities_requests();
             });
-            if (result.is_error()) {
-                warnln("Unable to ask a VideoDecoderServer what it can decode: {}", result.error());
-                m_is_querying_video_decoder_capabilities = false;
-                answer_video_decoder_capabilities_requests();
-            }
         });
     });
+}
+
+bool Application::keeps_spare_video_decoder_server() const
+{
+    // NB: A server launched in advance does not wait for a debugger, and is not profiled.
+    if (browser_options().debug_helper_processes.contains_slow(ProcessType::VideoDecoderServer))
+        return false;
+    if (browser_options().profile_helper_process == ProcessType::VideoDecoderServer)
+        return false;
+    return Core::Platform::system_memory_pressure() == Core::Platform::MemoryPressure::Normal;
+}
+
+void Application::set_spare_video_decoder_server(NonnullRefPtr<VideoDecoderServerControlClient> server, VideoDecoderEnvironment environment)
+{
+    end_spare_video_decoder_server();
+    if (auto record = m_process_manager->find_child(server->child_id()); record.has_value())
+        record->set_title("(spare)"_utf16);
+    m_spare_video_decoder_server = SpareVideoDecoderServer { move(server), move(environment) };
+}
+
+void Application::end_spare_video_decoder_server()
+{
+    if (auto spare = exchange(m_spare_video_decoder_server, {}); spare.has_value())
+        end_unused_video_decoder_server(spare->server);
+}
+
+RefPtr<VideoDecoderServerControlClient> Application::take_spare_video_decoder_server()
+{
+    if (!m_spare_video_decoder_server.has_value())
+        return nullptr;
+    if (!m_spare_video_decoder_server->server->is_open() || m_spare_video_decoder_server->environment != video_decoder_environment()) {
+        end_spare_video_decoder_server();
+        return nullptr;
+    }
+    return m_spare_video_decoder_server.release_value().server;
+}
+
+void Application::replace_spare_video_decoder_server_once_idle()
+{
+    m_wants_spare_video_decoder_server = true;
+    launch_spare_processes_once_idle();
+}
+
+bool Application::launch_spare_video_decoder_server_if_wanted()
+{
+    // NB: One that is lost before its use is not replaced until a MediaServer has needed another.
+    if (!exchange(m_wants_spare_video_decoder_server, false))
+        return false;
+    // The server that is asked what it can decode is going to be the spare.
+    if (m_spare_video_decoder_server.has_value() || !m_video_decoder_capabilities.has_value())
+        return false;
+    if (!keeps_spare_video_decoder_server())
+        return false;
+
+    auto environment = video_decoder_environment();
+    if (m_video_decoder_capabilities->environment != environment)
+        return false;
+    auto server = launch_video_decoder_server_process({}, IsPrivate::No, environment.gpu_device.identity, environment.gpu_device.render_node, VideoDecoderServerPurpose::BeforeDecoding);
+    if (server.is_error()) {
+        dbgln("Unable to launch a spare VideoDecoderServer: {}", server.error());
+        return false;
+    }
+    set_spare_video_decoder_server(server.release_value(), move(environment));
+    return true;
 }
 
 void Application::set_video_decoder_capabilities(Optional<VideoDecoderCapabilities> capabilities)
@@ -4397,6 +4479,8 @@ void Application::process_did_exit(Process&& process, Optional<int> exit_status)
         break;
     case ProcessType::VideoDecoderServer:
         // The MediaServer it served asks for a new one once its decoders notice the loss.
+        if (m_spare_video_decoder_server.has_value() && m_spare_video_decoder_server->server->child_id() == process.child_id())
+            m_spare_video_decoder_server.clear();
         video_decoder_server_exited(process.child_id(), exit_status.has_value() && !exited_on_its_own_without_error(*exit_status));
         break;
     case ProcessType::WebRTCClient:

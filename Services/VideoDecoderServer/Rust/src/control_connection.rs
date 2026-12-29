@@ -24,9 +24,9 @@ const MISBEHAVING_CLIENT_EXIT_STATUS: i32 = 2;
 type ControlDispatcherSlot =
     DispatcherSlot<video_decoder_server_control::Endpoint, video_decoder_server_control_client::Endpoint>;
 
-// The control plane of the VideoDecoderServer, spoken only by the Browser over the initial socket. It connects the one
-// client the server serves, or only asks what the server can decode; the server exits when either the Browser or that
-// client goes away.
+// The control plane of the VideoDecoderServer, spoken only by the Browser over the initial socket. It asks what the
+// server can decode, and connects the one client the server serves, which can come long after. The server exits when
+// either the Browser or that client goes away.
 pub struct ControlConnection {
     event_loop: EventLoopHandle,
     dispatcher: ControlDispatcherSlot,

@@ -639,6 +639,10 @@ public:
     // if need be. The answer is empty if no server could be launched, or if it did not answer in time.
     void request_video_decoder_capabilities(IPC::Reply<Optional<ByteBuffer>>);
 
+    // Returns null if there is none for the current GPU and features.
+    RefPtr<VideoDecoderServerControlClient> take_spare_video_decoder_server();
+    void replace_spare_video_decoder_server_once_idle();
+
     // Whether GPU painting is in the features the Compositor was last launched with. Until the Compositor first launches,
     // it counts as enabled.
     bool compositor_gpu_painting_enabled() const { return m_compositor_gpu_painting_enabled; }
@@ -712,6 +716,8 @@ private:
     void send_decoder_capabilities(WebContentClient&) const;
     void decoder_capabilities_changed();
     void launch_spare_web_content_process();
+    // Returns whether this launched a server.
+    bool launch_spare_video_decoder_server_if_wanted();
     enum class CompositorLaunch {
         Now,
         WhenPlatformFeaturesAreCurrent,
@@ -1040,6 +1046,18 @@ private:
     void set_video_decoder_capabilities(Optional<VideoDecoderCapabilities>);
     Optional<VideoDecoderCapabilities> m_video_decoder_capabilities;
     Vector<IPC::Reply<Optional<ByteBuffer>>> m_video_decoder_capabilities_requests;
+
+    // Has opened the GPU, or is about to, which takes long in a new process, and waits for a MediaServer to need it. It
+    // starts out as the server that is asked what it can decode, and is replaced once it is used.
+    struct SpareVideoDecoderServer {
+        NonnullRefPtr<VideoDecoderServerControlClient> server;
+        VideoDecoderEnvironment environment;
+    };
+    bool keeps_spare_video_decoder_server() const;
+    void set_spare_video_decoder_server(NonnullRefPtr<VideoDecoderServerControlClient>, VideoDecoderEnvironment);
+    void end_spare_video_decoder_server();
+    Optional<SpareVideoDecoderServer> m_spare_video_decoder_server;
+    bool m_wants_spare_video_decoder_server { false };
     bool m_is_querying_video_decoder_capabilities { false };
     RefPtr<Core::Timer> m_video_decoder_capabilities_startup_timer;
 
