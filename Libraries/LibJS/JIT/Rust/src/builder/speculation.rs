@@ -800,6 +800,20 @@ impl<'a> GraphBuilder<'a, '_> {
                     let value = self.boolean_as_int32(value);
                     self.int32(value)
                 };
+                // In `x = x | 0` or `x = +x`, checking a loaded slot for an
+                // int32 leaves its bits unchanged. Keep it in sync without
+                // storing it back for legacy arguments. A check of a boxed
+                // double, on the other hand, may dissolve in simplification.
+                if matches!(op, UnaryOp::ToInt32 | UnaryOp::Plus)
+                    && dst == src
+                    && let Some(slot) = self.function.layout.tracked_index(src)
+                    && self.frame.slots[slot].in_sync
+                    && matches!(self.graph.node(self.frame.slots[slot].node).op, Op::LoadSlot { .. })
+                    && self.graph.node(value).op == Op::CheckInt32
+                {
+                    self.frame.slots[slot].node = value;
+                    return Ok(Some(Flow::Continue));
+                }
                 let result = match op {
                     UnaryOp::Plus => value,
                     // NB: The truncation pass needs to see what only reads
