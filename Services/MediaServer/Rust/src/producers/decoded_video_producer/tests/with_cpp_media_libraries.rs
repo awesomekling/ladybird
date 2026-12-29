@@ -8,15 +8,11 @@
 use super::*;
 use crate::decoders::raw_yuv_video_decoder::VideoFramePool;
 use crate::decoders::registry::video_decoder_capabilities;
-use libmedia_rust::color::color_metadata::ColorMetadata;
 use libmedia_rust::decoder_capabilities::CodecQuery;
-use libmedia_rust::decoder_capabilities::DecoderCapabilities;
 use libmedia_rust::gfx::Size;
 use libmedia_rust::media_clock::MediaClock;
 use libmedia_rust::monotonic_media_clock::MonotonicMediaClock;
 use libmedia_rust::sinks::displaying_video_sink::{DisplayingVideoSink, DisplayingVideoSinkEffect};
-use libmedia_rust::video_decoder::{DecodeCompletedCallback, StorageFreedCallback};
-use libmedia_rust::video_decoder_registry::VideoDecoderRegistration;
 use libmediadecoders_rust::decoder_registrations::hardware_video_decoders;
 #[cfg(target_os = "linux")]
 use libmediadecoders_rust::ffmpeg::ffmpeg_decoder_shim::load_system_library;

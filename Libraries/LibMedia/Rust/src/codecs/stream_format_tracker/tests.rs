@@ -206,3 +206,27 @@ fn vp9_pictures_of_spatial_svc_scale_references() {
         }
     );
 }
+
+fn first_video_frame_of(path: &str) -> CodedFrame {
+    let stream: Arc<dyn MediaStream> = IncrementallyPopulatedStream::create_from_data(&read_test_file(path));
+    let demuxer = MatroskaDemuxer::from_stream(&stream).unwrap();
+    let track = demuxer.get_tracks_for_type(TrackType::Video).unwrap().remove(0);
+    let mut reader = demuxer.create_context_for_track(&track).unwrap();
+    reader.get_next_sample_for_track().unwrap()
+}
+
+#[test]
+fn the_first_frame_of_a_stream_says_the_size_of_its_pictures() {
+    for (path, size) in [
+        ("./vp9_in_webm.webm", IntSize::new(854, 480)),
+        ("./av1_in_webm.webm", IntSize::new(854, 480)),
+        ("./h264_keyframe_resize.mkv", IntSize::new(320, 240)),
+        ("./h265_keyframe_resize.mkv", IntSize::new(320, 240)),
+    ] {
+        assert_eq!(
+            picture_size_of_stream_starting_with(&first_video_frame_of(path)),
+            Some(size),
+            "{path}"
+        );
+    }
+}

@@ -11,7 +11,7 @@ use libcore_rust::event_loop_handle::EventLoopHandle;
 use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::codec_parameters::{ParsedCodec, coded_frame_describes_its_codec, parsed_codec_for_coded_frame};
 use libmedia_rust::codecs::non_reference_frame_detector::NonReferenceFrameDetector;
-use libmedia_rust::codecs::stream_format_tracker::StreamFormatTracker;
+use libmedia_rust::codecs::stream_format_tracker::{StreamFormatTracker, picture_size_of_stream_starting_with};
 use libmedia_rust::coded_frame::CodedFrame;
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr, is_stream_control_flow};
 use libmedia_rust::decoder_selection::VideoDecoderSelection;
@@ -27,7 +27,7 @@ use libmedia_rust::seek_mode::SeekMode;
 use libmedia_rust::synchronized_wake_handler::{HandlerSlot, SynchronizedWakeHandler};
 use libmedia_rust::track::Track;
 use libmedia_rust::video_decoder::{DecodeIntent, VideoDecoder};
-use libmedia_rust::video_decoder_registry::{CreatedVideoDecoder, VideoStreamTraits};
+use libmedia_rust::video_decoder_registry::{CreatedVideoDecoder, VideoDecoderOrder, VideoStreamTraits};
 use libmedia_rust::video_frame::VideoFrame;
 use libmedia_rust::video_frame_metadata::VideoFrameMetadata;
 use std::collections::VecDeque;
@@ -270,6 +270,8 @@ struct DecodeThreadState {
     codec: ParsedCodec,
     decoder_selection: VideoDecoderSelection,
     decoder_that_failed_due_to_missing_features: VideoDecoderSelection,
+    // The order that the selected decoder was found in, which is the only one that a search for the next can go on in.
+    decoder_order: VideoDecoderOrder,
     frame_awaiting_decoder_replacement: Option<CodedFrame>,
     intent_awaiting_decoder_replacement: DecodeIntent,
     // Created ahead of the drain, when the frame awaiting it is already known to suit another decoder.
@@ -299,6 +301,7 @@ impl DecodeThreadState {
             codec: ParsedCodec::new(CodecID::Unknown),
             decoder_selection: VideoDecoderSelection::default(),
             decoder_that_failed_due_to_missing_features: VideoDecoderSelection::default(),
+            decoder_order: VideoDecoderOrder::default(),
             frame_awaiting_decoder_replacement: None,
             intent_awaiting_decoder_replacement: DecodeIntent::Output,
             replacement_decoder: None,
@@ -634,10 +637,15 @@ impl ThreadData {
                 "Coded frame starting a decode sequence carries no codec configuration",
             ));
         };
-        let traits = VideoStreamTraits {
-            has_alpha_coded_beside_pictures: has_flag(frame.flags(), FrameFlags::AlphaIsCodedBesidePictures),
-        };
+        let traits = Self::traits_of_stream_starting_with(frame);
         create_video_decoder(&decode_thread.codec, codec_initialization_data, after, &traits)
+    }
+
+    fn traits_of_stream_starting_with(frame: &CodedFrame) -> VideoStreamTraits {
+        VideoStreamTraits {
+            has_alpha_coded_beside_pictures: has_flag(frame.flags(), FrameFlags::AlphaIsCodedBesidePictures),
+            picture_height: picture_size_of_stream_starting_with(frame).map(|size| size.height()),
+        }
     }
 
     fn keep_configuration_for_next_keyframe(decode_thread: &mut DecodeThreadState, frame: &CodedFrame) {
@@ -656,6 +664,7 @@ impl ThreadData {
         decode_thread.decoder_configuration = frame.new_codec_configuration().map(Box::from);
         let decoder = decode_thread.decoder.insert(created_decoder.decoder);
         decode_thread.decoder_selection = created_decoder.selection;
+        decode_thread.decoder_order = Self::traits_of_stream_starting_with(frame).decoder_order();
         // Only the decode thread waits for storage, so a release on the decode thread itself never needs a wake:
         // its next attempt to take output comes after this release in program order.
         let wait_state = self.wait_state.clone();
@@ -838,6 +847,22 @@ impl ThreadData {
             decode_thread.codec = parsed_codec_for_coded_frame(frame, self.track.parsed_codec());
         }
         self.update_codec_in_debug_info(decode_thread, frame);
+        // A live stream can grow without a new configuration, and must not stay with a decoder that suits only low
+        // pictures.
+        let grown_frame_with_configuration;
+        if frame.new_codec_configuration().is_none()
+            && decode_thread.decoder.is_some()
+            && decode_thread.decoder_order == VideoDecoderOrder::HostedFirst
+            && has_flag(frame.flags(), FrameFlags::Keyframe)
+            && let Some(configuration) = &decode_thread.decoder_configuration
+        {
+            let mut copy = frame.clone();
+            copy.set_new_codec_configuration(configuration.clone());
+            if Self::traits_of_stream_starting_with(&copy).decoder_order() == VideoDecoderOrder::ByPriority {
+                grown_frame_with_configuration = copy;
+                frame = &grown_frame_with_configuration;
+            }
+        }
         // A stream that gains or loses alpha coded beside its pictures needs another decoder, as one of another codec
         // does.
         let stream_kind_changed = decode_thread.decoder_codec_id != frame.codec_id()
@@ -848,11 +873,13 @@ impl ThreadData {
             if decode_thread.awaiting_sequence_parameter_set {
                 return Ok(());
             }
-            // A decoder that could not decode the stream is passed over for the next one. A stream of another kind is
-            // offered every decoder again.
+            // A decoder that could not decode the stream is passed over for the next one. A stream of another kind, or
+            // whose size puts the decoders in another order, is offered every decoder again.
             let mut decoder_to_pass_over =
                 std::mem::take(&mut decode_thread.decoder_that_failed_due_to_missing_features);
-            if stream_kind_changed {
+            if stream_kind_changed
+                || decode_thread.decoder_order != Self::traits_of_stream_starting_with(frame).decoder_order()
+            {
                 decoder_to_pass_over = VideoDecoderSelection::default();
             }
             let created_decoder = Self::create_decoder_for_frame(decode_thread, frame, decoder_to_pass_over)
@@ -878,6 +905,8 @@ impl ThreadData {
                 Self::replace_decoder_once_drained(decode_thread, frame, intent, Some(replacement));
                 return Ok(());
             }
+            decode_thread.decoder_order = Self::traits_of_stream_starting_with(frame).decoder_order();
+            decode_thread.decoder_configuration = frame.new_codec_configuration().map(Box::from);
         }
         self.receive_into_decoder(decode_thread, frame, intent)
     }

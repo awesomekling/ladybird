@@ -37,6 +37,7 @@ fn decode_first_frame_through_registry(path: &str, traits_to_use: Option<VideoSt
     let codec = parsed_codec_for_coded_frame(&first_sample, track.parsed_codec());
     let traits = VideoStreamTraits {
         has_alpha_coded_beside_pictures: has_flag(first_sample.flags(), FrameFlags::AlphaIsCodedBesidePictures),
+        ..VideoStreamTraits::default()
     };
     let mut created = create_video_decoder(
         &codec,

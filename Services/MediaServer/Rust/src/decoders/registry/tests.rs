@@ -361,6 +361,7 @@ fn a_stream_with_alpha_coded_beside_its_pictures_is_given_a_pair_of_one_decoder(
     let codec = ParsedCodec::new(CodecID::VP9);
     let with_alpha = VideoStreamTraits {
         has_alpha_coded_beside_pictures: true,
+        picture_height: None,
     };
     let first = create_video_decoder(&codec, &[], VideoDecoderSelection::default(), &with_alpha).unwrap();
     assert_eq!(first.decoder.name(), "Test decoder with alpha");
@@ -427,10 +428,11 @@ fn selections_for(traits: &VideoStreamTraits) -> Vec<VideoDecoderSelection> {
 
 const WITH_ALPHA: VideoStreamTraits = VideoStreamTraits {
     has_alpha_coded_beside_pictures: true,
+    picture_height: None,
 };
 
 #[test]
-fn a_stream_with_alpha_coded_beside_its_pictures_goes_through_the_hosted_decoders_first() {
+fn a_stream_that_prefers_the_hosted_decoders_goes_through_them_first() {
     let _guard = lock_installed_decoders_for_test();
     let wrapped = |set_index, decoder_index| {
         VideoDecoderSelection::new(
@@ -466,6 +468,19 @@ fn a_stream_with_alpha_coded_beside_its_pictures_goes_through_the_hosted_decoder
         VideoDecoderSelection::new(3, 0),
     ];
     assert_eq!(selections_for(&VideoStreamTraits::default()), by_priority);
+    // So does a stream of low pictures, which needs no pair.
+    let low_pictures = VideoStreamTraits {
+        picture_height: Some(240),
+        ..VideoStreamTraits::default()
+    };
+    assert_eq!(
+        selections_for(&low_pictures),
+        [
+            VideoDecoderSelection::new(2, 1),
+            VideoDecoderSelection::new(3, 0),
+            VideoDecoderSelection::new(1, 0),
+        ]
+    );
 
     install(true);
     assert_eq!(

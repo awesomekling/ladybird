@@ -57,6 +57,16 @@ pub enum StreamFormatTrackerImplementation {
     AV1(AV1StreamFormatTracker),
 }
 
+// The size of the pictures of the stream that a frame starts, if the frame and its configuration say it.
+pub fn picture_size_of_stream_starting_with(coded_frame: &CodedFrame) -> Option<IntSize> {
+    if coded_frame.codec_id() == CodecID::AV1 {
+        return av1::parse_sequence_header(coded_frame.data()).map(|header| header.max_frame_size);
+    }
+    let mut tracker = StreamFormatTracker::create(&ParsedCodec::new(coded_frame.codec_id()), &[]).ok()?;
+    tracker.apply_coded_frame(coded_frame).ok()?;
+    tracker.picture_size()
+}
+
 // Follows the format of a stream through its configurations and the sequence-level headers in its bitstream. The codec
 // it describes takes the parameters the bitstream carries over those that the configuration gave.
 pub struct StreamFormatTracker {

@@ -45,11 +45,16 @@ impl VideoDecoderRegistration {
     }
 }
 
-// What a container says of a stream that decides how it has to be decoded, and that neither its codec nor its
-// configuration can say.
+// Pictures less high than this take little work to decode in software, so nothing is gained by having another process do
+// it on the GPU. Other engines draw the same line.
+const MINIMUM_PICTURE_HEIGHT_FOR_DELEGATED_DECODING: i32 = 360;
+
+// What decides how a stream has to be decoded, besides its codec and its configuration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VideoStreamTraits {
     pub has_alpha_coded_beside_pictures: bool,
+    // None if the stream does not say it.
+    pub picture_height: Option<i32>,
 }
 
 // The order in which the sets of decoders are gone through for a stream. A selection continues the search only in the
@@ -68,6 +73,12 @@ impl VideoStreamTraits {
         // Two decoders of another process and the copies out of it do not beat decoding here, and the process takes a
         // while to start, which would hold up the first frame.
         if self.has_alpha_coded_beside_pictures {
+            return VideoDecoderOrder::HostedFirst;
+        }
+        if self
+            .picture_height
+            .is_some_and(|height| height < MINIMUM_PICTURE_HEIGHT_FOR_DELEGATED_DECODING)
+        {
             return VideoDecoderOrder::HostedFirst;
         }
         VideoDecoderOrder::ByPriority
@@ -362,6 +373,22 @@ mod tests {
             created(&vp9, 4, DecoderSearch::FromIndexOnward),
             Err(DecoderErrorCategory::NotImplemented)
         );
+    }
+
+    #[test]
+    fn streams_of_low_pictures_or_with_separate_alpha_go_through_the_hosted_decoders_first() {
+        let order = |has_alpha_coded_beside_pictures, picture_height| {
+            VideoStreamTraits {
+                has_alpha_coded_beside_pictures,
+                picture_height,
+            }
+            .decoder_order()
+        };
+        assert_eq!(order(false, None), VideoDecoderOrder::ByPriority);
+        assert_eq!(order(false, Some(359)), VideoDecoderOrder::HostedFirst);
+        assert_eq!(order(false, Some(360)), VideoDecoderOrder::ByPriority);
+        assert_eq!(order(true, None), VideoDecoderOrder::HostedFirst);
+        assert_eq!(order(true, Some(1080)), VideoDecoderOrder::HostedFirst);
     }
 
     #[test]

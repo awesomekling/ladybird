@@ -16,6 +16,7 @@ use crate::tests::*;
 use ak::ScopeGuard;
 use libcore_rust::anonymous_buffer::AnonymousBuffer;
 use libipc_rust::wire::Utf16String;
+use libmedia_rust::color::color_metadata::ColorMetadata;
 use libmedia_rust::decoder_capabilities::DecoderCapabilities;
 use libmedia_rust::demuxer::ScanStateChangeHandler;
 use libmedia_rust::demuxer_scan_state::DemuxerScanState;
@@ -24,7 +25,10 @@ use libmedia_rust::media_stream::{MediaStream, ReadBlockedChangeHandler};
 use libmedia_rust::media_time::MediaTimeProgression;
 use libmedia_rust::seek_mode::SeekMode;
 use libmedia_rust::track_type::TrackType;
-use libmedia_rust::video_decoder_registry::{VideoDecoderRegistration, VideoDecoderSet};
+use libmedia_rust::video_decoder::{DecodeCompletedCallback, StorageFreedCallback};
+use libmedia_rust::video_decoder_registry::{
+    DelegatedVideoDecoderSet, VideoDecoderInSet, VideoDecoderRegistration, VideoDecoderSet,
+};
 use libmedia_rust::video_frame::VideoFramePixels;
 use libmedia_rust::video_frame_pool::VideoFrameStorage;
 #[cfg(cpp_media_libraries)]
@@ -1145,3 +1149,120 @@ fn a_live_seek_shows_the_newest_picture_even_if_it_is_late() {
 
 #[cfg(cpp_media_libraries)]
 mod with_cpp_media_libraries;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecoderHost {
+    ThisProcess,
+    AnotherProcess,
+}
+
+static HOSTS_OF_DECODED_FRAMES: Mutex<Vec<DecoderHost>> = Mutex::new(Vec::new());
+
+// Takes frames without ever having a picture to give for them.
+struct FrameCountingVideoDecoder {
+    host: DecoderHost,
+    reached_end_of_stream: bool,
+}
+
+impl FrameCountingVideoDecoder {
+    fn create(host: DecoderHost) -> Box<dyn VideoDecoder> {
+        Box::new(Self {
+            host,
+            reached_end_of_stream: false,
+        })
+    }
+
+    #[allow(clippy::unnecessary_wraps)]
+    fn capabilities(_: &ParsedCodec) -> Option<DecoderCapabilities> {
+        Some(DecoderCapabilities {
+            smooth: true,
+            power_efficient: true,
+        })
+    }
+}
+
+impl VideoDecoder for FrameCountingVideoDecoder {
+    fn set_storage_freed_callback(&mut self, _: Option<StorageFreedCallback>) {}
+    fn set_decode_completed_callback(&mut self, _: Option<DecodeCompletedCallback>) {}
+    fn has_any_decode_in_progress(&self) -> bool {
+        false
+    }
+    fn receive_coded_data(&mut self, _: &CodedFrame, _: DecodeIntent) -> DecoderErrorOr<()> {
+        HOSTS_OF_DECODED_FRAMES.lock().unwrap().push(self.host);
+        Ok(())
+    }
+    fn signal_end_of_stream(&mut self) {
+        self.reached_end_of_stream = true;
+    }
+    fn take_next_output(&mut self, _: &ColorMetadata, _: Option<Duration>) -> DecoderErrorOr<Arc<VideoFrame>> {
+        let category = if self.reached_end_of_stream {
+            DecoderErrorCategory::EndOfStream
+        } else {
+            DecoderErrorCategory::NeedsMoreInput
+        };
+        Err(DecoderError::with_description(category, "The decoder has no pictures"))
+    }
+    fn flush(&mut self) {}
+    fn name(&self) -> String {
+        "Frame counting test decoder".to_string()
+    }
+}
+
+#[test]
+fn a_live_stream_of_low_pictures_that_grow_moves_to_the_decoders_of_another_process() {
+    static HOSTED_DECODER: [VideoDecoderRegistration; 1] = [VideoDecoderRegistration::Functions {
+        capabilities: FrameCountingVideoDecoder::capabilities,
+        create: |_, _| Ok(FrameCountingVideoDecoder::create(DecoderHost::ThisProcess)),
+    }];
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    install_video_decoders(vec![
+        VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
+            capabilities: FrameCountingVideoDecoder::capabilities,
+            create: |_, _, decoder_index, _| {
+                Ok(VideoDecoderInSet {
+                    decoder: FrameCountingVideoDecoder::create(DecoderHost::AnotherProcess),
+                    index: decoder_index,
+                })
+            },
+            keeps_its_priority_for_every_stream: false,
+        }),
+        VideoDecoderSet::Registrations(&HOSTED_DECODER),
+    ]);
+    HOSTS_OF_DECODED_FRAMES.lock().unwrap().clear();
+
+    let event_loop = ManuallyPumpedEventLoop::create();
+    let clock = AnchoredClock::new(Duration::zero(), MediaTimeProgression::Stopped);
+    let live_demuxer = LiveDemuxer::create_for_video(event_loop.handle(), 1, Utf16String::default());
+    live_demuxer.set_playback_timing(clock.reader(), Arc::default());
+    let track = live_demuxer.track();
+    let demuxer: Arc<dyn Demuxer> = live_demuxer.clone();
+    let producer = try_create_producer(&event_loop, demuxer, &track);
+    producer.set_error_handler(Some(fail_on_decoding_error()));
+    producer.start();
+
+    // Only the first frame comes with a configuration, since VP8 has none that could change. A stream that shrinks again
+    // stays where it is, as the other process has started by then.
+    use DecoderHost::{AnotherProcess, ThisProcess};
+    let heights_and_hosts = [
+        (240, ThisProcess),
+        (359, ThisProcess),
+        (360, AnotherProcess),
+        (720, AnotherProcess),
+        (240, AnotherProcess),
+    ];
+    let mut expected_hosts = Vec::new();
+    for (height, host) in heights_and_hosts {
+        // RFC 6386, 9.1: A VP8 keyframe header, with a width of 320.
+        let [height_low, height_high] = u16::to_le_bytes(height);
+        let keyframe = [0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x40, 0x01, height_low, height_high];
+        live_demuxer.push_video_frame(CodecID::VP8, FrameFlags::Keyframe, clock.anchor, Box::new(keyframe));
+        expected_hosts.push(host);
+        event_loop.pump_until(
+            || HOSTS_OF_DECODED_FRAMES.lock().unwrap().len() >= expected_hosts.len(),
+            Duration::from_seconds(5),
+        );
+        assert_eq!(*HOSTS_OF_DECODED_FRAMES.lock().unwrap(), expected_hosts);
+    }
+    live_demuxer.end();
+}
