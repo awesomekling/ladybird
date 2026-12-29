@@ -421,6 +421,9 @@ Application::~Application()
     m_extension_registry = nullptr;
     ExtensionNativeApplication::end_all_for_exit();
 
+    if (m_spare_process_timer)
+        m_spare_process_timer->stop();
+    m_spare_process_timer = nullptr;
     m_spare_web_content_process = nullptr;
 
     PictureInPictureManager::the().destroy_all_windows();
@@ -2952,6 +2955,37 @@ ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_fram
         .client = move(client),
         .page_id = page_id,
     };
+}
+
+// Launching a process keeps the main thread busy for a while, which must not take time from a page that is loading.
+static constexpr auto spare_process_launch_delay = AK::Duration::from_milliseconds(500);
+
+void Application::launch_spare_processes_once_idle()
+{
+    if (!m_spare_process_timer) {
+        m_spare_process_timer = Core::Timer::create_single_shot(spare_process_launch_delay, [this] {
+            launch_next_spare_process();
+        });
+    }
+    m_spare_process_timer->restart();
+}
+
+void Application::launch_next_spare_process()
+{
+    if (Core::EventLoop::current().was_exit_requested())
+        return;
+
+    bool is_loading = false;
+    ViewImplementation::for_each_view([&](ViewImplementation& view) {
+        is_loading = view.is_loading();
+        return is_loading ? IterationDecision::Break : IterationDecision::Continue;
+    });
+    if (is_loading) {
+        launch_spare_processes_once_idle();
+        return;
+    }
+
+    m_request_server_manager->launch_spare_process_if_needed();
 }
 
 bool Application::keeps_spare_web_content_process() const

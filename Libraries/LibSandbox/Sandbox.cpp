@@ -61,6 +61,11 @@ ErrorOr<RefPtr<Core::ProcessLaunchSandbox>> prepare_launch(Policy const&)
 {
     return RefPtr<Core::ProcessLaunchSandbox> {};
 }
+
+ErrorOr<void> open_paths_to_running_helper(Core::ProcessLaunchSandbox const&, Policy const&)
+{
+    return Error::from_string_literal("This system does not let a running helper reach more than it was launched with");
+}
 #endif
 
 #if !defined(AK_OS_LINUX) && !defined(AK_OS_MACOS) && !defined(AK_OS_WINDOWS)

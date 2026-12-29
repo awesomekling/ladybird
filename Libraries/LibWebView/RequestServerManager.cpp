@@ -15,6 +15,7 @@
 #include <LibCrypto/Authentication/HMAC.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibHTTP/Cache/Utilities.h>
+#include <LibSandbox/Sandbox.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/ExtensionWebRequests.h>
@@ -160,6 +161,7 @@ ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(Nonnu
     auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
     TRY(launch_process(*instance));
     m_instances.append(instance);
+    Application::the().launch_spare_processes_once_idle();
     if (m_dormant_site_caches.has_value() && is_live_cache_path(instance->cache_path()))
         m_dormant_site_caches->remove(instance->cache_path());
     return instance;
@@ -175,7 +177,9 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
     auto is_private = instance.session()->is_private();
     auto keeps_disk_cache = is_private == IsPrivate::No && (instance.site().has_value() || !uses_site_request_servers());
     auto disk_cache_mode = keeps_disk_cache ? Application::request_server_options().http_disk_cache_mode : HTTPDiskCacheMode::Disabled;
-    auto control_client = TRY(launch_request_server_process(instance.cache_path(), is_private, disk_cache_mode));
+    auto control_client = take_spare_process_for(instance, disk_cache_mode);
+    if (!control_client)
+        control_client = TRY(launch_request_server_process(instance.cache_path(), is_private, disk_cache_mode));
 
     auto weak_instance = instance.make_weak_ptr();
     // NB: This does not wait for the process to run. What it is sent until then is handled in order once it does.
@@ -219,6 +223,76 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
     instance.m_ui_client = TRY(connection.end.connect<Requests::RequestClient>(connection.client_id));
 
     return {};
+}
+
+bool RequestServerManager::keeps_spare_process() const
+{
+    // NB: A spare is told of its disk cache once it is known which site it is for.
+    if (!Sandbox::can_open_paths_to_running_helpers || !uses_site_request_servers())
+        return false;
+    // Tests expect to know which processes there are.
+    if (Application::web_content_options().is_test_mode == IsTestMode::Yes)
+        return false;
+    // One that is to be debugged or profiled is one that serves something.
+    auto const& browser_options = Application::browser_options();
+    return !browser_options.debug_helper_processes.contains_slow(ProcessType::RequestServer)
+        && browser_options.profile_helper_process != ProcessType::RequestServer;
+}
+
+bool RequestServerManager::launch_spare_process_if_needed()
+{
+    if (!keeps_spare_process() || m_spare_process || m_losses_at_launch.is_at_maximum(MonotonicTime::now()))
+        return false;
+
+    auto spare = make_ref_counted<SpareProcess>();
+    auto control_client = launch_spare_request_server_process(Application::request_server_options().http_disk_cache_mode, [weak_spare = spare->make_weak_ptr()] {
+        if (weak_spare)
+            weak_spare->has_answered = true;
+    });
+    if (control_client.is_error()) {
+        warnln("Unable to launch a spare RequestServer: {}", control_client.error());
+        return false;
+    }
+    spare->control_client = control_client.release_value();
+    // NB: A spare that was taken since, or whose manager is gone, is not there anymore.
+    spare->control_client->on_request_server_died = [weak_spare = spare->make_weak_ptr()] {
+        if (!weak_spare)
+            return;
+        auto& manager = the();
+        if (!weak_spare->has_answered)
+            manager.did_lose_process_at_launch();
+        // The next site to need a RequestServer launches its own then, and has another spare launched after it.
+        manager.m_spare_process = nullptr;
+    };
+    m_spare_process = move(spare);
+    return true;
+}
+
+// Private sessions never get the spare, so that nothing about a private session reaches a process that was launched
+// for a normal one, and the other way around.
+RefPtr<Requests::RequestControlClient> RequestServerManager::take_spare_process_for(RequestServerInstance const& instance, HTTPDiskCacheMode disk_cache_mode)
+{
+    if (!m_spare_process || !instance.site().has_value() || instance.session()->is_private() == IsPrivate::Yes)
+        return nullptr;
+
+    // NB: Each site has a process of its own, so the manager lets go of the spare even if it turns out to be unusable.
+    auto spare = move(m_spare_process);
+    auto control_client = spare->control_client;
+    if (!is_helper_running(control_client))
+        return nullptr;
+    control_client->on_request_server_died = nullptr;
+    if (auto result = open_disk_cache_of_spare_request_server(*control_client, instance.cache_path(), disk_cache_mode); result.is_error()) {
+        warnln("Unable to use the spare RequestServer: {}", result.error());
+        control_client->shutdown();
+        return nullptr;
+    }
+    return control_client;
+}
+
+void RequestServerManager::did_lose_process_at_launch()
+{
+    warnln("A RequestServer ended as it was launched");
+    m_losses_at_launch.record_loss(MonotonicTime::now(), m_losses_at_launch.current_epoch());
 }
 
 // The UI process tells the clients of all of its RequestServers apart by ID.
@@ -308,10 +382,8 @@ void RequestServerManager::did_lose_process(RequestServerInstance& instance)
     if (!session)
         return;
 
-    if (!instance.m_process_has_answered) {
-        warnln("A RequestServer ended as it was launched");
-        m_losses_at_launch.record_loss(MonotonicTime::now(), m_losses_at_launch.current_epoch());
-    }
+    if (!instance.m_process_has_answered)
+        did_lose_process_at_launch();
 
     // The process took every client with it; nothing will report their disconnection.
     auto lost_client_ids = move(instance.m_client_ids);

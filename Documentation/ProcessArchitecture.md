@@ -29,7 +29,7 @@ Ladybird uses a multi-process architecture to improve stability and security in 
 | **Hub** | `ladybird-hub` | One | By **UI**, as it starts |
 | **Compositor** | `ladybird-gpu` | One | At startup, and again if it crashes |
 | **WebContent** | `ladybird-render` | One per set of documents that must share a process, see [site isolation](#site-isolation) | When a document needs one, with a spare kept ready for the next tab |
-| **RequestServer** | `ladybird-net` | One per browsing session and top-level site, plus one per session with no site | The default session's one with no site at startup, the others on first use |
+| **RequestServer** | `ladybird-net` | One per browsing session and top-level site, plus one per session with no site | The default session's one with no site at startup, the others on first use, with a spare kept ready on Windows |
 | **ImageDecoder** | `ladybird-image` | One per browsing session and site, or one for a single process | When a renderer first has an image to decode |
 | **MediaServer** | `ladybird-media` | One per renderer | When the renderer first needs one |
 | **AudioServer** | `ladybird-audio` | One per renderer | When the renderer first needs one |
@@ -77,6 +77,8 @@ Web workers run in this process too, each on a thread of its own with its own Ja
 This process uses networking protocols (like HTTP or HTTPS) to make requests on behalf of renderers, and resolves DNS names itself. It asks **Hub** for the cookies of each request, and hands **Hub** the cookies it receives.
 
 Each top-level site has a **RequestServer** of its own in each browsing session, which only makes and caches requests for that site's partitions. Its sandbox confines its cache to that site's directory, and the process rejects requests that a renderer is not bound to make. A session's **RequestServer** with no site serves **Hub** itself and requests made under no site. A site's **RequestServer** ends once it has been idle for a while.
+
+On Windows, **Hub** launches a spare **RequestServer** while nothing is loading, for the next site that a normal session visits. It has no directory to write to, knows of no site, and has no client. Once it is known which site it is for, **Hub** marks the cache directory of that site for it, as it does before it launches one, and then gives it the site and its cache, which it accepts once. The other systems have the process confine itself to its cache directory as it starts, so they have no spare. Private sessions never use one.
 
 ### Process: ImageDecoder
 

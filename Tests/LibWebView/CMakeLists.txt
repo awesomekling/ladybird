@@ -86,6 +86,7 @@ endif()
 
 if (BUILD_TESTING AND WIN32)
     ladybird_python_test(test-webdriver-crash-report.py ARGS $<TARGET_FILE:WebDriver>)
+    ladybird_python_test(test-webdriver-spare-request-server.py ARGS $<TARGET_FILE:WebDriver>)
 endif()
 
 if (BUILD_BROWSER_TESTS_ONLY)

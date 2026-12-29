@@ -80,6 +80,7 @@ public:
     // What the process was started in, where the system confines a process from outside. It is kept for as long as
     // this record is, because it holds what the system ends the process with once nothing holds it anymore.
     void set_launch_sandbox(NonnullRefPtr<Core::ProcessLaunchSandbox> sandbox) { m_launch_sandbox = move(sandbox); }
+    RefPtr<Core::ProcessLaunchSandbox const> launch_sandbox() const { return m_launch_sandbox; }
     void save_crash_report(Optional<int> exit_status);
     ByteString const& saved_crash_report_name() const { return m_saved_crash_report_name; }
 

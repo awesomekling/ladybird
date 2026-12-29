@@ -263,6 +263,10 @@ public:
     // rather than the website color scheme.
     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const;
 
+    // Has the processes that the next navigation or tab will need launched ahead of it, once nothing is loading and this
+    // was not called for a moment.
+    void launch_spare_processes_once_idle();
+
     static RequestServerManager& request_server_manager() { return *the().m_request_server_manager; }
     static ImageDecoderManager& image_decoder_manager() { return *the().m_image_decoder_manager; }
     // The UI process's own client of the session's RequestServer with no site.
@@ -691,6 +695,7 @@ private:
     ErrorOr<NonnullRefPtr<WebContentClient>> create_web_content_client(BrowsingSession&, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt = {}, Optional<Web::HTML::CrossProcessId> initial_document_state_id = {}, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables = {}, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry = {}, Web::HTML::VisibilityState system_visibility_state = Web::HTML::VisibilityState::Hidden);
 
     ErrorOr<void> launch_services();
+    void launch_next_spare_process();
     void launch_spare_web_content_process();
     enum class CompositorLaunch {
         Now,
@@ -1048,6 +1053,7 @@ private:
     };
     CompositorRecoveryState m_compositor_recovery_state { CompositorRecoveryState::Idle };
 
+    RefPtr<Core::Timer> m_spare_process_timer;
     RefPtr<WebContentClient> m_spare_web_content_process;
     // Every WebContent client, from its launch until its process exits. A page keeps no hold on its client.
     HashTable<NonnullRefPtr<WebContentClient>> m_web_content_clients;

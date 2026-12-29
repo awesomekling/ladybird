@@ -29,6 +29,8 @@ public:
     virtual ErrorOr<void> did_create_suspended_process(void* process, void* first_thread) override;
     virtual NonnullRefPtr<Core::ProcessFileAccess const> file_access() const override { return m_readable_paths; }
 
+    ErrorOr<void> open_paths(Policy const&) const;
+
 private:
     explicit WindowsLaunchSandbox(NonnullRefPtr<Core::ProcessFileAccess const> readable_paths)
         : m_readable_paths(move(readable_paths))
@@ -244,6 +246,17 @@ ErrorOr<NonnullRefPtr<WindowsLaunchSandbox>> WindowsLaunchSandbox::create(Policy
     return sandbox;
 }
 
+ErrorOr<void> WindowsLaunchSandbox::open_paths(Policy const& policy) const
+{
+    // NB: What a helper is confined to follows from its policy, and is settled once it is launched. The paths are the one
+    //     part that is not, as they are marked on the disk.
+    if (confinement_of(policy) != m_confinement)
+        return Error::from_string_literal("The policy is not the one that the helper was launched with");
+    if (m_confinement == Confinement::Lockdown)
+        return Error::from_string_literal("The Browser opens the files of this helper, from the paths that it was launched with");
+    return mark_paths_for_helper(policy, m_tokens);
+}
+
 WindowsLaunchSandbox::~WindowsLaunchSandbox()
 {
     if (m_attributes.job)
@@ -253,6 +266,12 @@ WindowsLaunchSandbox::~WindowsLaunchSandbox()
 ErrorOr<RefPtr<Core::ProcessLaunchSandbox>> prepare_launch(Policy const& policy)
 {
     return RefPtr<Core::ProcessLaunchSandbox> { TRY(WindowsLaunchSandbox::create(policy)) };
+}
+
+ErrorOr<void> open_paths_to_running_helper(Core::ProcessLaunchSandbox const& sandbox, Policy const& policy)
+{
+    // NB: prepare_launch() is what makes sandboxes to launch a process in.
+    return static_cast<WindowsLaunchSandbox const&>(sandbox).open_paths(policy);
 }
 
 }

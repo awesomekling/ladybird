@@ -30,6 +30,18 @@ namespace Sandbox {
 // confine it.
 [[nodiscard]] ErrorOr<RefPtr<Core::ProcessLaunchSandbox>> prepare_launch(Policy const&);
 
+// Whether a helper that is running can be let reach more on disk. That takes a system that confines a process from
+// outside: one that has a process confine itself leaves nobody who could.
+#if defined(AK_OS_WINDOWS)
+inline constexpr bool can_open_paths_to_running_helpers = true;
+#else
+inline constexpr bool can_open_paths_to_running_helpers = false;
+#endif
+
+// Lets a running helper reach what the paths of a policy name, as if it had been launched with them. The policy is
+// otherwise the one that the helper was launched with, in the sandbox given.
+[[nodiscard]] ErrorOr<void> open_paths_to_running_helper(Core::ProcessLaunchSandbox const&, Policy const&);
+
 #if !defined(AK_OS_LINUX) && !defined(AK_OS_MACOS)
 // On Linux and macOS, a helper enters through the apply_sandbox() of its own, which adds what only that system and
 // that helper need.

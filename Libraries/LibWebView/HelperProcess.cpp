@@ -746,55 +746,102 @@ static Vector<ByteString> files_that_requests_are_answered_from(StringView resou
     return files;
 }
 
-ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode)
+static StringView disk_cache_mode_argument(HTTPDiskCacheMode mode)
+{
+    switch (mode) {
+    case HTTPDiskCacheMode::Disabled:
+        return "disabled"sv;
+    case HTTPDiskCacheMode::Enabled:
+        return "enabled"sv;
+    case HTTPDiskCacheMode::Testing:
+        return "testing"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+// The directory that a RequestServer keeps its disk cache in, which is the one place it writes to.
+// NB: The names have to match the ones the disk cache gives its directories in LibHTTP's Rust crate.
+static Optional<ByteString> disk_cache_directory_in(ByteString const& cache_path, HTTPDiskCacheMode mode)
+{
+    switch (mode) {
+    case HTTPDiskCacheMode::Disabled:
+        return {};
+    case HTTPDiskCacheMode::Enabled:
+        return LexicalPath { cache_path }.append("Cache"sv).string();
+    case HTTPDiskCacheMode::Testing:
+        return LexicalPath { cache_path }.append("TestCache"sv).string();
+    }
+    VERIFY_NOT_REACHED();
+}
+
+static Sandbox::Policy sandbox_policy_of_request_server(Optional<ByteString> const& disk_cache_directory)
+{
+    auto const& options = Application::request_server_options();
+    Vector<ByteString> substituted_files;
+    if (options.resource_substitution_map_path.has_value())
+        substituted_files = files_that_requests_are_answered_from(*options.resource_substitution_map_path);
+    return RequestServer::sandbox_policy(options.certificates, substituted_files, disk_cache_directory.map([](auto const& directory) -> StringView { return directory; }));
+}
+
+ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(Optional<ByteString> const& cache_path, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode)
 {
     auto const& request_server_options = Application::request_server_options();
 
     Vector<ByteString> arguments;
 
-    arguments.append("--cache-path"sv);
-    arguments.append(cache_path);
+    Optional<ByteString> disk_cache_directory;
+    if (cache_path.has_value()) {
+        arguments.append("--cache-path"sv);
+        arguments.append(*cache_path);
+        disk_cache_directory = disk_cache_directory_in(*cache_path, http_disk_cache_mode);
+    }
 
     for (auto const& certificate : request_server_options.certificates)
         arguments.append(ByteString::formatted("--certificate={}", certificate));
 
     arguments.append("--http-disk-cache-mode"sv);
+    arguments.append(disk_cache_mode_argument(http_disk_cache_mode));
 
-    // The directory that the RequestServer keeps its disk cache in, which is the one place it writes to.
-    // NB: The names have to match the ones the disk cache gives its directories in LibHTTP's Rust crate.
-    Optional<ByteString> disk_cache_directory;
-    switch (http_disk_cache_mode) {
-    case HTTPDiskCacheMode::Disabled:
-        arguments.append("disabled"sv);
-        break;
-    case HTTPDiskCacheMode::Enabled:
-        arguments.append("enabled"sv);
-        disk_cache_directory = LexicalPath { cache_path }.append("Cache"sv).string();
-        break;
-    case HTTPDiskCacheMode::Testing:
-        arguments.append("testing"sv);
-        disk_cache_directory = LexicalPath { cache_path }.append("TestCache"sv).string();
-        break;
-    }
-
-    Vector<ByteString> substituted_files;
-    if (request_server_options.resource_substitution_map_path.has_value()) {
+    if (request_server_options.resource_substitution_map_path.has_value())
         arguments.append(ByteString::formatted("--resource-map={}", *request_server_options.resource_substitution_map_path));
-        substituted_files = files_that_requests_are_answered_from(*request_server_options.resource_substitution_map_path);
-    }
 
     if (Application::web_content_options().is_test_mode == IsTestMode::Yes)
         arguments.append("--test-mode"sv);
 
-    auto sandbox_policy = RequestServer::sandbox_policy(request_server_options.certificates, substituted_files, disk_cache_directory.map([](auto const& directory) -> StringView { return directory; }));
-
     RefPtr<Requests::RequestControlClient> client;
-    TRY(launch_helper_process("ladybird-net"sv, move(arguments), sandbox_policy, is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<Process> {
+    TRY(launch_helper_process("ladybird-net"sv, move(arguments), sandbox_policy_of_request_server(disk_cache_directory), is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<Process> {
         auto [process, new_client] = TRY(Process::spawn<Requests::RequestControlClient>(ProcessType::RequestServer, options, capture_output));
         client = move(new_client);
         return move(process);
     }));
     return client.release_nonnull();
+}
+
+ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_spare_request_server_process(HTTPDiskCacheMode http_disk_cache_mode, Function<void()> on_reply)
+{
+    auto client = TRY(launch_request_server_process({}, IsPrivate::No, http_disk_cache_mode));
+    if (auto process = process_of_client(*client); process.has_value())
+        process->set_title("(spare)"_utf16);
+    // NB: This asks for nothing to be intercepted, which is how the process starts, only to learn that it runs.
+    client->async_set_web_request_interception(false, false, false, false, {}, {}, expect_helper_to_reply(*client, move(on_reply)));
+    return client;
+}
+
+ErrorOr<void> open_disk_cache_of_spare_request_server(Requests::RequestControlClient& client, ByteString const& cache_path, HTTPDiskCacheMode http_disk_cache_mode)
+{
+    auto process = process_of_client(client);
+    if (!process.has_value())
+        return Error::from_string_literal("The process is gone");
+    process->set_title({});
+
+    auto disk_cache_directory = disk_cache_directory_in(cache_path, http_disk_cache_mode);
+    if (!disk_cache_directory.has_value())
+        return {};
+    // NB: Without a sandbox, the process reaches the directory already.
+    if (auto sandbox = process->launch_sandbox())
+        TRY(Sandbox::open_paths_to_running_helper(*sandbox, sandbox_policy_of_request_server(disk_cache_directory)));
+    client.async_open_disk_cache(cache_path);
+    return {};
 }
 
 void set_up_request_server(Requests::RequestControlClient& client, Optional<Utf16String> const& site, IsPrivate is_private, Function<void()> on_reply)

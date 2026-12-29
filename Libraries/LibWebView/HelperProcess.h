@@ -90,7 +90,13 @@ WEBVIEW_API void video_decoder_server_exited(u64 child_id, bool was_lost);
 WEBVIEW_API ErrorOr<NonnullRefPtr<WebView::CompositorClient>> launch_compositor_process(ByteString const& platform_features);
 // Launches a RequestServer, which set_up_request_server() then tells what it serves. This does not wait for the process
 // to run, so one that ends as it starts is only noticed later.
-WEBVIEW_API ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, IsPrivate, HTTPDiskCacheMode);
+WEBVIEW_API ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(Optional<ByteString> const& cache_path, IsPrivate, HTTPDiskCacheMode);
+// Launches a RequestServer that serves nothing yet and has no directory to write to, for a site of a normal session that
+// is visited later. on_reply is called once it runs.
+WEBVIEW_API ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_spare_request_server_process(HTTPDiskCacheMode, Function<void()> on_reply);
+// Lets a spare RequestServer reach the directory of its disk cache, and has it use that. set_up_request_server() then
+// gives it its site.
+WEBVIEW_API ErrorOr<void> open_disk_cache_of_spare_request_server(Requests::RequestControlClient&, ByteString const& cache_path, HTTPDiskCacheMode);
 // Has the RequestServer serve the given site's partitions, or all partitions if site is empty. This comes before any
 // client is connected to it, and is in effect for all of them. on_reply is called once the process has taken it in.
 WEBVIEW_API void set_up_request_server(Requests::RequestControlClient&, Optional<Utf16String> const& site, IsPrivate, Function<void()> on_reply);

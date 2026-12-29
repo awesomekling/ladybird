@@ -23,6 +23,7 @@
 #include <LibURL/URL.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Forward.h>
+#include <LibWebView/Options.h>
 #include <LibWebView/RecentLossCounter.h>
 #include <RequestServer/SiteBinding.h>
 
@@ -170,9 +171,25 @@ public:
 
     void retire_session(BrowsingSession&);
 
+    // Launches a RequestServer for the next site that needs one, so that its first request does not wait for a process
+    // to start. Returns whether it launched one, which it does not if there is one already.
+    bool launch_spare_process_if_needed();
+    bool has_spare_process() const { return m_spare_process; }
+
 private:
     ErrorOr<NonnullRefPtr<RequestServerInstance>> launch(NonnullRefPtr<BrowsingSession>, Optional<Utf16String> site);
     ErrorOr<void> launch_process(RequestServerInstance&);
+    // A process that has served nothing yet, and knows of no site.
+    struct SpareProcess
+        : public RefCounted<SpareProcess>
+        , public Weakable<SpareProcess> {
+        RefPtr<Requests::RequestControlClient> control_client;
+        // As RequestServerInstance::m_process_has_answered.
+        bool has_answered { false };
+    };
+    RefPtr<Requests::RequestControlClient> take_spare_process_for(RequestServerInstance const&, HTTPDiskCacheMode);
+    bool keeps_spare_process() const;
+    void did_lose_process_at_launch();
     void did_lose_process(RequestServerInstance&);
     void client_disconnected(RequestServerInstance&, int client_id);
     void retire(RequestServerInstance&);
@@ -201,6 +218,8 @@ private:
     // Processes that ended before they answered anything. After a few of them in a row, no more are launched for a
     // while, as something keeps them from running, and those that need one would ask for the next over and over.
     RecentLossCounter m_losses_at_launch;
+
+    RefPtr<SpareProcess> m_spare_process;
     size_t m_maximum_site_instances { 0 };
 
     // Only the UI process has this. It names the cache directories of sites, see cache_path_for_site().
