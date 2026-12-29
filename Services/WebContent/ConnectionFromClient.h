@@ -80,6 +80,7 @@ public:
     PageHost const& page_host() const { return *m_page_host; }
     Web::Compositor::CompositorConnection* compositor_process_connection() const;
     Web::Compositor::CompositorConnection* wait_for_first_compositor_process_connection();
+    void create_compositor_context_of_page(Web::PageId);
     void did_destroy_compositor_context(Web::CompositorContextId);
 
     Function<void(IPC::ChannelEnd<RequestClientEndpoint> const&, int client_id, Optional<Utf16String> const& top_level_site)> on_request_server_connection;
@@ -415,6 +416,7 @@ private:
     RefPtr<TestConnection> m_test_connection;
     RefPtr<Web::Compositor::CompositorConnection> m_compositor_connection;
     bool m_compositor_connection_replaced_another { false };
+    u64 m_last_page_context_creation_id { 0 };
     bool m_gave_up_waiting_for_first_compositor_connection { false };
     NonnullOwnPtr<PageHost> m_page_host;
     OwnPtr<DevToolsDebugger> m_devtools_debugger;

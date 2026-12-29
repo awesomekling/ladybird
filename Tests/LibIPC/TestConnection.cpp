@@ -387,8 +387,8 @@ TEST_CASE(payloads_of_any_size_arrive_intact_with_their_attachments)
 }
 
 // Regression test for #9582. wait_for_specific_endpoint_message_impl is reachable from any sync IPC call, including
-// from inside a constructor whose members are still being initialized (e.g., PageHost's construction issues a sync
-// allocate_compositor_context_id IPC call before ConnectionFromClient::m_page_host has been assigned). If the peer
+// from inside a constructor whose members are still being initialized (e.g., PageHost's construction once issued a sync
+// allocate_compositor_context_id IPC call before ConnectionFromClient::m_page_host had been assigned). If the peer
 // disconnects before responding, the failure path must not synchronously dispatch unrelated queued messages. That can
 // reenter arbitrary handlers from a context where caller state is only partially built.
 TEST_CASE(sync_wait_failure_does_not_dispatch_queued_messages)

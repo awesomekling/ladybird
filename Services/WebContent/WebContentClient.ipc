@@ -96,7 +96,10 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_request_blob_url_entry_origin(Utf16String url) => (Optional<URL::Origin> origin)
     did_retain_blob_url_token(Web::HTML::CrossProcessId navigable_id, URL::BlobURLEntry::Token token) =|
 
-    [NotRouted] allocate_compositor_context_id(Web::PageId page_id, Web::PagePresentationRegistration page_presentation_registration) => (Web::CompositorContextId context_id)
+    // Has the compositor create the context of the page. The ID counts these messages up. The compositor is told of it once
+    // it has the context, or once that was refused. See wait_for_page_contexts() of CompositorWebContentServer.
+    [NotRouted] create_compositor_context_of_page(Web::PageId page_id, u64 creation_id) =|
+    // The context of a page is gone.
     did_destroy_compositor_context(Web::CompositorContextId context_id) =|
 
     did_request_navigation_start(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Optional<Web::HTML::NavigationStartRequest> start_request) =|

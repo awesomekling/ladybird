@@ -446,7 +446,6 @@ public:
     // process have answered.
     Compositing::ScreenshotRequestId begin_webdriver_screenshot_command(u64 command_id, String name, WebContentPage&);
 
-    Web::CompositorContextId allocate_compositor_context_id();
     ErrorOr<void> connect_web_content_to_compositor(WebContentClient&);
     // Hands the Compositor its end of a video presentation channel for the renderer. False if the renderer has no
     // Compositor connection to pair it with.
@@ -456,8 +455,10 @@ public:
     u64 compositor_generation() const { return m_compositor_generation; }
     size_t compositor_restart_count() const { return m_compositor_restart_count; }
     void set_compositor_stable_uptime_for_testing(AK::Duration uptime) { m_compositor_stable_uptime = uptime; }
-    void register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
-    ErrorOr<void> try_register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
+    // These don't wait for the Compositor, which can be busy for long.
+    void register_compositor_context(WebContentClient&, Web::PageId);
+    ErrorOr<void> try_register_compositor_context(WebContentClient&, Web::PageId);
+    void did_create_compositor_contexts_of_pages(WebContentClient&, u64 creation_id);
     void update_compositor_viewport(Web::CompositorContextId, Gfx::IntSize viewport_size, double device_pixel_ratio, Compositing::WindowResizingInProgress = Compositing::WindowResizingInProgress::No);
     void update_compositor_ui_overlays(Web::CompositorContextId, Compositing::UIOverlays const&);
     void update_compositor_high_dynamic_range_surfaces();
@@ -1067,7 +1068,7 @@ private:
     Optional<StartedWebContentProcess> m_spare_web_content_process;
     // Every WebContent client, from its launch until its process exits. A page keeps no hold on its client.
     HashTable<NonnullRefPtr<WebContentClient>> m_web_content_clients;
-    u64 m_next_page_or_compositor_context_id { 1 };
+    u64 m_next_page_id { 1 };
     u64 m_next_cross_process_id_namespace { Web::HTML::CrossProcessId::first_renderer_namespace_id };
     Web::HTML::CrossProcessIdAllocator m_ui_process_cross_process_id_allocator { .namespace_id = Web::HTML::CrossProcessId::hub_namespace_id };
 

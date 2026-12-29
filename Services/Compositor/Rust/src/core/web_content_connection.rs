@@ -61,6 +61,7 @@ impl CompositorCore {
     pub(super) fn connect_web_content(
         &mut self,
         client_id: WebContentClientId,
+        context_id_namespace: u64,
         end: <WebContentServer as Endpoint>::End,
     ) {
         let core: *mut Self = self;
@@ -68,6 +69,12 @@ impl CompositorCore {
             // SAFETY: The core keeps the connection, whose messages are taken on turns of the event loop of their own.
             unsafe {
                 Self::take_messages(core, |core, now| {
+                    // NB: The Browser may be done with a client that is gone already, so that one waits for nothing.
+                    if core.context_arrivals.borrow().is_awaiting_creation(client_id) && !messages.peer_is_gone() {
+                        // The Browser's message about the contexts asks for another turn.
+                        messages.leave_messages();
+                        return false;
+                    }
                     if messages.next_header().is_some_and(is_prepared_by_worker)
                         && !core.client_work_queues.has_completed(client_id)
                     {
@@ -87,6 +94,9 @@ impl CompositorCore {
             }
         };
         self.display_list_chunk_stores.register_client(client_id);
+        self.context_arrivals
+            .borrow_mut()
+            .add_client(client_id, context_id_namespace);
 
         let submit = self.client_work_queues.submitter(client_id);
         let stores = self.display_list_chunk_stores.clone();

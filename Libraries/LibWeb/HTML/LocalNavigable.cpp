@@ -246,8 +246,10 @@ LocalNavigable::LocalNavigable(
         if (page_presentation_registration == Web::PagePresentationRegistration::Yes)
             m_compositor_context = page->take_retired_page_compositor_context();
         if (!m_compositor_context) {
-            auto context_id = page->client().allocate_compositor_context_id(page_presentation_registration);
-            m_compositor_context = page->compositor_host().create_context(context_id);
+            if (page_presentation_registration == Web::PagePresentationRegistration::Yes)
+                m_compositor_context = page->compositor_host().create_context_of_page(page->client().id());
+            else
+                m_compositor_context = page->compositor_host().create_nested_context();
         }
     }
 }

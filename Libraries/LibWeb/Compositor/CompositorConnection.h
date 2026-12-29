@@ -63,6 +63,9 @@ public:
     bool is_open() const;
     bool can_reach_compositor() const;
     void stop_telling_client() const;
+    // What goes through this connection from now on waits, in the compositor process, for the UI process to be done with
+    // this creation of page contexts, and those before it.
+    void wait_for_page_contexts(u64 creation_id) const;
     // Has the Paint thread present frames through this connection from now on.
     void present_frames() const;
     void set_delay_before_decoding_still_images_smaller_for_testing(Optional<u32> delay_in_milliseconds) const;

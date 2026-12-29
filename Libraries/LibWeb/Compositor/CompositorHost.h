@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/Function.h>
+#include <AK/HashTable.h>
 #include <AK/Noncopyable.h>
 #include <AK/NonnullRefPtr.h>
 #include <AK/Optional.h>
@@ -23,7 +24,9 @@
 #include <LibWeb/Compositor/Snapshot.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
+#include <LibWebCommon/Page/CompositorContextId.h>
 #include <LibWebCommon/Page/InputTrace.h>
+#include <LibWebCommon/Page/PageId.h>
 #include <LibWebCommon/PixelUnits.h>
 
 namespace Compositing::RustFFI {
@@ -120,7 +123,11 @@ public:
 
     virtual ~CompositorHost();
 
-    OwnPtr<CompositorContextHandle> create_context(Web::CompositorContextId);
+    // Neither waits for another process.
+    OwnPtr<CompositorContextHandle> create_context_of_page(PageId);
+    OwnPtr<CompositorContextHandle> create_nested_context();
+    // Creates the nested contexts there are in the compositor process of a new connection, which knows none of them.
+    void create_nested_contexts_in(CompositorConnection const&) const;
 
     virtual CompositorConnection* compositor_connection() const = 0;
 
@@ -151,12 +158,18 @@ protected:
 
     // The first connection to the compositor process, waited for while there's never been one, or none if it's late.
     virtual CompositorConnection* wait_for_first_compositor_connection() { return nullptr; }
-    virtual void context_was_destroyed(Web::CompositorContextId) { }
+    // The UI process creates and forgets the context of a page, as it presents what that context draws.
+    virtual void context_of_page_was_created(PageId) { }
+    virtual void context_of_page_was_destroyed(Web::CompositorContextId) { }
+    // The namespace of the cross-process IDs that this process allocates.
+    virtual u64 cross_process_id_namespace() const { VERIFY_NOT_REACHED(); }
 
 private:
     friend class CompositorContextHandle;
 
     void* m_canvas_2d_stream { nullptr };
+    HashTable<Web::CompositorContextId> m_nested_contexts;
+    u32 m_last_nested_context_number { 0 };
 };
 
 }

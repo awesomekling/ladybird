@@ -47,6 +47,7 @@ public:
     PageClient& create_page(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> pending_root_navigable_id = {});
     void remove_page(Badge<PageClient>, Web::PageId page_id);
     Web::HTML::CrossProcessId allocate_cross_process_id();
+    u64 cross_process_id_namespace() const { return m_cross_process_id_allocator->namespace_id; }
     Web::HTML::RendererSeed const& renderer_seed() const { return *m_renderer_seed; }
     Web::HTML::CrossProcessId allocate_navigable_id();
     void for_each_page(Function<void(PageClient&)>);

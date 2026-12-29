@@ -150,6 +150,11 @@ void CompositorConnection::stop_telling_client() const
     RustFFI::compositor_connection_stop_telling_host(this);
 }
 
+void CompositorConnection::wait_for_page_contexts(u64 creation_id) const
+{
+    RustFFI::compositor_connection_wait_for_page_contexts(this, creation_id);
+}
+
 void CompositorConnection::present_frames() const
 {
     RustFFI::compositor_connection_present_frames(this);

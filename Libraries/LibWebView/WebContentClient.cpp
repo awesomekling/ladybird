@@ -572,61 +572,31 @@ Web::CompositorContextId WebContentClient::compositor_context_id_for_page(WebCon
     VERIFY(page.is_open());
     auto page_id = page.id();
     auto context_id = Web::compositor_context_id_for_page(page_id);
-    if (auto registered_page_id = m_compositor_contexts.get(context_id); registered_page_id.has_value()) {
-        if (!registered_page_id->has_value() || **registered_page_id != page_id) {
-            did_misbehave("allocate_compositor_context_id"sv, "page ID collides with an existing compositor context"sv);
-            return context_id;
-        }
-        return context_id;
-    }
-
-    remember_compositor_context(context_id, page_id);
-    Application::the().register_compositor_context(*this, context_id, page_id);
+    if (m_pages_with_compositor_context.set(page_id) == HashSetResult::InsertedNewEntry)
+        Application::the().register_compositor_context(*this, page_id);
     return context_id;
 }
 
 Optional<Web::PageId> WebContentClient::page_id_for_compositor_context_id(Web::CompositorContextId context_id) const
 {
-    auto page_id = m_compositor_contexts.get(context_id);
-    if (!page_id.has_value())
+    Web::PageId page_id { context_id.value() };
+    if (!m_pages_with_compositor_context.contains(page_id))
         return {};
-    return *page_id;
+    return page_id;
 }
 
-Messages::WebContentClient::AllocateCompositorContextIdResponse WebContentClient::allocate_compositor_context_id(Web::PageId page_id, Web::PagePresentationRegistration page_presentation_registration)
+void WebContentClient::create_compositor_context_of_page(Web::PageId page_id, u64 creation_id)
 {
-    return allocate_compositor_context(page_id, page_presentation_registration);
-}
-
-Web::CompositorContextId WebContentClient::allocate_compositor_context(Web::PageId page_id, Web::PagePresentationRegistration page_presentation_registration)
-{
-    if (page_presentation_registration == Web::PagePresentationRegistration::Yes) {
-        if (auto* page = this->page(page_id))
-            return compositor_context_id_for_page(*page);
-        return Web::compositor_context_id_for_page(page_id);
-    }
-
-    auto context_id = Application::the().allocate_compositor_context_id();
-    remember_compositor_context(context_id, {});
-    Application::the().register_compositor_context(*this, context_id, {});
-    return context_id;
+    if (auto* page = this->page(page_id); page && page->is_open())
+        (void)compositor_context_id_for_page(*page);
+    // The process has its messages to the Compositor wait for this, whether or not there is a context now.
+    m_last_compositor_context_creation_id = max(m_last_compositor_context_creation_id, creation_id);
+    Application::the().did_create_compositor_contexts_of_pages(*this, m_last_compositor_context_creation_id);
 }
 
 void WebContentClient::did_destroy_compositor_context(Web::CompositorContextId context_id)
 {
-    forget_compositor_context(context_id);
-}
-
-bool WebContentClient::forget_compositor_context(Web::CompositorContextId context_id)
-{
-    if (!m_compositor_contexts.remove(context_id))
-        return false;
-    return true;
-}
-
-void WebContentClient::remember_compositor_context(Web::CompositorContextId context_id, Optional<Web::PageId> page_id)
-{
-    m_compositor_contexts.set(context_id, page_id);
+    m_pages_with_compositor_context.remove(Web::PageId { context_id.value() });
 }
 
 void WebContentClient::set_initial_page(Web::PageId page_id, Web::HTML::CrossProcessId root_navigable_id)
@@ -741,7 +711,7 @@ void WebContentClient::close_page_of_closed_tab(Web::PageId page_id)
         page->close();
     }
     // Forgotten once the page is closed, so nothing registers it again.
-    forget_compositor_context(Web::compositor_context_id_for_page(page_id));
+    m_pages_with_compositor_context.remove(page_id);
     release_unneeded_representing_pages();
     close_server_if_unused();
 }
@@ -900,7 +870,7 @@ void WebContentClient::close_server_if_unused()
 
 void WebContentClient::destroy_all_compositor_contexts()
 {
-    m_compositor_contexts.clear();
+    m_pages_with_compositor_context.clear();
 }
 
 ErrorOr<void> WebContentClient::reconnect_to_compositor_process(Badge<Application>)
@@ -918,8 +888,9 @@ ErrorOr<void> WebContentClient::recreate_compositor_contexts(Badge<Application>)
     if (!is_open())
         return {};
 
-    for (auto const& [context_id, page_id] : m_compositor_contexts)
-        TRY(Application::the().try_register_compositor_context(*this, context_id, page_id));
+    for (auto const& page_id : m_pages_with_compositor_context)
+        TRY(Application::the().try_register_compositor_context(*this, page_id));
+    Application::the().did_create_compositor_contexts_of_pages(*this, m_last_compositor_context_creation_id);
 
     return {};
 }
@@ -933,7 +904,7 @@ void WebContentClient::replay_compositor_view_state_after_reconnect(Badge<Applic
         if (!page->is_open() || !page->displays_tab())
             continue;
         auto context_id = Web::compositor_context_id_for_page(page_id);
-        if (!m_compositor_contexts.contains(context_id))
+        if (!m_pages_with_compositor_context.contains(page_id))
             continue;
         auto& view = page->view();
         Application::the().update_compositor_context_scales_frames_to_fit(context_id, view.scales_frames_to_fit());

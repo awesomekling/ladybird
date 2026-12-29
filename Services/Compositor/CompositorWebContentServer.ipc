@@ -30,6 +30,13 @@ endpoint CompositorWebContentServer
     set_image_animation_start_time(Compositing::ImageFrameResourceId image_id, Optional<MonotonicTime> start_time) =|
     animated_image_state_for_testing(Compositing::ImageFrameResourceId image_id) => (bool is_animating, u32 frame_index, u32 shown_frame_index, u32 loops_completed, bool is_open_in_decoder, Gfx::IntSize shown_frame_size)
 
+    // The Browser creates the context of a page, when WebContent asks it to. It tells the compositor on its own connection
+    // once it is done, and what WebContent sends after this waits for that here, so neither process has to.
+    wait_for_page_contexts(u64 creation_id) =|
+    // The upper half of the ID is the namespace that the Browser gave this WebContent process, so that no other process
+    // can name the context first.
+    create_nested_context(Web::CompositorContextId context_id) =|
+    // A context can be nested in one of another process that is yet to be created.
     set_parent_context(Web::CompositorContextId context_id, Optional<Web::CompositorContextId> parent_context_id) =|
     stop_presenting_to_client(Web::CompositorContextId context_id) =|
     destroy_context(Web::CompositorContextId context_id) =|

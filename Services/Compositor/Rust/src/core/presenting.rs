@@ -1171,14 +1171,20 @@ impl CompositorCore {
         let Some(context) = self.context_if_present(context_id) else {
             return;
         };
+        self.context_arrivals.borrow_mut().stop_awaiting_parent(context_id);
         if let Some(parent) = parent_context_id {
             assert!(!context.borrow().presents_to_client());
             assert_ne!(parent, context_id);
-            // The parent's context belongs to the process hosting the parent, which can destroy it before this
-            // context's process hears that the parent is gone. The context is left without a parent then, as destroying
-            // the parent would have left it.
+            // The parent's context can belong to another process. That one can destroy it before this context's process
+            // hears that the parent is gone, and the context is left without a parent then, as destroying the parent
+            // would have left it. The other process can also be yet to create it.
             match self.context_if_present(parent) {
-                None => parent_context_id = None,
+                None => {
+                    if self.context_may_come(parent) {
+                        self.context_arrivals.borrow_mut().await_parent(context_id, parent);
+                    }
+                    parent_context_id = None;
+                }
                 // A parent nested in the context would close a loop, which presenting a frame follows up the parents
                 // without end. The process that asked may be the honest one of the two, so it is not blamed.
                 Some(parent_context) if self.is_nested_in(context_id, parent_context) => {
@@ -1301,6 +1307,15 @@ impl CompositorCore {
         reply: libipc_rust::Reply<RequestWorkerDisplayTickResponse>,
     ) {
         let _entered = self.enter();
+        self.request_worker_display_tick_inner(context_id, now, reply);
+    }
+
+    pub(super) fn request_worker_display_tick_inner(
+        &self,
+        context_id: CompositorContextId,
+        now: MonotonicTime,
+        reply: libipc_rust::Reply<RequestWorkerDisplayTickResponse>,
+    ) {
         let Some(context) = self.context_if_present(context_id) else {
             return;
         };

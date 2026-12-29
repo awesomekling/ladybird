@@ -26,6 +26,7 @@ pub mod web_content_connection;
 mod wheel;
 
 use crate::client_work_queues::ClientWorkQueues;
+use crate::context_arrivals::ContextArrivals;
 use crate::context_scene::PreparedVisualContextTree;
 use crate::context_state::{ContextState, ContextUpdateResult, FirstWheelStepRoute, PreparedDisplayListInstallation};
 use crate::display_list_chunk_stores::DisplayListChunkStores;
@@ -42,6 +43,7 @@ use crate::surfaces::painting_surface::PaintingSurface;
 use crate::wheel_gesture_routing::WheelGestureIdAllocator;
 use ak::time::{Duration, MonotonicTime};
 use libcompositing_rust::display_list::summary::DisplayListSummary;
+use libcompositing_rust::ipc_types::render_clock_server::messages::RequestWorkerDisplayTickResponse;
 use libcompositing_rust::ipc_types::{
     Compositing_ContextVisibility as ContextVisibility, Compositing_ScreenshotRequestId as ScreenshotRequestId,
 };
@@ -80,6 +82,7 @@ pub struct CompositorCore {
     image_decoders: image_decoders::ImageDecoders,
     has_gpu: bool,
     contexts: HashMap<CompositorContextId, RefCell<ContextState>>,
+    context_arrivals: RefCell<ContextArrivals<libipc_rust::Reply<RequestWorkerDisplayTickResponse>>>,
     presenting: HashMap<CompositorContextId, RefCell<ContextPresenting>>,
     presentations: RefCell<HashMap<PresentationId, PresentationCapabilities>>,
     last_presentation_id: Cell<u64>,
@@ -228,6 +231,7 @@ impl CompositorCore {
             image_decoders: image_decoders::ImageDecoders::default(),
             has_gpu,
             contexts: HashMap::new(),
+            context_arrivals: RefCell::default(),
             presenting: HashMap::new(),
             presentations: RefCell::new(HashMap::new()),
             last_presentation_id: Cell::new(0),
@@ -253,6 +257,15 @@ impl CompositorCore {
         // SAFETY: The core was just made.
         unsafe { &*core }.address.set(core);
         core
+    }
+
+    /// Has the messages that the client has sent taken on another turn of the event loop.
+    fn take_messages_of_web_content_later(&self, client: WebContentClientId) {
+        self.on_event_loop.post(move |core| {
+            // SAFETY: The core is there, and is borrowed for no longer than this.
+            let host = unsafe { &*core }.host.clone();
+            host.take_messages_of_web_content(client);
+        });
     }
 
     pub fn raster(&self) -> &RasterHost {
@@ -284,6 +297,7 @@ impl CompositorCore {
         let _entered = Entered::new(&self.is_entered);
 
         assert!(!self.contexts.contains_key(&context_id));
+        self.raster.create_targets_of_context(context_id);
         if let Some(page_id) = page_id {
             assert!(page_id > 0);
             assert_eq!(context_id.0, page_id);
@@ -301,7 +315,43 @@ impl CompositorCore {
         });
         self.presenting
             .insert(context_id, RefCell::new(ContextPresenting::new(page_id.is_some())));
+        self.take_in_what_came_ahead_of_context(context_id, web_content_client_id, now);
         self.finish_entry(now);
+    }
+
+    fn take_in_what_came_ahead_of_context(
+        &self,
+        context_id: CompositorContextId,
+        client: WebContentClientId,
+        now: MonotonicTime,
+    ) {
+        let nested_context_ids = self
+            .context_arrivals
+            .borrow_mut()
+            .take_contexts_awaiting_parent(context_id);
+        for nested_context_id in nested_context_ids {
+            self.set_parent_context_inner(nested_context_id, Some(context_id), now);
+        }
+        let ticks = self
+            .context_arrivals
+            .borrow_mut()
+            .take_awaited_ticks(client, context_id);
+        let Some(ticks) = ticks else {
+            return;
+        };
+        if let Some(maximum_frames_per_second) = ticks.clock_tick {
+            self.request_clock_tick_inner(context_id, maximum_frames_per_second);
+        }
+        if let Some(reply) = ticks.worker_display_tick {
+            self.request_worker_display_tick_inner(context_id, now, reply);
+        }
+    }
+
+    /// Whether the context is yet to be created, as far as anyone can tell. The ID of a context that was destroyed never
+    /// names another one.
+    pub fn context_may_come(&self, context_id: CompositorContextId) -> bool {
+        self.context_if_present(context_id).is_none()
+            && !self.display_list_chunk_stores.context_was_destroyed(context_id)
     }
 
     // Also leaves the contexts nested in it without a parent.
@@ -310,6 +360,7 @@ impl CompositorCore {
 
         assert!(self.context_if_present(context_id).is_some());
         self.cancel_pending_async_presents_for_context(context_id);
+        self.context_arrivals.borrow_mut().stop_awaiting_parent(context_id);
         self.clear_parent_context(context_id, now);
         for (&id, possible_child_context) in &self.contexts {
             if id == context_id {
@@ -343,6 +394,7 @@ impl CompositorCore {
 
     pub fn forget_web_content_client(&mut self, client: WebContentClientId, now: MonotonicTime) {
         self.client_work_queues.forget_client(client);
+        self.context_arrivals.borrow_mut().forget_client(client);
         self.display_list_chunk_stores.forget_client(client);
         self.canvas_2d_contexts().forget_client(client);
         self.canvas_captures.borrow_mut().forget_client(client);
@@ -694,6 +746,10 @@ impl CompositorCore {
     pub fn request_clock_tick(&self, context_id: CompositorContextId, maximum_frames_per_second: f64) {
         let _entered = self.enter();
 
+        self.request_clock_tick_inner(context_id, maximum_frames_per_second);
+    }
+
+    fn request_clock_tick_inner(&self, context_id: CompositorContextId, maximum_frames_per_second: f64) {
         let Some(context) = self.context_if_present(context_id) else {
             return;
         };

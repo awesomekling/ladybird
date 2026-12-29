@@ -2248,8 +2248,8 @@ ErrorOr<void> Application::reload_site_compatibility_data()
 
 Web::PageId Application::allocate_page_id()
 {
-    VERIFY(m_next_page_or_compositor_context_id > 0);
-    return Web::PageId { m_next_page_or_compositor_context_id++ };
+    VERIFY(m_next_page_id > 0);
+    return Web::PageId { m_next_page_id++ };
 }
 
 Web::HTML::CrossProcessIdAllocator Application::allocate_cross_process_id_allocator()
@@ -2520,12 +2520,6 @@ void Application::private_browsing_did_end(BrowsingSession& session)
     m_file_downloader.discard_private_downloads(&session);
 }
 
-Web::CompositorContextId Application::allocate_compositor_context_id()
-{
-    VERIFY(m_next_page_or_compositor_context_id > 0);
-    return Web::CompositorContextId { m_next_page_or_compositor_context_id++ };
-}
-
 template<typename Client>
 static bool can_send_compositor_process_ipc(RefPtr<Client> const& compositor_client)
 {
@@ -2546,7 +2540,7 @@ ErrorOr<void> Application::connect_web_content_to_compositor(WebContentClient& w
     auto render_clock_channel = TRY((IPC::create_channel<RenderClockServerEndpoint, RenderClockClientEndpoint>()));
 
     auto web_content_connection_id = m_next_web_content_connection_id++;
-    m_compositor_client->async_connect_web_content(web_content_connection_id, channel.first);
+    m_compositor_client->async_connect_web_content(web_content_connection_id, web_content_client.cross_process_id_namespace().value_or(0), channel.first);
     m_compositor_client->async_connect_render_clock(web_content_connection_id, render_clock_channel.first);
     web_content_client.set_compositor_connection_id({}, web_content_connection_id);
     // The process can name the frames of its screenshots to the Compositor once it is handed its end of the connection,
@@ -2571,7 +2565,8 @@ bool Application::connect_video_presentation_to_compositor(WebContentClient& web
 void Application::connect_worker_to_compositor(WebWorkerClient& worker, IPC::ChannelEnd<CompositorWebContentServerEndpoint> client, IPC::Reply<u64> reply)
 {
     if (can_send_compositor_process_ipc(m_compositor_client)) {
-        m_compositor_client->async_connect_web_content(m_next_web_content_connection_id++, client);
+        // A worker creates no contexts.
+        m_compositor_client->async_connect_web_content(m_next_web_content_connection_id++, 0, client);
         reply(m_compositor_generation);
         return;
     }
@@ -2580,18 +2575,18 @@ void Application::connect_worker_to_compositor(WebWorkerClient& worker, IPC::Cha
     m_workers_awaiting_compositor.append({ worker.make_weak_ptr<WebWorkerClient>(), move(client), move(reply) });
 }
 
-void Application::register_compositor_context(WebContentClient& web_content_client, Web::CompositorContextId context_id, Optional<Web::PageId> page_id)
+void Application::register_compositor_context(WebContentClient& web_content_client, Web::PageId page_id)
 {
     if (!can_send_compositor_process_ipc(m_compositor_client))
         return;
 
-    if (auto result = try_register_compositor_context(web_content_client, context_id, page_id); result.is_error())
+    if (auto result = try_register_compositor_context(web_content_client, page_id); result.is_error())
         dbgln("Unable to register Compositor context: {}", result.error());
 }
 
-ErrorOr<void> Application::try_register_compositor_context(WebContentClient& web_content_client, Web::CompositorContextId context_id, Optional<Web::PageId> page_id)
+ErrorOr<void> Application::try_register_compositor_context(WebContentClient& web_content_client, Web::PageId page_id)
 {
-    if (!m_compositor_client)
+    if (!can_send_compositor_process_ipc(m_compositor_client))
         return Error::from_string_literal("Compositor process is not available");
     if (!web_content_client.is_open())
         return {};
@@ -2603,18 +2598,21 @@ ErrorOr<void> Application::try_register_compositor_context(WebContentClient& web
     }
     VERIFY(web_content_connection_id.has_value());
 
-    auto compositor_page_id = page_id.map([](Web::PageId id) { return id.value(); });
-    auto result = m_compositor_client->try_create_context(context_id, compositor_page_id, *web_content_connection_id);
-    if (result.is_error())
-        return Error::from_string_literal("Compositor process disconnected while creating context");
+    m_compositor_client->async_create_page_context(page_id.value(), *web_content_connection_id);
 
     // A page's context presents its frames to us, and takes its input from us, through our presentation connection.
-    if (page_id.has_value() && m_compositor_presentation_client) {
-        if (m_compositor_client->try_bind_presentation(context_id, m_compositor_presentation_id).is_error())
-            return Error::from_string_literal("Compositor process disconnected while binding context");
-    }
+    if (m_compositor_presentation_client)
+        m_compositor_client->async_bind_presentation(Web::compositor_context_id_for_page(page_id), m_compositor_presentation_id);
 
     return {};
+}
+
+void Application::did_create_compositor_contexts_of_pages(WebContentClient& web_content_client, u64 creation_id)
+{
+    // Without a Compositor, or a connection of the process to it, this is said once the process is connected again.
+    auto web_content_connection_id = web_content_client.compositor_connection_id({});
+    if (web_content_connection_id.has_value() && can_send_compositor_process_ipc(m_compositor_client))
+        m_compositor_client->async_did_create_page_contexts(*web_content_connection_id, creation_id);
 }
 
 void Application::update_compositor_viewport(Web::CompositorContextId context_id, Gfx::IntSize viewport_size, double device_pixel_ratio, Compositing::WindowResizingInProgress window_resize_in_progress)

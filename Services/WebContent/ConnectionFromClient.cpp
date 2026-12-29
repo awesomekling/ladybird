@@ -173,6 +173,16 @@ Web::Compositor::CompositorConnection* ConnectionFromClient::wait_for_first_comp
     return compositor_process_connection();
 }
 
+void ConnectionFromClient::create_compositor_context_of_page(Web::PageId page_id)
+{
+    // The UI process has the Compositor create the context, on a connection of its own. What we send the Compositor from
+    // now on may be for that context, so the Compositor waits for it, rather than us.
+    auto creation_id = ++m_last_page_context_creation_id;
+    async_create_compositor_context_of_page(page_id, creation_id);
+    if (auto* connection = compositor_process_connection())
+        connection->wait_for_page_contexts(creation_id);
+}
+
 void ConnectionFromClient::did_destroy_compositor_context(Web::CompositorContextId context_id)
 {
     async_did_destroy_compositor_context(context_id);
@@ -639,6 +649,12 @@ void ConnectionFromClient::connect_to_compositor_process(IPC::ChannelEnd<Composi
     m_last_key_before_compositor_connection = max(m_last_key_before_compositor_connection, last_keyboard_dispatch_id);
     m_last_keyboard_scroll_result_id = m_last_key_before_compositor_connection;
     m_compositor_connection = MUST(Web::Compositor::CompositorConnection::create(end, *this));
+    // The Compositor behind the connection has none of the contexts that were created before. We create the nested ones
+    // anew, and the UI process those of the pages.
+    if (auto const* compositor_host = m_page_host->compositor_host())
+        compositor_host->create_nested_contexts_in(*m_compositor_connection);
+    if (m_last_page_context_creation_id != 0)
+        m_compositor_connection->wait_for_page_contexts(m_last_page_context_creation_id);
     Web::Compositor::attach_render_clock(render_clock_end);
     m_compositor_connection->present_frames();
     dispatch_ready_input();

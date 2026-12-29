@@ -312,6 +312,32 @@ fn messages_that_a_dispatch_does_not_get_to_are_left_for_the_dispatch_it_asks_fo
 }
 
 #[test]
+fn a_caller_that_leaves_messages_can_tell_that_none_comes_after_them() {
+    let (server, client) = ends();
+    post_notes(&client, [1, 2]);
+    server.wait_until_arrived(2);
+
+    let mut handler = ScriptedServer::new(|_| {});
+    let mut arrived = server.slot.take_arrived();
+    assert!(!arrived.peer_is_gone());
+    assert!(arrived.dispatch_next(&mut handler));
+    arrived.leave_messages();
+    drop(arrived);
+    assert_eq!(server.follow_up_count(), 0);
+
+    client.close_after_sending_all_pending_messages();
+    server.wait_until_peer_is_gone();
+    let mut arrived = server.slot.take_arrived();
+    assert!(arrived.peer_is_gone());
+    while arrived.dispatch_next(&mut handler) {}
+    drop(arrived);
+    assert_eq!(
+        handler.events,
+        [Event::Note(1), Event::Note(2), Event::PeerDisconnected]
+    );
+}
+
+#[test]
 fn a_caller_that_closes_the_connection_between_messages_is_handed_no_more() {
     let (server, client) = ends();
     post_notes(&client, [1, 2, 3]);

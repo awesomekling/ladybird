@@ -13,6 +13,7 @@ use crate::async_scroll_update_outbox::FIRST_OPERATION_ID_THE_MAIN_THREAD_REQUES
 use crate::canvas_2d_contexts::ContextCreation;
 use crate::canvas_capture::CapturedContent;
 use crate::client_work_queues::Completed;
+use crate::context_arrivals::AwaitedTicks;
 use crate::context_state::ContextState;
 use crate::host::{PresentationId, WebContentClientId};
 use crate::keyboard_scroll_controller::SharedGeneration;
@@ -26,7 +27,7 @@ use crate::surfaces::painting_surface::{PaintingSurface, PixelRange};
 use crate::webgl::host::{ContextOptions, MappedMemory};
 use crate::webgl::replay::ReplayError;
 use ak::time::MonotonicTime;
-use libcompositing_rust::display_list::commands::CanvasId;
+use libcompositing_rust::display_list::commands::{CanvasId, CompositorContextId};
 use libcompositing_rust::display_list::raster_caches::RasterCaches;
 use libcompositing_rust::display_list::raster_inside_context::MAXIMUM_SNAPSHOT_LENGTH;
 use libcompositing_rust::display_list::replay::{
@@ -34,13 +35,13 @@ use libcompositing_rust::display_list::replay::{
 };
 use libcompositing_rust::ipc_types::compositor_control_server::messages::{
     AwaitSynchronizedResizeFrame, AwaitSynchronizedResizeFrameResponse, BeginSynchronizedResize, BindPresentation,
-    BindPresentationResponse, CommitSynchronizedResize, CommitSynchronizedResizeResponse, ConnectRenderClock,
-    ConnectVideoPresentation, ConnectWebContent, Crash, CreateContext, CreateContextResponse,
-    CreatePresentationConnection, CreatePresentationConnectionResponse, CreateRemoteLayer, CreateRemoteLayerResponse,
-    DestroyRemoteLayer, DidRefreshDisplay, SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit,
-    SetContextVisibility, SetDisplayMetadata, SetFontService, SetRemoteLayerFit, SetRemoteLayerOfContext,
-    SetUiOverlays, SetWindowServerMayShowHighDynamicRange, ShowContextInRemoteLayer, TakeScreenshot,
-    TakeScreenshotResponse, WaitForEarlierMessages, WaitForEarlierMessagesResponse,
+    CommitSynchronizedResize, CommitSynchronizedResizeResponse, ConnectRenderClock, ConnectVideoPresentation,
+    ConnectWebContent, Crash, CreatePageContext, CreatePresentationConnection, CreatePresentationConnectionResponse,
+    CreateRemoteLayer, CreateRemoteLayerResponse, DestroyRemoteLayer, DidCreatePageContexts, DidRefreshDisplay,
+    SetContextPresentsFromCpuMemory, SetContextScalesFramesToFit, SetContextVisibility, SetDisplayMetadata,
+    SetFontService, SetRemoteLayerFit, SetRemoteLayerOfContext, SetUiOverlays, SetWindowServerMayShowHighDynamicRange,
+    ShowContextInRemoteLayer, TakeScreenshot, TakeScreenshotResponse, WaitForEarlierMessages,
+    WaitForEarlierMessagesResponse,
 };
 use libcompositing_rust::ipc_types::compositor_presentation_client::messages::DidNotDispatchInputEvent;
 use libcompositing_rust::ipc_types::compositor_presentation_server::messages::{
@@ -54,26 +55,27 @@ use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
     AnimatedImageStateForTestingResponse, ApplyScrollRequests, AttachCanvasCaptureReader, BeginInputTraceForTesting,
     BeginInputTraceForTestingResponse, BringVideoSinkUpToDate, BringVideoSinkUpToDateResponse, CaptureCanvas,
     CaptureImageFrame, ClearPerTestInputStateForTesting, ClearPerTestInputStateForTestingResponse,
-    CommitPlaceholderCanvas, ConnectToImageDecoder, CreateCanvas2dContext, CreateSnapshot, CreateWebglContext,
-    CreateWebglContextResponse, DecodeStillImage, DecodeStillImageResponse, DestroyCanvas2dContext, DestroyContext,
-    DestroyWebglContext, DiscardPixelsOfStillImagesForTesting, DiscardPixelsOfStillImagesForTestingResponse,
-    DragImageForTesting, DragImageForTestingResponse, GetPlaceholderCanvasPixels, GetPlaceholderCanvasPixelsResponse,
-    HurryRenderingOpportunity, ImageDecoderIsInUse, ImageDecoderIsInUseResponse, InvalidateKeyboardScrollState,
-    InvalidateWheelEventListenerState, PrepareRemoteDescendantsForScreenshot,
-    PrepareRemoteDescendantsForScreenshotResponse, PresentFrame, RasterizeDisplayList, RasterizeDisplayListResponse,
-    RasterizeDisplayListWithoutReply, ReadBackCanvas2dPixels, ReadBackCanvas2dPixelsResponse, RegisterEncodedImages,
-    RegisterImageFrames, RegisterTypeface, ReleasePlaceholderCanvas, ReleaseSnapshot, ReleaseVideoFrameHold,
-    RemoveVideoSink, RequestRenderingOpportunity, RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse,
-    ScreenshotFrameReady, ScrollStateForTesting, ScrollStateForTestingResponse,
-    SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime, SetParentContext,
-    ShareKeyboardScrollStateGeneration, ShowDragImage, StillImagePixelsForTesting, StillImagePixelsForTestingResponse,
-    StillImagesAwaitPixelsForTesting, StillImagesAwaitPixelsForTestingResponse, StopCanvasCapture,
-    StopPresentingToClient, SynchronizeForTesting, SynchronizeForTestingResponse, TakeInputTraceForTesting,
-    TakeInputTraceForTestingResponse, TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse,
-    TakeWheelEventFromMainThread, TakeWheelEventFromMainThreadResponse, UnregisterImageFrame, UnregisterTypeface,
-    UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer,
-    WebglCommands, WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse,
-    WebglPresentCanvas, WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
+    CommitPlaceholderCanvas, ConnectToImageDecoder, CreateCanvas2dContext, CreateNestedContext, CreateSnapshot,
+    CreateWebglContext, CreateWebglContextResponse, DecodeStillImage, DecodeStillImageResponse, DestroyCanvas2dContext,
+    DestroyContext, DestroyWebglContext, DiscardPixelsOfStillImagesForTesting,
+    DiscardPixelsOfStillImagesForTestingResponse, DragImageForTesting, DragImageForTestingResponse,
+    GetPlaceholderCanvasPixels, GetPlaceholderCanvasPixelsResponse, HurryRenderingOpportunity, ImageDecoderIsInUse,
+    ImageDecoderIsInUseResponse, InvalidateKeyboardScrollState, InvalidateWheelEventListenerState,
+    PrepareRemoteDescendantsForScreenshot, PrepareRemoteDescendantsForScreenshotResponse, PresentFrame,
+    RasterizeDisplayList, RasterizeDisplayListResponse, RasterizeDisplayListWithoutReply, ReadBackCanvas2dPixels,
+    ReadBackCanvas2dPixelsResponse, RegisterEncodedImages, RegisterImageFrames, RegisterTypeface,
+    ReleasePlaceholderCanvas, ReleaseSnapshot, ReleaseVideoFrameHold, RemoveVideoSink, RequestRenderingOpportunity,
+    RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse, ScreenshotFrameReady, ScrollStateForTesting,
+    ScrollStateForTestingResponse, SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime,
+    SetParentContext, ShareKeyboardScrollStateGeneration, ShowDragImage, StillImagePixelsForTesting,
+    StillImagePixelsForTestingResponse, StillImagesAwaitPixelsForTesting, StillImagesAwaitPixelsForTestingResponse,
+    StopCanvasCapture, StopPresentingToClient, SynchronizeForTesting, SynchronizeForTestingResponse,
+    TakeInputTraceForTesting, TakeInputTraceForTestingResponse, TakePendingAsyncScrollUpdates,
+    TakePendingAsyncScrollUpdatesResponse, TakeWheelEventFromMainThread, TakeWheelEventFromMainThreadResponse,
+    UnregisterImageFrame, UnregisterTypeface, UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState,
+    UpdateVisualContextTree, WaitForPageContexts, WebglClearDrawingBuffer, WebglCommands,
+    WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse, WebglPresentCanvas,
+    WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
     WebglReadBufferSubDataResponse, WebglReadPixels, WebglReadPixelsResponse, WebglSetCommandBuffer, WebglSyncCall,
     WebglSyncCallResponse, WheelEventCanceled, WheelEventLetThrough, WheelEventLetThroughResponse,
 };
@@ -89,8 +91,8 @@ use libcompositing_rust::ipc_types::{
     compositor_presentation_server, compositor_web_content_server, render_clock_server,
 };
 use libcompositing_rust::scrolling::{
-    CompositorContextId, KeyEvent, KeyModifier, MouseButton, MouseEvent, MouseEventType, PendingAsyncScrollUpdates,
-    PinchEvent, ScrollRequest,
+    KeyEvent, KeyModifier, MouseButton, MouseEvent, MouseEventType, PendingAsyncScrollUpdates, PinchEvent,
+    ScrollRequest,
 };
 use libcore_rust::anonymous_buffer::{AnonymousBuffer, WritableSharedMemoryMapping};
 use libcore_rust::process::terminate_immediately;
@@ -251,6 +253,22 @@ impl MessagesFromWebContent<'_> {
             ContextOwnerCheckResult::ConflictingOwner => Err(Misbehavior(
                 "WebContent tried to use a compositor context owned by another connection",
             )),
+        }
+    }
+
+    /// The render clock has a connection of its own, so it can ask for ticks for a context before that is created on
+    /// another one.
+    fn await_ticks(
+        &self,
+        context_id: CompositorContextId,
+        ask: impl FnOnce(&mut AwaitedTicks<libipc_rust::Reply<RequestWorkerDisplayTickResponse>>),
+    ) {
+        if !self.core.context_may_come(context_id) {
+            return;
+        }
+        let mut arrivals = self.core.context_arrivals.borrow_mut();
+        if let Some(ticks) = arrivals.ticks_awaited_for(self.client_id, context_id) {
+            ask(ticks);
         }
     }
 
@@ -1376,6 +1394,33 @@ impl compositor_web_content_server::Handler for MessagesFromWebContent<'_> {
         Ok(TakePendingAsyncScrollUpdatesResponse { updates })
     }
 
+    fn wait_for_page_contexts(&mut self, message: WaitForPageContexts) -> Result<(), Misbehavior> {
+        self.core
+            .context_arrivals
+            .borrow_mut()
+            .await_creation(self.client_id, message.creation_id);
+        Ok(())
+    }
+
+    fn create_nested_context(&mut self, message: CreateNestedContext) -> Result<(), Misbehavior> {
+        let context_id = message.context_id;
+        if !self
+            .core
+            .context_arrivals
+            .borrow()
+            .may_create_context(self.client_id, context_id)
+        {
+            return Err(Misbehavior(
+                "WebContent created a compositor context with an ID that is not its own",
+            ));
+        }
+        if !self.core.context_may_come(context_id) {
+            return Err(Misbehavior("WebContent created a compositor context twice"));
+        }
+        self.core.create_context(context_id, None, self.client_id, self.now);
+        Ok(())
+    }
+
     fn set_parent_context(&mut self, message: SetParentContext) -> Result<(), Misbehavior> {
         if !self.context_is_owned_by_sender(message.context_id)? {
             return Ok(());
@@ -1482,11 +1527,14 @@ impl compositor_web_content_server::Handler for MessagesFromWebContent<'_> {
 
 impl render_clock_server::Handler for MessagesFromWebContent<'_> {
     fn request_clock_tick(&mut self, message: RequestClockTick) -> Result<(), Misbehavior> {
-        if !self.context_is_owned_by_sender(message.context_id)? {
-            return Ok(());
-        }
         if !message.maximum_frames_per_second.is_finite() || message.maximum_frames_per_second <= 0.0 {
             return Err(Misbehavior("WebContent sent an invalid maximum clock tick rate"));
+        }
+        if !self.context_is_owned_by_sender(message.context_id)? {
+            self.await_ticks(message.context_id, |ticks| {
+                ticks.clock_tick = Some(message.maximum_frames_per_second);
+            });
+            return Ok(());
         }
         self.core
             .request_clock_tick(message.context_id, message.maximum_frames_per_second);
@@ -1501,6 +1549,8 @@ impl render_clock_server::Handler for MessagesFromWebContent<'_> {
         if self.context_is_owned_by_sender(message.context_id)? {
             self.core
                 .request_worker_display_tick(message.context_id, self.now, reply);
+        } else {
+            self.await_ticks(message.context_id, |ticks| ticks.worker_display_tick = Some(reply));
         }
         Ok(())
     }
@@ -1632,7 +1682,8 @@ impl compositor_control_server::Handler for MessagesFromControl<'_> {
 
     fn connect_web_content(&mut self, message: ConnectWebContent) -> Result<(), Misbehavior> {
         let client = client_of_connection(message.web_content_connection_id);
-        self.core.connect_web_content(client, message.client);
+        self.core
+            .connect_web_content(client, message.context_id_namespace, message.client);
         Ok(())
     }
 
@@ -1642,20 +1693,38 @@ impl compositor_control_server::Handler for MessagesFromControl<'_> {
         Ok(())
     }
 
-    fn create_context(&mut self, message: CreateContext) -> Result<CreateContextResponse, Misbehavior> {
+    fn create_page_context(&mut self, message: CreatePageContext) -> Result<(), Misbehavior> {
+        let context_id = CompositorContextId(message.page_id);
         let client = client_of_connection(message.web_content_connection_id);
-        if self.core.display_list_chunk_stores.has_client(client) {
-            self.core.raster().create_targets_of_context(message.context_id);
+        if self.core.context_if_present(context_id).is_some() {
+            ak::dbgln!(
+                "Compositor: Ignoring another context for page {}, whose last one is still there",
+                message.page_id
+            );
+        } else if self.core.display_list_chunk_stores.has_client(client) {
             self.core
-                .create_context(message.context_id, message.page_id, client, self.now);
+                .create_context(context_id, Some(message.page_id), client, self.now);
         } else {
             ak::dbgln!(
                 "Compositor: Ignoring context {} for WebContent connection {}, which is already gone",
-                message.context_id.0,
+                context_id.0,
                 message.web_content_connection_id
             );
         }
-        Ok(CreateContextResponse)
+        Ok(())
+    }
+
+    fn did_create_page_contexts(&mut self, message: DidCreatePageContexts) -> Result<(), Misbehavior> {
+        let client = client_of_connection(message.web_content_connection_id);
+        let may_take_messages = self
+            .core
+            .context_arrivals
+            .borrow_mut()
+            .creation_is_done(client, message.creation_id);
+        if may_take_messages {
+            self.core.take_messages_of_web_content_later(client);
+        }
+        Ok(())
     }
 
     fn did_refresh_display(&mut self, message: DidRefreshDisplay) -> Result<(), Misbehavior> {
@@ -1807,10 +1876,10 @@ impl compositor_control_server::Handler for MessagesFromControl<'_> {
         Ok(())
     }
 
-    fn bind_presentation(&mut self, message: BindPresentation) -> Result<BindPresentationResponse, Misbehavior> {
+    fn bind_presentation(&mut self, message: BindPresentation) -> Result<(), Misbehavior> {
         self.core
             .bind_presentation(message.context_id, PresentationId(message.presentation_id), self.now);
-        Ok(BindPresentationResponse)
+        Ok(())
     }
 
     fn viewport_size_updated(

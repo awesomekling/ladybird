@@ -295,7 +295,6 @@ public:
     void replay_compositor_view_state_after_reconnect(Badge<Application>);
     void notify_compositor_process_reconnected(Badge<Application>);
     Web::CompositorContextId compositor_context_id_for_page(WebContentPage const&);
-    Web::CompositorContextId allocate_compositor_context(Web::PageId page_id, Web::PagePresentationRegistration);
     Optional<Web::PageId> page_id_for_compositor_context_id(Web::CompositorContextId) const;
     bool has_requested_close() const { return m_requested_close; }
     void close_server_if_unused();
@@ -305,7 +304,6 @@ public:
     void set_child_identity(ChildIdentity identity) { m_child_identity = identity; }
 
 private:
-    bool forget_compositor_context(Web::CompositorContextId);
     void destroy_all_compositor_contexts();
     void cancel_navigation_transactions();
 
@@ -313,7 +311,7 @@ private:
 
     virtual void die() override;
 
-    virtual Messages::WebContentClient::AllocateCompositorContextIdResponse allocate_compositor_context_id(Web::PageId page_id, Web::PagePresentationRegistration) override;
+    virtual void create_compositor_context_of_page(Web::PageId page_id, u64 creation_id) override;
     virtual void did_destroy_compositor_context(Web::CompositorContextId) override;
     virtual Messages::WebContentClient::DidRequestAllCookiesWebdriverResponse did_request_all_cookies_webdriver(URL::URL, Optional<HTTP::Cookie::PartitionContext>) override;
     virtual Messages::WebContentClient::DidRequestAllCookiesCookiestoreResponse did_request_all_cookies_cookiestore(Web::PageId page_id, Web::HTML::EnvironmentId, URL::URL) override;
@@ -369,8 +367,6 @@ private:
     virtual void did_forget_webdriver_bidi_observed_fetch(Web::Fetch::Infrastructure::FetchControllerToken) override;
     virtual void did_forget_webdriver_bidi_network_request(u64 request) override;
 
-    void remember_compositor_context(Web::CompositorContextId, Optional<Web::PageId> page_id);
-
     RefPtr<WebContentTestClient> m_test_connection;
 
     IsPrivate m_is_private { IsPrivate::No };
@@ -412,7 +408,10 @@ private:
         u64 interval;
     };
     Optional<ResponsivenessCheck> m_responsiveness_check;
-    HashMap<Web::CompositorContextId, Optional<Web::PageId>> m_compositor_contexts;
+    // The process creates and recreates the contexts nested in these by itself.
+    HashTable<Web::PageId> m_pages_with_compositor_context;
+    // The latest creation of a page's context that the process asked for.
+    u64 m_last_compositor_context_creation_id { 0 };
 
     // The fetches of this process whose network activity WebDriver BiDi observes, by their controller's serial.
     struct WebDriverBiDiObservedFetch {

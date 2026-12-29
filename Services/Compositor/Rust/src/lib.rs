@@ -27,6 +27,7 @@ pub mod canvas_activity;
 mod canvas_capture;
 mod canvas_surfaces;
 pub mod client_work_queues;
+pub mod context_arrivals;
 pub mod context_scene;
 pub mod context_state;
 pub mod core;

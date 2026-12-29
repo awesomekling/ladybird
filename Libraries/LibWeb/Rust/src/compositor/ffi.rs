@@ -180,6 +180,18 @@ pub extern "C" fn compositor_connection_stop_presenting_to_client(connection: &C
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn compositor_connection_wait_for_page_contexts(connection: &CompositorConnection, creation_id: u64) {
+    connection.post(WaitForPageContexts { creation_id });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn compositor_connection_create_nested_context(connection: &CompositorConnection, context_id: u64) {
+    connection.post(CreateNestedContext {
+        context_id: CompositorContextId(context_id),
+    });
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn compositor_connection_destroy_context(connection: &CompositorConnection, context_id: u64) {
     connection.destroy_context(CompositorContextId(context_id));
 }

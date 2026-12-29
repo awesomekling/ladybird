@@ -63,7 +63,8 @@ CompositorContextHandle::~CompositorContextHandle()
         // A connection attached the render clock, whose lanes of the context hear of it no more.
         RustFFI::render_clock_forget_context(m_context_id.value());
     }
-    m_host.context_was_destroyed(m_context_id);
+    if (!m_host.m_nested_contexts.remove(m_context_id))
+        m_host.context_of_page_was_destroyed(m_context_id);
 }
 
 void CompositorContextHandle::set_parent_context(Optional<Web::CompositorContextId> parent_context_id)
@@ -239,9 +240,26 @@ CompositorHost::~CompositorHost()
     web_canvas_2d_stream_destroy(m_canvas_2d_stream);
 }
 
-OwnPtr<CompositorContextHandle> CompositorHost::create_context(Web::CompositorContextId context_id)
+OwnPtr<CompositorContextHandle> CompositorHost::create_context_of_page(PageId page_id)
 {
+    context_of_page_was_created(page_id);
+    return adopt_own(*new CompositorContextHandle(*this, compositor_context_id_for_page(page_id)));
+}
+
+OwnPtr<CompositorContextHandle> CompositorHost::create_nested_context()
+{
+    VERIFY(m_last_nested_context_number < NumericLimits<u32>::max());
+    auto context_id = nested_compositor_context_id(cross_process_id_namespace(), ++m_last_nested_context_number);
+    m_nested_contexts.set(context_id);
+    if (auto* connection = compositor_connection())
+        RustFFI::compositor_connection_create_nested_context(connection, context_id.value());
     return adopt_own(*new CompositorContextHandle(*this, context_id));
+}
+
+void CompositorHost::create_nested_contexts_in(CompositorConnection const& connection) const
+{
+    for (auto context_id : m_nested_contexts)
+        RustFFI::compositor_connection_create_nested_context(&connection, context_id.value());
 }
 
 Optional<CompositorHost::Canvas2DTransport> CompositorHost::create_canvas_2d_transport()

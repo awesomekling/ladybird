@@ -7,6 +7,7 @@
 #include <AK/NonnullOwnPtr.h>
 #include <LibWeb/Compositor/CompositorHost.h>
 #include <WebContent/ConnectionFromClient.h>
+#include <WebContent/PageHost.h>
 #include <WebContent/WebContentCompositorHost.h>
 
 namespace WebContent {
@@ -29,9 +30,19 @@ private:
         return m_client.wait_for_first_compositor_process_connection();
     }
 
-    virtual void context_was_destroyed(Web::CompositorContextId context_id) override
+    virtual void context_of_page_was_created(Web::PageId page_id) override
+    {
+        m_client.create_compositor_context_of_page(page_id);
+    }
+
+    virtual void context_of_page_was_destroyed(Web::CompositorContextId context_id) override
     {
         m_client.did_destroy_compositor_context(context_id);
+    }
+
+    virtual u64 cross_process_id_namespace() const override
+    {
+        return m_client.page_host().cross_process_id_namespace();
     }
 
     ConnectionFromClient& m_client;
