@@ -41,12 +41,17 @@ jit.compile(sumFrom);
 
 // CHECK-FUNCTION: sumFrom
 // CHECK-PASS: refinement removal
+// CHECK: [[START:v[0-9]+]]:int32 = CheckInt32
+// CHECK: CheckLoopLimit
+// CHECK: CheckNonNegativeInt32 ([[START]])
 // CHECK: loop:
-// CHECK: CheckBounds
-// CHECK-COUNT-0: CheckLoopLimit
+// CHECK: Phi ([[START]],
+// CHECK-COUNT-0: CheckBounds
 
+if (sumFrom(values, 2) !== 7) throw new Error("positive start");
 values[-1] = 7;
 if (sumFrom(values, -1) !== 17) throw new Error("negative start");
+if (!jit.exitSites(sumFrom)[0].startsWith("Hoisted@")) throw new Error("wrong start guard");
 
 // For typed arrays, the limit is the exact bound on the access.
 function sumTyped(a) {

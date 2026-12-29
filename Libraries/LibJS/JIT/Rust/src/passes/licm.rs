@@ -274,8 +274,8 @@ fn combine_bounds(graph: &mut Graph, check: NodeId, bounds: &mut ZoneMap<NodeId,
     Some(limit)
 }
 
-/// In `for (let i = 0; i < n; ++i) ... a[i] ...`, check once on entry
-/// that the array covers the loop limit.
+/// In `for (let i = start; i < n; ++i) ... a[i] ...`, check once on entry
+/// that the start is non-negative and the array covers the loop limit.
 fn guard_loop_limit(
     graph: &mut Graph,
     dominators: &Dominators,
@@ -307,8 +307,10 @@ fn guard_loop_limit(
         return;
     }
     let phi = graph.node(index);
+    let start = phi.inputs[0];
     // Even a wrapping increment cannot overflow when i < limit as signed int32s.
-    if graph.int32_constant(phi.inputs[0]) != Some(0) || !matches!(graph.int32_step(index, phi.inputs[1]), Some((1, _)))
+    if graph.int32_constant(start).is_some_and(|start| start < 0)
+        || !matches!(graph.int32_step(index, phi.inputs[1]), Some((1, _)))
     {
         return;
     }
@@ -348,6 +350,19 @@ fn guard_loop_limit(
             });
             block_of.push(Some(preheader.index()));
             graph.blocks[preheader.index()].body.push(guard);
+        }
+        // This also covers a counter merged with an OSR entry.
+        if !graph.is_non_negative_int32(start) {
+            let guard = graph.add_node(Node {
+                op: Op::CheckNonNegativeInt32,
+                inputs: graph.list(&[start]),
+                repr: Some(Repr::Int32),
+                frame_state: Some(state),
+            });
+            block_of.push(Some(preheader.index()));
+            graph.blocks[preheader.index()].body.push(guard);
+            graph.speculatively_hoisted.push(guard);
+            graph.nodes[index.index()].inputs[0] = guard;
         }
         // combine_bounds can give two checks the same count.
         let nodes = &graph.nodes;
