@@ -50,11 +50,6 @@ public:
         return window;
     }
 
-    bool has_spare_web_content_process() const
-    {
-        return WebView::Application::has_spare_web_content_process();
-    }
-
     WebView::PictureInPictureWindow* picture_in_picture_window { nullptr };
     String picture_in_picture_window_handle;
 };
@@ -109,13 +104,10 @@ bool process_is_running(pid_t pid)
 
 NonnullOwnPtr<WebView::HeadlessWebView> open_tab_with_picture_in_picture_window(TestApplication& app, Core::AnonymousBuffer theme)
 {
-    // A view that takes the spare process finds its initial document loaded already.
-    auto takes_spare_process = app.has_spare_web_content_process();
     auto view = WebView::HeadlessWebView::create(move(theme), { 800, 600 });
     size_t loads_finished = 0;
     view->on_load_finish = [&](auto const&) { ++loads_finished; };
-    if (!takes_spare_process)
-        Core::EventLoop::current().spin_until([&] { return loads_finished >= 1; });
+    Core::EventLoop::current().spin_until([&] { return loads_finished >= 1; });
 
     Utf16String title;
     view->on_title_change = [&](auto const& new_title) { title = new_title; };

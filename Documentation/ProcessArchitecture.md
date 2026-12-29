@@ -28,7 +28,7 @@ Ladybird uses a multi-process architecture to improve stability and security in 
 | **UI** | `ladybird` | One | By the user |
 | **Hub** | `ladybird-hub` | One | By **UI**, as it starts |
 | **Compositor** | `ladybird-gpu` | One | At startup, and again if it crashes |
-| **WebContent** | `ladybird-render` | One per set of documents that must share a process, see [site isolation](#site-isolation) | When a document needs one, with a spare kept ready for the next tab |
+| **WebContent** | `ladybird-render` | One per set of documents that must share a process, see [site isolation](#site-isolation) | When a document needs one, with a spare kept ready for the next one if the user turns that on |
 | **RequestServer** | `ladybird-net` | One per browsing session and top-level site, plus one per session with no site | The default session's one with no site at startup, the others on first use, with a spare kept ready on Windows |
 | **ImageDecoder** | `ladybird-image` | One per browsing session and site, or one for a single process | When a renderer first has an image to decode |
 | **MediaServer** | `ladybird-media` | One per renderer | When the renderer first needs one |

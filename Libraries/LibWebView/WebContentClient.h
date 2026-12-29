@@ -116,7 +116,7 @@ public:
     virtual Messages::WebContentClient::DidRequestBlobUrlEntryResponse did_request_blob_url_entry(Utf16String url, Optional<URL::BlobURLEntry::Token> token) override;
     virtual Messages::WebContentClient::DidRequestBlobUrlEntryOriginResponse did_request_blob_url_entry_origin(Utf16String url) override;
 
-    WebContentClient(NonnullOwnPtr<IPC::Transport>, BrowsingSession&, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id);
+    WebContentClient(NonnullOwnPtr<IPC::Transport>, BrowsingSession&);
     ~WebContentClient();
 
     IsPrivate is_private() const { return m_is_private; }
@@ -137,6 +137,8 @@ public:
         m_initial_top_level_document_id = document_id;
         m_initial_top_level_environment_id = move(environment_id);
     }
+    // The page that the process starts with, and the navigable at the root of what it hosts.
+    void set_initial_page(Web::PageId, Web::HTML::CrossProcessId root_navigable_id);
     void set_initialization_state(Badge<Application>, u64 cross_process_id_namespace, Web::HTML::RendererSeed const&);
     Optional<u64> cross_process_id_namespace() const { return m_cross_process_id_namespace; }
     Optional<Web::HTML::RendererSeed> const& renderer_seed() const { return m_renderer_seed; }

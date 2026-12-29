@@ -12,6 +12,7 @@
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/ProcessManager.h>
 #include <LibWebView/Utilities.h>
@@ -162,4 +163,28 @@ TEST_CASE(spare_is_not_taken_once_its_connection_closed)
     handle_exit(held_spare_exit.release_value(), held_spare_exit_status);
     process_manager.on_process_exited = move(handle_exit);
     EXPECT(second_tab->page().is_open());
+}
+
+// A document of another site gets its process the same way as a worker that needs one, whichever navigable it is in.
+TEST_CASE(spare_is_taken_by_whatever_needs_a_process_next)
+{
+    Test::HeadlessTestEnvironment environment { "TestSpareWebContentProcess"sv };
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+    keep_spare_web_content_process(*app);
+
+    auto tab = WebView::HeadlessWebView::create(load_theme(), { 800, 600 });
+    auto spare_pid = wait_for_spare_web_content_process(*app);
+
+    // A private session does not get a process that was launched for the default one.
+    auto private_session = WebView::Application::session_for_new_view(WebView::IsPrivate::Yes);
+    auto private_process = TRY_OR_FAIL(app->launch_web_content_process_without_page(*private_session));
+    EXPECT_NE(private_process->pid(), spare_pid);
+    EXPECT(app->has_spare_web_content_process());
+
+    auto process = TRY_OR_FAIL(app->launch_web_content_process_without_page(WebView::Application::default_session()));
+    EXPECT_EQ(process->pid(), spare_pid);
+    EXPECT(!app->has_spare_web_content_process());
+
+    // Another one takes its place.
+    EXPECT_NE(wait_for_spare_web_content_process(*app), spare_pid);
 }

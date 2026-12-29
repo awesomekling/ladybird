@@ -133,7 +133,7 @@ TEST_CASE(browser_history_traversal)
     // Wait out the initial about:blank load; navigating before it completes would drop the navigation.
     Core::EventLoop::current().spin_until([&]() { return loads_finished >= 1; });
 
-    // A spare can create its initial traversable before a view adopts it. Preserve that entry across assignment.
+    // A spare is told of its initial traversable when a view adopts it, which starts with that entry like any other.
     Core::EventLoop::current().spin_until([&]() { return app->has_spare_web_content_process(); });
     // A page ID that was never handed out is refused by every client, spare ones included.
     WebView::WebContentClient::for_each_client([](auto& client) {
@@ -146,9 +146,11 @@ TEST_CASE(browser_history_traversal)
 
     size_t spare_view_loads_finished = 0;
     spare_view->on_load_finish = [&](auto const&) { ++spare_view_loads_finished; };
+    // The process only creates the initial document now that a view has adopted it.
+    Core::EventLoop::current().spin_until([&]() { return spare_view_loads_finished == 1; });
     auto spare_view_url = URL::Parser::basic_parse("data:text/html,spare-process-navigation"sv).release_value();
     spare_view->load_from_browser_ui(spare_view_url);
-    Core::EventLoop::current().spin_until([&]() { return spare_view_loads_finished == 1; });
+    Core::EventLoop::current().spin_until([&]() { return spare_view_loads_finished == 2; });
     VERIFY(spare_view->url() == spare_view_url);
     // The page a spare process was started with is one its client may act for, and a page ID the client
     // was never given stays refused.
@@ -297,7 +299,7 @@ TEST_CASE(browser_history_traversal)
     Core::EventLoop::current().spin_until([&] { return app->has_spare_web_content_process(); });
 
     // Take the spare, so the restored view launches a process of its own the way a private window's tab does. A
-    // spare is relaunched from a deferred task, so none is available until the event loop next runs.
+    // spare is relaunched from a timer, so none is available until the event loop next runs.
     auto restored_theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
     auto spare_consumer = WebView::HeadlessWebView::create(restored_theme, { 800, 600 });
     VERIFY(!app->has_spare_web_content_process());
@@ -395,7 +397,8 @@ TEST_CASE(browser_history_traversal)
     {
         auto transport = TRY_OR_FAIL(IPC::Transport::create_paired());
         auto initial_page_id = app->allocate_page_id();
-        auto initial_client = adopt_ref(*new WebView::WebContentClient(move(transport.local), client.session(), initial_page_id, app->allocate_ui_process_cross_process_id()));
+        auto initial_client = adopt_ref(*new WebView::WebContentClient(move(transport.local), client.session()));
+        initial_client->set_initial_page(initial_page_id, app->allocate_ui_process_cross_process_id());
         VERIFY(!initial_client->page(initial_page_id));
         auto& initial_stub = static_cast<WebContentClientStub&>(*initial_client);
         VERIFY(initial_stub.did_request_cookie(initial_page_id, {}, cookie_url, HTTP::Cookie::Source::Http).cookie().cookie == "page-lifecycle=preserved"sv);

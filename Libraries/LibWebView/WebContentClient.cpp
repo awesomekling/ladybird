@@ -282,18 +282,15 @@ static constexpr auto detached_page_close_timeout_ms = 1000;
 static constexpr auto close_server_exit_timeout_ms = 5000;
 static constexpr auto detached_page_forced_exit_timeout_ms = detached_page_close_timeout_ms + close_server_exit_timeout_ms;
 
-WebContentClient::WebContentClient(NonnullOwnPtr<IPC::Transport> transport, BrowsingSession& session, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id)
+WebContentClient::WebContentClient(NonnullOwnPtr<IPC::Transport> transport, BrowsingSession& session)
     : IPC::ConnectionToServer<WebContentClientEndpoint, WebContentServerEndpoint, WebContentClientPageRoutingStub>(*this, move(transport))
     , m_is_private(session.is_private())
     , m_session(session)
     , m_request_server_site_bindings([this](RequestServerClientConnection& connection, Optional<Utf16String> const& top_level_site) {
         async_connect_to_request_server(connection.end, connection.client_id, top_level_site);
     })
-    , m_unassigned_initial_page_id(initial_page_id)
-    , m_root_navigable_id(root_navigable_id)
     , m_audio_tab_id(allocate_audio_tab_id())
 {
-    VERIFY(initial_page_id > 0);
     session.add_browsing_owner();
     clients().set(this);
 }
@@ -630,6 +627,14 @@ bool WebContentClient::forget_compositor_context(Web::CompositorContextId contex
 void WebContentClient::remember_compositor_context(Web::CompositorContextId context_id, Optional<Web::PageId> page_id)
 {
     m_compositor_contexts.set(context_id, page_id);
+}
+
+void WebContentClient::set_initial_page(Web::PageId page_id, Web::HTML::CrossProcessId root_navigable_id)
+{
+    VERIFY(page_id > 0);
+    VERIFY(!m_unassigned_initial_page_id.has_value());
+    m_unassigned_initial_page_id = page_id;
+    m_root_navigable_id = root_navigable_id;
 }
 
 void WebContentClient::set_initialization_state(Badge<Application>, u64 cross_process_id_namespace, Web::HTML::RendererSeed const& renderer_seed)
@@ -1434,7 +1439,7 @@ Messages::WebContentClient::DidRequestCookieResponse WebContentClient::did_reque
     if (auto* page = this->page(page_id))
         return page->did_request_cookie(environment_id, move(url), source);
 
-    // A spare process can request cookies for its initial page before a view adopts it. No document of that page is
+    // A process can request cookies for its initial page before a view adopts it. No document of that page is
     // known here, so only a request with the HTTP source is answered.
     if (m_unassigned_initial_page_id != page_id || source != HTTP::Cookie::Source::Http)
         return HTTP::Cookie::VersionedCookie {};

@@ -50,6 +50,7 @@
 #include <LibWebCommon/HTML/ActivateTab.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/HTML/PreparedNavigationDescriptor.h>
+#include <LibWebCommon/HTML/RendererSeed.h>
 #include <LibWebCommon/HTML/ReplicatedNavigableState.h>
 #include <LibWebCommon/HTML/SessionHistoryEntryDescriptor.h>
 #include <LibWebCommon/HTML/VisibilityState.h>
@@ -682,7 +683,7 @@ protected:
 
     Main::Arguments& arguments() { return m_arguments; }
 
-    bool has_spare_web_content_process() const { return m_spare_web_content_process; }
+    bool has_spare_web_content_process() const { return m_spare_web_content_process.has_value(); }
     bool keeps_spare_web_content_process() const;
 
 private:
@@ -692,6 +693,15 @@ private:
     void create_mach_port_server(ByteString const& profile_identity);
     void update_website_color_scheme();
     void send_motion_preference_to_compositor();
+    // A renderer process that hosts nothing until it is told what its first page is.
+    struct StartedWebContentProcess {
+        NonnullRefPtr<WebContentClient> client;
+        Web::HTML::CrossProcessIdAllocator cross_process_id_allocator;
+        Web::HTML::RendererSeed renderer_seed;
+    };
+    ErrorOr<StartedWebContentProcess> start_web_content_process(BrowsingSession&);
+    Optional<StartedWebContentProcess> take_spare_web_content_process(BrowsingSession const&);
+    // Tells a process what its first page is: the spare one if the session may have it, or else a new one.
     ErrorOr<NonnullRefPtr<WebContentClient>> create_web_content_client(BrowsingSession&, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt = {}, Optional<Web::HTML::CrossProcessId> initial_document_state_id = {}, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables = {}, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry = {}, Web::HTML::VisibilityState system_visibility_state = Web::HTML::VisibilityState::Hidden);
 
     ErrorOr<void> launch_services();
@@ -1054,10 +1064,9 @@ private:
     CompositorRecoveryState m_compositor_recovery_state { CompositorRecoveryState::Idle };
 
     RefPtr<Core::Timer> m_spare_process_timer;
-    RefPtr<WebContentClient> m_spare_web_content_process;
+    Optional<StartedWebContentProcess> m_spare_web_content_process;
     // Every WebContent client, from its launch until its process exits. A page keeps no hold on its client.
     HashTable<NonnullRefPtr<WebContentClient>> m_web_content_clients;
-    bool m_has_queued_task_to_launch_spare_web_content_process { false };
     u64 m_next_page_or_compositor_context_id { 1 };
     u64 m_next_cross_process_id_namespace { Web::HTML::CrossProcessId::first_renderer_namespace_id };
     Web::HTML::CrossProcessIdAllocator m_ui_process_cross_process_id_allocator { .namespace_id = Web::HTML::CrossProcessId::hub_namespace_id };

@@ -424,7 +424,7 @@ Application::~Application()
     if (m_spare_process_timer)
         m_spare_process_timer->stop();
     m_spare_process_timer = nullptr;
-    m_spare_web_content_process = nullptr;
+    m_spare_web_content_process.clear();
 
     PictureInPictureManager::the().destroy_all_windows();
 
@@ -2145,19 +2145,14 @@ void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
         open_url_in_new_tab(url, Web::HTML::ActivateTab::No);
 }
 
-ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(BrowsingSession& session, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt, Optional<Web::HTML::CrossProcessId> initial_document_state_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
+ErrorOr<Application::StartedWebContentProcess> Application::start_web_content_process(BrowsingSession& session)
 {
     auto cross_process_id_allocator = allocate_cross_process_id_allocator();
-    auto root_navigable_id = navigable_to_adopt.has_value() ? *navigable_to_adopt : allocate_ui_process_cross_process_id();
-    if (!initial_document_state_id.has_value())
-        initial_document_state_id = allocate_ui_process_cross_process_id();
-    auto initial_document_id = allocate_ui_process_cross_process_id();
-    auto initial_environment_id = Web::HTML::EnvironmentId::generate();
     // NB: Each process gets its own seed as it is initialized, as a process forked from the zygote shares the state of
     //     every other one.
     auto renderer_seed = Web::HTML::generate_renderer_seed();
 
-    auto client = TRY(WebView::launch_web_content_process(session, initial_page_id, root_navigable_id));
+    auto client = TRY(WebView::launch_web_content_process(session));
     client->set_initialization_state({}, cross_process_id_allocator.namespace_id, renderer_seed);
     // A process launched while there is no Compositor is connected to it along with every other process once it is up.
     // That goes for a Compositor that died too, whether we know of its death yet or learn of it from this connection.
@@ -2165,6 +2160,43 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
         if (auto result = connect_web_content_to_compositor(*client); result.is_error() && m_compositor_client && m_compositor_client->is_open())
             return result.release_error();
     }
+
+    return StartedWebContentProcess {
+        .client = move(client),
+        .cross_process_id_allocator = cross_process_id_allocator,
+        .renderer_seed = renderer_seed,
+    };
+}
+
+Optional<Application::StartedWebContentProcess> Application::take_spare_web_content_process(BrowsingSession const& session)
+{
+    // NB: The spare belongs to the default session, so no private page ever runs in it.
+    if (!m_spare_web_content_process.has_value() || &m_spare_web_content_process->client->session() != &session)
+        return {};
+
+    auto process = m_spare_web_content_process.release_value();
+    if (!process.client->is_open())
+        return {};
+    if (auto record = m_process_manager->find_child(process.client->child_id()); record.has_value())
+        record->set_title({});
+    send_system_time_zone_to(*process.client);
+    return process;
+}
+
+ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(BrowsingSession& session, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt, Optional<Web::HTML::CrossProcessId> initial_document_state_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
+{
+    launch_spare_processes_once_idle();
+
+    auto spare = take_spare_web_content_process(session);
+    auto process = spare.has_value() ? spare.release_value() : TRY(start_web_content_process(session));
+    auto client = move(process.client);
+
+    auto root_navigable_id = navigable_to_adopt.has_value() ? *navigable_to_adopt : allocate_ui_process_cross_process_id();
+    if (!initial_document_state_id.has_value())
+        initial_document_state_id = allocate_ui_process_cross_process_id();
+    auto initial_document_id = allocate_ui_process_cross_process_id();
+    auto initial_environment_id = Web::HTML::EnvironmentId::generate();
+    client->set_initial_page(initial_page_id, root_navigable_id);
 
     // A tab's first process creates its traversable from this entry. A process hosting a navigable of an existing tab
     // stands in for the canonical current entry.
@@ -2177,7 +2209,7 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
         entry.document_state.origin = URL::Origin::create_opaque();
         return entry;
     }();
-    client->async_initialize(initial_page_id, move(remote_navigables), root_navigable_id, cross_process_id_allocator, renderer_seed, initial_history_entry, initial_document_id, initial_environment_id, system_visibility_state);
+    client->async_initialize(initial_page_id, move(remote_navigables), root_navigable_id, process.cross_process_id_allocator, process.renderer_seed, initial_history_entry, initial_document_id, initial_environment_id, system_visibility_state);
 
     if (!navigable_to_adopt.has_value())
         client->set_initial_top_level_history_entry({}, move(initial_history_entry), initial_document_id, move(initial_environment_id));
@@ -2911,20 +2943,7 @@ bool Application::tabs_may_share_processes() const
 
 ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(IsPrivate is_private)
 {
-    if (m_spare_web_content_process && !m_spare_web_content_process->is_open())
-        m_spare_web_content_process = nullptr;
-
-    RefPtr<WebContentClient> web_content_client;
-    if (is_private == IsPrivate::Yes) {
-        web_content_client = TRY(create_web_content_client(session_for_new_view(IsPrivate::Yes), allocate_page_id()));
-    } else if (m_spare_web_content_process) {
-        web_content_client = m_spare_web_content_process.release_nonnull();
-        send_system_time_zone_to(*web_content_client);
-        launch_spare_web_content_process();
-    } else {
-        launch_spare_web_content_process();
-        web_content_client = TRY(create_web_content_client(default_session(), allocate_page_id()));
-    }
+    auto web_content_client = TRY(create_web_content_client(session_for_new_view(is_private), allocate_page_id()));
     return web_content_client->open_initial_page_for_new_top_level_traversable();
 }
 
@@ -2985,15 +3004,22 @@ void Application::launch_next_spare_process()
         return;
     }
 
-    m_request_server_manager->launch_spare_process_if_needed();
+    // NB: One process at a time, so that the main thread gets to do other work in between.
+    if (m_request_server_manager->launch_spare_process_if_needed()) {
+        launch_spare_processes_once_idle();
+        return;
+    }
+    launch_spare_web_content_process();
 }
 
 bool Application::keeps_spare_web_content_process() const
 {
-    // Spare WebContent processes inherit the active WebDriver endpoint, but they are not part of the
-    // session and can race browser shutdown while bootstrapping.
+#if defined(AK_OS_MACOS)
+    // FIXME: The end of a WebDriver session shuts the browser down, which can race with a spare that is still being
+    //        handed its transport.
     if (browser_options().webdriver_browser_endpoint.has_value())
         return false;
+#endif
 
     // Disable spare processes when debugging WebContent. Otherwise, it breaks running
     // `gdb attach -p $(pidof ladybird-render)`.
@@ -3008,29 +3034,19 @@ bool Application::keeps_spare_web_content_process() const
 
 void Application::launch_spare_web_content_process()
 {
-    if (!keeps_spare_web_content_process())
+    if (!keeps_spare_web_content_process() || m_spare_web_content_process.has_value())
         return;
 
-    if (m_spare_web_content_process || m_has_queued_task_to_launch_spare_web_content_process)
+    auto process = start_web_content_process(default_session());
+    if (process.is_error()) {
+        dbgln("Unable to launch a spare WebContent process: {}", process.error());
         return;
-    m_has_queued_task_to_launch_spare_web_content_process = true;
-
-    Core::deferred_invoke([this]() {
-        m_has_queued_task_to_launch_spare_web_content_process = false;
-        // NB: The user may have turned spare processes off since the launch was queued.
-        if (!keeps_spare_web_content_process())
-            return;
-
-        auto web_content_client = create_web_content_client(default_session(), allocate_page_id());
-        if (web_content_client.is_error()) {
-            dbgln("Unable to create spare web content client: {}", web_content_client.error());
-            return;
-        }
-
-        m_spare_web_content_process = web_content_client.release_value();
-        if (auto process = m_process_manager->find_child(m_spare_web_content_process->child_id()); process.has_value())
-            process->set_title("(spare)"_utf16);
-    });
+    }
+    m_spare_web_content_process = process.release_value();
+    auto& client = m_spare_web_content_process->client;
+    m_web_content_clients.set(client);
+    if (auto record = m_process_manager->find_child(client->child_id()); record.has_value())
+        record->set_title("(spare)"_utf16);
 }
 
 // DevTools hears of every change to a jar, whoever made it. Each tab whose page keeps its storage in the changed
@@ -4356,8 +4372,8 @@ void Application::process_did_exit(Process&& process, Optional<int> exit_status)
         break;
     case ProcessType::WebContent:
         if (auto client = process.client<WebContentClient>()) {
-            if (m_spare_web_content_process == client)
-                m_spare_web_content_process = nullptr;
+            if (m_spare_web_content_process.has_value() && m_spare_web_content_process->client == client)
+                m_spare_web_content_process.clear();
             client->did_lose_process();
             if (!report_name.is_empty())
                 client->did_save_crash_report(report_name);
@@ -4938,13 +4954,15 @@ void Application::tab_settings_changed(Badge<ApplicationSettingsObserver>)
     update_tabs_display();
 
     if (keeps_spare_web_content_process()) {
-        launch_spare_web_content_process();
+        launch_spare_processes_once_idle();
         return;
     }
 
     // A spare hosts no page, so it closes as the process of a tab does once its last page is closed.
-    if (auto spare = move(m_spare_web_content_process); spare && spare->is_open())
-        spare->close_server_if_unused();
+    if (m_spare_web_content_process.has_value()) {
+        if (auto spare = m_spare_web_content_process.release_value(); spare.client->is_open())
+            spare.client->close_server_if_unused();
+    }
 }
 
 void Application::background_networking_settings_changed(Badge<ApplicationSettingsObserver>)
