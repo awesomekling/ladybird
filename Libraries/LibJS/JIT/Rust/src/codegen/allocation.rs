@@ -23,7 +23,6 @@ use crate::asm::Label;
 use crate::asm::NewCell;
 use crate::asm::PortableMacroAssembler;
 use crate::asm::StoreAddress;
-use crate::ir::BlockId;
 use crate::ir::Graph;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -33,6 +32,13 @@ use crate::snapshot::CellId;
 use crate::snapshot::CellSlot;
 use crate::snapshot::CellSlotHolds;
 use crate::snapshot::SampleSlot;
+
+pub(super) enum Initialization {
+    /// The allocation already stored the constant.
+    Absorbed,
+    /// The named property is still inline.
+    Inline,
+}
 
 /// The runtime call that allocates what an allocation node allocates.
 #[derive(Clone, Copy)]
@@ -59,9 +65,8 @@ pub(super) struct DeferredAllocation<'a> {
     call: AllocationCall,
     entry: Label,
     resume: Label,
-    /// Constants the fast path stores into the new object's inline named
-    /// properties for `InitializeNamed` nodes, which emit nothing then, as
-    /// (byte offset in the cell, value).
+    /// Constants the allocation stores for `InitializeNamed` or
+    /// `InitializeElement`, as (byte offset in the object or elements, value).
     constant_fields: &'a [(u32, u64)],
 }
 
@@ -113,6 +118,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(super) fn emit_allocate_object(
         &mut self,
         node: NodeId,
+        position: usize,
         shape: CellId,
         reserve: u32,
     ) -> Result<(), CompileFailure> {
@@ -164,9 +170,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: Of several initializations of a property, the last one wins.
         //     If it is a constant, the allocation stores it, and none of
         //     them runs; otherwise they all run.
-        let initialized = initializations_without_gc(self.graph, self.block, node);
-        self.inline_initializations
-            .extend(initialized.clone().map(|(_, initialization, _)| initialization));
+        let rest = &self.graph.block(self.block).body[position + 1..];
+        let initialized = initializations_without_gc(self.graph, rest, node);
         let last_initialization = |index: u32| initialized.clone().rev().find(|(offset, _, _)| *offset == index);
         for index in 0..size_class.inline_capacity {
             let value = match last_initialization(index) {
@@ -178,13 +183,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             };
             fields.push((info.plain_inline_storage_offset + 8 * index, 8, Field::Value(value)));
         }
-        let is_absorbed = |offset: u32| matches!(last_initialization(offset), Some((_, _, Some(_))));
-        self.absorbed_initializations.extend(
-            initialized
-                .clone()
-                .filter(|(offset, _, _)| is_absorbed(*offset))
-                .map(|(_, initialization, _)| initialization),
-        );
+        for (offset, initialization, _) in initialized.clone() {
+            let kind = match last_initialization(offset) {
+                Some((_, _, Some(_))) => Initialization::Absorbed,
+                _ => Initialization::Inline,
+            };
+            self.initializations.insert(initialization, kind);
+        }
         let constant_fields =
             self.work
                 .alloc_slice_from_iter(initialized.clone().filter_map(|(offset, initialization, _)| {
@@ -266,7 +271,19 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
             // NB: These constants were live before the allocation. If it collected, they are old too.
             //     No collection can intervene before the stores.
-            let new_cell = self.masm.new_cell(M::RETURN_GPRS[0]);
+            let mut base = M::RETURN_GPRS[0];
+            if matches!(allocation.call, AllocationCall::Array(_)) && !allocation.constant_fields.is_empty() {
+                // The runtime has allocated the backing storage too. Read
+                // its address without clobbering the returned array.
+                let storage = arguments[1];
+                debug_assert_ne!(storage, base);
+                self.masm.load64(
+                    storage,
+                    &Address::new(base, self.runtime.layout.object_indexed_elements as i32),
+                );
+                base = storage;
+            }
+            let new_cell = self.masm.new_cell(base);
             for (offset, bits) in allocation.constant_fields {
                 self.store_value(&new_cell.at(*offset as i32), *bits);
             }
@@ -284,15 +301,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Stores into a named property of an object being initialized, which
     /// is a plain data property (see `Op::InitializeNamed`).
     pub(super) fn emit_initialize_named(&mut self, node: NodeId, offset: u32) -> Result<(), CompileFailure> {
-        let storage = self.temp(node, 0);
-        // NB: The allocation stored constants already.
-        if self.absorbed_initializations.contains(&node) {
-            return Ok(());
-        }
+        let storage = self.pinned.scratch;
+        // A computed key can move the named properties out of line, but
+        // only after the initializers right after the allocation.
+        let inline_storage = match self.initializations.get(&node) {
+            Some(Initialization::Absorbed) => return Ok(()),
+            Some(Initialization::Inline) => true,
+            None => false,
+        };
         let object = self.cell_address_of(node, storage, 2);
-        // NB: Objects allocated in a size class keep their properties inline, until their first indexed property. A
-        //     computed key of the literal can give them one, but only further down than right after the allocation.
-        let inline_storage = self.inline_initializations.contains(&node);
         let slot = if inline_storage {
             let offset = u64::from(self.runtime.object_allocation.plain_inline_storage_offset) + 8 * u64::from(offset);
             Address::new(object, super::checked_i32(offset)?)
@@ -398,7 +415,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// The array of `count` packed elements, all undefined (see
     /// `ArrayAllocationInfo`).
-    pub(super) fn emit_allocate_array(&mut self, node: NodeId, count: u32) -> Result<(), CompileFailure> {
+    pub(super) fn emit_allocate_array(
+        &mut self,
+        node: NodeId,
+        position: usize,
+        count: u32,
+    ) -> Result<(), CompileFailure> {
         // Larger arrays are rare, and filling their storage takes longer
         // than the runtime call.
         const MAX_INLINE_ELEMENTS: u32 = 64;
@@ -494,7 +516,31 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     .zip(&self.snapshot[info.storage_template])
                     .map(|(index, word)| (8 * index, 8, Field::Bits(*word))),
             );
-            for index in 0..size_class.capacity {
+            // The literal initializes consecutive slots. Until the first
+            // intervening node, nothing can see the array or collect it.
+            // Write constants here and let other initializers store once.
+            let mut constants = ZoneVec::new_in(self.work);
+            let mut initialized = 0;
+            let rest = &self.graph.block(self.block).body[position + 1..];
+            for (index, &id) in (0..count).zip(rest) {
+                let store = self.graph.node(id);
+                if !matches!(store.op, Op::InitializeElement { index: slot } if slot == index)
+                    || store.inputs[0] != node
+                {
+                    break;
+                }
+                initialized += 1;
+                if let Some(bits) = self.graph.constant_value(store.inputs[1]) {
+                    fields.push((info.storage_values_offset + 8 * index, 8, Field::Value(bits)));
+                    self.initializations.insert(id, Initialization::Absorbed);
+                    constants.push((8 * index, bits));
+                }
+            }
+            self.deferred_allocations
+                .last_mut()
+                .expect("the array's slow path was deferred")
+                .constant_fields = constants.into_slice();
+            for index in initialized..size_class.capacity {
                 let element = if index < count { value::UNDEFINED } else { value::EMPTY };
                 fields.push((info.storage_values_offset + 8 * index, 8, Field::Value(element)));
             }
@@ -516,7 +562,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Stores into an element of an array being initialized (see
     /// `Op::InitializeElement`).
     pub(super) fn emit_initialize_element(&mut self, node: NodeId, index: u32) -> Result<(), CompileFailure> {
-        let elements = self.temp(node, 0);
+        if matches!(self.initializations.get(&node), Some(Initialization::Absorbed)) {
+            return Ok(());
+        }
+        let elements = self.pinned.scratch;
         let slot = self.named_property_address(elements, index)?;
         self.emit_unbox_cell(elements, self.input(node, 0));
         let elements_field = Address::new(elements, self.runtime.layout.object_indexed_elements as i32);
@@ -658,19 +707,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 }
 
 /// The `InitializeNamed` nodes right after the `AllocateObject` `node` in
-/// `block`, before anything that could collect garbage or look at the object
+/// `rest`, before anything that could collect garbage or look at the object
 /// (a call, an allocation or an exit): their offsets, and their values if
 /// they are constants.
 fn initializations_without_gc<'g>(
     graph: &'g Graph<'g>,
-    block: BlockId,
+    rest: &'g [NodeId],
     node: NodeId,
 ) -> impl DoubleEndedIterator<Item = (u32, NodeId, Option<u64>)> + Clone + 'g {
-    let body = &graph.block(block).body;
-    let position = body
-        .iter()
-        .position(|id| *id == node)
-        .expect("the node is in the block");
     let initialization = move |id: NodeId| {
         let next = graph.node(id);
         match next.op {
@@ -680,7 +724,6 @@ fn initializations_without_gc<'g>(
             _ => None,
         }
     };
-    let rest = &body[position + 1..];
     let end = rest
         .iter()
         .position(|id| {

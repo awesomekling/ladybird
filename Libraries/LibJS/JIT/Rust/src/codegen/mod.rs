@@ -127,7 +127,6 @@ use crate::snapshot::StressOptions;
 use ak::Column;
 use ak::Zone;
 use ak::ZoneMap;
-use ak::ZoneSet;
 use ak::ZoneVec;
 use call::Field;
 use call::NewMemory;
@@ -398,11 +397,8 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_equality_calls: ZoneVec<'a, (NodeId, Label, ComparisonUse)>,
     deferred_hole_checks: ZoneVec<'a, (NodeId, NodeId, Label)>,
     deferred_number_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
-    /// `InitializeNamed` nodes whose constant the allocation of their object
-    /// stored already.
-    absorbed_initializations: ZoneVec<'a, NodeId>,
-    /// `InitializeNamed` nodes right after the allocation of their object, which still has its properties inline.
-    inline_initializations: ZoneSet<'a, NodeId>,
+    /// Initializers the allocation has already handled or knows are inline.
+    initializations: ZoneMap<'a, NodeId, allocation::Initialization>,
     /// The slots of the compiled function's frame that hold its arguments
     /// object, which the code never created, when the node being emitted
     /// (in the compiled function or an inlined callee) leaves the code after
@@ -582,8 +578,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_equality_calls: ZoneVec::new_in(work),
         deferred_hole_checks: ZoneVec::new_in(work),
         deferred_number_conversions: ZoneVec::new_in(work),
-        absorbed_initializations: ZoneVec::new_in(work),
-        inline_initializations: ZoneSet::new_in(work),
+        initializations: ZoneMap::new_in(work),
         leave_arguments: ZoneVec::new_in(work),
         leave_stubs: ZoneVec::new_in(work),
         leave_frame: None,
@@ -2235,10 +2230,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.emit_forwarded_arguments_call(*executable, *pc)?;
             }
             Op::AllocateObject { shape, reserve, .. } => {
-                self.emit_allocate_object(node_id, *shape, *reserve)?;
+                self.emit_allocate_object(node_id, index, *shape, *reserve)?;
             }
             Op::InitializeNamed { offset } => self.emit_initialize_named(node_id, *offset)?,
-            Op::AllocateArray { count } => self.emit_allocate_array(node_id, *count)?,
+            Op::AllocateArray { count } => self.emit_allocate_array(node_id, index, *count)?,
             Op::AllocateFunction {
                 executable,
                 shared_function_data_index,

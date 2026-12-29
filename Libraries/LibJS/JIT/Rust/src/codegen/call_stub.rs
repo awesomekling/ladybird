@@ -59,7 +59,6 @@ use crate::snapshot::CellId;
 use crate::snapshot::RuntimeInfo;
 use crate::snapshot::Snapshot;
 use ak::ZoneMap;
-use ak::ZoneSet;
 
 /// Where the stub keeps its inputs and what must survive calls into the
 /// runtime and the callee, relative to the stack pointer.
@@ -197,8 +196,7 @@ pub(super) fn generate_stub<M: PortableMacroAssembler>(
             deferred_equality_calls: ZoneVec::new_in(&zone),
             deferred_hole_checks: ZoneVec::new_in(&zone),
             deferred_number_conversions: ZoneVec::new_in(&zone),
-            absorbed_initializations: ZoneVec::new_in(&zone),
-            inline_initializations: ZoneSet::new_in(&zone),
+            initializations: ZoneMap::new_in(&zone),
             // NB: The stub lowers no nodes.
             verify: false,
             emitting: None,
