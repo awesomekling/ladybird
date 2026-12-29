@@ -169,8 +169,10 @@ jit.compile(holey);
 // CHECK-FUNCTION: holey
 // CHECK-PASS: frame initialization
 // CHECK: CheckElements Holey
-// CHECK: LoadElementAt Holey
-// CHECK-NEXT: CheckNotHole
+// CHECK: [[ITEM:v[0-9]+]] = LoadElementAtChecked ({{v[0-9]+}}, {{v[0-9]+}}) [fs
+// CHECK-NEXT: CheckNotHole ([[ITEM]])
+
+if (holey(holes, 2) !== 3 || holey(holes, 1) !== undefined) throw new Error("hole after bounds check");
 
 // Two accesses of the same array share its kind check and element counts, which move out of the loop with the bound
 // of indices, the smaller of the two, and every load stays below the check it relies on.
@@ -201,7 +203,7 @@ jit.compile(pairs);
 // CHECK: [[NEXT:v[0-9]+]]:int32 = CheckBounds ({{v[0-9]+}}, [[BOUND]])
 // CHECK-NEXT: LoadElementAt Packed ({{v[0-9]+}}, [[NEXT]])
 
-// A bound that a single check uses is not computed: the check compares the index with the length and the capacity.
+// The load can check an index against both length and capacity when nothing else needs the counts.
 
 function second(a) {
     return a[1];
@@ -212,7 +214,9 @@ jit.compile(second);
 
 // CHECK-FUNCTION: second
 // CHECK-PASS: frame initialization
-// CHECK: [[LENGTH:v[0-9]+]]:int32 = LoadElementsLength
-// CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity
-// CHECK-NEXT: CheckBothBounds (#i32:1, [[LENGTH]], [[CAPACITY]])
-// CHECK-NEXT: LoadElementAt Packed
+// CHECK: CheckElements Packed
+// CHECK-NOT: LoadElementsLength
+// CHECK-NOT: LoadElementsCapacity
+// CHECK: LoadElementAtChecked ({{v[0-9]+}}, #i32:1) [fs
+
+if (second([1, 2]) !== 2 || second([]) !== undefined) throw new Error("element at constant index");

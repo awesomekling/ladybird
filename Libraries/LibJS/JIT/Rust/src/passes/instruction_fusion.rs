@@ -13,6 +13,8 @@
 //! The bounds of packed and holey elements are of this form (see
 //! `element_storage_and_bound()`). The passes before this one see a single
 //! bound, which leaves loops with a single comparison where it is invariant.
+//! Where neither count is reused, a checked load can compare to both in
+//! memory and use the same elements pointer for the capacity and the load.
 //!
 //! A branch on the result of a bitwise AND can test the bits directly,
 //! without computing the masked value into a register.
@@ -26,6 +28,7 @@ use super::branch_fusion::count_uses;
 use super::edit;
 use crate::ir::BinaryOp;
 use crate::ir::BranchCondition;
+use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -58,6 +61,34 @@ fn fuse_bounds(graph: &mut Graph, bound: NodeId, check: NodeId) -> bool {
     let data = &mut graph.nodes[check.index()];
     data.op = op;
     data.inputs.assign(&[index, first, second]);
+    true
+}
+
+/// The two loads before a fused bounds check and the element load after it.
+/// No instruction may separate them: the storage or counts could change.
+fn fuse_checked_load(graph: &mut Graph, length: NodeId, capacity: NodeId, check: NodeId, load: NodeId) -> bool {
+    let Op::LoadElementAt {
+        kind: ElementsKind::Packed | ElementsKind::Holey,
+    } = graph.node(load).op
+    else {
+        return false;
+    };
+    let [object, index] = graph.node(load).inputs[..] else {
+        unreachable!("an ordinary element load has two inputs");
+    };
+    if graph.node(check).inputs[..] != [index, length, capacity]
+        || graph.node(length).op != Op::LoadElementsLength
+        || graph.node(capacity).op != Op::LoadElementsCapacity
+        || graph.node(length).inputs[0] != object
+        || graph.node(capacity).inputs[0] != object
+        || graph.speculatively_hoisted.contains(&check)
+    {
+        return false;
+    }
+    let frame_state = graph.node(check).frame_state;
+    let data = &mut graph.nodes[load.index()];
+    data.op = Op::LoadElementAtChecked;
+    data.frame_state = frame_state;
     true
 }
 
@@ -160,6 +191,18 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 tables.get_or_insert_with(|| (count_uses(graph, work), ZoneBitSet::new_in(graph.nodes.len(), work)));
             if uses[input.index()] == 1 && fuse(graph, input, user) {
                 removed.insert(input.index());
+                let body = &graph.blocks[index].body;
+                if graph.node(user).op == Op::CheckBothBounds
+                    && let [.., length, capacity] = body[..position]
+                    && let Some(&load) = body.get(position + 2)
+                    && uses[length.index()] == 1
+                    && uses[capacity.index()] == 1
+                    && fuse_checked_load(graph, length, capacity, user, load)
+                {
+                    removed.insert(length.index());
+                    removed.insert(capacity.index());
+                    removed.insert(user.index());
+                }
             }
         }
     }

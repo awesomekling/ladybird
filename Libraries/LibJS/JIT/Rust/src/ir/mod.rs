@@ -960,6 +960,10 @@ define_ops! {
         LoadElementAt {
             kind: ElementsKind,
         },
+        /// A packed or holey `LoadElementAt` that first checks input 1
+        /// against both the length and the capacity of input 0, exiting
+        /// with `OutOfBounds` on failure. A hole still gives the empty value.
+        LoadElementAtChecked,
         /// Stores input 2, in `kind.stored_repr()`, as the element at index
         /// input 1 (like for `LoadElementAt`) of the object at the
         /// `Repr::Pointer` input 0, whose elements are of `kind`. For typed

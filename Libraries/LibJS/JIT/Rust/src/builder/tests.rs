@@ -1593,7 +1593,8 @@ pub(crate) mod property_access {
         );
         // Packed and holey arrays are holey, and holes exit.
         let text = dump_element_loads(1 | (1 << 5) | (1 << 6), Vec::new());
-        assert!(text.contains("LoadElementAt Holey"), "{text}");
+        assert!(text.contains("CheckElements Holey"), "{text}");
+        assert!(text.contains("LoadElementAtChecked"), "{text}");
         assert!(text.contains("CheckNotHole"), "{text}");
         // Sites that have seen missing elements handle them directly and exit for
         // unexpected receivers until an exit shows the slow path is needed.

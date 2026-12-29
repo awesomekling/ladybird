@@ -223,44 +223,60 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .branch64_imm(Condition::Equal, value, value::EMPTY as i64, exit);
     }
 
-    /// The address of the element a load or store accesses, folding constant indices into offsets. Uses `temp`, which
-    /// holds no input.
+    /// The address of the element, folding constant indices into offsets.
+    /// `temp` may hold the elements pointer, but no other input.
+    fn indexed_address(&mut self, storage: Gpr, index: InputValue, scale: Scale, temp: Gpr) -> Address {
+        match index {
+            InputValue::Register(index) => M::address_with_extended_index32(storage, index, scale, 0),
+            InputValue::Constant(index) => {
+                let offset = u64::from(index as u32) << scale.log2();
+                if let Ok(offset) = i32::try_from(offset) {
+                    Address::new(storage, offset)
+                } else {
+                    self.masm.add64_imm(temp, storage, offset as i64);
+                    Address::new(temp, 0)
+                }
+            }
+        }
+    }
+
     fn element_address(&mut self, node: NodeId, temp: Gpr, kind: ElementsKind) -> Address {
-        let layout = self.runtime.layout;
         let storage = self.input(node, 0);
         let index = self.input_value(node, 1);
         match kind {
             ElementsKind::Packed | ElementsKind::Holey => {
-                self.masm
-                    .load64(temp, &Address::new(storage, layout.object_indexed_elements as i32));
-                match index {
-                    InputValue::Register(index) => M::address_with_extended_index32(temp, index, Scale::Eight, 0),
-                    InputValue::Constant(index) => {
-                        let offset = u64::from(index as u32) << Scale::Eight.log2();
-                        if let Ok(offset) = i32::try_from(offset) {
-                            Address::new(temp, offset)
-                        } else {
-                            self.masm.add64_imm(temp, temp, offset as i64);
-                            Address::new(temp, 0)
-                        }
-                    }
-                }
+                let offset = self.runtime.layout.object_indexed_elements as i32;
+                self.masm.load64(temp, &Address::new(storage, offset));
+                self.indexed_address(temp, index, Scale::Eight, temp)
             }
             // NB: The storage is a `TypedArrayDataAddress`, from which the
             //     zero-extended index stays within the cage or its guard.
-            ElementsKind::TypedArray(element) => match index {
-                InputValue::Register(index) => M::address_with_extended_index32(storage, index, scale(element), 0),
-                InputValue::Constant(index) => {
-                    let offset = u64::from(index as u32) << scale(element).log2();
-                    if let Ok(offset) = i32::try_from(offset) {
-                        Address::new(storage, offset)
-                    } else {
-                        self.masm.add64_imm(temp, storage, offset as i64);
-                        Address::new(temp, 0)
-                    }
-                }
-            },
+            ElementsKind::TypedArray(element) => self.indexed_address(storage, index, scale(element), temp),
         }
+    }
+
+    /// Check both bounds before reading the element. As in `LoadElementsCapacity`,
+    /// missing storage has capacity zero, so every index fails there.
+    pub(super) fn emit_load_element_at_checked(&mut self, node: NodeId) {
+        let exit = self.exit_site(node);
+        let layout = self.runtime.layout;
+        let (object, index, output) = (self.input(node, 0), self.input_value(node, 1), self.output(node));
+        let check = |masm: &mut M::In<'_>, count: Address| match index {
+            InputValue::Register(index) => masm.branch32_memory(Condition::BelowOrEqual, &count, index, exit),
+            InputValue::Constant(index) => {
+                masm.branch32_memory_imm(Condition::BelowOrEqual, &count, index as i32, exit);
+            }
+        };
+        check(
+            &mut self.masm,
+            Address::new(object, layout.object_indexed_array_like_size as i32),
+        );
+        self.masm
+            .load64(output, &Address::new(object, layout.object_indexed_elements as i32));
+        self.masm.branch_test64(Condition::Zero, output, u64::MAX, exit);
+        check(&mut self.masm, Address::new(output, layout.indexed_elements_capacity));
+        let address = self.indexed_address(output, index, Scale::Eight, output);
+        self.masm.load64(output, &address);
     }
 
     /// A `LoadElementAt` node.
