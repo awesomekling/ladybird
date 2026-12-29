@@ -399,7 +399,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_truthiness_calls: ZoneVec<'a, (NodeId, Label, Label, Label)>,
     deferred_tag_tests: ZoneVec<'a, (NodeId, NodeId, Label)>,
     deferred_number_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
-    /// Initializers the allocation has already handled or knows are inline.
+    /// Initializers the allocation absorbed or can simplify.
     initializations: ZoneMap<'a, NodeId, allocation::Initialization>,
     /// The slots of the compiled function's frame that hold its arguments
     /// object, which the code never created, when the node being emitted

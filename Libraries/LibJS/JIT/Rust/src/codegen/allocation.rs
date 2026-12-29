@@ -38,9 +38,11 @@ use crate::snapshot::SampleSlot;
 pub(super) enum Initialization {
     /// The allocation already stored the constant.
     Absorbed,
-    /// The named property is still inline. A fresh store uses a value
-    /// available at allocation with no intervening calls.
-    Inline { fresh: bool },
+    /// The named property is still inline.
+    Inline,
+    /// The store immediately follows allocation and uses a value
+    /// already available then. Named properties are still inline.
+    Fresh,
 }
 
 /// The runtime call that allocates what an allocation node allocates.
@@ -196,7 +198,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             let fresh = consecutive.next() == Some(&initialization);
             let kind = match last_initialization(offset) {
                 Some((_, _, Some(_))) => Initialization::Absorbed,
-                _ => Initialization::Inline { fresh },
+                _ if fresh => Initialization::Fresh,
+                _ => Initialization::Inline,
             };
             self.initializations.insert(initialization, kind);
         }
@@ -308,6 +311,19 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    fn store_initializer(&mut self, node: NodeId, slot: Address, initialization: Option<Initialization>) {
+        if matches!(initialization, Some(Initialization::Fresh)) {
+            debug_assert!(slot.index.is_none());
+            let slot = self.masm.new_cell(slot.base).at(slot.displacement);
+            match self.input_value(node, 1) {
+                InputValue::Constant(bits) => self.store_value(&slot, bits),
+                InputValue::Register(value) => self.masm.store64(&slot, value),
+            }
+        } else {
+            self.store_input_in_cell(&slot, node, 1);
+        }
+    }
+
     /// Stores into a named property of an object being initialized, which
     /// is a plain data property (see `Op::InitializeNamed`).
     pub(super) fn emit_initialize_named(&mut self, node: NodeId, offset: u32) -> Result<(), CompileFailure> {
@@ -319,22 +335,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             return Ok(());
         }
         let object = self.cell_address_of(node, storage, 2);
-        let slot = if let Some(Initialization::Inline { fresh }) = initialization {
+        let slot = if initialization.is_some() {
             let offset = u64::from(self.runtime.object_allocation.plain_inline_storage_offset) + 8 * u64::from(offset);
-            let offset = super::checked_i32(offset)?;
-            if fresh {
-                let slot = self.masm.new_cell(object).at(offset);
-                match self.input_value(node, 1) {
-                    InputValue::Constant(bits) => self.store_value(&slot, bits),
-                    InputValue::Register(value) => self.masm.store64(&slot, value),
-                }
-                return Ok(());
-            }
-            Address::new(object, offset)
+            Address::new(object, super::checked_i32(offset)?)
         } else {
             self.load_named_property_slot(object, storage, offset)?
         };
-        self.store_input_in_cell(&slot, node, 1);
+        self.store_initializer(node, slot, initialization);
         Ok(())
     }
 
@@ -550,6 +557,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     fields.push((info.storage_values_offset + 8 * index, 8, Field::Value(bits)));
                     self.initializations.insert(id, Initialization::Absorbed);
                     constants.push((8 * index, bits));
+                } else {
+                    // The slow path also allocates new storage. As with
+                    // named initializers, all inputs were live then.
+                    self.initializations.insert(id, Initialization::Fresh);
                 }
             }
             self.deferred_allocations
@@ -578,7 +589,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Stores into an element of an array being initialized (see
     /// `Op::InitializeElement`).
     pub(super) fn emit_initialize_element(&mut self, node: NodeId, index: u32) -> Result<(), CompileFailure> {
-        if matches!(self.initializations.get(&node), Some(Initialization::Absorbed)) {
+        let initialization = self.initializations.get(&node).copied();
+        if matches!(initialization, Some(Initialization::Absorbed)) {
             return Ok(());
         }
         let elements = self.pinned.scratch;
@@ -586,7 +598,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_unbox_cell(elements, self.input(node, 0));
         let elements_field = Address::new(elements, self.runtime.layout.object_indexed_elements as i32);
         self.masm.load64(elements, &elements_field);
-        self.store_input_in_cell(&slot, node, 1);
+        self.store_initializer(node, slot, initialization);
         Ok(())
     }
 
