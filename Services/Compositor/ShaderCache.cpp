@@ -32,6 +32,11 @@ static constexpr u32 file_version = (1 << 16) | SK_MILESTONE;
 // Shaders tend to be compiled many at a time, as a page first shows. One write is enough for them.
 static constexpr u32 delay_before_writing_in_milliseconds = 2000;
 
+// Windows does not let a file be replaced while other software has it open, which virus scanners do with a file that was
+// just written.
+static constexpr u32 delay_before_trying_again_in_milliseconds = 100;
+static constexpr size_t maximum_number_of_tries = 20;
+
 static constexpr size_t digest_size = 32;
 
 static Array<u8, digest_size> sha256(ReadonlyBytes bytes)
@@ -41,6 +46,17 @@ static Array<u8, digest_size> sha256(ReadonlyBytes bytes)
     Array<u8, digest_size> result;
     digest.bytes().copy_to(result);
     return result;
+}
+
+template<typename Callback>
+static auto try_until_no_one_has_file_open(Callback callback)
+{
+    for (size_t tries = 1;; ++tries) {
+        auto result = callback();
+        if (!result.is_error() || !result.error().is_errno() || result.error().code() != EACCES || tries == maximum_number_of_tries)
+            return result;
+        (void)Core::System::sleep_ms(delay_before_trying_again_in_milliseconds);
+    }
 }
 
 ShaderCache& ShaderCache::the()
@@ -232,13 +248,15 @@ ErrorOr<void> ShaderCache::write_to(ByteString const& path)
 
     // The file is replaced whole, so that a process which stops while writing cannot leave half of it behind.
     auto temporary_path = ByteString::formatted("{}.new", path);
-    auto file = TRY(Core::File::open(temporary_path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate));
+    auto file = TRY(try_until_no_one_has_file_open([&] {
+        return Core::File::open(temporary_path, Core::File::OpenMode::Write | Core::File::OpenMode::Truncate);
+    }));
     TRY(file->write_value<LittleEndian<u64>>(file_magic));
     TRY(file->write_value<LittleEndian<u32>>(file_version));
     TRY(file->write_until_depleted(sha256(contents).span()));
     TRY(file->write_until_depleted(contents));
     file->close();
-    return FileSystem::move_file(path, temporary_path);
+    return try_until_no_one_has_file_open([&] { return FileSystem::move_file(path, temporary_path); });
 }
 
 }

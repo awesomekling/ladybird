@@ -15,6 +15,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibTest/TemporaryDirectory.h>
 #include <LibTest/TestCase.h>
+#include <LibThreading/Thread.h>
 
 #include <core/SkCanvas.h>
 #include <core/SkPaint.h>
@@ -91,6 +92,31 @@ TEST_CASE(shaders_survive_in_the_file)
     TRY_OR_FAIL(read_again.read_from(path));
     EXPECT(read_again.is_warmed_up());
     EXPECT_EQ(read_again.statistics().shaders, 2u);
+}
+
+TEST_CASE(the_file_is_replaced_once_no_one_has_it_open)
+{
+    Test::TemporaryDirectory directory { "TestShaderCache"sv };
+    auto path = path_in(directory);
+
+    Compositor::ShaderCache cache;
+    TRY_OR_FAIL(cache.write_to(path));
+    store(cache, "a"sv, "compiled a"sv);
+
+    auto open_file = TRY_OR_FAIL(Core::File::open(path, Core::File::OpenMode::Read));
+    auto thread = TRY_OR_FAIL(Threading::Thread::try_create("Closer"sv, [&]() -> intptr_t {
+        (void)Core::System::sleep_ms(150);
+        open_file->close();
+        return 0;
+    }));
+    TRY_OR_FAIL(thread->try_start());
+    auto result = cache.write_to(path);
+    EXPECT(!thread->join().is_error());
+    TRY_OR_FAIL(move(result));
+
+    Compositor::ShaderCache read;
+    TRY_OR_FAIL(read.read_from(path));
+    EXPECT_EQ(load(read, "a"sv), "compiled a"sv);
 }
 
 TEST_CASE(nothing_is_taken_from_a_damaged_file)
