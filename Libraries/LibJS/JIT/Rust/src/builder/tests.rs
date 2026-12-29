@@ -600,8 +600,10 @@ fn truthiness_values_and_tag_branches() {
             Instruction::End { value: a(0) },
         ]
     });
+    let snapshot = snapshot_for(&program, test_layout());
+    let graph = build_graph(&snapshot, crate::test_zone()).unwrap();
     assert_dump(
-        &dump_of(&program),
+        &dump(&graph, &test_layout()),
         "
         [[B0]]:
           [[V1]] = LoadSlot a0
@@ -618,9 +620,14 @@ fn truthiness_values_and_tag_branches() {
         [[B5]] (pc 15) <- [[B4]]:
           Return ([[V1]])
         [[B6]] (pc 13) <- [[B4]]:
-          Return ([[V3]])
+          [[V4]] = EmptyToUndefined ([[V3]])
+          Return ([[V4]])
         ",
     );
+    // Neither boolean is nullish. Only the return of the original input survives.
+    let optimized = dump_of(&program);
+    assert!(!optimized.contains("Branch"), "{optimized}");
+    assert_dump(&optimized, "[[INPUT]] = LoadSlot a0\nReturn ([[INPUT]])");
 }
 
 #[test]

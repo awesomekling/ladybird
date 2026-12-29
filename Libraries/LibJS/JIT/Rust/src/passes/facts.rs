@@ -37,6 +37,7 @@ use crate::ir::NodeId;
 use crate::ir::NodeProperties;
 use crate::ir::Op;
 use crate::ir::ShapeCheck;
+use crate::ir::value;
 use crate::snapshot::CellId;
 use ak::Zone;
 use ak::ZoneMap;
@@ -459,6 +460,19 @@ impl Kinds {
         }
     }
 
+    fn of_constant(bits: u64) -> Self {
+        match value::tag(bits) {
+            value::INT32_TAG => Self::INT32,
+            value::BOOLEAN_TAG => Self::BOOLEAN,
+            value::STRING_TAG => Self::STRING,
+            value::OBJECT_TAG => Self::OBJECT,
+            value::UNDEFINED_TAG => Self::UNDEFINED,
+            value::NULL_TAG => Self::NULL,
+            _ if value::is_double(bits) => Self::DOUBLE,
+            _ => Self::OTHER,
+        }
+    }
+
     /// The kind every value of the set is, if there is one.
     fn kind(self) -> Option<ValueKind> {
         Some(match self {
@@ -795,6 +809,7 @@ impl<'w> Facts<'w> {
         match (node.repr, &node.op) {
             (Some(Repr::Int32), _) => Kinds::INT32,
             (Some(Repr::Float64), _) => Kinds::NUMBER,
+            (Some(Repr::Tagged), Op::Constant(bits)) => Kinds::of_constant(*bits),
             (_, Op::BoxInt32) => self.kinds(value).intersect(Kinds::INT32),
             (_, Op::BoxFloat64) => self.kinds(value).intersect(Kinds::NUMBER),
             (_, Op::BoxBool) => self.kinds(value).intersect(Kinds::BOOLEAN),
@@ -1481,6 +1496,35 @@ mod tests {
         assert_eq!(facts.contents(binding(first, 0)), None);
         assert_eq!(facts.contents(global), None);
         assert_eq!(facts.contents(binding(second, 1)), Some(value));
+    }
+
+    #[test]
+    fn phis_include_the_kinds_of_tagged_constants() {
+        let mut graph = Graph::default();
+        let incoming = facts();
+        let mut merged = facts();
+        for (left, right, condition, expected) in [
+            (value::NULL, value::UNDEFINED, BranchCondition::Nullish, Some(true)),
+            (value::NULL, value::UNDEFINED, BranchCondition::Undefined, None),
+            (
+                value::TRUE,
+                value::int32(3),
+                BranchCondition::Int32OrBoolean,
+                Some(true),
+            ),
+            (value::int32(1), value::CANONICAL_NAN, BranchCondition::Double, None),
+            (
+                value::int32(1),
+                (-0.0f64).to_bits(),
+                BranchCondition::Object,
+                Some(false),
+            ),
+        ] {
+            let inputs = [graph.constant(left), graph.constant(right)];
+            let phi = graph.add(Op::Phi, &inputs, Some(Repr::Tagged));
+            merged.set_phi_kinds(&graph, phi, inputs.into_iter().map(|id| (&incoming, id)));
+            assert_eq!(merged.decides(&graph, phi, condition), expected);
+        }
     }
 
     #[test]
