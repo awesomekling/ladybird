@@ -375,9 +375,17 @@ impl MacroAssembler<'_> {
         }
     }
 
-    fn set_condition(&mut self, cond: Cond, dst: Gpr) {
+    fn compare_and_set(&mut self, cond: Cond, dst: Gpr, aliases_input: bool, compare: impl FnOnce(&mut Self)) {
+        // SETcc only writes the low byte. Break its dependency on the old
+        // destination if we can clear the other bits before the comparison.
+        if !aliases_input {
+            self.assembler.xor_rr(W32, dst, dst);
+        }
+        compare(self);
         self.assembler.setcc(cond, dst);
-        self.assembler.movzx8_rr(dst, dst);
+        if aliases_input {
+            self.assembler.movzx8_rr(dst, dst);
+        }
     }
 
     fn compare_doubles(&mut self, swap: bool, lhs: Fpr, rhs: Fpr) {
@@ -1187,23 +1195,27 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn compare32_set(&mut self, condition: Condition, dst: Gpr, lhs: Gpr, rhs: Gpr) {
-        self.assembler.cmp_rr(W32, lhs, rhs);
-        self.set_condition(condition_code(condition), dst);
+        self.compare_and_set(condition_code(condition), dst, dst == lhs || dst == rhs, |m| {
+            m.assembler.cmp_rr(W32, lhs, rhs);
+        });
     }
 
     fn compare32_imm_set(&mut self, condition: Condition, dst: Gpr, lhs: Gpr, imm: i32) {
-        self.compare_imm(W32, lhs, i64::from(imm));
-        self.set_condition(condition_code(condition), dst);
+        self.compare_and_set(condition_code(condition), dst, dst == lhs, |m| {
+            m.compare_imm(W32, lhs, i64::from(imm));
+        });
     }
 
     fn compare64_set(&mut self, condition: Condition, dst: Gpr, lhs: Gpr, rhs: Gpr) {
-        self.assembler.cmp_rr(W64, lhs, rhs);
-        self.set_condition(condition_code(condition), dst);
+        self.compare_and_set(condition_code(condition), dst, dst == lhs || dst == rhs, |m| {
+            m.assembler.cmp_rr(W64, lhs, rhs);
+        });
     }
 
     fn compare64_imm_set(&mut self, condition: Condition, dst: Gpr, lhs: Gpr, imm: i64) {
-        self.compare_imm(W64, lhs, imm);
-        self.set_condition(condition_code(condition), dst);
+        self.compare_and_set(condition_code(condition), dst, dst == lhs, |m| {
+            m.compare_imm(W64, lhs, imm);
+        });
     }
 
     fn select32(&mut self, condition: Condition, lhs: Gpr, rhs: Gpr, dst: Gpr, if_true: Gpr, if_false: Gpr) {
@@ -1518,8 +1530,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: Fpr) {
         match double_flags(condition) {
             DoubleFlags::Single { swap, cond } => {
-                self.compare_doubles(swap, lhs, rhs);
-                self.set_condition(cond, dst);
+                self.compare_and_set(cond, dst, false, |m| m.compare_doubles(swap, lhs, rhs));
             }
             DoubleFlags::Both(first, second) => {
                 self.compare_doubles(false, lhs, rhs);
