@@ -2618,7 +2618,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
 
     fn emit_has_in_prototype_chain(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
-        let (value, prototype) = (self.input(node, 0), self.input(node, 1));
         let output = self.output(node);
         let object = self.temp(node, 0);
         let scratch = self.pinned.scratch;
@@ -2636,9 +2635,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
         // OrdinaryHasInstance throws unless the prototype is an object, and
         // values that are not objects have no prototype chain.
-        self.branch_on_tag(Condition::NotEqual, prototype, value::OBJECT_TAG, scratch, exit);
-        self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, not_found);
-        self.emit_unbox_cell(object, value);
+        self.branch_unless_input_has_tag(node, 1, value::OBJECT_TAG, exit);
+        self.unbox_object_input_or_branch(object, node, 0, not_found);
+        // The low 32 bits after the shift are the compressed pointer,
+        // just as for an untagged address (see emit_store_compressed_cell).
+        self.masm
+            .shr64_imm(output, self.input(node, 1), COMPRESSED_POINTER_SHIFT);
         self.masm.bind(walk);
         // Only objects with the ordinary [[GetPrototypeOf]] have the
         // prototype of their shape.
@@ -2652,13 +2654,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             exit,
         );
         self.emit_load_compressed_cell(object, &Address::new(object, offsets.object_shape as i32));
-        self.emit_load_compressed_cell_or_branch(
-            object,
-            &Address::new(object, layout.shape_prototype as i32),
-            not_found,
-        );
-        self.emit_unbox_cell(output, prototype);
-        self.masm.branch64(Condition::Equal, object, output, found);
+        self.masm
+            .load32(object, &Address::new(object, layout.shape_prototype as i32));
+        self.masm.branch32_imm(Condition::Equal, object, 0, not_found);
+        self.masm.branch32(Condition::Equal, object, output, found);
+        self.emit_decompress_cell(object);
         self.masm.jump(walk);
         self.masm.bind(found);
         self.masm.move_imm32(output, 1);
