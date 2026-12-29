@@ -868,15 +868,26 @@ impl<'w> Allocator<'_, 'w> {
             })
         };
         let mut blocked = RegisterMask::default();
+        let mut resident = RegisterMask::default();
+        let mut has_anywhere = false;
 
-        // Fixed register inputs first, so that inputs in any register do not
-        // take their registers.
+        // Give fixed inputs their registers first. Also note which other
+        // inputs already have a register they can use.
         for index in 0..constrained_inputs {
             let input = node.inputs[index];
-            let InputConstraint::Fixed(register) = constraint_of(self, index) else {
-                continue;
+            let register = match constraint_of(self, index) {
+                InputConstraint::Fixed(fixed) => self.registers.fixed(fixed),
+                InputConstraint::Anywhere => {
+                    has_anywhere = true;
+                    continue;
+                }
+                _ => {
+                    if let Some(register) = self.value_registers[input.index()] {
+                        resident = resident.with(register);
+                    }
+                    continue;
+                }
             };
-            let register = self.registers.fixed(register);
             if self.value_registers[input.index()] != Some(register) {
                 debug_assert!(!blocked.contains(register), "two inputs need the same register");
                 self.evict(register);
@@ -896,18 +907,9 @@ impl<'w> Allocator<'_, 'w> {
             blocked = blocked.with(register);
             self.allocation.locations[inputs_start + index] = Location::Register(register);
         }
-        // The inputs that are in registers already stay there while the other ones get theirs.
-        for index in 0..constrained_inputs {
-            let input = node.inputs[index];
-            if let Some(register) = self.value_registers[input.index()]
-                && matches!(
-                    constraint_of(self, index),
-                    InputConstraint::Register | InputConstraint::RegisterOrConstant
-                )
-            {
-                blocked = blocked.with(register);
-            }
-        }
+        // A fixed input may have moved a resident value. Its new register
+        // is already blocked, and its old one may be free now.
+        blocked.0 |= resident.0 & self.occupied.0;
         for index in 0..constrained_inputs {
             let input = node.inputs[index];
             let constraint = constraint_of(self, index);
@@ -950,9 +952,11 @@ impl<'w> Allocator<'_, 'w> {
         }
         // NB: An Anywhere input leaves its register free for other inputs and temporaries.
         //     Find its location only now, after they have taken their registers.
-        for index in 0..constrained_inputs {
-            if constraints.inputs.get(index) == InputConstraint::Anywhere {
-                self.allocation.locations[inputs_start + index] = self.current_location(node.inputs[index]);
+        if has_anywhere {
+            for index in 0..constrained_inputs {
+                if constraints.inputs.get(index) == InputConstraint::Anywhere {
+                    self.allocation.locations[inputs_start + index] = self.current_location(node.inputs[index]);
+                }
             }
         }
 
