@@ -17,6 +17,7 @@ use crate::asm::PortableMacroAssembler;
 use crate::asm::Scale;
 use crate::asm::StoreAddress;
 use crate::code::Repr;
+use crate::ir::ElementOffset;
 use crate::ir::ElementsKind;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -236,15 +237,22 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// The address of the element, folding constant indices into offsets.
     /// `temp` may hold the elements pointer, but no other input.
-    fn indexed_address(&mut self, storage: Gpr, index: InputValue, scale: Scale, temp: Gpr) -> Address {
+    fn indexed_address(
+        &mut self,
+        storage: Gpr,
+        index: InputValue,
+        scale: Scale,
+        displacement: i32,
+        temp: Gpr,
+    ) -> Address {
         match index {
-            InputValue::Register(index) => M::address_with_extended_index32(storage, index, scale, 0),
+            InputValue::Register(index) => M::address_with_extended_index32(storage, index, scale, displacement),
             InputValue::Constant(index) => {
-                let offset = u64::from(index as u32) << scale.log2();
+                let offset = (i64::from(index as u32) << scale.log2()) + i64::from(displacement);
                 if let Ok(offset) = i32::try_from(offset) {
                     Address::new(storage, offset)
                 } else {
-                    self.masm.add64_imm(temp, storage, offset as i64);
+                    self.masm.add64_imm(temp, storage, offset);
                     Address::new(temp, 0)
                 }
             }
@@ -252,12 +260,24 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     fn element_address(&mut self, node: NodeId, temp: Gpr, kind: ElementsKind) -> Address {
-        let scale = match (kind, &self.graph.node(node).op) {
-            (_, Op::LoadElementAtByteOffset { .. } | Op::StoreElementAtByteOffset { .. }) => Scale::One,
-            (ElementsKind::Packed | ElementsKind::Holey, _) => Scale::Eight,
-            (ElementsKind::TypedArray(element), _) => scale(element),
+        let scale = match kind {
+            ElementsKind::Packed | ElementsKind::Holey => Scale::Eight,
+            ElementsKind::TypedArray(element) => scale(element),
         };
-        self.indexed_address(self.input(node, 0), self.input_value(node, 1), scale, temp)
+        let (scale, displacement) = match self.graph.node(node).op {
+            Op::LoadElementAtOffset { offset, .. } | Op::StoreElementAtOffset { offset, .. } => match offset {
+                ElementOffset::Bytes => (Scale::One, 0),
+                ElementOffset::IndexPlusBytes(bytes) => (scale, bytes),
+            },
+            _ => (scale, 0),
+        };
+        self.indexed_address(
+            self.input(node, 0),
+            self.input_value(node, 1),
+            scale,
+            displacement,
+            temp,
+        )
     }
 
     /// Check both bounds before reading the element. As in `LoadElementsCapacity`,
@@ -280,7 +300,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .load64(output, &Address::new(object, layout.object_indexed_elements as i32));
         self.masm.branch_test64(Condition::Zero, output, u64::MAX, exit);
         check(&mut self.masm, Address::new(output, layout.indexed_elements_capacity));
-        let address = self.indexed_address(output, index, Scale::Eight, output);
+        let address = self.indexed_address(output, index, Scale::Eight, 0, output);
         self.emit_tagged_load(node, position, &address);
     }
 

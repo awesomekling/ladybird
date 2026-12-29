@@ -60,6 +60,7 @@ use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
 use crate::ir::Comparison;
+use crate::ir::ElementOffset;
 use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::Node;
@@ -121,6 +122,10 @@ fn fixed_range(op: &Op) -> Option<Range> {
     match op {
         Op::LoadElementAt {
             kind: ElementsKind::TypedArray(element),
+        }
+        | Op::LoadElementAtOffset {
+            kind: ElementsKind::TypedArray(element),
+            ..
         }
         | Op::LoadDataViewValue { element } => match element {
             TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped => Range::new(0, 0xff),
@@ -789,6 +794,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut arithmetic = ZoneVec::new_in(work);
     let mut bounded: Bounds = ZoneMap::new_in(work);
     let mut previous = None;
+    let mut displaced = None;
     for (index, block) in graph.blocks.iter().enumerate() {
         let block_id = BlockId::from_index(index);
         record_comparison(graph, block_id, &mut bounded, work);
@@ -809,6 +815,18 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 {
                     if already_checked(graph, dominators, &mut previous, block_id, input, count) {
                         passing.push(*node);
+                        // A passing check of i + k can use [i * size + k * size]
+                        // if i itself is nonnegative. Then zero-extending both
+                        // indices preserves their difference. For (x + k) >> s
+                        // use the checked x >> s from shifted_offset().
+                        displaced = match scaled.last() {
+                            Some(&(shift, base, offset)) if shift == input => Some((*node, base, offset)),
+                            _ if previous.is_some_and(|last| last.range.min >= 0) => {
+                                let (base, offset) = base_and_offset(graph, input);
+                                (offset != 0).then_some((*node, base, offset))
+                            }
+                            _ => None,
+                        };
                     } else {
                         checks.push(*node);
                     }
@@ -839,6 +857,17 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                     graph.nodes[node.index()].op = Op::StoreElementAt {
                         kind: ElementsKind::TypedArray(TypedArrayElement::Uint8),
                     };
+                }
+                Op::LoadElementAt {
+                    kind: ElementsKind::TypedArray(element),
+                }
+                | Op::StoreElementAt {
+                    kind: ElementsKind::TypedArray(element),
+                } if let Some((index, base, offset)) = displaced
+                    && check.inputs[1] == index
+                    && let Ok(bytes) = i32::try_from(offset * i64::from(element.size())) =>
+                {
+                    graph.nodes[node.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
                 }
                 _ => {}
             }

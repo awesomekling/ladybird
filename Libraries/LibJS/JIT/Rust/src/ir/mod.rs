@@ -353,6 +353,15 @@ impl AtomicsOperation {
     }
 }
 
+/// Addressing modes selected when folding arithmetic into an element access.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ElementOffset {
+    /// Input 1 is already scaled by the element size.
+    Bytes,
+    /// Scale input 1 by the element size, then add this byte displacement.
+    IndexPlusBytes(i32),
+}
+
 /// How an object stores its indexed elements, as keyed accesses speculate
 /// it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -981,13 +990,15 @@ define_ops! {
         StoreElementAt {
             kind: ElementsKind,
         },
-        /// Like `LoadElementAt` and `StoreElementAt`, but input 1 is the
-        /// zero-extended byte offset of the element, already scaled by its size.
-        LoadElementAtByteOffset {
+        /// Like `LoadElementAt` and `StoreElementAt`, with the address
+        /// computed from input 1 according to `offset`.
+        LoadElementAtOffset {
             kind: ElementsKind,
+            offset: ElementOffset,
         },
-        StoreElementAtByteOffset {
+        StoreElementAtOffset {
             kind: ElementsKind,
+            offset: ElementOffset,
         },
         /// The value of `element` in the bytes of a DataView from input 1, a
         /// `Repr::Int32` byte index that must be below the view's
@@ -1973,6 +1984,16 @@ pub struct Node<'z> {
 }
 
 impl<'z> Node<'z> {
+    /// Fold the element index calculation into the load or store.
+    pub fn fold_element_offset(&mut self, base: NodeId, offset: ElementOffset) {
+        self.op = match self.op {
+            Op::LoadElementAt { kind } => Op::LoadElementAtOffset { kind, offset },
+            Op::StoreElementAt { kind } => Op::StoreElementAtOffset { kind, offset },
+            _ => unreachable!("only element accesses"),
+        };
+        self.inputs[1] = base;
+    }
+
     /// Whether this node can only produce an object or null.
     pub fn is_object_or_null(&self) -> bool {
         match self.op {
@@ -2758,6 +2779,10 @@ impl<'z> Graph<'z> {
         match node.op {
             Op::LoadElementAt {
                 kind: ElementsKind::TypedArray(element),
+            }
+            | Op::LoadElementAtOffset {
+                kind: ElementsKind::TypedArray(element),
+                ..
             }
             | Op::LoadDataViewValue { element } => is_unsigned(element),
             Op::Int32Binary {

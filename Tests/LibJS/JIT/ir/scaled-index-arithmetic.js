@@ -59,3 +59,48 @@ if (aligned(7) !== 8 || unaligned(7) !== 5 || overflow(4) !== -536870910) throw 
 // CHECK-FUNCTION: overflow
 // CHECK-PASS: bounds check elimination
 // CHECK-COUNT-2: Int32RightShift
+
+// Both endpoints of each span must still be checked. The access in
+// between can use a displacement from the first checked index.
+function shifted(i) {
+    i |= 0;
+    const sum = heap[i >> 2] + heap[(i + 16) >> 2];
+    heap[(i + 12) >> 2] += sum;
+    return heap[(i + 12) >> 2];
+}
+
+function backwards(i) {
+    i |= 0;
+    return (heap[i] + heap[i - 4] + heap[i - 3]) | 0;
+}
+
+function negativeBase(i) {
+    i |= 0;
+    return (heap[i + 1] + heap[i + 5] + heap[i + 2]) | 0;
+}
+
+for (const f of [shifted, backwards, negativeBase]) {
+    jit.prepare(f);
+    for (let i = 12; i < 32; ++i) f(i);
+    jit.compile(f);
+}
+heap.set([1, 2, 3, 4, 5]);
+if (backwards(4) !== 8 || negativeBase(-1) !== 8 || shifted(3) !== 10 || heap[3] !== 10)
+    throw new Error("displaced element");
+if (shifted(16384) !== undefined || backwards(0) !== 0) throw new Error("missing bounds check");
+
+// CHECK-FUNCTION: shifted
+// CHECK-PASS: frame initialization
+// CHECK: [[INDEX:v[0-9]+]]:int32 = Int32RightShift
+// CHECK-COUNT-2: CheckBounds
+// CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(12) ({{v[0-9]+}}, [[INDEX]],
+// CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(12) ({{v[0-9]+}}, [[INDEX]],
+
+// CHECK-FUNCTION: backwards
+// CHECK-PASS: frame initialization
+// CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(-12)
+
+// CHECK-FUNCTION: negativeBase
+// CHECK-PASS: frame initialization
+// CHECK-NOT: LoadElementAtOffset
+// CHECK: Return

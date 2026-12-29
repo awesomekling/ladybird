@@ -59,8 +59,8 @@ impl fmt::Display for OpKey<'_, '_> {
             Op::CheckElements { kind }
             | Op::LoadElementAt { kind }
             | Op::StoreElementAt { kind }
-            | Op::LoadElementAtByteOffset { kind }
-            | Op::StoreElementAtByteOffset { kind } => {
+            | Op::LoadElementAtOffset { kind, .. }
+            | Op::StoreElementAtOffset { kind, .. } => {
                 write!(f, "{name}.{kind:?}")
             }
             Op::Generic { opcode, .. } | Op::CallSlowPath { opcode, .. } => {

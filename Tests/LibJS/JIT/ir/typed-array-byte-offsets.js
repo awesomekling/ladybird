@@ -36,12 +36,12 @@ if (!Number.isNaN(readSigned(-4))) throw new Error("missing bounds check");
 // CHECK-FUNCTION: readAligned
 // CHECK-PASS: frame initialization
 // CHECK-NOT: Int32RightShift
-// CHECK: LoadElementAtByteOffset TypedArray(Float32)
+// CHECK: LoadElementAtOffset TypedArray(Float32) Bytes
 
 // CHECK-FUNCTION: writeAligned
 // CHECK-PASS: frame initialization
 // CHECK-NOT: Int32RightShift
-// CHECK: StoreElementAtByteOffset TypedArray(Float32)
+// CHECK: StoreElementAtOffset TypedArray(Float32) Bytes
 
 // CHECK-FUNCTION: readUnaligned
 // CHECK-PASS: frame initialization

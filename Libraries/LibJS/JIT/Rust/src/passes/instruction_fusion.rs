@@ -34,6 +34,7 @@ use super::branch_fusion::count_uses;
 use super::edit;
 use crate::ir::BinaryOp;
 use crate::ir::BranchCondition;
+use crate::ir::ElementOffset;
 use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::NodeId;
@@ -145,10 +146,8 @@ fn fuse_byte_offset(graph: &mut Graph, shift: NodeId, access: NodeId) -> bool {
     if node.inputs[1] != shift {
         return false;
     }
-    let (kind, op) = match node.op {
-        Op::LoadElementAt { kind } => (kind, Op::LoadElementAtByteOffset { kind }),
-        Op::StoreElementAt { kind } => (kind, Op::StoreElementAtByteOffset { kind }),
-        _ => unreachable!("only element accesses"),
+    let (Op::LoadElementAt { kind } | Op::StoreElementAt { kind }) = node.op else {
+        return false;
     };
     let ElementsKind::TypedArray(element) = kind else {
         return false;
@@ -162,9 +161,7 @@ fn fuse_byte_offset(graph: &mut Graph, shift: NodeId, access: NodeId) -> bool {
     if bits == 0 || (amount & 31) as u32 != bits || !aligned(graph, base, bits, 4) {
         return false;
     }
-    let node = &mut graph.nodes[access.index()];
-    node.op = op;
-    node.inputs[1] = base;
+    graph.nodes[access.index()].fold_element_offset(base, ElementOffset::Bytes);
     true
 }
 

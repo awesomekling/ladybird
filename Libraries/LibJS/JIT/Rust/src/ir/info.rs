@@ -447,12 +447,12 @@ impl Op<'_> {
                 .with_properties(P::reading(Locations::ELEMENTS_AND_COUNTS))
                 .exiting(ExitKind::OutOfBounds),
             // NB: The last input keeps the owner of the storage alive.
-            Op::LoadElementAt { kind } | Op::LoadElementAtByteOffset { kind } => {
+            Op::LoadElementAt { kind } | Op::LoadElementAtOffset { kind, .. } => {
                 OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Pointer]))
                     .with_properties(P::reading(kind.locations()))
             }
             // NB: Stores within the bounds change no element count.
-            Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
+            Op::StoreElementAt { kind } | Op::StoreElementAtOffset { kind, .. } => {
                 let inputs = match kind.stored_repr() {
                     Repr::Float64 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer]),
                     Repr::Int32 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Int32, Repr::Pointer]),
@@ -851,8 +851,8 @@ impl Op<'_> {
         match self {
             Op::LoadElementAt { kind }
             | Op::StoreElementAt { kind }
-            | Op::LoadElementAtByteOffset { kind }
-            | Op::StoreElementAtByteOffset { kind } => Some(match kind {
+            | Op::LoadElementAtOffset { kind, .. }
+            | Op::StoreElementAtOffset { kind, .. } => Some(match kind {
                 ElementsKind::Packed | ElementsKind::Holey => Op::LoadElementsStorage,
                 ElementsKind::TypedArray(_) => Op::TypedArrayDataAddress,
             }),
