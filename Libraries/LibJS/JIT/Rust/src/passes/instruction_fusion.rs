@@ -20,7 +20,8 @@
 //! without computing the masked value into a register.
 //!
 //! A wrapping add of a value shifted left by 1, 2 or 3 bits is one
-//! instruction on both targets. A checked add must still detect overflow.
+//! instruction on both targets. An additional constant fits in the same
+//! instruction on x86-64. A checked add must still detect overflow.
 //!
 //! Complementary shifts joined by bitwise OR or XOR form a rotation.
 //!
@@ -160,21 +161,39 @@ fn fuse_sign_extension(graph: &mut Graph, left: NodeId, right: NodeId) -> bool {
     true
 }
 
-fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
-    let inputs = &graph.node(scaled).inputs;
-    let Some(amount) = graph.int32_constant(inputs[1]) else {
+fn fuse_scaled_add(graph: &mut Graph, input: NodeId, add: NodeId) -> bool {
+    let Some(other) = other_input(graph, add, input) else {
         return false;
     };
-    let shift = (amount & 31) as u8;
-    if !(1..=3).contains(&shift) {
-        return false;
-    }
-    let index = inputs[0];
-    let Some(base) = other_input(graph, add, scaled) else {
-        return false;
+    let node = graph.node(input);
+    let (index, term) = (node.inputs[0], node.inputs[1]);
+    let (shift, offset, base) = if matches!(
+        node.op,
+        Op::Int32Binary {
+            op: BinaryOp::LeftShift
+        }
+    ) {
+        let Some(shift @ 1..=3) = graph.int32_constant(term).map(|amount| (amount & 31) as u8) else {
+            return false;
+        };
+        (shift, 0, other)
+    } else {
+        // (index + offset) + base or (index + base) + offset.
+        let (shift, offset) = match node.op {
+            Op::Int32ScaledAdd { shift, offset } => (shift, offset),
+            Op::Int32WrappingBinary { op: BinaryOp::Add } => (0, 0),
+            _ => unreachable!("only a left shift or a wrapping add can be folded"),
+        };
+        if let Some(constant) = graph.int32_constant(term) {
+            (shift, offset.wrapping_add(constant), other)
+        } else if let Some(constant) = graph.int32_constant(other) {
+            (shift, offset.wrapping_add(constant), term)
+        } else {
+            return false;
+        }
     };
     let data = &mut graph.nodes[add.index()];
-    data.op = Op::Int32ScaledAdd { shift };
+    data.op = Op::Int32ScaledAdd { shift, offset };
     data.inputs.assign(&[index, base]);
     true
 }
@@ -304,7 +323,9 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 (
                     Op::Int32Binary {
                         op: BinaryOp::LeftShift,
-                    },
+                    }
+                    | Op::Int32WrappingBinary { op: BinaryOp::Add }
+                    | Op::Int32ScaledAdd { .. },
                     Op::Int32WrappingBinary { op: BinaryOp::Add },
                 ) => fuse_scaled_add,
                 (

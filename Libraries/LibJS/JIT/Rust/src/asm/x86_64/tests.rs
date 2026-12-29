@@ -555,7 +555,8 @@ mod macro_assembler {
     fn operations_are_legalized() {
         assert_encodings!(MacroAssembler, disassembler::x86_64, {
             "add rax, rbx" => |m| m.add64(RAX, RBX, RAX);
-            "lea ecx, [rdx+rsi*4]" => |m| m.add32_scaled(RCX, RDX, RSI, Scale::Four);
+            "lea ecx, [rdx+rsi*4]" => |m| m.add32_scaled(RCX, RDX, RSI, Scale::Four, 0);
+            "lea ecx, [rdx+rsi+0x28]" => |m| m.add32_scaled(RCX, RDX, RSI, Scale::One, 40);
             "lea ecx, [rsi*8-0x10]" => |m| m.add32_scaled_imm(RCX, -16, RSI, Scale::Eight);
             "lea ecx, [rdx+rsi]" => |m| m.add32(RCX, RDX, RSI);
             "lea rcx, [rsi+r13]" => |m| m.add64(RCX, R13, RSI);

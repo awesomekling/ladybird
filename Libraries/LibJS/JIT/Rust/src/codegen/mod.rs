@@ -2049,12 +2049,15 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::Int32Binary { op } => self.emit_int32_binary(node_id, *op),
             Op::Int32WrappingBinary { op } => self.emit_int32_wrapping_binary(node_id, *op),
             Op::Int32WrappingNegate => self.masm.neg32(self.output(node_id), self.input(node_id, 0)),
-            Op::Int32ScaledAdd { shift } => {
+            Op::Int32ScaledAdd { shift, offset } => {
                 let (output, index) = (self.output(node_id), self.input(node_id, 0));
                 let scale = [Scale::One, Scale::Two, Scale::Four, Scale::Eight][*shift as usize];
                 match self.input_value(node_id, 1) {
-                    InputValue::Register(base) => self.masm.add32_scaled(output, base, index, scale),
-                    InputValue::Constant(bits) => self.masm.add32_scaled_imm(output, bits as i32, index, scale),
+                    InputValue::Register(base) => self.masm.add32_scaled(output, base, index, scale, *offset),
+                    InputValue::Constant(bits) => {
+                        self.masm
+                            .add32_scaled_imm(output, (bits as i32).wrapping_add(*offset), index, scale);
+                    }
                 }
             }
             Op::Int32Compare { comparison } => self.emit_int32_compare(node_id, *comparison),

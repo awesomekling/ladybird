@@ -739,8 +739,9 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.add(W32, dst, lhs, rhs);
     }
 
-    fn add32_scaled(&mut self, dst: Gpr, base: Gpr, index: Gpr, scale: Scale) {
-        self.assembler.lea(W32, dst, &Address::indexed(base, index, scale, 0));
+    fn add32_scaled(&mut self, dst: Gpr, base: Gpr, index: Gpr, scale: Scale, offset: i32) {
+        self.assembler
+            .lea(W32, dst, &Address::indexed(base, index, scale, offset));
     }
 
     fn add32_scaled_imm(&mut self, dst: Gpr, base: i32, index: Gpr, scale: Scale) {

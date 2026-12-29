@@ -840,9 +840,10 @@ define_ops! {
         },
         /// The low 32 bits of zero minus the int32 input, even for i32::MIN.
         Int32WrappingNegate,
-        /// The low 32 bits of `(input 0 << shift) + input 1` for two int32s and a shift of 1, 2 or 3.
+        /// The low 32 bits of `(input 0 << shift) + input 1 + offset`, with a shift from 0 to 3.
         Int32ScaledAdd {
             shift: u8,
+            offset: i32,
         },
         /// The low byte or word of the int32 input, sign-extended to an int32.
         Int32SignExtend8,
