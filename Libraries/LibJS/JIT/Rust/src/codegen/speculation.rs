@@ -18,6 +18,7 @@ use crate::asm::Label;
 use crate::asm::PortableMacroAssembler;
 use crate::code::Repr;
 use crate::ir::BinaryOp;
+use crate::ir::BranchCondition;
 use crate::ir::Comparison;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -85,8 +86,43 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load32(output, &address);
     }
 
+    /// If this test asks about a hole or a nullish value, a successful
+    /// int32 or object check already answers it. Neither the test nor the
+    /// tag check may change a register needed on any path.
+    pub(super) fn defer_until_tag_check(&mut self, test: NodeId, check: NodeId) -> bool {
+        if self.stress.exit_countdown == 0
+            && matches!(self.graph.node(check).op, Op::CheckInt32 | Op::CheckObject)
+            && self.graph.node(check).inputs[0] == self.graph.node(test).inputs[0]
+            && self.allocation.node(check).moves_before.is_empty()
+        {
+            self.deferred_tag_tests.push((test, check, self.masm.new_label()));
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn emit_deferred_tag_tests(&mut self) {
+        for (test, check, label) in self.deferred_tag_tests.take() {
+            self.annotate(super::CodeAnnotation::Deferred(test));
+            self.masm.bind(label);
+            match self.graph.node(test).op {
+                Op::CheckNotHole => self.branch_if_hole(test),
+                Op::Branch {
+                    condition: BranchCondition::Nullish,
+                    if_true,
+                    ..
+                } => {
+                    self.branch_on_nullish(Condition::Equal, self.input(test, 0), self.label(if_true));
+                }
+                _ => unreachable!(),
+            }
+            let exit = self.exit_site(check);
+            self.masm.jump(exit);
+        }
+    }
+
     pub(super) fn emit_tag_check(&mut self, node: NodeId, tag: u16) {
-        let exit = match self.deferred_hole_checks.last() {
+        let exit = match self.deferred_tag_tests.last() {
             Some(&(_, check, label)) if check == node => label,
             _ => self.exit_site(node),
         };

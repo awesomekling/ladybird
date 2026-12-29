@@ -397,7 +397,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_storage_growths: ZoneVec<'a, named_storage::DeferredStorageGrowth>,
     deferred_equality_calls: ZoneVec<'a, (NodeId, Label, ComparisonUse)>,
     deferred_truthiness_calls: ZoneVec<'a, (NodeId, Label, Label, Label)>,
-    deferred_hole_checks: ZoneVec<'a, (NodeId, NodeId, Label)>,
+    deferred_tag_tests: ZoneVec<'a, (NodeId, NodeId, Label)>,
     deferred_number_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
     /// Initializers the allocation has already handled or knows are inline.
     initializations: ZoneMap<'a, NodeId, allocation::Initialization>,
@@ -585,7 +585,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_storage_growths: ZoneVec::new_in(work),
         deferred_equality_calls: ZoneVec::new_in(work),
         deferred_truthiness_calls: ZoneVec::new_in(work),
-        deferred_hole_checks: ZoneVec::new_in(work),
+        deferred_tag_tests: ZoneVec::new_in(work),
         deferred_number_conversions: ZoneVec::new_in(work),
         initializations: ZoneMap::new_in(work),
         leave_arguments: ZoneVec::new_in(work),
@@ -3265,6 +3265,22 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     .branch64_imm(when(Condition::Equal), input, value::UNDEFINED as i64, target);
             }
             BranchCondition::Nullish => {
+                // For a loop like while (node != null), expect the
+                // non-nullish arm to be hot. Allow a split edge but no
+                // other way into the check and no intervening moves.
+                let landing = self.landing_blocks[if_false.index()];
+                let block = self.graph.block(landing);
+                if self.graph.block(self.block).is_loop_header
+                    && self.next_block() == Some(landing)
+                    && if_true != if_false
+                    && self.graph.block(if_false).predecessors == [self.block]
+                    && (landing == if_false || block.predecessors == [if_false])
+                    && block.phis.is_empty()
+                    && let Some(&check) = block.body.first()
+                    && self.defer_until_tag_check(node, check)
+                {
+                    return;
+                }
                 self.branch_on_nullish(when(Condition::Equal), input, target);
             }
             BranchCondition::Object => {
