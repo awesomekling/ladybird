@@ -29,8 +29,6 @@ use crate::ir::Op;
 use crate::ir::value;
 use crate::regalloc::Location;
 
-const SIGN_BIT: u64 = 1 << 63;
-
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `UnboxDouble`: the double of a tagged double, its bits.
     pub(in crate::codegen) fn emit_unbox_double(&mut self, node: NodeId) {
@@ -74,9 +72,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// `Float64Unary`: `op` of a double. Floor, ceil and trunc are machine
     /// instructions, fround converts to a float and back, and f16round
-    /// rounds to a half. Round rounds up from the floor for fractions of at
-    /// least a half, and a zero result of it has the sign of the input,
-    /// which makes -0 where `Math` does. Sign compares the input with zero.
+    /// rounds to a half. Round corrects ties after rounding to nearest.
+    /// Sign compares the input with zero.
     pub(in crate::codegen) fn emit_float64_unary(&mut self, node: NodeId, op: Float64UnaryOp) {
         let (input, output) = (self.float_input(node, 0), self.float_output(node));
         match op {
@@ -109,23 +106,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
             Float64UnaryOp::Round => {
                 let (fraction, constant) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
-                let (rounded, done) = (self.masm.new_label(), self.masm.new_label());
-                let scratch = self.pinned.scratch;
-                self.masm.floor_double(output, input);
-                // NB: The difference of a double and its floor is exact; it
-                //     is NaN for infinities and NaN, which are their own floor.
+                let done = self.masm.new_label();
+                // Rounding to nearest preserves the sign of zero, including for -0.5. Math.round
+                // differs only on ties rounded down. The difference is exact for finite inputs
+                // and is NaN for infinities and NaN, which keep their rounded value.
+                self.masm.round_double_to_nearest(output, input);
                 self.masm.sub_double(fraction, input, output);
                 self.masm.move_double_imm(constant, 0.5);
                 self.masm
-                    .branch_double(DoubleCondition::LessThanOrUnordered, fraction, constant, rounded);
+                    .branch_double(DoubleCondition::LessThanOrUnordered, fraction, constant, done);
                 self.masm.add_double(output, output, 1.0);
-                self.masm.bind(rounded);
-                // NB: The bits of +0 are zero.
-                self.masm.move_double_to_gpr(scratch, output);
-                self.masm.branch_test64(Condition::NonZero, scratch, u64::MAX, done);
-                self.masm.move_double_to_gpr(scratch, input);
-                self.masm.and64_imm(scratch, scratch, SIGN_BIT);
-                self.masm.move_gpr_to_double(output, scratch);
                 self.masm.bind(done);
             }
         }
@@ -294,37 +284,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ///     handle infinities, before converting the finite value to an integer.
     pub(in crate::codegen) fn emit_float64_to_uint8_clamped(&mut self, node: NodeId) {
         let (input, output) = (self.float_input(node, 0), self.output(node));
-        let (fraction, constant) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
-        let (increment, done) = (self.masm.new_label(), self.masm.new_label());
+        let temp = Self::lowering_fpr(0);
+        let done = self.masm.new_label();
         // 1. Let number be ? ToNumber(argument).
         // 2. If number is NaN, return +0𝔽.
         // 3. Let mv be the extended mathematical value of number.
         // 4. Let clamped be the result of clamping mv between 0 and 255.
         self.masm.move_imm32(output, 0);
-        self.masm.move_double_imm(constant, 0.0);
+        self.masm.move_double_imm(temp, 0.0);
         self.masm
-            .branch_double(DoubleCondition::LessThanOrEqualOrUnordered, input, constant, done);
+            .branch_double(DoubleCondition::LessThanOrEqualOrUnordered, input, temp, done);
         self.masm.move_imm32(output, 255);
-        self.masm.move_double_imm(constant, 255.0);
+        self.masm.move_double_imm(temp, 255.0);
         self.masm
-            .branch_double(DoubleCondition::GreaterThanOrEqual, input, constant, done);
-        // 5. Let f be floor(clamped).
-        self.masm.floor_double(fraction, input);
-        self.masm.truncate_double_to_int64(output, fraction);
-        // 6. If clamped < f + 0.5, return 𝔽(f).
-        // 7. If clamped > f + 0.5, return 𝔽(f + 1).
-        // NB: Subtracting the floor is exact in this range.
-        self.masm.sub_double(fraction, input, fraction);
-        self.masm.move_double_imm(constant, 0.5);
-        self.masm
-            .branch_double(DoubleCondition::LessThan, fraction, constant, done);
-        self.masm
-            .branch_double(DoubleCondition::GreaterThan, fraction, constant, increment);
-        // 8. If f is even, return 𝔽(f).
-        self.masm.branch_test32(Condition::Zero, output, 1, done);
-        // 9. Return 𝔽(f + 1).
-        self.masm.bind(increment);
-        self.masm.add32_imm(output, output, 1);
+            .branch_double(DoubleCondition::GreaterThanOrEqual, input, temp, done);
+        // 5-9. Round to the nearest integer, ties to even.
+        self.masm.round_double_to_nearest(temp, input);
+        self.masm.truncate_double_to_int64(output, temp);
         self.masm.bind(done);
     }
 

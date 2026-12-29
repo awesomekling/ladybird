@@ -1451,6 +1451,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             .float_unary(FloatUnary::RoundTowardZero, FloatSize::Double, dst, src);
     }
 
+    fn round_double_to_nearest(&mut self, dst: Fpr, src: Fpr) {
+        self.assembler
+            .float_unary(FloatUnary::RoundNearest, FloatSize::Double, dst, src);
+    }
+
     fn round_double_to_float(&mut self, dst: Fpr, src: Fpr) {
         self.assembler.float_convert(FloatSize::Double, dst, src);
         self.assembler.float_convert(FloatSize::Single, dst, dst);

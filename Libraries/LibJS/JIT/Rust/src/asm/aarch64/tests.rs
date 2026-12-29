@@ -880,6 +880,7 @@ mod macro_assembler {
             "cmp w0, w1; csel w2, w3, w4, lt" => |m| m.select32(Condition::LessThan, X0, X1, X2, X3, X4);
             "ldr x16, 0x8; blr x16" => |m| m.call_absolute(0x1234_5678_9abc);
             "frintz d0, d1" => |m| m.trunc_double(D0, D1);
+            "frintn d0, d1" => |m| m.round_double_to_nearest(D0, D1);
             "clz w0, w1" => |m| m.count_leading_zeros32(X0, X1);
             "fcvt s0, d1; fcvt d0, s0" => |m| m.round_double_to_float(D0, D1);
             "add w0, w1, w2, lsl #0x2" => |m| m.add32_scaled(X0, X1, X2, Scale::Four);

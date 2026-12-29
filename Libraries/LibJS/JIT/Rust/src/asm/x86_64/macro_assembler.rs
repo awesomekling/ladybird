@@ -1388,6 +1388,10 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.roundsd(dst, src, 0b1011);
     }
 
+    fn round_double_to_nearest(&mut self, dst: Fpr, src: Fpr) {
+        self.assembler.vround(Precision::Double, dst, src, Rounding::Nearest);
+    }
+
     fn round_double_to_float(&mut self, dst: Fpr, src: Fpr) {
         self.assembler.cvtsd2ss(dst, src);
         self.assembler.cvtss2sd(dst, dst);

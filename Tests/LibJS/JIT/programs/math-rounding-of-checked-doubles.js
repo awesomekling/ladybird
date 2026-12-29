@@ -31,3 +31,33 @@ print(
     truncated(-2.5),
     truncated(7.9)
 );
+
+// Math.round breaks ties towards +Infinity. Uint8ClampedArray breaks them towards even.
+const bytes = new Uint8ClampedArray(1);
+function roundBoth(x) {
+    doubles[0] = Math.round(x);
+    bytes[0] = x;
+}
+for (let i = 0; i < 2000; ++i) roundBoth(i / 8);
+for (const x of [
+    -Infinity,
+    -2.5,
+    -1.5,
+    -0.5000000000000001,
+    -0.5,
+    -Number.MIN_VALUE,
+    -0,
+    0,
+    0.49999999999999994,
+    0.5,
+    1.5,
+    2.5,
+    254.5,
+    255.5,
+    2 ** 52 - 0.5,
+    Infinity,
+    NaN,
+]) {
+    roundBoth(x);
+    print(x, doubles[0], Object.is(doubles[0], -0), bytes[0]);
+}
