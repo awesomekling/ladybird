@@ -11,6 +11,7 @@
 use super::Codegen;
 use super::InputValue;
 use crate::asm::Condition;
+use crate::asm::DoubleOperand;
 use crate::asm::Gpr;
 use crate::asm::Label;
 use crate::asm::PortableMacroAssembler;
@@ -231,8 +232,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         match rhs {
             InputValue::Register(rhs) => {
                 self.masm.sub32_imm(quotient, rhs, 1);
-                self.masm.and32(scratch, quotient, rhs);
-                self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, divide);
+                self.masm
+                    .branch_test32_register(Condition::NonZero, quotient, rhs, divide);
                 self.masm.branch32_imm(Condition::LessThanOrEqual, rhs, 0, divide);
                 self.masm.branch32_imm(Condition::LessThan, lhs, 0, divide);
                 self.masm.and32(output, lhs, quotient);
@@ -248,28 +249,32 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             }
         }
         self.masm.bind(divide);
-        let (lhs_number, rhs_number) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
+        let lhs_number = Self::lowering_fpr(0);
         self.masm.convert_int32_to_double(lhs_number, lhs);
-        match rhs {
+        let rhs_number = match rhs {
             InputValue::Register(rhs) => {
                 self.masm.branch_test32(Condition::Zero, rhs, u32::MAX, exit);
+                let rhs_number = Self::lowering_fpr(1);
                 self.masm.convert_int32_to_double(rhs_number, rhs);
-                self.masm.sign_extend32_to_64(scratch, rhs);
+                DoubleOperand::Register(rhs_number)
             }
             InputValue::Constant(bits) => {
                 let divisor = (bits as u32).cast_signed();
                 if divisor == 0 {
                     self.masm.jump(exit);
                 }
-                self.masm.move_double_imm(rhs_number, f64::from(divisor));
-                self.masm.move_imm64(scratch, i64::from(divisor).cast_unsigned());
+                DoubleOperand::Constant(f64::from(divisor))
             }
-        }
+        };
         self.masm.div_double(lhs_number, lhs_number, rhs_number);
+        // The quotient can be 2^31 (INT_MIN / -1), but the remainder always
+        // fits in int32, so only the low 32 bits of the product matter.
         self.masm.truncate_double_to_int64(quotient, lhs_number);
-        self.masm.mul64(quotient, quotient, scratch);
-        self.masm.sign_extend32_to_64(scratch, lhs);
-        self.masm.sub64(scratch, scratch, quotient);
+        match rhs {
+            InputValue::Register(rhs) => self.masm.mul32(quotient, quotient, rhs),
+            InputValue::Constant(bits) => self.masm.mul32_imm(quotient, quotient, bits as u32),
+        }
+        self.masm.sub32(scratch, lhs, quotient);
         let nonzero = self.masm.new_label();
         self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, nonzero);
         self.masm.branch32_imm(Condition::LessThan, lhs, 0, exit);
