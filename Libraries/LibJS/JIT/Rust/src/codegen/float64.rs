@@ -27,7 +27,9 @@ use crate::ir::Float64UnaryOp;
 use crate::ir::NodeId;
 use crate::ir::Op;
 use crate::ir::value;
+use crate::regalloc::FPR_BASE;
 use crate::regalloc::Location;
+use crate::regalloc::Move;
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `UnboxDouble`: the double of a tagged double, its bits.
@@ -140,8 +142,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         for index in 0..function.argument_count() {
             let argument = M::ARGUMENT_FPRS[index];
             assert!(index + 1 == function.argument_count() || argument == Self::lowering_fpr(index));
-            let input = self.float_input(node, index);
-            self.masm.move_double(argument, input);
+            self.emit_move(&Move {
+                from: self.allocation.inputs(node)[index],
+                to: Location::Register(FPR_BASE + argument.0),
+            });
         }
         self.masm.call_absolute(address);
         let output = self.float_output(node);

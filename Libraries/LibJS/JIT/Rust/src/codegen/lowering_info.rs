@@ -24,6 +24,7 @@ use crate::debug_text::DebugText;
 use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
+use crate::ir::Float64Function;
 use crate::ir::Float64UnaryOp;
 use crate::ir::Node;
 use crate::ir::NodeId;
@@ -626,8 +627,16 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain
         },
-        Op::CallFloat64Function { .. } | Op::Float64Compare { .. } => plain,
-        Op::Float64ToInt32 | Op::Float64ToUint8Clamped | Op::CheckFloat64Int32 => plain,
+        // Math.random takes the function's cell address in a register.
+        Op::CallFloat64Function {
+            function: Float64Function::Random,
+        } => plain,
+        // Move each double directly to its argument register, even from a spill slot.
+        Op::CallFloat64Function { .. } => LoweringInfo {
+            inputs: InputConstraints::all(InputConstraint::Anywhere, node.inputs.len()),
+            ..plain
+        },
+        Op::Float64Compare { .. } | Op::Float64ToInt32 | Op::Float64ToUint8Clamped | Op::CheckFloat64Int32 => plain,
         Op::Uint32ToFloat64 | Op::StringAddress | Op::StringLength | Op::LoadStringCodeUnit => plain,
         Op::SingleCharacterString => plain,
         Op::SameValue | Op::StrictlyEquals { .. } | Op::StringOrder => plain.saving_registers(),
