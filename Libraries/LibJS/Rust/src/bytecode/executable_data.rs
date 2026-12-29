@@ -7,6 +7,7 @@
 //! Compiled bytecode together with everything needed to run it, as owned Rust values.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ak::Utf16String;
 use libjs_abi::ClassElementKind;
@@ -68,14 +69,68 @@ const _: () = assert!(size_of::<PendingSharedFunctionData>() == 32);
 
 /// A declarative environment's slots, in coordinate order. The same index serves the
 /// compiler (including lazy children) and runtime lookups by name.
+///
+/// NB: Code of different scripts and realms may share a layout, but only within one VM: the first assignment of a binding
+///     only invalidates the JIT code of the VM it happens in.
 #[derive(Default, Debug)]
 pub struct EnvironmentLayout {
     pub names: indexmap::IndexSet<ak::Utf16FlyString, foldhash::quality::RandomState>,
     pub flags: smallvec::SmallVec<[u8; 8]>,
     pub is_catch_environment: bool,
+    /// One bit per binding: whether environments with this layout can have it assigned after it got its first value
+    /// that is not undefined. The code that creates such an environment sets it for the bindings it may store to more
+    /// than once. Every other store sets it before it first runs: linking code sets it for the bindings of the code
+    /// around it that it stores to, and the runtime where it stores to a binding itself. Bindings without a bit may be
+    /// assigned.
+    assigned_bindings: smallvec::SmallVec<[AtomicU64; 1]>,
+    /// Whether JIT code may depend on a binding staying unassigned.
+    has_dependent_code: AtomicBool,
 }
 
+/// A binding that code stores to, but that an environment of the code around it has.
+pub(crate) type OuterBindingStore = (Arc<EnvironmentLayout>, u32);
+
 impl EnvironmentLayout {
+    /// Starts to keep track of the assignments of all bindings, given which ones may be assigned already.
+    pub(crate) fn track_assignments(&mut self, assigned_bindings: &[u64]) {
+        self.assigned_bindings = (0..self.names.len().div_ceil(64))
+            .map(|word| AtomicU64::new(assigned_bindings.get(word).copied().unwrap_or(0)))
+            .collect();
+    }
+
+    pub fn binding_may_be_assigned(&self, index: usize) -> bool {
+        self.assigned_bindings
+            .get(index / 64)
+            .is_none_or(|word| word.load(Ordering::Relaxed) & (1 << (index % 64)) != 0)
+    }
+
+    /// Notes that binding `index` may be assigned from now on, and returns whether JIT code may depend on the opposite.
+    pub fn note_binding_assignment(&self, index: usize) -> bool {
+        let Some(word) = self.assigned_bindings.get(index / 64) else {
+            return false;
+        };
+        let bit = 1 << (index % 64);
+        if word.load(Ordering::Relaxed) & bit != 0 {
+            return false;
+        }
+        word.fetch_or(bit, Ordering::Relaxed);
+        self.has_dependent_code.load(Ordering::Relaxed)
+    }
+
+    /// Notes that every binding may be assigned from now on, and returns whether JIT code may depend on the opposite for
+    /// one that could not be before.
+    pub fn note_all_binding_assignments(&self) -> bool {
+        let mut has_new_ones = false;
+        for word in &self.assigned_bindings {
+            has_new_ones |= word.swap(u64::MAX, Ordering::Relaxed) != u64::MAX;
+        }
+        has_new_ones && self.has_dependent_code.load(Ordering::Relaxed)
+    }
+
+    pub fn set_has_dependent_code(&self) {
+        self.has_dependent_code.store(true, Ordering::Relaxed);
+    }
+
     pub(crate) fn add_binding(&mut self, name: ak::Utf16FlyString, flags: u8) -> usize {
         let (index, inserted) = self.names.insert_full(name);
         assert!(inserted);
@@ -90,7 +145,13 @@ impl EnvironmentLayout {
         let capacity = self.names.capacity();
         let entries = capacity * size_of::<(ak::Utf16FlyString, usize)>();
         let indices = capacity * (size_of::<usize>() + size_of::<u8>());
-        size_of::<Self>() + entries + indices + if self.flags.spilled() { self.flags.capacity() } else { 0 }
+        let assigned_bindings = if self.assigned_bindings.spilled() {
+            self.assigned_bindings.capacity() * size_of::<AtomicU64>()
+        } else {
+            0
+        };
+        let flags = if self.flags.spilled() { self.flags.capacity() } else { 0 };
+        size_of::<Self>() + entries + indices + assigned_bindings + flags
     }
 }
 
@@ -337,18 +398,24 @@ pub(super) struct RareExecutableData {
     pub(super) template_strings: BlockSlice<TemplateStrings>,
     pub(super) object_property_iterator_cache_count: u32,
     pub(super) environment_layouts: BlockSlice<Option<Arc<EnvironmentLayout>>>,
+    /// Without duplicates. Only linking reads them.
+    pub(super) outer_binding_stores: Box<[OuterBindingStore]>,
 }
 
 impl RareExecutableData {
     pub(super) fn boxed_if_any(self) -> Option<Box<Self>> {
-        let is_empty = self.exception_handlers.is_empty()
+        (!self.is_empty()).then(|| Box::new(self))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.exception_handlers.is_empty()
             && self.strict_ranges.is_empty()
             && self.string_table.is_empty()
             && self.binding_names.is_empty()
             && self.template_strings.is_empty()
             && self.object_property_iterator_cache_count == 0
-            && self.environment_layouts.is_empty();
-        (!is_empty).then(|| Box::new(self))
+            && self.environment_layouts.is_empty()
+            && self.outer_binding_stores.is_empty()
     }
 }
 
@@ -399,6 +466,11 @@ impl ExecutableData {
 
     pub fn environment_layouts(&self) -> &[Option<Arc<EnvironmentLayout>>] {
         self.rare_data.as_deref().map_or(&[], |data| &data.environment_layouts)
+    }
+
+    /// The bindings of the environments around the code that it stores to.
+    pub(crate) fn outer_binding_stores(&self) -> &[OuterBindingStore] {
+        self.rare_data.as_deref().map_or(&[], |data| &data.outer_binding_stores)
     }
 
     pub fn string_table(&self) -> &[ak::Utf16FlyString] {
@@ -453,6 +525,7 @@ impl ExecutableData {
                         .map(|strings| size_of_val(&**strings))
                         .sum::<usize>()
                     + size_of_val(&*rare_data.environment_layouts)
+                    + size_of_val(&*rare_data.outer_binding_stores)
                     + rare_data
                         .environment_layouts
                         .iter()
@@ -488,6 +561,10 @@ impl ExecutableData {
         self.class_blueprints = BlockSlice::empty();
         if let Some(data) = self.rare_data.as_mut() {
             data.environment_layouts = BlockSlice::empty();
+            data.outer_binding_stores = Box::default();
+            if data.is_empty() {
+                self.rare_data = None;
+            }
         }
         self.link_tables = SliceBlock::empty();
     }
