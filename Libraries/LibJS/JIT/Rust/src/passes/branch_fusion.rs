@@ -7,7 +7,6 @@
 //! Branch fusion: a branch on a comparison that nothing else uses compares
 //! the comparison's inputs itself, so code generation emits a compare and a
 //! conditional jump instead of materializing a boolean and testing it.
-//! A constant operand goes on the right, where it is an immediate.
 //!
 //! A comparison that only branches use, wherever they are, fuses with each
 //! of them if at most one of its inputs is no constant: comparisons are pure
@@ -29,31 +28,12 @@ use crate::code::Repr;
 use crate::ir::Block;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
-use crate::ir::Comparison;
 use crate::ir::Graph;
 use crate::ir::NodeId;
 use crate::ir::Op;
 use ak::Zone;
 use ak::ZoneBitSet;
 use ak::ZoneVec;
-
-/// The comparison of swapped operands that has the same result.
-fn mirrored(comparison: Comparison) -> Comparison {
-    match comparison {
-        Comparison::LessThan => Comparison::GreaterThan,
-        Comparison::LessThanEquals => Comparison::GreaterThanEquals,
-        Comparison::GreaterThan => Comparison::LessThan,
-        Comparison::GreaterThanEquals => Comparison::LessThanEquals,
-        Comparison::Below => Comparison::Above,
-        Comparison::BelowOrEqual => Comparison::AboveOrEqual,
-        Comparison::Above => Comparison::Below,
-        Comparison::AboveOrEqual => Comparison::BelowOrEqual,
-        Comparison::StrictlyEquals
-        | Comparison::StrictlyInequals
-        | Comparison::LooselyEquals
-        | Comparison::LooselyInequals => comparison,
-    }
-}
 
 /// Count uses by nodes, and by each distinct frame state once. Fusion
 /// only needs to know whether any frame state needs the value.
@@ -300,7 +280,6 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     let branch_uses = count_boolean_branch_uses(graph, work);
     let count = graph.nodes.len();
     let mut removed = ZoneBitSet::new_in(count, work);
-    let mut inputs = ZoneVec::new_in(work);
     for block in 0..graph.blocks.len() {
         let control = graph.control_id(BlockId::from_index(block));
         let Op::Branch {
@@ -334,17 +313,8 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             Op::TaggedEquals { equal } => BranchCondition::TaggedEquals { equal },
             _ => continue,
         };
-        inputs.assign(&graph.node(comparison).inputs);
-        // NB: Code generation takes a constant on the right as an immediate.
-        let condition = if constant(&inputs[0]) && !constant(&inputs[1]) {
-            inputs.swap(0, 1);
-            match condition {
-                BranchCondition::Int32(comparison) => BranchCondition::Int32(mirrored(comparison)),
-                BranchCondition::Float64(comparison) => BranchCondition::Float64(mirrored(comparison)),
-                condition => condition,
-            }
-        } else {
-            condition
+        let [lhs, rhs] = graph.node(comparison).inputs[..] else {
+            unreachable!("comparisons have two inputs");
         };
         let data = &mut graph.nodes[control.index()];
         data.op = Op::Branch {
@@ -352,7 +322,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             if_true,
             if_false,
         };
-        data.inputs.assign(&inputs);
+        data.inputs.assign(&[lhs, rhs]);
         removed.insert(comparison.index());
     }
     edit::remove_body_nodes(graph, &removed);

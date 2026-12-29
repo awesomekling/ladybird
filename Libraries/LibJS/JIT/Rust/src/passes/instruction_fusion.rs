@@ -34,6 +34,7 @@ use super::branch_fusion::count_uses;
 use super::edit;
 use crate::ir::BinaryOp;
 use crate::ir::BranchCondition;
+use crate::ir::Comparison;
 use crate::ir::ElementOffset;
 use crate::ir::ElementsKind;
 use crate::ir::Graph;
@@ -41,6 +42,51 @@ use crate::ir::NodeId;
 use crate::ir::Op;
 use ak::Zone;
 use ak::ZoneBitSet;
+
+/// The comparison of swapped operands that has the same result.
+fn mirrored(comparison: Comparison) -> Comparison {
+    match comparison {
+        Comparison::LessThan => Comparison::GreaterThan,
+        Comparison::LessThanEquals => Comparison::GreaterThanEquals,
+        Comparison::GreaterThan => Comparison::LessThan,
+        Comparison::GreaterThanEquals => Comparison::LessThanEquals,
+        Comparison::Below => Comparison::Above,
+        Comparison::BelowOrEqual => Comparison::AboveOrEqual,
+        Comparison::Above => Comparison::Below,
+        Comparison::AboveOrEqual => Comparison::BelowOrEqual,
+        Comparison::StrictlyEquals
+        | Comparison::StrictlyInequals
+        | Comparison::LooselyEquals
+        | Comparison::LooselyInequals => comparison,
+    }
+}
+
+/// Put a comparison's constant on the right, where it can be an
+/// immediate. This applies both to branches and to boolean results.
+fn put_constant_last(graph: &mut Graph, id: NodeId) {
+    let [lhs, rhs] = graph.node(id).inputs[..] else {
+        return;
+    };
+    if graph.constant_value(lhs).is_none() || graph.constant_value(rhs).is_some() {
+        return;
+    }
+    let node = &mut graph.nodes[id.index()];
+    match &mut node.op {
+        Op::Int32Compare { comparison }
+        | Op::Float64Compare { comparison }
+        | Op::Branch {
+            condition: BranchCondition::Int32(comparison) | BranchCondition::Float64(comparison),
+            ..
+        } => *comparison = mirrored(*comparison),
+        Op::TaggedEquals { .. }
+        | Op::Branch {
+            condition: BranchCondition::TaggedEquals { .. },
+            ..
+        } => {}
+        _ => return,
+    }
+    node.inputs.swap(0, 1);
+}
 
 fn fuse_bounds(graph: &mut Graph, bound: NodeId, check: NodeId) -> bool {
     let op = match graph.node(check).op {
@@ -361,6 +407,9 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
     for index in 0..graph.blocks.len() {
+        if let Some(control) = graph.blocks[index].control {
+            put_constant_last(graph, control);
+        }
         // Start from adjacent instructions. A rotation can also fold a shift earlier in a chain.
         for position in 0..graph.blocks[index].body.len() {
             let block = &graph.blocks[index];
@@ -369,6 +418,10 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
+                (Op::Int32Compare { .. } | Op::Float64Compare { .. } | Op::TaggedEquals { .. }, _) => {
+                    put_constant_last(graph, input);
+                    continue;
+                }
                 (
                     Op::Int32Binary {
                         op: BinaryOp::LeftShift,
