@@ -56,22 +56,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             InputValue::Register(value) => value,
         };
         let node = self.graph.node(node);
-        let input = node.inputs[index];
-        if matches!(self.graph.node(input).op, Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64)
-            || matches!(
-                node.op,
-                Op::StoreEnvironmentBinding {
-                    value_is_number: true,
-                    ..
-                }
-            )
-        {
-            self.masm
-                .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value);
-        } else if self.is_known_cell(input) {
-            self.store_pointer_in_cell(slot, value);
-        } else {
-            self.store_value_in_cell(slot, value);
+        let is_cell = match node.op {
+            Op::StoreEnvironmentBinding {
+                value_is_number: true, ..
+            } => Some(false),
+            _ => self.needs_write_barrier(node.inputs[index]),
+        };
+        match is_cell {
+            Some(false) => self
+                .masm
+                .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value),
+            Some(true) => self.store_pointer_in_cell(slot, value),
+            None => self.store_value_in_cell(slot, value),
         }
     }
 
@@ -87,20 +83,25 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
     }
 
-    fn is_known_cell(&self, input: NodeId) -> bool {
-        let is_cell = |id| {
-            self.graph
+    /// Whether this value needs a write barrier, if known.
+    fn needs_write_barrier(&self, input: NodeId) -> Option<bool> {
+        let classify = |id| match self.graph.node(id).op {
+            Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64 => Some(false),
+            Op::BoxCell => Some(true),
+            _ => self
+                .graph
                 .known_tag(id)
-                .is_some_and(|tag| self.cell_encoding.is_cell_value(value::tagged(tag)))
+                .map(|tag| self.cell_encoding.is_cell_value(value::tagged(tag))),
         };
-        // Also recognize a choice between two allocations, without walking a chain of phis.
+        // Look through a single choice, without walking a chain of phis.
         let node = self.graph.node(input);
         if node.op == Op::Phi
             && let [a, b] = node.inputs[..]
         {
-            return is_cell(a) && is_cell(b);
+            let first = classify(a)?;
+            return (classify(b) == Some(first)).then_some(first);
         }
-        is_cell(input)
+        classify(input)
     }
 
     /// Like `store_value_in_cell()`, for a constant value.

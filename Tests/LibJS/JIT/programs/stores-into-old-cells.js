@@ -31,6 +31,12 @@ function makeStores() {
             target.elements[2] = integer & 1 ? { fresh: [integer, "odd"] } : { fresh: [integer, "even"], even: true };
             target.named = [integer, integer + 1];
         },
+        choices(target, value, integer, double) {
+            target.elements[0] = integer & 1 ? integer | 0 : undefined;
+            target.elements[1] = integer & 1 ? false : double * 1.5;
+            target.elements[2] = integer & 1 ? null : value;
+            target.named = integer & 1 ? { fresh: [integer, "odd"] } : integer | 0;
+        },
         constants(target) {
             target.elements[0] = "constant";
             target.elements[1] = 7;
