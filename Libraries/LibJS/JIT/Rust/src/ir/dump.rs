@@ -233,6 +233,10 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         Op::LoadSlot { slot } => inputs.after(f, format_args!("LoadSlot {}", slot_name(layout, *slot))),
         Op::CheckInt32Slot { slot } => inputs.after(f, format_args!("CheckInt32Slot {}", slot_name(layout, *slot))),
         Op::StoreSlot { slot } => inputs.after(f, format_args!("StoreSlot {}", slot_name(layout, *slot))),
+        Op::StoreEnvironmentBinding { index, value_is_number } => {
+            inputs.after(f, format_args!("StoreEnvironmentBinding {index}"))?;
+            f.write_str(if *value_is_number { " number" } else { "" })
+        }
         Op::Suspend { continuation, kind } => {
             let kind = match kind {
                 SuspendKind::Yield => "",

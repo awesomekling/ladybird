@@ -667,6 +667,8 @@ define_ops! {
         /// at the `Repr::Pointer` input 0.
         StoreEnvironmentBinding {
             index: u32,
+            /// The value has passed a numeric check on every path to the store.
+            value_is_number: bool,
         },
         /// The tagged cell value of the cell at the `Repr::Pointer` input 0,
         /// which is no object: an environment, as bytecode registers hold it.

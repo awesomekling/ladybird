@@ -55,8 +55,17 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             InputValue::Constant(value) => return self.store_constant_value_in_cell(slot, value),
             InputValue::Register(value) => value,
         };
-        let input = self.graph.node(node).inputs[index];
-        if matches!(self.graph.node(input).op, Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64) {
+        let node = self.graph.node(node);
+        let input = node.inputs[index];
+        if matches!(self.graph.node(input).op, Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64)
+            || matches!(
+                node.op,
+                Op::StoreEnvironmentBinding {
+                    value_is_number: true,
+                    ..
+                }
+            )
+        {
             self.masm
                 .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value);
         } else if self.is_known_cell(input) {

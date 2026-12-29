@@ -178,6 +178,7 @@ impl GraphBuilder<'_, '_> {
         self.emit(
             Op::StoreEnvironmentBinding {
                 index: coordinate.index,
+                value_is_number: false,
             },
             &[environment, value],
             None,

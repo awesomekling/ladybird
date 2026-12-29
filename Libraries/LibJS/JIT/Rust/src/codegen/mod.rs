@@ -1937,7 +1937,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm
                     .load64(output, &Address::new(output, checked_i32(8 * u64::from(*index))?));
             }
-            Op::StoreEnvironmentBinding { index } => {
+            Op::StoreEnvironmentBinding { index, .. } => {
                 let environment = self.input(node_id, 0);
                 let values = self.temp(node_id, 0);
                 self.masm.load64(

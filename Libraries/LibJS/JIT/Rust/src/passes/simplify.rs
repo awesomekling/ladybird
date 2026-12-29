@@ -456,7 +456,7 @@ fn remove_overwritten_binding(
             continue;
         }
         let node = graph.node(id);
-        if let Op::StoreEnvironmentBinding { index: other } = node.op {
+        if let Op::StoreEnvironmentBinding { index: other, .. } = node.op {
             if index == other && node.inputs[0] == environment {
                 removed.insert(id.index());
             }
@@ -568,7 +568,7 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 (unrefined.op == op).then(|| unrefined.inputs[0])
             };
             let folded = match graph.node(node).op {
-                Op::StoreEnvironmentBinding { index: binding } => {
+                Op::StoreEnvironmentBinding { index: binding, .. } => {
                     let earlier = &graph.block(block).body.as_slice()[..index - 1];
                     remove_overwritten_binding(graph, earlier, inputs[0], binding, &mut removed);
                     continue;

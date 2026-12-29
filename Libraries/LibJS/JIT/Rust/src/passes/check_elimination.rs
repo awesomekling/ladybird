@@ -74,6 +74,8 @@ struct Decisions<'w> {
     controls: ZoneVec<'w, (NodeId, NewControl<'w>)>,
     /// Shape checks that become `AssumeValid` nodes.
     assumptions: ZoneVec<'w, NodeId>,
+    /// Stores of numbers to captured bindings, with their binding indices.
+    number_stores: ZoneVec<'w, (NodeId, u32)>,
     /// The stable shapes the code relies on staying stable.
     stable_shapes: ZoneVec<'w, CellId>,
     /// The cases of the shape switch being visited that can match.
@@ -103,6 +105,7 @@ impl Decisions<'_> {
         self.removed.clear();
         self.controls.clear();
         self.assumptions.clear();
+        self.number_stores.clear();
         self.stable_shapes.clear();
     }
 
@@ -206,6 +209,7 @@ pub fn run(graph: &mut Graph, work: &Zone, steps: &mut [Zone; 2]) {
         removed: ZoneBitSet::new_in(graph.nodes.len(), work),
         controls: ZoneVec::new_in(work),
         assumptions: ZoneVec::new_in(work),
+        number_stores: ZoneVec::new_in(work),
         stable_shapes: ZoneVec::new_in(work),
         possible: ZoneVec::new_in(work),
         branch_keys: BranchKeys::new_in(work),
@@ -238,6 +242,12 @@ pub fn run(graph: &mut Graph, work: &Zone, steps: &mut [Zone; 2]) {
         graph.nodes[node.index()].op = Op::AssumeValid;
         graph.nodes[node.index()].inputs.clear();
         graph.nodes[node.index()].repr = None;
+    }
+    for (node, index) in decisions.number_stores.drain_all() {
+        graph.nodes[node.index()].op = Op::StoreEnvironmentBinding {
+            index,
+            value_is_number: true,
+        };
     }
     for shape in decisions.stable_shapes.drain_all() {
         graph.depend_on(Dependency::StableShape(shape));
@@ -795,13 +805,20 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
             facts.forget_bindings_at(index);
             facts.set_contents(Location::GlobalBinding { environment, index }, input(0));
         }
-        Op::StoreEnvironmentBinding { index } => {
+        Op::StoreEnvironmentBinding { index, .. } => {
             facts.forget_bindings_at(index);
             let location = Location::Binding {
                 environment: input(0),
                 index,
             };
-            facts.set_contents(location, input(1));
+            let value = input(1);
+            facts.set_contents(location, value);
+            if matches!(
+                facts.value_kind(value),
+                Some(ValueKind::Int32 | ValueKind::Double | ValueKind::Number)
+            ) {
+                decisions.number_stores.push((node_id, index));
+            }
         }
         Op::StoreNamed { offset, .. } => {
             let (object, value) = (input(0), input(1));

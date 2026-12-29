@@ -298,7 +298,7 @@ names every op.
 | LoadOuterEnvironment | The outer environment of an environment, which never changes. |
 | LoadEnvironmentBinding | A binding of a declarative environment, or the empty value while it is uninitialized. |
 | LoadImmutableEnvironmentBinding | A static immutable binding of a declarative environment whose initialization dominates the read. Only the binding is invariant: the object it holds may still change. |
-| StoreEnvironmentBinding | Stores a binding of a declarative environment. |
+| StoreEnvironmentBinding | Stores a binding of a declarative environment. When check elimination proves the value is a number on all paths, the store needs no write barrier. |
 | ArgumentCount | The running frame's passed argument count. |
 | LoadArgument | `arguments[i]` of an arguments object never created; exits out of range. |
 | SliceArguments | `Array.prototype.slice.call(arguments, start)` of an arguments object never created. |
