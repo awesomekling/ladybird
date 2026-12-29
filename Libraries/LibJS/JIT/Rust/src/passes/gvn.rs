@@ -30,7 +30,8 @@ use core::mem::discriminant;
 fn is_numbered(op: &Op) -> bool {
     // Only the body of a block is numbered. Constants, phis and control nodes aren't in it.
     debug_assert!(!matches!(op, Op::Constant(_) | Op::Phi) && !op.is_control());
-    let properties = op.properties();
+    // Let LLVM fold the whole predicate into the op table (see Op::info).
+    let properties = op.info().properties();
     properties.reads.is_empty() && properties.has_no_effects()
 }
 
@@ -79,8 +80,10 @@ fn run_with_hash(
     // recent entry, or zero. Popping that entry restores the previous head.
     let bucket_count = graph.nodes.len().next_power_of_two();
     let bucket = |key: u64| key as usize & (bucket_count - 1);
-    let mut heads = ZoneVec::from_elem_in(0usize, bucket_count, work);
-    let mut added: ZoneVec<(u64, NodeId, usize)> = ZoneVec::new_in(work);
+    // There is at most one entry per node. A 32-bit link keeps each
+    // entry at 16 bytes and halves the size of the bucket array.
+    let mut heads = ZoneVec::from_elem_in(0u32, bucket_count, work);
+    let mut added: ZoneVec<(u64, NodeId, u32)> = ZoneVec::new_in(work);
 
     // Visit each block with the entries available at the end of its immediate dominator.
     // Back up to that checkpoint when we cross from one subtree to the next.
@@ -101,7 +104,7 @@ fn run_with_hash(
             let mut candidate = *head;
             let mut existing = None;
             while candidate != 0 {
-                let (other_key, id, previous) = added[candidate - 1];
+                let (other_key, id, previous) = added[candidate as usize - 1];
                 candidate = previous;
                 if other_key != key {
                     continue;
@@ -128,7 +131,7 @@ fn run_with_hash(
                 continue;
             }
             added.push((key, node_id, *head));
-            *head = added.len();
+            *head = u32::try_from(added.len()).expect("node count fits in u32");
         }
         if changed {
             graph.blocks[block.index()]
