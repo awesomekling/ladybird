@@ -228,7 +228,8 @@ names every op.
 | AssumeLegacyArgumentsUnread | After an instruction whose calls may run code reading the legacy `arguments` of inlined frames; escape analysis makes it an `AssumeValid` or removes it (section 4, "Legacy arguments"). |
 | **Object memory** | |
 | LoadNamed | A named property at an offset; exits for accessors, unless the shape check of its object input ensures that it `holds_data` (the own property is writable in the checked shape, and accessor properties never are). Loads from prototypes always check: no check guards their constant object as an input, so they could move above their guards. |
-| StoreNamed | Stores an existing named property; exits for accessors, unless it `holds_data` like a `LoadNamed`. |
+| LoadNamedStorage | The property storage pointer shared by adjacent loads and stores of existing properties on the same object. |
+| StoreNamed | Stores an existing named property. Exits for accessors unless it `holds_data` like a `LoadNamed`. |
 | StoreBoxedDoubleNamed | A `StoreNamed` to a known data property that boxes its float64 input directly into the slot. |
 | AddNamed | Adds a property to a fresh object. For consecutive additions to the same object, only the last stores the new shape. |
 | LoadAccessorFunction | The getter or setter of an accessor property. |
@@ -344,7 +345,11 @@ accesses of DataViews for their view. Where the access only needs to keep the ow
 `InputConstraint::Anywhere` leaves it wherever it is. Appending and popping also update the
 object's length, so they need its address in a register.
 
-The verifier rejects other uses of `LoadElementsStorage` and `TypedArrayDataAddress`, and accesses
+Adjacent `LoadNamed` and `StoreNamed` operations can share a `LoadNamedStorage` once instruction fusion
+has established that nothing can move or replace the storage between them. They keep the owning object
+as their first input.
+
+The verifier rejects other uses of `LoadNamedStorage`, `LoadElementsStorage` and `TypedArrayDataAddress`, and accesses
 without their owner. A new op whose result is a derived address needs both the owner input on
 everything that uses it and a verifier rule that nothing else does.
 

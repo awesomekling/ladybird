@@ -591,6 +591,7 @@ impl Op<'_> {
                 })
                 .exiting(ExitKind::SlowPath)
                 .never_empty(),
+            Op::LoadNamedStorage => OpInfo::pure(I::OBJECT).with_properties(P::reading(Locations::NAMED)),
             // NB: Only elements have holes: a named property always holds a value.
             Op::LoadNamed { holds_data, .. } => {
                 let info = OpInfo::pure(I::OBJECT)
@@ -871,7 +872,10 @@ impl Op<'_> {
     }
 
     pub fn is_storage_address(&self) -> bool {
-        matches!(self, Op::LoadElementsStorage | Op::TypedArrayDataAddress)
+        matches!(
+            self,
+            Op::LoadNamedStorage | Op::LoadElementsStorage | Op::TypedArrayDataAddress
+        )
     }
 
     /// The op that must produce the storage pointer at input 0. The last input

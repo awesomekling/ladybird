@@ -77,3 +77,24 @@ jit.compile(readAndWrite);
 // CHECK-NEXT: BranchTaggedEquals ([[VALUE]], #empty)
 // CHECK: ProbeGlobalStore cache 0 ({{v[0-9]+}}, [[REALM]], [[EXECUTABLE]])
 // CHECK-NEXT: BranchBool
+
+// All four accesses can use the same property storage.
+function swap(o) {
+    const x = o.x;
+    o.x = o.y;
+    o.y = x;
+}
+jit.prepare(swap);
+for (let i = 0; i < 10; ++i) swap({ x: i, y: i + 1 });
+jit.compile(swap);
+const pair = { x: 1, y: 2 };
+swap(pair);
+if (pair.x !== 2 || pair.y !== 1) throw new Error("failed to swap fields");
+
+// CHECK-FUNCTION: swap
+// CHECK-PASS: frame initialization
+// CHECK: [[S:v\d+]]:pointer = LoadNamedStorage ([[O:v\d+]],
+// CHECK-NEXT: [[X:v\d+]] = LoadNamed +0 ([[O]], [[S]])
+// CHECK-NEXT: [[Y:v\d+]] = LoadNamed +1 ([[O]], [[S]])
+// CHECK-NEXT: StoreNamed +0 ([[O]], [[Y]], [[S]])
+// CHECK-NEXT: StoreNamed +1 ([[O]], [[X]], [[S]])

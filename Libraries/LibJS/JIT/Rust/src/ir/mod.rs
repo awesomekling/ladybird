@@ -1272,10 +1272,13 @@ define_ops! {
             getter: CellId,
             descriptor: &'static DirectGetter,
         },
+        /// The property storage of the object in input 0 at the cell address
+        /// in input 1. Shared only by consecutive accesses to the same object.
+        LoadNamedStorage,
         /// Loads the named property at `offset` of the object in input 0. Exits
         /// if the property holds an accessor, unless checks before it ensure
-        /// that it `holds_data`. An optional input 1 is the object's
-        /// `CellAddress`.
+        /// that it `holds_data`. Input 1 is the object's `CellAddress` or
+        /// (after instruction fusion) its `LoadNamedStorage`.
         LoadNamed {
             offset: u32,
             holds_data: bool,
@@ -1293,8 +1296,8 @@ define_ops! {
         },
         /// Stores input 1 into the named property at `offset` of the object in
         /// input 0, which already exists. Exits if the property holds an accessor,
-        /// unless checks before it ensure that it `holds_data`. An optional input
-        /// 2 is the object's `CellAddress`.
+        /// unless checks before it ensure that it `holds_data`. Input 2 is the
+        /// object's `CellAddress` or, after fusion, its `LoadNamedStorage`.
         StoreNamed {
             offset: u32,
             holds_data: bool,

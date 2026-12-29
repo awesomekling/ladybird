@@ -1183,8 +1183,9 @@ pub(crate) mod property_access {
               CheckObject ([[V1]]) [[[FS0]]]
               [[V3]]:pointer = CellAddress ([[V1]])
               CheckShape [0x100] ([[V1]], [[V3]]) [[[FS0]]]
-              [[V6]] = LoadNamed +2 ([[V1]], [[V3]]) [[[FS0]]]
-              [[V16]] = LoadNamed +3 ([[V1]], [[V3]]) [[[FS1]]]
+              [[STORAGE]]:pointer = LoadNamedStorage ([[V1]], [[V3]])
+              [[V6]] = LoadNamed +2 ([[V1]], [[STORAGE]]) [[[FS0]]]
+              [[V16]] = LoadNamed +3 ([[V1]], [[STORAGE]]) [[[FS1]]]
               Return ([[V16]])
             frame states:
               [[FS0]]: pc 0 at {} frame [a0]

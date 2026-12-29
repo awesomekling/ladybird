@@ -482,7 +482,16 @@ fn verify_storage_uses(graph: &Graph, node_id: NodeId, errors: &mut Errors<'_>) 
     let node = graph.node(node_id);
     let expected = node.op.storage_address_op();
     for (index, input) in node.inputs.iter().enumerate() {
-        if graph.node(*input).op.is_storage_address() && !(index == 0 && expected.is_some()) {
+        let data = graph.node(*input);
+        if matches!(
+            (&node.op, index),
+            (Op::LoadNamed { .. }, 1) | (Op::StoreNamed { .. }, 2)
+        ) && data.op == Op::LoadNamedStorage
+            && data.inputs.first() == node.inputs.first()
+        {
+            continue;
+        }
+        if data.op.is_storage_address() && !(index == 0 && expected.is_some()) {
             write!(
                 errors,
                 "v{} ({}) uses the storage address v{} without its owner",

@@ -32,6 +32,7 @@
 
 use super::branch_fusion::count_uses;
 use super::edit;
+use crate::code::Repr;
 use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
@@ -43,6 +44,7 @@ use crate::ir::NodeId;
 use crate::ir::Op;
 use ak::Zone;
 use ak::ZoneBitSet;
+use ak::ZoneVec;
 
 /// The comparison of swapped operands that has the same result.
 fn mirrored(comparison: Comparison) -> Comparison {
@@ -447,10 +449,40 @@ fn fold_initial_additions(graph: &mut Graph, block: BlockId, position: usize, ob
     }
 }
 
+/// Consecutive reads and writes of existing properties cannot move or
+/// replace the object's storage. Leave the owner on every access. Only
+/// the first pair needs to insert a load, later pairs reuse it as well.
+fn share_named_storage(graph: &mut Graph, first: NodeId, second: NodeId) -> Option<NodeId> {
+    let [object, .., address] = graph.node(first).inputs[..] else {
+        return None;
+    };
+    let [other, .., cell] = graph.node(second).inputs[..] else {
+        return None;
+    };
+    if object != other || graph.node(cell).repr != Some(Repr::Pointer) {
+        return None;
+    }
+    let storage = graph.node(address);
+    if storage.op == Op::LoadNamedStorage && storage.inputs[1] == cell {
+        *graph.nodes[second.index()].inputs.last_mut().unwrap() = address;
+        return None;
+    }
+    if address != cell {
+        return None;
+    }
+    let load = graph.add(Op::LoadNamedStorage, &[object, cell], Some(Repr::Pointer));
+    for access in [first, second] {
+        *graph.nodes[access.index()].inputs.last_mut().unwrap() = load;
+    }
+    Some(load)
+}
+
 pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
+    let mut body = ZoneVec::new_in(work);
     for index in 0..graph.blocks.len() {
+        let mut copied = 0;
         if let Some(control) = graph.blocks[index].control {
             put_constant_last(graph, control);
         }
@@ -462,6 +494,14 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
+                (Op::LoadNamed { .. } | Op::StoreNamed { .. }, Op::LoadNamed { .. } | Op::StoreNamed { .. }) => {
+                    if let Some(storage) = share_named_storage(graph, input, user) {
+                        body.extend_from_slice(&graph.blocks[index].body[copied..position]);
+                        body.push(storage);
+                        copied = position;
+                    }
+                    continue;
+                }
                 (Op::AllocateObject { .. }, _) => {
                     fold_initial_additions(graph, BlockId::from_index(index), position, input);
                     continue;
@@ -546,6 +586,12 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                     removed.insert(user.index());
                 }
             }
+        }
+        if !body.is_empty() {
+            let original = &mut graph.blocks[index].body;
+            body.extend_from_slice(&original[copied..]);
+            original.assign(&body);
+            body.clear();
         }
     }
     if let Some((_, removed)) = tables {

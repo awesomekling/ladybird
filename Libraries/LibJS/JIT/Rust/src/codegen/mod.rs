@@ -2418,11 +2418,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm
                     .branch32_memory_cell(Condition::NotEqual, &field, function.compressed(), exit);
             }
+            Op::LoadNamedStorage => self.load_named_storage(self.input(node_id, 1), self.output(node_id)),
             Op::LoadNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
-                let output = self.output(node_id);
-                let cell = self.cell_address_of(node_id, output, 1);
-                let slot = self.load_named_property_slot(cell, output, *offset)?;
+                let slot = self.named_slot(node_id, 1, self.output(node_id), *offset)?;
                 if let Some(exit) = exit {
                     self.branch_if_accessor(&slot, exit);
                 }
@@ -2430,9 +2429,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::StoreNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
-                let storage = self.pinned.scratch;
-                let cell = self.cell_address_of(node_id, storage, 2);
-                let slot = self.load_named_property_slot(cell, storage, *offset)?;
+                let slot = self.named_slot(node_id, 2, self.pinned.scratch, *offset)?;
                 if let Some(exit) = exit {
                     self.branch_if_accessor(&slot, exit);
                 }
@@ -2757,9 +2754,23 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// Loads the property storage of `cell` into `storage` and returns the
     /// address of the slot at `offset` in it.
     fn load_named_property_slot(&mut self, cell: Gpr, storage: Gpr, offset: u32) -> Result<Address, CompileFailure> {
+        self.load_named_storage(cell, storage);
+        self.named_property_address(storage, offset)
+    }
+
+    fn load_named_storage(&mut self, cell: Gpr, storage: Gpr) {
         let field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
         self.masm.load64(storage, &field);
-        self.named_property_address(storage, offset)
+    }
+
+    fn named_slot(&mut self, node: NodeId, index: usize, temp: Gpr, offset: u32) -> Result<Address, CompileFailure> {
+        if let Some(&address) = self.graph.node(node).inputs.get(index)
+            && self.graph.node(address).op == Op::LoadNamedStorage
+        {
+            return self.named_property_address(self.input(node, index), offset);
+        }
+        let cell = self.cell_address_of(node, temp, index);
+        self.load_named_property_slot(cell, temp, offset)
     }
 
     /// The address of named property `offset` in the storage at `storage`.

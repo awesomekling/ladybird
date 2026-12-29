@@ -538,7 +538,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::LoadDirectGetter { .. } => plain.with_temps(1),
         Op::ProbeDirectIndexedGetter { .. } => plain.with_temps(2),
         // The property storage address can overwrite the object address on its last use.
-        Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => LoweringInfo {
+        Op::LoadAccessorFunction { .. } | Op::LoadNamedStorage | Op::LoadNamed { .. } => LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain.with_object_address(1)
         },
