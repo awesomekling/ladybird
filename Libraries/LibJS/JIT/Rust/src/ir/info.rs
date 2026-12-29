@@ -944,6 +944,7 @@ impl BranchCondition {
             BranchCondition::Date | BranchCondition::ElementsKind(_) | BranchCondition::Shape(_) => {
                 &[Repr::Tagged, Repr::Pointer]
             }
+            BranchCondition::Float64Truthy => &[Repr::Float64],
             BranchCondition::Float64(_) => &[Repr::Float64, Repr::Float64],
             BranchCondition::TaggedEquals { .. } | BranchCondition::IdentityComparable => &[Repr::Tagged, Repr::Tagged],
         }

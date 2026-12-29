@@ -211,6 +211,8 @@ pub enum BranchCondition {
     Int32(Comparison),
     /// Is the bitwise AND of the two int32 inputs zero (or nonzero)?
     Int32Test { zero: bool },
+    /// The `Repr::Float64` input is neither zero nor NaN.
+    Float64Truthy,
     /// The two `Repr::Float64` inputs compare like `Op::Float64Compare`.
     Float64(Comparison),
     /// The two tagged inputs compare like `Op::TaggedEquals`.

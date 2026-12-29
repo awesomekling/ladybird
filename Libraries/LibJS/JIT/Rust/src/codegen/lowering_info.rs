@@ -743,6 +743,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
     match condition {
         BranchCondition::Truthy => plain.saving_registers(),
         BranchCondition::Bool
+        | BranchCondition::Float64Truthy
         | BranchCondition::IdentityComparable
         | BranchCondition::Nullish
         | BranchCondition::Undefined

@@ -112,6 +112,7 @@ impl fmt::Display for ConditionText {
         let name = match self.0 {
             BranchCondition::Bool => "Bool",
             BranchCondition::Truthy => "Truthy",
+            BranchCondition::Float64Truthy => "Float64Truthy",
             BranchCondition::Nullish => "Nullish",
             BranchCondition::Undefined => "Undefined",
             BranchCondition::Object => "Object",

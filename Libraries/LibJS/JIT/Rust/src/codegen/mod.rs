@@ -73,6 +73,7 @@ use crate::artifact::ArtifactWriter;
 use crate::asm::Address;
 use crate::asm::Architecture;
 use crate::asm::Condition;
+use crate::asm::DoubleCondition;
 use crate::asm::Fpr;
 use crate::asm::FprSet;
 use crate::asm::Gpr;
@@ -3205,6 +3206,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
 
     fn emit_branch(&mut self, node: NodeId, condition: BranchCondition, if_true: BlockId, if_false: BlockId) {
         let (target, other, invert) = self.branch_targets(if_true, if_false);
+        if condition == BranchCondition::Float64Truthy {
+            // Ordered inequality rejects both zeros and NaN.
+            let condition = if invert {
+                DoubleCondition::EqualOrUnordered
+            } else {
+                DoubleCondition::NotEqual
+            };
+            self.masm
+                .branch_double(condition, self.float_input(node, 0), 0.0, target);
+            self.jump_to(other);
+            return;
+        }
         if let BranchCondition::Float64(comparison) = condition {
             let condition = float64::double_condition(comparison);
             let condition = if invert { condition.invert() } else { condition };
@@ -3279,7 +3292,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 }
             }
             BranchCondition::Shape(_) => unreachable!("only refinements of shape switch cases test one shape"),
-            BranchCondition::Float64(_) => unreachable!("float64 comparisons branch above"),
+            BranchCondition::Float64(_) | BranchCondition::Float64Truthy => {
+                unreachable!("float64 comparisons branch above")
+            }
             BranchCondition::ArrayIterator => self.emit_branch_on_array_iterator(input, target, invert),
             BranchCondition::Date => self.emit_branch_on_date(node, target, invert),
             BranchCondition::ProxyObject => {

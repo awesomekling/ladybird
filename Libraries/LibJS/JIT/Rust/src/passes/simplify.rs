@@ -359,6 +359,7 @@ fn constant_condition(graph: &Graph, condition: BranchCondition, input: NodeId, 
         BranchCondition::Bool
         | BranchCondition::Truthy
         | BranchCondition::Int32Test { .. }
+        | BranchCondition::Float64Truthy
         | BranchCondition::Float64(_)
         | BranchCondition::ResolvedString
         | BranchCondition::Builtin(_)
@@ -865,6 +866,10 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 control_inputs.push(graph.node(input).inputs[0]);
                 control_inputs.push(graph.typed_constant(0, Repr::Int32));
                 Some(branch(BranchCondition::Int32(comparison)))
+            }
+            BranchCondition::Truthy if graph.node(input).op == Op::BoxFloat64 => {
+                control_inputs.push(graph.node(input).inputs[0]);
+                Some(branch(BranchCondition::Float64Truthy))
             }
             BranchCondition::Truthy if no_htmldda_objects && object_or_null(graph, block, input, work) => {
                 control_inputs.push(input);

@@ -40,3 +40,21 @@ if (weigh(mixed, 1.25) !== 15.5 || weigh([Symbol(), 0n], 2.5) !== 2.25) throw ne
 // CHECK-FUNCTION: weigh
 // CHECK-PASS: frame initialization
 // CHECK: BranchTruthy
+
+// A double is truthy if it is ordered and not equal to zero.
+function testDouble(values, i) {
+    return values[i] ? 1 : 0;
+}
+const doubles = new Float64Array([0, -0, NaN, Number.MIN_VALUE, -2.5, Infinity, -Infinity]);
+jit.prepare(testDouble);
+for (let i = 0; i < 20; ++i) testDouble(doubles, i % doubles.length);
+jit.compile(testDouble);
+for (let i = 0; i < doubles.length; ++i) {
+    if (testDouble(doubles, i) !== (i < 3 ? 0 : 1)) throw new Error("wrong double truthiness");
+}
+
+// CHECK-FUNCTION: testDouble
+// CHECK-PASS: frame initialization
+// CHECK: [[DOUBLE:v\d+]]:float64 = LoadElementAt TypedArray(Float64)
+// CHECK-NOT: BoxFloat64
+// CHECK: BranchFloat64Truthy ([[DOUBLE]])
