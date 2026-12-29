@@ -495,6 +495,8 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     | Op::BoxFloat64
                     | Op::BoxBool
                     | Op::CheckInt32
+                    | Op::Int32Abs
+                    | Op::Int32AbsChecked
                     | Op::Int32Binary { .. }
                     | Op::Int32WrappingBinary { .. }
                     | Op::Int32Min
@@ -616,6 +618,10 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 Op::CheckInt32 => constant_bits(graph, 0)
                     .filter(|bits| graph.node(inputs[0]).repr == Some(Repr::Tagged) && value::as_int32(*bits).is_some())
                     .map(|bits| graph.typed_constant(bits & u64::from(u32::MAX), Repr::Int32)),
+                Op::Int32Abs | Op::Int32AbsChecked if graph.is_non_negative_int32(inputs[0]) => Some(inputs[0]),
+                Op::Int32Abs | Op::Int32AbsChecked => int32_of(graph, inputs[0])
+                    .and_then(i32::checked_abs)
+                    .map(|result| graph.typed_constant(u64::from(result.cast_unsigned()), Repr::Int32)),
                 Op::Int32Binary { op } => match (int32_of(graph, inputs[0]), int32_of(graph, inputs[1])) {
                     (Some(lhs), Some(rhs)) => fold_int32_binary(op, lhs, rhs)
                         .map(|result| graph.typed_constant(u64::from(result.cast_unsigned()), Repr::Int32)),

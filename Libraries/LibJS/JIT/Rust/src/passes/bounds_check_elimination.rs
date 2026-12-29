@@ -128,6 +128,7 @@ fn fixed_range(op: &Op) -> Option<Range> {
         },
         Op::LoadElementsCapacity => Range::new(0, Range::INT32.max),
         Op::BoolToInt32 => Range::new(0, 1),
+        Op::Int32Abs | Op::Int32AbsChecked => Range::new(0, Range::INT32.max),
         Op::Int32CountLeadingZeros => Range::new(0, 32),
         Op::Float64ToUint8Clamped => Range::new(0, 0xff),
         _ => None,
@@ -734,7 +735,8 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 }
                 Op::Int32Binary {
                     op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
-                } => arithmetic.push((*node, block_id, position)),
+                }
+                | Op::Int32AbsChecked => arithmetic.push((*node, block_id, position)),
                 // A byte store to a clamped array only needs to clamp once.
                 Op::StoreElementAt {
                     kind: ElementsKind::TypedArray(TypedArrayElement::Uint8Clamped),
@@ -799,9 +801,6 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut exact_counts = ZoneVec::new_in(work);
     for (node, block, position) in arithmetic.iter().copied() {
         let node_data = graph.node(node);
-        let Op::Int32Binary { op } = node_data.op else {
-            unreachable!("only int32 arithmetic is collected");
-        };
         let start = exact_counts.len();
         // NB: Every dominating bounds check narrows the range of an
         //     operand further.
@@ -825,15 +824,21 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             }
             range
         };
-        let operands = operand(node_data.inputs[0]).and_then(|lhs| Some((lhs, operand(node_data.inputs[1])?)));
-        let is_exact = operands.is_some_and(|(lhs, rhs)| {
-            // Only zero times a negative number produces -0. This rules out squares, too.
-            let can_be_negative_zero = op == BinaryOp::Mul
-                && node_data.inputs[0] != node_data.inputs[1]
-                && ((lhs.min < 0 && rhs.contains(0)) || (rhs.min < 0 && lhs.contains(0)));
-            let (min, max) = lhs.arithmetic(op, rhs);
-            !can_be_negative_zero && Range::new(min, max).is_some()
-        });
+        let is_exact = match node_data.op {
+            Op::Int32AbsChecked => operand(node_data.inputs[0]).is_some_and(|range| range.min > Range::INT32.min),
+            Op::Int32Binary { op } => {
+                let operands = operand(node_data.inputs[0]).and_then(|lhs| Some((lhs, operand(node_data.inputs[1])?)));
+                operands.is_some_and(|(lhs, rhs)| {
+                    // Only zero times a negative number produces -0. This rules out squares, too.
+                    let can_be_negative_zero = op == BinaryOp::Mul
+                        && node_data.inputs[0] != node_data.inputs[1]
+                        && ((lhs.min < 0 && rhs.contains(0)) || (rhs.min < 0 && lhs.contains(0)));
+                    let (min, max) = lhs.arithmetic(op, rhs);
+                    !can_be_negative_zero && Range::new(min, max).is_some()
+                })
+            }
+            _ => unreachable!("only int32 arithmetic is collected"),
+        };
         if is_exact {
             exact.push((node, start, exact_counts.len()));
         } else {
@@ -913,7 +918,12 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         }
     }
     for (node, ..) in exact.iter().copied() {
-        super::edit::make_wrapping(graph, node);
+        if graph.node(node).op == Op::Int32AbsChecked {
+            graph.nodes[node.index()].op = Op::Int32Abs;
+            graph.nodes[node.index()].frame_state = None;
+        } else {
+            super::edit::make_wrapping(graph, node);
+        }
     }
     replacements.apply(graph);
     // NB: The guards check the values they replace.

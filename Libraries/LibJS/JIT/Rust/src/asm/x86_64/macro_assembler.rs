@@ -925,6 +925,22 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.neg(W32, dst);
     }
 
+    fn abs32(&mut self, dst: Gpr, src: Gpr, overflow: Option<Label>) {
+        // NEG sets both the overflow flag for INT32_MIN and the sign flag
+        // that tells us when to select the original positive input.
+        let original = if dst == src {
+            self.assembler.mov_rr(W32, SCRATCH, src);
+            SCRATCH
+        } else {
+            src
+        };
+        self.neg32(dst, src);
+        if let Some(overflow) = overflow {
+            self.assembler.jcc(Cond::Overflow, overflow);
+        }
+        self.assembler.cmovcc(Cond::Sign, W32, dst, original);
+    }
+
     fn count_leading_zeros32(&mut self, dst: Gpr, src: Gpr) {
         // NB: Without lzcnt, the assembler counts with bsr.
         self.assembler.bit_count(BitCount::Lzcnt, W32, dst, src);

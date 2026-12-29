@@ -1027,6 +1027,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.neg(W32, dst, src);
     }
 
+    fn abs32(&mut self, dst: Gpr, src: Gpr, overflow: Option<Label>) {
+        self.assembler.subs(W32, VALUE_SCRATCH, XZR, src, Shift::Lsl, 0);
+        if let Some(overflow) = overflow {
+            self.assembler.b_cond(Cond::Vs, overflow);
+        }
+        self.assembler.csel(W32, dst, src, VALUE_SCRATCH, Cond::Mi);
+    }
+
     fn count_leading_zeros32(&mut self, dst: Gpr, src: Gpr) {
         self.assembler.clz(W32, dst, src);
     }

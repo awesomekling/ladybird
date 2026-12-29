@@ -539,9 +539,7 @@ impl<'a> GraphBuilder<'a, '_> {
             }
             // NB: Negating the smallest int32 overflows, and exits.
             Float64UnaryOp::Abs if self.may_speculate(ExitKind::Overflow) => {
-                let zero = self.int32_constant(0);
-                let negated = self.int32_binary(BinaryOp::Sub, zero, integer);
-                let result = self.emit(Op::Int32Max, &[integer, negated], Some(Repr::Int32));
+                let result = self.emit_checked(Op::Int32AbsChecked, &[integer], Some(Repr::Int32));
                 self.tagged(result)
             }
             Float64UnaryOp::Sign => {

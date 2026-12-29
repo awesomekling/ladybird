@@ -83,9 +83,8 @@ jit.compile(characters);
 
 console.log(floorPlusAbs(-2.5), floorOf(-2.5), characters("abc", 1), characters("abc", 9));
 
-// Int32 arguments take int32 paths: the absolute value of an int32 is the
-// larger of it and its negation (which overflows, and exits, for the
-// smallest), and its square root is that of its double.
+// Int32 absolute value exits for the smallest int32. The square root
+// of an int32 takes its input as a double.
 
 function absAndSqrt(n) {
     const i = n | 0;
@@ -97,8 +96,7 @@ jit.compile(absAndSqrt);
 
 // CHECK-FUNCTION: absAndSqrt
 // CHECK-PASS: graph building
-// CHECK: [[NEGATED:v[0-9]+]]:int32 = Int32Sub (#i32:0, [[I:v[0-9]+]])
-// CHECK-NEXT: Int32Max ([[I]], [[NEGATED]])
+// CHECK: Int32AbsChecked ([[I:v[0-9]+]])
 // CHECK: [[DOUBLE:v[0-9]+]]:float64 = Int32ToFloat64 ([[I]])
 // CHECK-NEXT: Float64Sqrt ([[DOUBLE]])
 // CHECK: Float64Ceil
@@ -106,6 +104,38 @@ jit.compile(absAndSqrt);
 // CHECK: Float64Trunc
 
 console.log(absAndSqrt(-9), absAndSqrt(16));
+
+function absolute(x) {
+    return Math.abs(x | 0);
+}
+function absoluteShifted(x) {
+    return Math.abs(x >> 1);
+}
+function absoluteMasked(x) {
+    return Math.abs(x & 255);
+}
+for (const f of [absolute, absoluteShifted, absoluteMasked]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i - 5);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: absolute
+// CHECK-PASS: frame initialization
+// CHECK: Int32AbsChecked
+
+// CHECK-FUNCTION: absoluteShifted
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Abs (
+
+// CHECK-FUNCTION: absoluteMasked
+// CHECK-PASS: simplification
+// CHECK: Int32BitwiseAnd
+// CHECK-NOT: Int32Abs
+
+if (absolute(-2147483648) !== 2147483648 || !Object.is(absolute(-0), 0)) throw new Error("Wrong absolute value");
+if (absoluteShifted(-2147483648) !== 1073741824 || absoluteMasked(-1) !== 255)
+    throw new Error("Wrong absolute value of a shifted or masked integer");
 
 // The sign of an int32 is the int32 clamped to -1 and 1.
 

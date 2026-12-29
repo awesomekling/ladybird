@@ -2464,16 +2464,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.move32(output, input);
             }
             Op::UnboxDouble => self.emit_unbox_double(node_id),
-            Op::Int32Abs => {
-                let (output, input) = (self.output(node_id), self.input(node_id, 0));
-                let positive = self.masm.new_label();
-                if output != input {
-                    self.masm.move32(output, input);
-                }
-                self.masm
-                    .branch32_imm(Condition::GreaterThanOrEqual, output, 0, positive);
-                self.masm.neg32(output, output);
-                self.masm.bind(positive);
+            Op::Int32Abs | Op::Int32AbsChecked => {
+                let overflow = (node.op == Op::Int32AbsChecked).then(|| self.exit_site(node_id));
+                self.masm.abs32(self.output(node_id), self.input(node_id, 0), overflow);
             }
             Op::Int32CountLeadingZeros => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));

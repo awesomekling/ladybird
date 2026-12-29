@@ -645,6 +645,12 @@ mod macro_assembler {
             "mov r9d, r12d; bswap r9d" => |m| m.byte_swap32(R9, R12);
             "mov rax, rbx; bswap rax" => |m| m.byte_swap64(RAX, RBX);
             "bswap r15" => |m| m.byte_swap64(R15, R15);
+            "mov eax, ebx; neg eax; cmovs eax, ebx" => |m| m.abs32(RAX, RBX, None);
+            "mov r11d, eax; neg eax; jo short 0; cmovs eax, r11d" => |m| {
+                let label = m.new_label();
+                m.bind(label);
+                m.abs32(RAX, RAX, Some(label));
+            };
             "movd xmm0, ecx; cvtss2sd xmm0, xmm0" => |m| m.move_float_bits_to_double(XMM0, RCX);
             "movd xmm9, r8d; cvtss2sd xmm9, xmm9" => |m| m.move_float_bits_to_double(XMM9, R8);
             "cvtsd2ss xmm15, xmm1; movd eax, xmm15" => |m| m.move_double_as_float_bits(RAX, XMM1);

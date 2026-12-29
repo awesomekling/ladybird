@@ -18,7 +18,7 @@ use ak::ZoneVec;
 
 /// Whether a node can be dropped when its value is unused.
 fn is_removable(op: &Op) -> bool {
-    if matches!(op, Op::Phi | Op::Int32Binary { .. }) {
+    if matches!(op, Op::Phi | Op::Int32Binary { .. } | Op::Int32AbsChecked) {
         return true;
     }
     let info = op.info();

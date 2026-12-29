@@ -314,6 +314,9 @@ pub trait PortableMacroAssembler: Sized {
     fn mul32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32);
     fn mul64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn neg32(&mut self, dst: Gpr, src: Gpr);
+    /// The absolute value of `src`. Branches to `overflow` on i32::MIN,
+    /// which the caller must rule out if it supplies no label.
+    fn abs32(&mut self, dst: Gpr, src: Gpr, overflow: Option<Label>);
     /// The number of leading zero bits of the low 32 bits of `src`, 32 for
     /// zero.
     fn count_leading_zeros32(&mut self, dst: Gpr, src: Gpr);

@@ -1348,6 +1348,9 @@ define_ops! {
         /// branch on `BranchCondition::Int32Value` decides that first. Of a
         /// boolean (see `BranchCondition::Int32OrBoolean`), it is 0 or 1.
         UnboxInt32,
+        /// The absolute value of the int32 input, exiting with
+        /// `ExitKind::Overflow` on `i32::MIN`.
+        Int32AbsChecked,
         /// The absolute value of the `Repr::Int32` input 0, which must not be
         /// `i32::MIN`, as a `Repr::Int32`.
         Int32Abs,
@@ -2769,7 +2772,7 @@ impl<'z> Graph<'z> {
             } => self
                 .int32_constant(node.inputs[1])
                 .is_some_and(|amount| amount & 31 != 0),
-            Op::Int32CountLeadingZeros => true,
+            Op::Int32Abs | Op::Int32AbsChecked | Op::Int32CountLeadingZeros => true,
             _ => false,
         }
     }
