@@ -26,6 +26,6 @@ if (a.x !== 1 || a.y !== 2 || a.other.x !== 2 || a.other.y !== 1) throw new Erro
 // CHECK: [[B:v\d+]] = AllocateObject
 // CHECK: AddNamed +0 to {{.*}} ([[B]],
 // CHECK-NEXT: AddNamed +1 to {{.*}} ([[B]],
-// CHECK: AddNamed +1 to {{.*}} ([[A]],
+// CHECK-NEXT: AddNamed +1 to {{.*}} ([[A]],
 // CHECK: CallIntrinsic ObjectKeys
 // CHECK: AddNamed +2 to {{.*}} ([[A]],
