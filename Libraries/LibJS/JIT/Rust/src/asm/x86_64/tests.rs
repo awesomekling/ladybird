@@ -541,6 +541,9 @@ mod macro_assembler {
             "mov ecx, edx; sub ecx, esi" => |m| m.sub32(RCX, RDX, RSI);
             "lea rax, [rbx+8]" => |m| m.add64_imm(RAX, RBX, 8);
             "add rax, qword ptr [8]" => |m| m.add64_imm(RAX, RAX, 1 << 40);
+            "movzx eax, sil" => |m| m.and32_imm(RAX, RSI, 0xff);
+            "movzx r9d, r9w" => |m| m.and32_imm(R9, R9, 0xffff);
+            "movzx eax, bx" => |m| m.and64_imm(RAX, RBX, 0xffff);
             "mov eax, ebx" => |m| m.and64_imm(RAX, RBX, 0xffff_ffff);
             "and rax, qword ptr [8]" => |m| m.and64_imm(RAX, RAX, 0xffff_0000_0000_0000);
             "mov rax, rbx; or rax, qword ptr [0x10]" => |m| m.or64_imm(RAX, RBX, 0xffff_0000_0000_0000);

@@ -728,13 +728,17 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn and32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32) {
-        self.with_imm32(AluOp::And, W32, dst, lhs, imm as i32);
+        match imm {
+            0xff => self.assembler.movzx8_rr(dst, lhs),
+            0xffff => self.assembler.movzx16_rr(dst, lhs),
+            u32::MAX => self.assembler.mov_rr(W32, dst, lhs),
+            _ => self.with_imm32(AluOp::And, W32, dst, lhs, imm as i32),
+        }
     }
 
     fn and64_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u64) {
-        if imm == u64::from(u32::MAX) {
-            // Zero-extending move.
-            self.assembler.mov_rr(W32, dst, lhs);
+        if let Ok(mask) = u32::try_from(imm) {
+            self.and32_imm(dst, lhs, mask);
         } else {
             self.with_imm64(AluOp::And, dst, lhs, imm as i64);
         }
