@@ -318,10 +318,12 @@ impl<'a> GraphBuilder<'a, '_> {
             .call_feedback(call_feedback)
             .and_then(|feedback| feedback.monomorphic_builtin(builtin))
             .filter(|_| self.may_speculate(ExitKind::BadCallTarget));
-        if let Some(target) = target {
+        let callee = if let Some(target) = target {
             self.check_callee(callee, target)?;
-        }
-        let callee = self.read(callee)?;
+            self.constant(self.boxed_object(target))
+        } else {
+            self.read(callee)?
+        };
         let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
         self.exit_instead_of_slow_path(&mut slow_paths);
         if target.is_none() {

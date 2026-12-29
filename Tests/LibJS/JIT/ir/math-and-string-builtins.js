@@ -355,7 +355,8 @@ jit.compile(randomBytes);
 
 // CHECK-FUNCTION: randomBytes
 // CHECK-PASS: graph building
-// CHECK: CallFloat64Random
+// CHECK: CheckValue
+// CHECK: CallFloat64Random (#pointer:
 // CHECK-NOT: CallNative
 // CHECK-NOT: CallSlowPath Call @
 // CHECK-PASS: loop invariant code motion

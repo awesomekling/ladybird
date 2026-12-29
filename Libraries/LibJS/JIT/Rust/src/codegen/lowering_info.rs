@@ -24,7 +24,6 @@ use crate::debug_text::DebugText;
 use crate::ir::BinaryOp;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
-use crate::ir::Float64Function;
 use crate::ir::Float64UnaryOp;
 use crate::ir::Node;
 use crate::ir::NodeId;
@@ -631,11 +630,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain
         },
-        // Math.random takes the function's cell address in a register.
-        Op::CallFloat64Function {
-            function: Float64Function::Random,
-        } => plain,
-        // Move each double directly to its argument register, even from a spill slot.
+        // Move each input directly to its argument register, even from a spill slot.
         Op::CallFloat64Function { .. } => LoweringInfo {
             inputs: InputConstraints::all(InputConstraint::Anywhere, node.inputs.len()),
             ..plain

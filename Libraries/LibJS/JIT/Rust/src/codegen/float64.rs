@@ -173,8 +173,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let output = self.float_output(node);
         let (seeded, done) = (self.masm.new_short_label(), self.masm.new_short_label());
 
-        let input = self.input(node, 0);
-        self.masm.move64(function, input);
+        self.emit_move(&Move {
+            from: self.allocation.inputs(node)[0],
+            to: Location::Register(function.0),
+        });
         let realm_of_function = Address::new(function, layout.native_function_realm as i32);
         self.emit_load_compressed_cell(realm, &realm_of_function);
         self.masm.load64(low, &Address::new(realm, state));
