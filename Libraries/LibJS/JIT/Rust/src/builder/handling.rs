@@ -196,6 +196,7 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::Sub
         | O::Mul
         | O::Div
+        | O::Exp
         | O::Mod
         | O::Increment
         | O::Decrement
@@ -216,6 +217,7 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::SubRhsInt32
         | O::MulRhsInt32
         | O::DivRhsInt32
+        | O::ExpRhsInt32
         | O::ModRhsInt32
         | O::BitwiseXorRhsInt32
         | O::BitwiseAndRhsInt32
@@ -261,8 +263,7 @@ pub fn handling(opcode: OpCode) -> Handling {
         // Checks that only throw in their slow path.
         O::ThrowIfTDZ | O::ThrowIfNotObject | O::ThrowIfNullish | O::ResolveThisBinding => EXPANDED,
 
-        O::Exp
-        | O::CopyObjectExcludingProperties
+        O::CopyObjectExcludingProperties
         | O::ImportCall
         | O::GetClassFieldInitializerName
         | O::GetClassProtoParent
@@ -313,8 +314,7 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::PutPrivateById
         | O::AddDisposableResource
         | O::DisposeResources
-        | O::AsyncDisposeResourcesStep
-        | O::ExpRhsInt32 => GENERIC,
+        | O::AsyncDisposeResourcesStep => GENERIC,
     }
 }
 

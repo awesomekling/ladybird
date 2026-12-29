@@ -49,6 +49,7 @@ use crate::ir::BinaryOp;
 use crate::ir::BranchCondition;
 use crate::ir::Comparison;
 use crate::ir::ElementsKind;
+use crate::ir::Float64Function;
 use crate::ir::Float64UnaryOp;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -108,6 +109,12 @@ pub enum Operation {
         dst: Operand,
         lhs: OperationInput,
         rhs: OperationInput,
+    },
+    /// `dst = base ** exponent`.
+    Exponentiate {
+        dst: Operand,
+        base: Operand,
+        exponent: OperationInput,
     },
     /// `dst = op src`.
     Unary { op: UnaryOp, dst: Operand, src: Operand },
@@ -197,6 +204,7 @@ impl Operation {
             LooselyEquals: LooselyEquals, LooselyEqualsRhsInt32;
             LooselyInequals: LooselyInequals, LooselyInequalsRhsInt32;
         }
+        let power = |dst, base, exponent| Some(Operation::Exponentiate { dst, base, exponent });
         let unary = |op, dst, src| Some(Operation::Unary { op, dst, src });
         let update = |op, src, old_value| Some(Operation::Update { op, src, old_value });
         match *instruction {
@@ -209,6 +217,8 @@ impl Operation {
             I::MulRhsInt32 { dst, lhs, rhs, .. } => binary(BinaryOp::Mul, dst, Slot(lhs), Int32(rhs)),
             I::Div { dst, lhs, rhs, .. } => binary(BinaryOp::Div, dst, Slot(lhs), Slot(rhs)),
             I::DivRhsInt32 { dst, lhs, rhs, .. } => binary(BinaryOp::Div, dst, Slot(lhs), Int32(rhs)),
+            I::Exp { dst, lhs, rhs, .. } => power(dst, lhs, Slot(rhs)),
+            I::ExpRhsInt32 { dst, lhs, rhs, .. } => power(dst, lhs, Int32(rhs)),
             I::Mod { dst, lhs, rhs, .. } => binary(BinaryOp::Mod, dst, Slot(lhs), Slot(rhs)),
             I::ModRhsInt32 { dst, lhs, rhs, .. } => binary(BinaryOp::Mod, dst, Slot(lhs), Int32(rhs)),
             I::BitwiseAnd { dst, lhs, rhs, .. } => binary(BinaryOp::BitwiseAnd, dst, Slot(lhs), Slot(rhs)),
@@ -330,6 +340,7 @@ impl<'a> GraphBuilder<'a, '_> {
         //     numbers too, which join the other paths' numbers as such.
         let numbers = feedback & arith_feedback::NON_NUMERIC == 0 && self.may_speculate(ExitKind::BadType);
         match operation {
+            Operation::Exponentiate { .. } => return self.build_generic(instruction, info),
             Operation::Binary { op, dst, lhs, rhs } => {
                 let (lhs, rhs) = (self.read_input(lhs)?, self.read_input(rhs)?);
                 let Some(paths) = self.build_binary_paths(op, lhs, rhs, feedback)? else {
@@ -484,7 +495,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let is_bitwise = match operation {
             Operation::Binary { op, .. } => op.is_bitwise(),
             Operation::Unary { op, .. } => matches!(op, UnaryOp::BitwiseNot | UnaryOp::ToInt32),
-            Operation::Update { .. } | Operation::Compare { .. } => false,
+            Operation::Update { .. } | Operation::Compare { .. } | Operation::Exponentiate { .. } => false,
         };
         let saw_numbers =
             feedback & arith_feedback::DOUBLE != 0 || (!is_bitwise && feedback & arith_feedback::SAW_INT32 != 0);
@@ -496,6 +507,16 @@ impl<'a> GraphBuilder<'a, '_> {
             return Ok(None);
         }
         match operation {
+            Operation::Exponentiate { dst, base, exponent } => {
+                let (base, exponent) = (self.read_value(base)?, self.read_input(exponent)?);
+                let (base, exponent) = (self.number(base), self.number(exponent));
+                let op = Op::CallFloat64Function {
+                    function: Float64Function::Pow,
+                };
+                let result = self.emit(op, &[base, exponent], Some(Repr::Float64));
+                let result = self.box_number_result(result);
+                self.write(dst, result)?;
+            }
             Operation::Binary { op, dst, lhs, rhs } => {
                 let (lhs, rhs) = (self.read_input(lhs)?, self.read_input(rhs)?);
                 let lhs = self.number(lhs);
@@ -639,7 +660,7 @@ impl<'a> GraphBuilder<'a, '_> {
                 ..
             }
             | Operation::Update { src, .. } => (OperationInput::Operand(src), None),
-            Operation::Binary { .. } | Operation::Unary { .. } => return Ok(false),
+            Operation::Binary { .. } | Operation::Unary { .. } | Operation::Exponentiate { .. } => return Ok(false),
         };
         // NB: Operations on doubles exit for other operands than numbers.
         if !self.may_speculate(ExitKind::BadType) {
@@ -725,6 +746,7 @@ impl<'a> GraphBuilder<'a, '_> {
             return Ok(None);
         }
         match operation {
+            Operation::Exponentiate { .. } => return Ok(None),
             Operation::Binary { op, dst, lhs, rhs } => {
                 if op == BinaryOp::Div || !self.may_speculate_int32(instruction, op.int32_can_overflow()) {
                     return Ok(None);
