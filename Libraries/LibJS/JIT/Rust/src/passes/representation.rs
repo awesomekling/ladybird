@@ -183,16 +183,18 @@ fn spread_over_phis(graph: &Graph, phis: &ZoneBitSet, marked: &mut ZoneBitSet) {
 /// Its tagged inputs can be checked at the end of predecessors that
 /// only jump to its block, if that block starts a bytecode block the
 /// check never exited at before. Exits start that block over.
-/// Only the values of `checked` phis, which the code checks elsewhere,
-/// are checked where they enter.
+/// Only check a value that the code checks elsewhere, except on OSR
+/// entry, where the interpreter's input can join known int32 values.
 fn checkable_inputs<'w>(
     graph: &Graph,
     unboxed: &Unboxed,
     checked: &ZoneBitSet,
+    benefiting: &ZoneBitSet,
     work: &'w Zone,
 ) -> ZoneMap<'w, NodeId, (BlockId, &'w [Option<edit::EnteringValues<'w>>])> {
     let mut checkable = ZoneMap::new_in(work);
-    if checked.is_empty() {
+    let check_osr = unboxed.repr == Repr::Int32 && !graph.osr_entries.is_empty();
+    if checked.is_empty() && !check_osr {
         return checkable;
     }
     let Some(kind) = unboxed.check_op.as_ref().and_then(Op::exit_kind) else {
@@ -209,16 +211,27 @@ fn checkable_inputs<'w>(
         entering.clear();
         entering.resize(block.predecessors.len(), None);
         for phi in &block.phis {
-            if !checked.contains(phi.index()) {
+            let checked_elsewhere = checked.contains(phi.index());
+            if !(checked_elsewhere || (check_osr && block.is_loop_header && benefiting.contains(phi.index()))) {
                 continue;
             }
             let inputs =
                 work.alloc_slice_from_iter(block.predecessors.iter().zip(&graph.node(*phi).inputs).enumerate().map(
                     |(entry, (predecessor, input))| {
-                        let checkable = graph.node(*input).repr == Some(Repr::Tagged)
-                            // unboxed_input handles constants we can convert. Checking any other constant always exits.
-                            && !matches!(graph.node(*input).op, Op::Constant(_))
-                            && graph.control(*predecessor).op == (Op::Jump { target: block_id });
+                        let value = graph.node(*input);
+                        let checkable = value.repr == Some(Repr::Tagged)
+                            && graph.control(*predecessor).op == (Op::Jump { target: block_id })
+                            && match value.op {
+                                // unboxed_input handles constants we can convert. Checking any other constant always exits.
+                                Op::Constant(_) => false,
+                                // Let the compiled paths determine the representation. Check the interpreter's
+                                // value at OSR entry even if the loop itself never checks the phi.
+                                Op::LoadSlot { .. } => {
+                                    checked_elsewhere
+                                        || graph.osr_entries.iter().any(|&(_, entry)| entry == *predecessor)
+                                }
+                                _ => checked_elsewhere,
+                            };
                         checkable
                             .then(|| {
                                 *entering[entry]
@@ -282,7 +295,7 @@ fn unbox_phis(
     if !checked.is_empty() {
         spread_over_phis(graph, &candidates, &mut checked);
     }
-    let checkable = checkable_inputs(graph, unboxed, &checked, work);
+    let checkable = checkable_inputs(graph, unboxed, &checked, &benefiting, work);
     // Drop phis with an input that cannot be unboxed until none is left.
     let mut changed = true;
     while changed {
