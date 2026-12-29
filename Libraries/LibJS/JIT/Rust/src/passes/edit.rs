@@ -89,8 +89,14 @@ pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
     let mut removed = ZoneBitSet::new_in(graph.nodes.len(), work);
     let mut addresses = ZoneVec::new_in(work);
     let mut object_inputs = ZoneBitSet::new_in(graph.nodes.len(), graph.zone);
+    let mut last_objects = ZoneVec::with_capacity_in(graph.blocks.len(), work);
     for block in &graph.blocks {
-        let mut last_object = None;
+        // An object stays an object across calls. On a single incoming
+        // edge any check in the predecessor is still good here.
+        let mut last_object = match &block.predecessors[..] {
+            [predecessor] => last_objects.get(predecessor.index()).copied().flatten(),
+            _ => None,
+        };
         for node in block.body.iter().chain(&block.control) {
             let data = graph.node(*node);
             // Independent checks like a.length and a[i] may both use a itself.
@@ -123,6 +129,7 @@ pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
                 graph.nodes[node.index()].repr = None;
             }
         }
+        last_objects.push(last_object);
     }
     for &(node, address) in &addresses {
         replacements.replace(node, graph.typed_constant(address, Repr::Pointer));

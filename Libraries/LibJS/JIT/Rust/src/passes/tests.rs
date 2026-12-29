@@ -73,6 +73,30 @@ fn diamond() -> (Graph<'static>, NodeId) {
 }
 
 #[test]
+fn object_checks_reach_both_arms_of_a_branch() {
+    let (mut graph, _) = diamond();
+    let a = node(&mut graph, Op::LoadSlot { slot: 3 }, vec![], Some(Repr::Tagged));
+    let b = node(&mut graph, Op::LoadSlot { slot: 4 }, vec![], Some(Repr::Tagged));
+    graph.blocks[0].body.extend_from_slice(&[a, b]);
+    let mut check = |block: usize, input| {
+        let id = node(&mut graph, Op::CheckObject, vec![input], Some(Repr::Tagged));
+        graph.blocks[block].body.push(id);
+        id
+    };
+    check(0, a);
+    let left = check(1, a);
+    let right = check(2, a);
+    check(2, b);
+    let join = check(3, b);
+
+    super::edit::remove_refinements(&mut graph, crate::test_zone());
+    assert_eq!(graph.known_input_tag(left, 0), Some(crate::ir::value::OBJECT_TAG));
+    assert_eq!(graph.known_input_tag(right, 0), Some(crate::ir::value::OBJECT_TAG));
+    // Only the right arm checked b.
+    assert_eq!(graph.known_input_tag(join, 0), None);
+}
+
+#[test]
 fn dominators_of_a_diamond() {
     let (graph, _) = diamond();
     let dominators = Dominators::of(&graph, crate::test_zone());
