@@ -470,6 +470,7 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     | Op::Float64ToInt32
                     | Op::Float64ToUint8Clamped
                     | Op::BoxInt32
+                    | Op::BoxFloat64
                     | Op::BoxBool
                     | Op::CheckInt32
                     | Op::Int32Binary { .. }
@@ -564,6 +565,20 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 Op::BoxInt32 => int32_of(graph, inputs[0])
                     .map(|integer| graph.constant(value::int32(integer)))
                     .or_else(|| dissolved_double(graph, inputs[0]).map(|_| graph.node(inputs[0]).inputs[0])),
+                // Once we have decided which checks dissolve against boxed doubles, box
+                // an int32 (or a uint32 known to fit in one) directly.
+                Op::BoxFloat64 if !dissolve_checks => {
+                    let conversion = graph.node(inputs[0]);
+                    if conversion.op == Op::Int32ToFloat64
+                        || (conversion.op == Op::Uint32ToFloat64 && graph.is_non_negative_int32(conversion.inputs[0]))
+                    {
+                        let integer = conversion.inputs[0];
+                        let data = &mut graph.nodes[node.index()];
+                        data.op = Op::BoxInt32;
+                        data.inputs[0] = integer;
+                    }
+                    None
+                }
                 Op::BoxBool => constant_bits(graph, 0).map(|bits| {
                     let boolean = if bits != 0 { value::TRUE } else { value::FALSE };
                     graph.constant(boolean)

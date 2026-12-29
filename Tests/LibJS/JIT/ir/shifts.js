@@ -35,3 +35,42 @@ for (const f of [highByte, unsigned, masked]) {
 if (highByte(-1) !== 255 || unsigned(-1) !== 4294967295 || masked(2, 48) !== 131074) {
     throw new Error("Wrong shift result");
 }
+
+// With double inputs the unsigned result starts out converted to a double.
+// A nonzero count lets us keep the bits through boxing and further arithmetic.
+function shiftedDouble(x) {
+    return x >>> 5;
+}
+function shiftedPair(x) {
+    return (x >>> 7) ^ (x >>> 18);
+}
+function unsignedDouble(x) {
+    return x >>> 32;
+}
+for (const f of [shiftedDouble, shiftedPair, unsignedDouble]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i + 0.25);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: shiftedDouble
+// CHECK-PASS: frame initialization
+// CHECK: Int32WrappingUnsignedRightShift
+// CHECK-NOT: Uint32ToFloat64
+// CHECK: BoxInt32
+
+// CHECK-FUNCTION: shiftedPair
+// CHECK-PASS: frame initialization
+// CHECK: Int32WrappingUnsignedRightShift
+// CHECK-NOT: Uint32ToFloat64
+// CHECK-NOT: CheckUint32IsInt32
+// CHECK: Int32BitwiseXor
+
+// CHECK-FUNCTION: unsignedDouble
+// CHECK-PASS: frame initialization
+// CHECK: Uint32ToFloat64
+// CHECK: BoxFloat64
+
+if (shiftedDouble(-1.5) !== 134217727 || shiftedPair(-1.5) !== 33538048 || unsignedDouble(-1.5) !== 4294967295) {
+    throw new Error("Wrong shift of a double");
+}
