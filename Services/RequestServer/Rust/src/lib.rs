@@ -313,6 +313,9 @@ mod entry {
         //     start after it is applied.
         apply_sandbox(ffi_options, &substituted_files, disk_cache_directory.as_deref())?;
 
+        #[cfg(windows)]
+        tls::read_certificates_of_system_ahead();
+
         if OPENS_DISK_CACHE_WHILE_RUNNING && let Some(mode) = disk_cache_mode {
             let open = move |cache_path: &Path| {
                 open_disk_cache(
