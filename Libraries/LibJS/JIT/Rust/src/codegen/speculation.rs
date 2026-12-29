@@ -278,24 +278,22 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (lhs, output) = (self.input(node, 0), self.output(node));
         let exit = self.exit_site(node);
         let rhs = self.input_value(node, 1);
-        let done = self.masm.new_label();
+        let done = self.masm.new_short_label();
         let lhs_number = Self::lowering_fpr(0);
-        let rhs_number = match rhs {
+        let (rhs_number, mask) = match rhs {
             InputValue::Register(rhs) => {
-                let divide = self.masm.new_short_label();
+                let (divide, mask) = (self.masm.new_short_label(), self.masm.new_short_label());
                 self.masm.branch32_imm(Condition::Equal, rhs, 0, exit);
                 // A single set bit includes INT_MIN, which works too: its mask is INT_MAX.
                 self.masm.sub32_imm(output, rhs, 1);
                 self.masm
                     .branch_test32_register(Condition::NonZero, output, rhs, divide);
-                self.masm.branch32_imm(Condition::LessThan, lhs, 0, divide);
-                self.masm.and32(output, lhs, output);
-                self.masm.jump(done);
+                self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, mask);
 
                 self.masm.bind(divide);
                 let rhs_number = Self::lowering_fpr(1);
                 self.masm.convert_int32_to_double(rhs_number, rhs);
-                DoubleOperand::Register(rhs_number)
+                (DoubleOperand::Register(rhs_number), Some(mask))
             }
             InputValue::Constant(bits) => {
                 let divisor = (bits as u32).cast_signed();
@@ -314,7 +312,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     self.masm.bind(done);
                     return;
                 }
-                DoubleOperand::Constant(f64::from(divisor))
+                (DoubleOperand::Constant(f64::from(divisor)), None)
             }
         };
         self.masm.convert_int32_to_double(lhs_number, lhs);
@@ -329,7 +327,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
         self.masm.sub32(output, lhs, quotient);
         self.masm.branch32_imm(Condition::NotEqual, output, 0, done);
-        self.masm.branch32_imm(Condition::LessThan, lhs, 0, exit);
+        if let Some(mask) = mask {
+            self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
+            self.masm.jump(exit);
+            self.masm.bind(mask);
+            self.masm.and32(output, lhs, output);
+        } else {
+            self.masm.branch32_imm(Condition::LessThan, lhs, 0, exit);
+        }
         self.masm.bind(done);
     }
 
