@@ -38,27 +38,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.move_gpr_to_double(output, input);
     }
 
-    /// Load a tagged element or property. Where only the next CheckNumber
-    /// needs it, load straight into its result register. The check can
-    /// recover the bits for the int32 conversion or exit on the NaN path.
-    pub(super) fn emit_tagged_load(&mut self, node: NodeId, index: usize, address: &Address) {
-        let output = self.output(node);
-        if let Some(&next) = self.graph.block(self.block).body.get(index + 1)
-            && self.graph.node(next).op == Op::CheckNumber
-            && self.graph.node(next).inputs[0] == node
-            && self.stress.exit_countdown == 0
-            && self.allocation.node(node).spill_slot.is_none()
-            && self.allocation.node(next).moves_before.is_empty()
-            && self.input(next, 0) == output
-            && !self.allocation.node(next).live_gprs.contains(output)
-        {
-            self.masm.load_double(self.float_output(next), address);
-            self.fused_number_load = true;
-        } else {
-            self.masm.load64(output, address);
-        }
-    }
-
     /// `CheckNumber`: the double of a tagged number, which exits for other
     /// values.
     pub(in crate::codegen) fn emit_check_number(&mut self, node: NodeId) {
@@ -66,12 +45,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (other, done) = (self.masm.new_label(), self.masm.new_short_label());
         // Every non-double is a NaN as a double. Ordered doubles skip the int32 conversion,
         // int32 values fall through it, and only the other NaNs need the deferred check.
-        let loaded = core::mem::take(&mut self.fused_number_load);
-        if !loaded {
+        let load = self.pending_tagged_load.take();
+        if let Some(address) = load {
+            self.masm.load_double(output, &address);
+        } else {
             self.masm.move_gpr_to_double(output, input);
         }
         self.masm.branch_double(DoubleCondition::Ordered, output, output, done);
-        if loaded {
+        if load.is_some() {
             self.masm.move_double_to_gpr(input, output);
         }
         self.branch_on_tag(Condition::NotEqual, input, value::INT32_TAG, self.pinned.scratch, other);

@@ -439,9 +439,9 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     spare_fields: ZoneVec<'a, call::ConstantField>,
     spare_frame_values: ZoneVec<'a, (u32, ValueLocation)>,
     spare_bytes: ZoneVec<'a, u8>,
-    /// The preceding load put the tagged input of the next CheckNumber
-    /// directly in the check's floating point result register.
-    fused_number_load: bool,
+    /// The preceding load left the address of the tagged input for the
+    /// next CheckNumber or CheckInt32 to read directly.
+    pending_tagged_load: Option<Address>,
     /// The target of the branch on the result of the cache probe being
     /// emitted, which the probe branches to itself where it finds nothing
     /// (see `fused_probe_branch()`).
@@ -599,7 +599,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         spare_frame_values: ZoneVec::new_in(work),
         spare_bytes: ZoneVec::new_in(work),
         invalidation_points: ZoneVec::new_in(work),
-        fused_number_load: false,
+        pending_tagged_load: None,
         fused_probe_failure: None,
         fused_comparison: None,
         verify,
@@ -2030,10 +2030,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 self.emit_unbox_cell(output, input);
             }
-            Op::CheckInt32 => {
-                self.emit_tag_check(node_id, value::INT32_TAG);
-                self.masm.move32(self.output(node_id), self.input(node_id, 0));
-            }
+            Op::CheckInt32 => self.emit_check_int32(node_id),
             Op::CheckFloat64Int32 => self.emit_check_float64_int32(node_id),
             Op::CheckNumber => self.emit_check_number(node_id),
             Op::CheckNoAlias => {

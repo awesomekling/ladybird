@@ -10,6 +10,7 @@
 
 use super::Codegen;
 use super::InputValue;
+use crate::asm::Address;
 use crate::asm::Condition;
 use crate::asm::DoubleOperand;
 use crate::asm::Gpr;
@@ -19,6 +20,7 @@ use crate::code::Repr;
 use crate::ir::BinaryOp;
 use crate::ir::Comparison;
 use crate::ir::NodeId;
+use crate::ir::Op;
 use crate::ir::value;
 use core::cmp::Ordering;
 
@@ -39,6 +41,50 @@ pub(super) fn int32_condition(comparison: Comparison) -> Condition {
 }
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
+    /// If only the next numeric check needs this value, it can read the
+    /// element or property directly. Nothing may change the address or
+    /// need the tagged value between the load and the check.
+    pub(super) fn emit_tagged_load(&mut self, node: NodeId, index: usize, address: &Address) {
+        let output = self.output(node);
+        if let Some(&next) = self.graph.block(self.block).body.get(index + 1)
+            && matches!(self.graph.node(next).op, Op::CheckNumber | Op::CheckInt32)
+            && self.graph.node(next).inputs[0] == node
+            && self.stress.exit_countdown == 0
+            && self.allocation.node(node).spill_slot.is_none()
+            && self.allocation.node(next).moves_before.is_empty()
+            && self.input(next, 0) == output
+            && !self.allocation.node(next).live_gprs.contains(output)
+        {
+            self.pending_tagged_load = Some(*address);
+        } else {
+            self.masm.load64(output, address);
+        }
+    }
+
+    pub(super) fn emit_check_int32(&mut self, node: NodeId) {
+        let (input, output) = (self.input(node, 0), self.output(node));
+        let Some(address) = self.pending_tagged_load.take() else {
+            self.emit_tag_check(node, value::INT32_TAG);
+            self.masm.move32(output, input);
+            return;
+        };
+
+        // The high word identifies an int32 (see branch_on_tag). Only
+        // the failing exit may still need the whole tagged value.
+        let tag = Address {
+            displacement: address.displacement + 4,
+            ..address
+        };
+        let ok = self.masm.new_short_label();
+        let exit = self.exit_site(node);
+        self.masm
+            .branch32_memory_imm(Condition::Equal, &tag, i32::from(value::INT32_TAG) << 16, ok);
+        self.masm.load64(input, &address);
+        self.masm.jump(exit);
+        self.masm.bind(ok);
+        self.masm.load32(output, &address);
+    }
+
     pub(super) fn emit_tag_check(&mut self, node: NodeId, tag: u16) {
         let exit = match self.deferred_hole_checks.last() {
             Some(&(_, check, label)) if check == node => label,

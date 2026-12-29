@@ -64,3 +64,22 @@ for (const value of [Symbol("s"), 1n]) {
         }
     }
 }
+
+// An int32 check of a property or element must recover the full value
+// for the interpreter if the tag changes after warmup.
+const maskField = object => object.x & 255;
+const maskElement = (array, i) => array[i] & 255;
+function maskAndKeep(object) {
+    const x = object.x;
+    return [x & 255, x];
+}
+for (const value of values) {
+    for (let i = 0; i < 2_000; ++i) {
+        object.x = array[0] = i;
+        maskField(object);
+        maskElement(array, 0);
+        maskAndKeep(object);
+    }
+    object.x = array[0] = value;
+    console.log(describe(maskField(object)), describe(maskElement(array, 0)), ...maskAndKeep(object).map(describe));
+}
