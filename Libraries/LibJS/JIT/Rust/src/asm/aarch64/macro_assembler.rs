@@ -1422,14 +1422,12 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.double_operation(FloatBinary::Sub, dst, lhs, rhs.into());
     }
 
-    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Min, FloatSize::Double, dst, lhs, rhs);
+    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Min, dst, lhs, rhs.into());
     }
 
-    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Max, FloatSize::Double, dst, lhs, rhs);
+    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Max, dst, lhs, rhs.into());
     }
 
     fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {

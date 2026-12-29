@@ -400,7 +400,30 @@ impl MacroAssembler<'_> {
     /// they are ordered and differ, the bitwise or (for the minimum) or and
     /// (for the maximum) where they are equal, which makes -0 the minimum
     /// and +0 the maximum of zeros, and NaN where either is NaN.
-    fn min_or_max_double(&mut self, extreme: Extreme, dst: Fpr, lhs: Fpr, rhs: Fpr) {
+    fn min_or_max_double(&mut self, extreme: Extreme, dst: Fpr, lhs: Fpr, rhs: DoubleOperand) {
+        let op = match extreme {
+            Extreme::Min => FloatOp::Min,
+            Extreme::Max => FloatOp::Max,
+        };
+        let rhs = match rhs {
+            DoubleOperand::Register(register) => register,
+            DoubleOperand::Constant(value) => {
+                self.move_double_imm(FP_SCRATCH, value);
+                // MINSD and MAXSD return their second operand for unordered inputs and ties.
+                // With a non-NaN constant first this propagates NaN. Only a tie between
+                // opposite zeros can need a correction to the sign of the result.
+                if !value.is_nan() && (self.assembler.cpu_features().avx || dst != lhs) {
+                    self.assembler.vfloat_rrr(op, Precision::Double, dst, FP_SCRATCH, lhs);
+                    match extreme {
+                        Extreme::Max if value.to_bits() == 0 => self.assembler.addsd(dst, FP_SCRATCH),
+                        Extreme::Min if value.to_bits() == (-0.0f64).to_bits() => self.assembler.orpd(dst, FP_SCRATCH),
+                        _ => {}
+                    }
+                    return;
+                }
+                FP_SCRATCH
+            }
+        };
         let (unordered, differ, done) = (
             self.assembler.new_label(),
             self.assembler.new_label(),
@@ -424,10 +447,6 @@ impl MacroAssembler<'_> {
             .vfloat_rrr(FloatOp::Add, Precision::Double, dst, first, second);
         self.assembler.jmp_short(done);
         self.assembler.bind(differ);
-        let op = match extreme {
-            Extreme::Min => FloatOp::Min,
-            Extreme::Max => FloatOp::Max,
-        };
         self.assembler.vfloat_rrr(op, Precision::Double, dst, first, second);
         self.assembler.bind(done);
     }
@@ -1391,12 +1410,12 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.double_operation(FloatOp::Div, dst, lhs, rhs.into());
     }
 
-    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.min_or_max_double(Extreme::Min, dst, lhs, rhs);
+    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.min_or_max_double(Extreme::Min, dst, lhs, rhs.into());
     }
 
-    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.min_or_max_double(Extreme::Max, dst, lhs, rhs);
+    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.min_or_max_double(Extreme::Max, dst, lhs, rhs.into());
     }
 
     fn sqrt_double(&mut self, dst: Fpr, src: Fpr) {

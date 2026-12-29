@@ -618,7 +618,11 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },
-        Op::Int32Min | Op::Int32Max | Op::Uint32Min | Op::Float64Min | Op::Float64Max => LoweringInfo {
+        Op::Float64Min | Op::Float64Max => LoweringInfo {
+            in_place: InPlace::EitherInput,
+            ..plain.with_immediate(1)
+        },
+        Op::Int32Min | Op::Int32Max | Op::Uint32Min => LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain
         },

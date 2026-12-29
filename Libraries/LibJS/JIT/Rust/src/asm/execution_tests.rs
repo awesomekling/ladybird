@@ -1217,6 +1217,31 @@ fn double_arithmetic() {
     }
 }
 
+#[test]
+fn double_min_max_with_constant() {
+    type DoubleUnary = extern "sysv64" fn(f64) -> f64;
+    for max in [false, true] {
+        for rhs in DOUBLES {
+            for dst in [XMM0, XMM8] {
+                let code = assemble(|masm| {
+                    if max {
+                        masm.max_double(dst, XMM0, rhs);
+                    } else {
+                        masm.min_double(dst, XMM0, rhs);
+                    }
+                    masm.move_double(XMM0, dst);
+                    masm.ret();
+                });
+                // SAFETY: The code implements `DoubleUnary`.
+                let function: DoubleUnary = unsafe { code.function() };
+                for lhs in DOUBLES {
+                    assert!(same_double(function(lhs), js_min_max(max, lhs, rhs)));
+                }
+            }
+        }
+    }
+}
+
 /// `value` rounded to the nearest half, ties to even, as a double: the
 /// integer significand shifted to the half's quantum with integer arithmetic.
 fn nearest_half(value: f64) -> f64 {

@@ -51,6 +51,20 @@ if (clampLow(-3) !== 0 || clampHigh(3) !== 2.5) throw new Error("wrong clamp");
 // CHECK-NOT: CallNative
 // CHECK: Float64Min ({{v[0-9]+}}, #0x4004000000000000)
 
+function clampDouble(value) {
+    return Math.max(0, Math.min(2.5, value));
+}
+jit.prepare(clampDouble);
+for (let i = 0; i < 10; ++i) clampDouble(i - 0.5);
+jit.compile(clampDouble);
+if (!Number.isNaN(clampDouble(NaN)) || !Object.is(clampDouble(-0), 0) || clampDouble(3) !== 2.5)
+    throw new Error("wrong double clamp");
+
+// CHECK-FUNCTION: clampDouble
+// CHECK-PASS: frame initialization
+// CHECK: [[MIN:v[0-9]+]]:float64 = Float64Min ({{v[0-9]+}}, #0x4004000000000000)
+// CHECK: Float64Max ([[MIN]], #0x0000000000000000)
+
 function smallest(a, b, c) {
     return Math.min(a, b, c);
 }

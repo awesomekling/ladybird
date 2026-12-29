@@ -463,9 +463,9 @@ pub trait PortableMacroAssembler: Sized {
     fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
     fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
     /// `Math.min` of two doubles: NaN if either is, and -0 below +0.
-    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
+    fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
     /// `Math.max` of two doubles: NaN if either is, and +0 above -0.
-    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
+    fn max_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
     fn sqrt_double(&mut self, dst: Fpr, src: Fpr);
     /// The largest integral double not above `src`.
     fn floor_double(&mut self, dst: Fpr, src: Fpr);

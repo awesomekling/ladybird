@@ -487,6 +487,8 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     | Op::CheckBounds
                     | Op::Int32ToFloat64
                     | Op::Float64Binary { .. }
+                    | Op::Float64Min
+                    | Op::Float64Max
                     | Op::Float64ToInt32
                     | Op::Float64ToUint8Clamped
                     | Op::BoxInt32
@@ -646,7 +648,18 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     }
                     _ => None,
                 },
-                Op::Int32Min | Op::Int32Max | Op::Uint32Min if inputs[0] == inputs[1] => Some(inputs[0]),
+                Op::Int32Min | Op::Int32Max | Op::Uint32Min | Op::Float64Min | Op::Float64Max
+                    if inputs[0] == inputs[1] =>
+                {
+                    Some(inputs[0])
+                }
+                Op::Float64Min | Op::Float64Max
+                    if constant_bits(graph, 0).is_some() && constant_bits(graph, 1).is_none() =>
+                {
+                    // Only the right operand can be an immediate.
+                    graph.nodes[node.index()].inputs.assign(&[inputs[1], inputs[0]]);
+                    None
+                }
                 Op::Int32Min | Op::Int32Max | Op::Uint32Min => {
                     match (int32_of(graph, inputs[0]), int32_of(graph, inputs[1])) {
                         (Some(lhs), Some(rhs)) => {

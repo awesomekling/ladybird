@@ -199,19 +199,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
-    /// `Float64Binary`: `op` of two doubles.
-    pub(in crate::codegen) fn emit_float64_binary(&mut self, node: NodeId, op: BinaryOp) {
+    /// Binary arithmetic on doubles, including min and max.
+    pub(in crate::codegen) fn emit_float64_binary(&mut self, node: NodeId, op: &Op) {
         let (lhs, output) = (self.float_input(node, 0), self.float_output(node));
         let rhs = match self.allocation.inputs(node)[1] {
             Location::Constant(bits, _) => DoubleOperand::Constant(f64::from_bits(bits)),
             _ => DoubleOperand::Register(self.float_input(node, 1)),
         };
         match op {
-            BinaryOp::Add => self.masm.add_double(output, lhs, rhs),
-            BinaryOp::Sub => self.masm.sub_double(output, lhs, rhs),
-            BinaryOp::Mul => self.masm.mul_double(output, lhs, rhs),
-            BinaryOp::Div => self.masm.div_double(output, lhs, rhs),
-            _ => unreachable!("only Add, Sub, Mul and Div are double operations"),
+            Op::Float64Binary { op: BinaryOp::Add } => self.masm.add_double(output, lhs, rhs),
+            Op::Float64Binary { op: BinaryOp::Sub } => self.masm.sub_double(output, lhs, rhs),
+            Op::Float64Binary { op: BinaryOp::Mul } => self.masm.mul_double(output, lhs, rhs),
+            Op::Float64Binary { op: BinaryOp::Div } => self.masm.div_double(output, lhs, rhs),
+            Op::Float64Min => self.masm.min_double(output, lhs, rhs),
+            Op::Float64Max => self.masm.max_double(output, lhs, rhs),
+            _ => unreachable!("only binary double operations"),
         }
     }
 
