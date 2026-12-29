@@ -464,9 +464,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// A frame state of the function being walked at its current
     /// instruction, resuming with `mode`, for the slots in `live`: every one
     /// is listed, with its value or as held by
-    /// frame memory. The destination of a `ResumeAfter` has the value it had
-    /// before the instruction, which is what the frame needs if the
-    /// instruction did not write it (see `ir::FrameState`).
+    /// frame memory. A listed `ResumeAfter` destination has the value it had
+    /// before the instruction (see `ir::FrameState`).
     pub(super) fn new_frame_state(&self, live: &ZoneBitSet<'_>, mode: ResumeMode) -> FrameState<'z> {
         let function = &self.function;
         let layout = function.layout;
@@ -514,10 +513,24 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         }
     }
 
+    /// A successful instruction overwrites its destination. Only an
+    /// exception handler can need the previous value of a register or
+    /// local. Keep reserved registers and observable arguments as usual.
+    fn live_for_resume_after(&mut self, dst: u32) -> ZoneBitSet<'a> {
+        let index = self.function.instruction_index;
+        let mut live = self.live_out(index);
+        if (crate::bytecode::RESERVED_REGISTER_COUNT..self.function.layout.registers_and_locals_count).contains(&dst)
+            && !self.function.liveness.live_in_handler(index, dst as usize)
+        {
+            live.remove(dst as usize);
+        }
+        live
+    }
+
     /// The frame state after the instruction being built, which wrote
     /// `dst` (`Operand::INVALID` if nothing), for the slots live after it.
     pub(super) fn resume_after_frame_state(&mut self, dst: u32) -> FrameStateId {
-        let live = self.live_out(self.function.instruction_index);
+        let live = self.live_for_resume_after(dst);
         let frame_state = self.new_frame_state(&live, ResumeMode::ResumeAfter { dst });
         self.release_slot_set(live);
         self.graph.add_frame_state(frame_state)
@@ -531,7 +544,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         dst: u32,
         outputs: &[usize],
     ) -> FrameStateId {
-        let live = self.live_out(self.function.instruction_index);
+        let live = self.live_for_resume_after(dst);
         let mut frame_state = self.new_frame_state(&live, ResumeMode::ResumeAfter { dst });
         for slot in outputs.iter().copied().filter(|slot| live.contains(*slot)) {
             let operand = self.function.layout.operand_for_tracked_index(slot).raw();
@@ -2865,10 +2878,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let dst = &dst;
 
         // NB: Exits in the callee resume the caller after the call.
-        let mut caller_live = self.live_out(self.function.instruction_index);
-        if let Some(slot) = self.function.layout.tracked_index(*dst) {
-            caller_live.remove(slot);
-        }
+        let caller_live = self.live_for_resume_after(dst.raw());
         let caller_frame_state = FrameState {
             passed_argument_count: (!matches!(argument_source, ArgumentSource::Call)).then_some(passed_argument_count),
             ..self.new_frame_state(&caller_live, ResumeMode::ResumeAfter { dst: dst.raw() })

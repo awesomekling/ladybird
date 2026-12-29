@@ -275,9 +275,35 @@ fn straight_line_code_renames_moves_and_passes_values_to_slow_paths() {
           [[V7]] = EmptyToUndefined ([[V6]])
           Return ([[V7]])
         frame states:
-          [[FS0]]: pc 7 after -> r7 {} frame [r7]
+          [[FS0]]: pc 7 after -> r7 {}
         ",
     );
+}
+
+#[test]
+fn a_slow_path_keeps_the_old_destination_for_a_catch_handler() {
+    let program = assemble_with_handlers(
+        |_| {
+            vec![
+                Instruction::Mov { dst: r(5), src: c(1) },
+                Instruction::Exp {
+                    arith_feedback: 0,
+                    dst: r(5),
+                    lhs: c(0),
+                    rhs: a(0),
+                },
+                Instruction::Return { value: r(5) },
+                Instruction::Catch {
+                    value_feedback: 0,
+                    dst: r(6),
+                },
+                Instruction::Return { value: r(5) },
+            ]
+        },
+        &[(1, 2, 3)],
+    );
+    let text = dump_of(&program);
+    assert!(text.contains("after -> r5 {r5=#10}"), "{text}");
 }
 
 #[test]
@@ -320,7 +346,7 @@ fn if_else_merges_with_phis() {
           [[V16]] = EmptyToUndefined ([[V15]])
           Return ([[V16]])
         frame states:
-          [[FS0]]: pc 20 after -> r6 {} frame [r6]
+          [[FS0]]: pc 20 after -> r6 {}
         ",
     );
 }
@@ -554,8 +580,8 @@ fn nested_loops_get_phis_for_slots_slow_paths_assign() {
         frame states:
           [[FS0]]: pc 4 after {r5=[[V6]]} frame [a0]
           [[FS1]]: pc 20 after {r5=[[V6]], r6=[[V14]]} frame [a0]
-          [[FS2]]: pc 44 after -> r5 {r5=[[V6]]} frame [a0]
-          [[FS3]]: pc 33 after -> r6 {r5=[[V6]], r6=[[V14]]} frame [a0]
+          [[FS2]]: pc 44 after -> r5 {} frame [a0]
+          [[FS3]]: pc 33 after -> r6 {r5=[[V6]]} frame [a0]
         ",
     );
 }
@@ -949,7 +975,7 @@ fn calls_write_back_their_arguments_and_values_survive_them() {
           [[V3]] = CallSlowPath Call @3 ([[V2]], [[V2]], [[V1]]) [[[FS0]]]
           Return ([[V1]])
         frame states:
-          [[FS0]]: pc 3 after -> r7 {r6=[[V1]]} frame [r7]
+          [[FS0]]: pc 3 after -> r7 {r6=[[V1]]}
         ",
     );
 }
@@ -2331,7 +2357,7 @@ pub(crate) mod inlining {
             frame states:
               [[FS0]]: pc 1 at {} frame [a0]
               [[FS1]]: pc 1 after -> r5 {}
-              [[FS2]]: e1 pc 1 after -> r5 {r0=#empty, r2=#empty, r3=#empty, r4=#empty, r5=#empty} in [[FS1]]
+              [[FS2]]: e1 pc 1 after -> r5 {r0=#empty, r2=#empty, r3=#empty, r4=#empty} in [[FS1]]
             ",
         );
 
@@ -2417,7 +2443,7 @@ pub(crate) mod inlining {
               Unreachable
             frame states:
               [[FS0]]: pc 8 at {r5=[[V6]]}
-              [[FS1]]: pc 16 after -> r7 {} frame [r7]
+              [[FS1]]: pc 16 after -> r7 {}
               [[FS2]]: pc 22 at {r7=[[V16]]}
             ",
         );
@@ -2460,7 +2486,7 @@ pub(crate) mod inlining {
               [[FS0]]: pc 1 at {} frame [a0]
               [[FS1]]: pc 1 after -> r5 {}
               [[FS2]]: e1 pc 8 at {r0=#empty, r2=#empty, r3=#empty, r4=#empty, r5=[[V11]]} in [[FS1]]
-              [[FS3]]: e1 pc 16 after -> r7 {r0=#empty, r2=#empty, r3=#empty, r4=#empty, r7=#empty} in [[FS1]]
+              [[FS3]]: e1 pc 16 after -> r7 {r0=#empty, r2=#empty, r3=#empty, r4=#empty} in [[FS1]]
               [[FS4]]: e1 pc 22 at {r0=#empty, r2=#empty, r3=#empty, r4=#empty, r7=[[V21]]} in [[FS1]]
             ",
         );
@@ -3065,7 +3091,7 @@ mod arguments {
             [[RESULT]] = EmptyToUndefined ([[ARGUMENTS]])
             Return ([[RESULT]])
             frame states:
-              [[FS0]]: pc 1 after -> l0 {} frame [l0]
+              [[FS0]]: pc 1 after -> l0 {}
             ",
         );
     }

@@ -2079,11 +2079,9 @@ pub struct FrameState<'z> {
     /// The live frame slots whose value frame memory holds: the compiled
     /// function's slots that are in sync, and the slots a slow path in an
     /// inlined callee wrote into the frames pushed for it. With `values`,
-    /// every live slot is listed once. The destination of a `ResumeAfter`
-    /// frame state is listed with the value it had before the instruction:
-    /// where the instruction did not continue (it threw, or its callee runs
-    /// in the interpreter and writes it when it returns), that is what the
-    /// frame needs. Exits after the instruction keep what it wrote.
+    /// every live slot is listed once. A `ResumeAfter` frame state lists
+    /// the old value of the destination if an exception handler may need
+    /// it. Exits after the instruction keep what it wrote.
     pub in_frame: ZoneVec<'z, u32>,
     /// For frames of inlined calls, the frame state of the caller: resuming
     /// after its `Call` instruction, with the call's result in `dst`.

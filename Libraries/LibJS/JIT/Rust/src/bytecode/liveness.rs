@@ -194,6 +194,13 @@ impl<'w> Liveness<'w> {
                 .transfer(instruction_index + 1..*checkpoint_index + 1, block as usize, live);
         }
     }
+
+    /// Whether a throw from this instruction can expose the old value of `slot`.
+    pub fn live_in_handler(&self, instruction_index: usize, slot: usize) -> bool {
+        let block = self.block_of_instruction[instruction_index] as usize;
+        self.transfers.exception_handlers[block]
+            .is_some_and(|handler| self.transfers.block_live_in[handler].contains(slot))
+    }
 }
 
 impl<'w> Transfers<'w> {
@@ -492,6 +499,9 @@ mod tests {
         let analysis = Analysis::new(&program);
         // r5 is live into the handler, so its first value must survive until
         // the second write, and the second until the throw.
+        assert!(analysis.liveness.live_in_handler(2, 5));
+        assert!(!analysis.liveness.live_in_handler(2, 6));
+        assert!(!analysis.liveness.live_in_handler(0, 5));
         assert_eq!(analysis.live_in(1), [r(5), a(0)]);
         assert_eq!(analysis.live_out(1), [r(5), r(6)]);
         assert_eq!(analysis.live_in(2), [r(5), r(6)]);
