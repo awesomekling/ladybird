@@ -753,7 +753,6 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::Object
         | BranchCondition::NonNegativeInt32
         | BranchCondition::ElementsKind(_)
-        | BranchCondition::IndexInBounds
         | BranchCondition::IndexInBothBounds
         | BranchCondition::MagicalLength
         | BranchCondition::Extensible
@@ -771,6 +770,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::HtmlDdaObject
         | BranchCondition::ResolvedString => plain,
         // NB: Comparisons take a constant right-hand side as an immediate.
+        BranchCondition::IndexInBounds => plain.with_immediate(0).with_immediate(1),
         BranchCondition::Int32(_)
         | BranchCondition::Int32Test { .. }
         | BranchCondition::Float64(_)

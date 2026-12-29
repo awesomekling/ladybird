@@ -3189,8 +3189,13 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             self.jump_to(other);
             return;
         }
-        let input = self.input(node, 0);
         let when = |condition: Condition| if invert { condition.invert() } else { condition };
+        if condition == BranchCondition::IndexInBounds {
+            self.branch_on_bounds(node, when(Condition::Below), when(Condition::Above), target);
+            self.jump_to(other);
+            return;
+        }
+        let input = self.input(node, 0);
         let scratch = self.pinned.scratch;
         match condition {
             BranchCondition::Bool => self.masm.branch32_imm(when(Condition::NotEqual), input, 0, target),
@@ -3234,10 +3239,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 }
             }
             BranchCondition::ElementsKind(kind) => self.emit_branch_on_elements_kind(node, kind, target, invert),
-            BranchCondition::IndexInBounds => {
-                let count = self.input(node, 1);
-                self.masm.branch32(when(Condition::Below), input, count, target);
-            }
+            BranchCondition::IndexInBounds => unreachable!("bounds comparisons branch above"),
             BranchCondition::IndexInBothBounds => {
                 let (first, second) = (self.input(node, 1), self.input(node, 2));
                 let outside = if invert { target } else { self.masm.new_label() };

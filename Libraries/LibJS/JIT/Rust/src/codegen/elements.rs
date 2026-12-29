@@ -160,23 +160,27 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load32(output, &Address::new(object, offset));
     }
 
-    /// An unsigned bounds check, with either operand possibly constant.
     pub(super) fn emit_check_bounds(&mut self, node: NodeId, condition: Condition, swapped: Condition) {
         let exit = self.exit_site(node);
+        self.branch_on_bounds(node, condition, swapped, exit);
+    }
+
+    /// An unsigned bounds comparison, with either operand possibly constant.
+    pub(super) fn branch_on_bounds(&mut self, node: NodeId, condition: Condition, swapped: Condition, target: Label) {
         match (self.input_value(node, 0), self.input_value(node, 1)) {
             (InputValue::Register(index), InputValue::Register(count)) => {
-                self.masm.branch32(condition, index, count, exit);
+                self.masm.branch32(condition, index, count, target);
             }
             (InputValue::Register(index), InputValue::Constant(count)) => {
-                self.masm.branch32_imm(condition, index, count as i32, exit);
+                self.masm.branch32_imm(condition, index, count as i32, target);
             }
             (InputValue::Constant(index), InputValue::Register(count)) => {
-                self.masm.branch32_imm(swapped, count, index as i32, exit);
+                self.masm.branch32_imm(swapped, count, index as i32, target);
             }
             (InputValue::Constant(index), InputValue::Constant(count)) => {
                 let scratch = self.pinned.scratch;
                 self.masm.move_imm32(scratch, index as u32);
-                self.masm.branch32_imm(condition, scratch, count as i32, exit);
+                self.masm.branch32_imm(condition, scratch, count as i32, target);
             }
         }
     }
