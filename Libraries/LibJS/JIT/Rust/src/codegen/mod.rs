@@ -945,7 +945,7 @@ fn fused_comparison_branch(graph: &Graph, allocation: &Allocation, block: BlockI
     };
     let is_comparison = matches!(
         graph.node(comparison).op,
-        Op::StringsEqual { .. } | Op::StringEqualsValue { .. } | Op::SameValue
+        Op::StringsEqual { .. } | Op::StringEqualsValue { .. } | Op::SameValue | Op::HasInPrototypeChain
     );
     (is_comparison
         && graph.node(control).inputs[0] == comparison
@@ -2659,6 +2659,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }));
     }
 
+    /// What the comparison being emitted does with its result, and the
+    /// labels it goes to where it is true and where it is false.
+    fn comparison_use(&mut self) -> (ComparisonUse, Label, Label) {
+        if let Some((if_true, if_false)) = self.fused_comparison.take() {
+            let branch = ComparisonUse::Branch { if_true, if_false };
+            return (branch, self.label(if_true), self.label(if_false));
+        }
+        let done = self.masm.new_label();
+        let (if_true, if_false) = (self.masm.new_label(), self.masm.new_label());
+        (ComparisonUse::Value { done }, if_true, if_false)
+    }
+
     fn emit_has_in_prototype_chain(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
         let output = self.output(node);
@@ -2666,12 +2678,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
         let offsets = self.runtime.offsets;
-        let (walk, found, not_found, done) = (
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-            self.masm.new_label(),
-        );
+        let walk = self.masm.new_label();
+        let (comparison_use, found, not_found) = self.comparison_use();
         if layout.class_object_methods == 0 {
             self.masm.jump(exit);
             return;
@@ -2703,12 +2711,14 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm.branch32(Condition::Equal, object, output, found);
         self.emit_decompress_cell(object);
         self.masm.jump(walk);
-        self.masm.bind(found);
-        self.masm.move_imm32(output, 1);
-        self.masm.jump(done);
-        self.masm.bind(not_found);
-        self.masm.move_imm32(output, 0);
-        self.masm.bind(done);
+        if let ComparisonUse::Value { done } = comparison_use {
+            self.masm.bind(found);
+            self.masm.move_imm32(output, 1);
+            self.masm.jump(done);
+            self.masm.bind(not_found);
+            self.masm.move_imm32(output, 0);
+            self.masm.bind(done);
+        }
     }
 
     /// Whether objects the code meets may have the `[[IsHTMLDDA]]` internal
