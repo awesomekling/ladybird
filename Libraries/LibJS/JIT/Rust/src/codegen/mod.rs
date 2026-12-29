@@ -2444,7 +2444,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let slot = self.load_named_property_slot(cell, storage, *offset)?;
                 self.store_boxed_double_in_cell(slot, node_id, 1);
             }
-            Op::AddNamed { offset, shape, .. } => self.emit_add_named(node_id, *offset, *shape)?,
+            Op::AddNamed { offset, shape, .. } => self.emit_add_named(node_id, index, *offset, *shape)?,
             Op::ShapeSwitch { shapes, targets } => {
                 let exit = self.exit_site(node_id);
                 self.emit_load_compressed_shape_of(node_id, self.pinned.scratch, 1);
@@ -2894,13 +2894,24 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
 
     /// `AddNamed`: gives the object `shape` and stores input 1 into its new
     /// named property at `offset`.
-    fn emit_add_named(&mut self, node_id: NodeId, offset: u32, shape: CellId) -> Result<(), CompileFailure> {
-        // NB: Nothing can collect garbage between giving the object
-        //     the shape with the property and storing its value.
+    fn emit_add_named(
+        &mut self,
+        node_id: NodeId,
+        index: usize,
+        offset: u32,
+        shape: CellId,
+    ) -> Result<(), CompileFailure> {
         let cell = self.input(node_id, 2);
-        let offsets = self.runtime.offsets;
-        let shape_field = Address::new(cell, offsets.object_shape as i32);
-        self.store_constant_compressed_cell_in_cell(&shape_field, shape.compressed());
+        // AddNamed cannot call, collect or exit. Between consecutive additions
+        // to the same object nothing can observe an intermediate shape.
+        let next = self.graph.block(self.block).body.get(index + 1);
+        if !next.is_some_and(|&id| {
+            let node = self.graph.node(id);
+            matches!(node.op, Op::AddNamed { .. }) && node.inputs[0] == self.graph.node(node_id).inputs[0]
+        }) {
+            let shape_field = Address::new(cell, self.runtime.offsets.object_shape as i32);
+            self.store_constant_compressed_cell_in_cell(&shape_field, shape.compressed());
+        }
         let storage = self.pinned.scratch;
         let slot = self.load_named_property_slot(cell, storage, offset)?;
         self.store_input_in_cell(&slot, node_id, 1);

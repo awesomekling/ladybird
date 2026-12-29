@@ -230,7 +230,7 @@ names every op.
 | LoadNamed | A named property at an offset; exits for accessors, unless the shape check of its object input ensures that it `holds_data` (the own property is writable in the checked shape, and accessor properties never are). Loads from prototypes always check: no check guards their constant object as an input, so they could move above their guards. |
 | StoreNamed | Stores an existing named property; exits for accessors, unless it `holds_data` like a `LoadNamed`. |
 | StoreBoxedDoubleNamed | A `StoreNamed` to a known data property that boxes its float64 input directly into the slot. |
-| AddNamed | Adds a property to a fresh object and gives it the new shape. |
+| AddNamed | Adds a property to a fresh object. For consecutive additions to the same object, only the last stores the new shape. |
 | LoadAccessorFunction | The getter or setter of an accessor property. |
 | LoadDirectGetter | Reads a field after checking the getter and receiver class. Exits where the getter needs to run. After an exit at the access, `CallNativeAccessor` tries the same load with a native call as its fallback. |
 | LoadProxyHandler | The handler of a proxy as an object value. Exits if the proxy is revoked, which any code may do to it. |
