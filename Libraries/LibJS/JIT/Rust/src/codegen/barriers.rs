@@ -17,6 +17,7 @@ use crate::asm::StoreAddress;
 use crate::asm::WriteBarrier;
 use crate::ir::NodeId;
 use crate::ir::Op;
+use crate::ir::value;
 use crate::relocation::CellConstant;
 use crate::relocation::CompressedCell;
 
@@ -47,8 +48,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
-    /// Like `store_value_in_cell()`, for the tagged input `index` of `node`, which may be a constant. Leaves the barrier
-    /// out if the input is never a cell.
+    /// Like `store_value_in_cell()`, for a tagged input. A known cell always
+    /// dirties the card and a boxed number or boolean never does.
     pub(super) fn store_input_in_cell(&mut self, slot: &Address, node: NodeId, index: usize) {
         let value = match self.input_value(node, index) {
             InputValue::Constant(value) => return self.store_constant_value_in_cell(slot, value),
@@ -58,9 +59,27 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if matches!(self.graph.node(input).op, Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64) {
             self.masm
                 .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value);
+        } else if self.is_known_cell(input) {
+            self.store_pointer_in_cell(slot, value);
         } else {
             self.store_value_in_cell(slot, value);
         }
+    }
+
+    fn is_known_cell(&self, input: NodeId) -> bool {
+        let is_cell = |id| {
+            self.graph
+                .known_tag(id)
+                .is_some_and(|tag| self.cell_encoding.is_cell_value(value::tagged(tag)))
+        };
+        // Also recognize a choice between two allocations, without walking a chain of phis.
+        let node = self.graph.node(input);
+        if node.op == Op::Phi
+            && let [a, b] = node.inputs[..]
+        {
+            return is_cell(a) && is_cell(b);
+        }
+        is_cell(input)
     }
 
     /// Like `store_value_in_cell()`, for a constant value.
@@ -74,7 +93,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
-    /// Stores the address `pointer`, which is in another cell that this one keeps alive, into a field of a cell.
+    /// Stores a pointer into another cell or a tagged cell value, and dirties the card.
     /// Clobbers the scratch register.
     pub(super) fn store_pointer_in_cell(&mut self, field: &Address, pointer: Gpr) {
         self.masm

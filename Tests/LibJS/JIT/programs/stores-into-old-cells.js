@@ -27,6 +27,10 @@ function makeStores() {
         literals(target, value) {
             target.literals = [0, value, "constant", 1.5, value];
         },
+        allocations(target, value, integer) {
+            target.elements[2] = integer & 1 ? { fresh: [integer, "odd"] } : { fresh: [integer, "even"], even: true };
+            target.named = [integer, integer + 1];
+        },
         constants(target) {
             target.elements[0] = "constant";
             target.elements[1] = 7;
