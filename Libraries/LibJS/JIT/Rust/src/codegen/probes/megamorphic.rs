@@ -62,15 +62,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         assert!(entry_size.is_power_of_two(), "megamorphic entries are found by masking");
         let entry_size_log2 = entry_size.trailing_zeros();
         let not_in_primary = self.masm.new_label();
-        let tables = [
-            (
-                1,
-                layout.property_lookup_cache_megamorphic_primary_entries,
-                not_in_primary,
-            ),
-            (2, layout.property_lookup_cache_megamorphic_secondary_entries, miss),
-        ];
-        for (level, table, next) in tables {
+        let hit = self.masm.new_label();
+        let primary = layout.property_lookup_cache_megamorphic_primary_entries;
+        let secondary = layout.property_lookup_cache_megamorphic_secondary_entries;
+        for (level, next) in [(1, not_in_primary), (2, miss)] {
             // The byte offset of the entry in the table: the index (the
             // level-th `bits` from the top of the hash) times the entry size.
             let hashed = match key {
@@ -89,7 +84,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.masm.shr32_imm(scratch, scratch, shift as u8);
             self.masm
                 .and32_imm(scratch, scratch, ((1u32 << bits) - 1) << entry_size_log2);
-            let table = Address::indexed(entry, scratch, Scale::One, table as i32);
+            // Index both tables from the primary base. A primary hit can
+            // then branch straight to the shared address calculation.
+            if level == 2 {
+                self.masm
+                    .add64_imm(scratch, scratch, i64::from(secondary) - i64::from(primary));
+            }
+            let table = Address::indexed(entry, scratch, Scale::One, primary as i32);
             let table = self.masm.address_for_displacements(&table, scratch);
             let candidate = |field: u32| Address {
                 displacement: table.displacement + field as i32,
@@ -101,12 +102,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     .branch64_memory(Condition::NotEqual, &candidate_key, key, next);
             }
             let candidate_shape = candidate(layout.property_lookup_cache_entry_shape);
-            self.masm
-                .branch64_memory(Condition::NotEqual, &candidate_shape, shape, next);
-            self.masm.load_effective_address(entry, &candidate(0));
             if level == 1 {
-                self.masm.jump(found);
+                self.masm
+                    .branch64_memory(Condition::Equal, &candidate_shape, shape, hit);
                 self.masm.bind(not_in_primary);
+            } else {
+                self.masm
+                    .branch64_memory(Condition::NotEqual, &candidate_shape, shape, miss);
+                self.masm.bind(hit);
+                self.masm.load_effective_address(entry, &candidate(0));
             }
         }
         self.masm.bind(found);
