@@ -38,6 +38,26 @@ pub enum AtomicOperation {
     Exchange,
 }
 
+/// The right operand of double arithmetic. Some targets can read a
+/// constant from the pool directly, without a temporary register.
+#[derive(Debug, Clone, Copy)]
+pub enum DoubleOperand {
+    Register(Fpr),
+    Constant(f64),
+}
+
+impl From<Fpr> for DoubleOperand {
+    fn from(register: Fpr) -> Self {
+        Self::Register(register)
+    }
+}
+
+impl From<f64> for DoubleOperand {
+    fn from(value: f64) -> Self {
+        Self::Constant(value)
+    }
+}
+
 /// The stack frame a JIT function sets up in its prologue.
 ///
 /// After the prologue the stack pointer is 16-byte aligned and points at the
@@ -429,10 +449,10 @@ pub trait PortableMacroAssembler: Sized {
     /// Rounds `src` to the nearest float, ties to even, and moves the bits of
     /// that float into `dst`, zero-extending.
     fn move_double_as_float_bits(&mut self, dst: Gpr, src: Fpr);
-    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
-    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
-    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
-    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
+    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
+    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
+    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
+    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
     /// `Math.min` of two doubles: NaN if either is, and -0 below +0.
     fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr);
     /// `Math.max` of two doubles: NaN if either is, and +0 above -0.

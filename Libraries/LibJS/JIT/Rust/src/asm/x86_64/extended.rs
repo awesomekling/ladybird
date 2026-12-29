@@ -213,20 +213,15 @@ impl Assembler<'_> {
 
     /// `vaddss`/`vsubss`/... `dst, lhs, rhs` (and the `sd` forms). The bits above the scalar come from `lhs`.
     pub fn vfloat_rrr(&mut self, op: FloatOp, precision: Precision, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.simd_instruction(
-            precision.scalar_prefix(),
-            VexMap::Map0F,
-            false,
-            op as u8,
-            dst.0,
-            lhs.0,
-            Rm::Reg(rhs.0),
-            0,
-        );
+        self.vfloat(op, precision, dst, lhs, Rm::Reg(rhs.0));
     }
 
     /// `vaddss`/`vsubss`/... `dst, lhs, [address]` (and the `sd` forms).
     pub fn vfloat_rrm(&mut self, op: FloatOp, precision: Precision, dst: Fpr, lhs: Fpr, address: &Address) {
+        self.vfloat(op, precision, dst, lhs, Rm::Mem(*address));
+    }
+
+    pub(super) fn vfloat(&mut self, op: FloatOp, precision: Precision, dst: Fpr, lhs: Fpr, rhs: Rm) {
         self.simd_instruction(
             precision.scalar_prefix(),
             VexMap::Map0F,
@@ -234,7 +229,7 @@ impl Assembler<'_> {
             op as u8,
             dst.0,
             lhs.0,
-            Rm::Mem(*address),
+            rhs,
             0,
         );
     }

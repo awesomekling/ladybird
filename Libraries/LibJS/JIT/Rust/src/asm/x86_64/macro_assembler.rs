@@ -12,6 +12,7 @@ use super::super::AsmError;
 use super::super::AtomicOperation;
 use super::super::Condition;
 use super::super::DoubleCondition;
+use super::super::DoubleOperand;
 use super::super::Fpr;
 use super::super::FprSet;
 use super::super::Gpr;
@@ -403,7 +404,15 @@ impl MacroAssembler<'_> {
         self.assembler.movapd_rr(dst, FP_SCRATCH);
     }
 
-    fn double_operation(&mut self, op: FloatOp, dst: Fpr, mut lhs: Fpr, mut rhs: Fpr) {
+    fn double_operation(&mut self, op: FloatOp, dst: Fpr, mut lhs: Fpr, rhs: DoubleOperand) {
+        let mut rhs = match rhs {
+            DoubleOperand::Register(register) => register,
+            DoubleOperand::Constant(value) => {
+                let label = self.constant(value.to_bits());
+                self.assembler.vfloat(op, Precision::Double, dst, lhs, Rm::Rip(label));
+                return;
+            }
+        };
         // SSE overwrites its left operand. If that would clobber the right operand, we can
         // swap the inputs of add and multiply, or save the right operand in our scratch register.
         if dst == rhs && dst != lhs && !self.assembler.cpu_features().avx {
@@ -1274,20 +1283,20 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.movd_rx(dst, FP_SCRATCH);
     }
 
-    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(FloatOp::Add, dst, lhs, rhs);
+    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatOp::Add, dst, lhs, rhs.into());
     }
 
-    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(FloatOp::Sub, dst, lhs, rhs);
+    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatOp::Sub, dst, lhs, rhs.into());
     }
 
-    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(FloatOp::Mul, dst, lhs, rhs);
+    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatOp::Mul, dst, lhs, rhs.into());
     }
 
-    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(FloatOp::Div, dst, lhs, rhs);
+    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatOp::Div, dst, lhs, rhs.into());
     }
 
     fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {

@@ -607,13 +607,14 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         } => plain,
         // OPTIMIZATION: The SSE instructions of x86 write their result over their first operand, which then needs no
         //     copy where it dies. Those of commutative operations may take the operands in any order.
-        Op::Float64Binary {
-            op: BinaryOp::Add | BinaryOp::Mul,
-        } => LoweringInfo {
-            in_place: InPlace::EitherInput,
-            ..plain
+        Op::Float64Binary { op } => LoweringInfo {
+            in_place: match op {
+                BinaryOp::Add | BinaryOp::Mul => InPlace::EitherInput,
+                _ => InPlace::FirstInput,
+            },
+            ..plain.with_immediate(1)
         },
-        Op::Float64Unary { .. } | Op::Float64Binary { .. } => LoweringInfo {
+        Op::Float64Unary { .. } => LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },

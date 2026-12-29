@@ -12,6 +12,7 @@ use super::super::AsmError;
 use super::super::AtomicOperation;
 use super::super::Condition;
 use super::super::DoubleCondition;
+use super::super::DoubleOperand;
 use super::super::Fpr;
 use super::super::FprSet;
 use super::super::Gpr;
@@ -194,6 +195,17 @@ enum LogicalOp {
 }
 
 impl MacroAssembler<'_> {
+    fn double_operation(&mut self, op: FloatBinary, dst: Fpr, lhs: Fpr, rhs: DoubleOperand) {
+        let rhs = match rhs {
+            DoubleOperand::Register(register) => register,
+            DoubleOperand::Constant(value) => {
+                self.move_double_imm(FP_SCRATCH, value);
+                FP_SCRATCH
+            }
+        };
+        self.assembler.float_binary(op, FloatSize::Double, dst, lhs, rhs);
+    }
+
     fn store_target(&mut self, address: &StoreAddress) -> Address {
         self.pool.store_target(address)
     }
@@ -1366,14 +1378,12 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.float_to_gpr(FloatSize::Single, dst, FP_SCRATCH);
     }
 
-    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Add, FloatSize::Double, dst, lhs, rhs);
+    fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Add, dst, lhs, rhs.into());
     }
 
-    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Sub, FloatSize::Double, dst, lhs, rhs);
+    fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Sub, dst, lhs, rhs.into());
     }
 
     fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
@@ -1386,14 +1396,12 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             .float_binary(FloatBinary::Max, FloatSize::Double, dst, lhs, rhs);
     }
 
-    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Mul, FloatSize::Double, dst, lhs, rhs);
+    fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Mul, dst, lhs, rhs.into());
     }
 
-    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler
-            .float_binary(FloatBinary::Div, FloatSize::Double, dst, lhs, rhs);
+    fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.double_operation(FloatBinary::Div, dst, lhs, rhs.into());
     }
 
     fn sqrt_double(&mut self, dst: Fpr, src: Fpr) {

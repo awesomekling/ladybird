@@ -12,6 +12,7 @@ use crate::CompileFailure;
 use crate::asm::Address;
 use crate::asm::Condition;
 use crate::asm::DoubleCondition;
+use crate::asm::DoubleOperand;
 use crate::asm::Fpr;
 use crate::asm::Gpr;
 use crate::asm::Label;
@@ -26,6 +27,7 @@ use crate::ir::Float64UnaryOp;
 use crate::ir::NodeId;
 use crate::ir::Op;
 use crate::ir::value;
+use crate::regalloc::Location;
 
 const SIGN_BIT: u64 = 1 << 63;
 
@@ -116,8 +118,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 self.masm.move_double_imm(constant, 0.5);
                 self.masm
                     .branch_double(DoubleCondition::LessThanOrUnordered, fraction, constant, rounded);
-                self.masm.move_double_imm(constant, 1.0);
-                self.masm.add_double(output, output, constant);
+                self.masm.add_double(output, output, 1.0);
                 self.masm.bind(rounded);
                 // NB: The bits of +0 are zero.
                 self.masm.move_double_to_gpr(scratch, output);
@@ -172,11 +173,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let state = layout.realm_random_number_generator_state as i32;
         let [function, realm, low, high, sum] = [0, 1, 2, 3, 4].map(|index| M::ARGUMENT_GPRS[index]);
         let output = self.float_output(node);
-        let scale = if output == M::ARGUMENT_FPRS[0] {
-            M::ARGUMENT_FPRS[1]
-        } else {
-            M::ARGUMENT_FPRS[0]
-        };
         let (seed, done) = (self.masm.new_label(), self.masm.new_label());
 
         let input = self.input(node, 0);
@@ -207,8 +203,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.shl64_imm(sum, sum, 11);
         self.masm.shr64_imm(sum, sum, 11);
         self.masm.convert_int64_to_double(output, sum);
-        self.masm.move_double_imm(scale, 1.0 / (1u64 << 53) as f64);
-        self.masm.mul_double(output, output, scale);
+        self.masm.mul_double(output, output, 1.0 / (1u64 << 53) as f64);
         self.masm.jump(done);
 
         self.masm.bind(seed);
@@ -219,11 +214,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// `Float64Binary`: `op` of two doubles.
     pub(in crate::codegen) fn emit_float64_binary(&mut self, node: NodeId, op: BinaryOp) {
-        let (lhs, rhs, output) = (
-            self.float_input(node, 0),
-            self.float_input(node, 1),
-            self.float_output(node),
-        );
+        let (lhs, output) = (self.float_input(node, 0), self.float_output(node));
+        let rhs = match self.allocation.inputs(node)[1] {
+            Location::Constant(bits, _) => DoubleOperand::Constant(f64::from_bits(bits)),
+            _ => DoubleOperand::Register(self.float_input(node, 1)),
+        };
         match op {
             BinaryOp::Add => self.masm.add_double(output, lhs, rhs),
             BinaryOp::Sub => self.masm.sub_double(output, lhs, rhs),
@@ -283,12 +278,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.annotate(CodeAnnotation::Deferred(node));
             self.masm.bind(large);
             let (input, output) = (self.number_to_int32_input(node), self.output(node));
-            let (multiple, constant) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
-            self.masm.move_double_imm(constant, 2f64.powi(-32));
-            self.masm.mul_double(multiple, input, constant);
+            let multiple = Self::lowering_fpr(0);
+            self.masm.mul_double(multiple, input, 2f64.powi(-32));
             self.masm.floor_double(multiple, multiple);
-            self.masm.move_double_imm(constant, 2f64.powi(32));
-            self.masm.mul_double(multiple, multiple, constant);
+            self.masm.mul_double(multiple, multiple, 2f64.powi(32));
             self.masm.sub_double(multiple, input, multiple);
             self.masm.truncate_double_to_int64(output, multiple);
             self.masm.move32(output, output);

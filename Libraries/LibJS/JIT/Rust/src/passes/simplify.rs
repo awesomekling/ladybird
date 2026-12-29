@@ -82,8 +82,16 @@ fn simplify_float64_binary(graph: &mut Graph, node: NodeId, op: BinaryOp, lhs: N
     if constant == Some(identity.to_bits()) {
         return Some(lhs);
     }
-    if matches!(op, BinaryOp::Add | BinaryOp::Mul) && graph.constant_value(lhs) == Some(identity.to_bits()) {
-        return Some(rhs);
+    if matches!(op, BinaryOp::Add | BinaryOp::Mul)
+        && let Some(bits) = graph.constant_value(lhs)
+    {
+        if bits == identity.to_bits() {
+            return Some(rhs);
+        }
+        // Only the right operand can be an immediate.
+        if constant.is_none() {
+            graph.nodes[node.index()].inputs.assign(&[rhs, lhs]);
+        }
     }
     if op == BinaryOp::Div
         && let Some(reciprocal) = constant.map(f64::from_bits).and_then(exact_reciprocal)

@@ -894,6 +894,8 @@ mod macro_assembler {
             "fmov d0, #1.0" => |m| m.move_double_imm(D0, 1.0);
             "fmov d0, xzr" => |m| m.move_double_imm(D0, 0.0);
             "ldr d0, 0x8" => |m| m.move_double_imm(D0, -0.0);
+            "fmov d31, #0.5; fmul d2, d1, d31" => |m| m.mul_double(D2, D1, 0.5);
+            "ldr d31, 0x8; fsub d0, d0, d31" => |m| m.sub_double(D0, D0, -0.0);
             "fcmp d0, d1; cset w0, mi; csinc w0, w0, wzr, le" => |m| m.compare_double_set(DoubleCondition::NotEqual, X0, D0, D1);
         });
     }
