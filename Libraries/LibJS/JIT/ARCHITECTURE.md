@@ -188,6 +188,7 @@ names every op.
 | Int32Min, Int32Max, Float64Min, Float64Max | `Math.min` and `Math.max` of two int32 values, and of two float64 values (NaN if either is NaN, -0 below +0), without branches where the target can. |
 | Uint32Min | The smaller of two int32 values as unsigned numbers: the bound of packed and holey element indices, below both their counts. |
 | Float64Binary, Float64Compare, Float64ToInt32, Float64ToUint8Clamped | Float64 arithmetic, comparison as a bool (false for NaN but in inequalities), ToInt32, and ToUint8Clamp. |
+| Float64ModPowerOfTwo | The remainder of a number by a constant integral power of two, with the sign of the dividend even for zero. |
 | IsCallable | Whether input 0 is a function object. |
 | Typeof, TypeofIs | `typeof` of input 0, or whether it is one kind. |
 | StrictlyEquals | Strict equality or inequality of tagged values, through the runtime, preserving every register. |

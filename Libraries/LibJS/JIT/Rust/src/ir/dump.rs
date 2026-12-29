@@ -432,6 +432,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         }
         Op::Float64Unary { op } => inputs.after(f, format_args!("Float64{}", op.name())),
         Op::CallFloat64Function { function } => inputs.after(f, format_args!("CallFloat64{}", function.name())),
+        Op::Float64ModPowerOfTwo { divisor } => inputs.after(f, format_args!("Float64ModPowerOfTwo {divisor}")),
         Op::Float64Binary { op } => inputs.after(f, format_args!("Float64{op:?}")),
         Op::Float64Compare { comparison } => inputs.after(f, format_args!("Float64{comparison:?}")),
         Op::Refine { condition, holds } => {

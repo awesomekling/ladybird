@@ -1374,6 +1374,10 @@ define_ops! {
         Float64Binary {
             op: BinaryOp,
         },
+        /// The `Repr::Float64` remainder of input 0 by a positive integral power of two.
+        Float64ModPowerOfTwo {
+            divisor: u32,
+        },
         /// `Math.min` and `Math.max` of the `Repr::Float64` inputs 0 and 1, as a
         /// `Repr::Float64`: NaN if either is NaN, and -0 below +0.
         Float64Min,

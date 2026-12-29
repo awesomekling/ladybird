@@ -499,11 +499,7 @@ impl<'a> GraphBuilder<'a, '_> {
         };
         let saw_numbers =
             feedback & arith_feedback::DOUBLE != 0 || (!is_bitwise && feedback & arith_feedback::SAW_INT32 != 0);
-        if !saw_numbers
-            || feedback & arith_feedback::NON_NUMERIC != 0
-            || !self.may_speculate(ExitKind::BadType)
-            || matches!(operation, Operation::Binary { op: BinaryOp::Mod, .. })
-        {
+        if !saw_numbers || feedback & arith_feedback::NON_NUMERIC != 0 || !self.may_speculate(ExitKind::BadType) {
             return Ok(None);
         }
         match operation {
@@ -514,6 +510,26 @@ impl<'a> GraphBuilder<'a, '_> {
                     function: Float64Function::Pow,
                 };
                 let result = self.emit(op, &[base, exponent], Some(Repr::Float64));
+                let result = self.box_number_result(result);
+                self.write(dst, result)?;
+            }
+            Operation::Binary {
+                op: BinaryOp::Mod,
+                dst,
+                lhs,
+                rhs,
+            } => {
+                let OperationInput::Int32(divisor) = rhs else {
+                    return Ok(None);
+                };
+                // The sign of a nonzero divisor does not affect the remainder.
+                let divisor = divisor.unsigned_abs();
+                if !divisor.is_power_of_two() {
+                    return Ok(None);
+                }
+                let lhs = self.read_input(lhs)?;
+                let lhs = self.number(lhs);
+                let result = self.emit(Op::Float64ModPowerOfTwo { divisor }, &[lhs], Some(Repr::Float64));
                 let result = self.box_number_result(result);
                 self.write(dst, result)?;
             }

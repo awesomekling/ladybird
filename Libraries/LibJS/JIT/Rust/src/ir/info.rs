@@ -656,7 +656,10 @@ impl Op<'_> {
             Op::Int32Min | Op::Int32Max | Op::Uint32Min => OpInfo::pure(I::INT32_2),
             Op::BoolToInt32 => OpInfo::pure(I::BOOL),
             Op::BoxFloat64 => OpInfo::pure(I::FLOAT64).never_empty(),
-            Op::Float64Unary { .. } | Op::Float64ToInt32 | Op::Float64ToUint8Clamped => OpInfo::pure(I::FLOAT64),
+            Op::Float64Unary { .. }
+            | Op::Float64ModPowerOfTwo { .. }
+            | Op::Float64ToInt32
+            | Op::Float64ToUint8Clamped => OpInfo::pure(I::FLOAT64),
             Op::Float64Binary { .. } | Op::Float64Min | Op::Float64Max | Op::Float64Compare { .. } => {
                 OpInfo::pure(I::FLOAT64_2)
             }

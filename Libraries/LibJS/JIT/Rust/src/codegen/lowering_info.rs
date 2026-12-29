@@ -600,8 +600,9 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },
-        // NB: Rounding reads its input after writing its output.
+        // NB: Rounding and remainder read their input after writing their output.
         Op::UnboxDouble
+        | Op::Float64ModPowerOfTwo { .. }
         | Op::BoxFloat64
         | Op::Float64Unary {
             op: Float64UnaryOp::Round,

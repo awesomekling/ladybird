@@ -221,6 +221,32 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    /// Scaling by an integral power of two is exact here. If the division
+    /// underflows the quotient truncates to zero anyway. The product is
+    /// the dividend with its low bits cleared toward zero.
+    pub(in crate::codegen) fn emit_float64_mod_power_of_two(&mut self, node: NodeId, divisor: u32) {
+        debug_assert!(divisor.is_power_of_two());
+        let (input, output) = (self.float_input(node, 0), self.float_output(node));
+        let temp = Self::lowering_fpr(0);
+        if divisor == 1 {
+            self.masm.trunc_double(temp, input);
+        } else {
+            let divisor = f64::from(divisor);
+            self.masm.mul_double(temp, input, divisor.recip());
+            self.masm.trunc_double(temp, temp);
+            self.masm.mul_double(temp, temp, divisor);
+        }
+        self.masm.sub_double(output, input, temp);
+
+        // A zero remainder has the dividend's sign. Multiplying an infinite
+        // or NaN dividend by zero also gives the required NaN.
+        let done = self.masm.new_label();
+        self.masm.move_double_imm(temp, 0.0);
+        self.masm.branch_double(DoubleCondition::NotEqual, output, temp, done);
+        self.masm.mul_double(output, input, temp);
+        self.masm.bind(done);
+    }
+
     /// `Float64Compare`: `comparison` of two doubles, as a boolean. Only
     /// the inequalities hold for NaN.
     pub(in crate::codegen) fn emit_float64_compare(&mut self, node: NodeId, comparison: Comparison) {

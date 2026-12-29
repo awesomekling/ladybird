@@ -2497,6 +2497,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::BoxFloat64 => self.emit_box_float64(node_id),
             Op::Float64Unary { op } => self.emit_float64_unary(node_id, *op),
             Op::CallFloat64Function { function } => self.emit_call_float64_function(node_id, *function)?,
+            Op::Float64ModPowerOfTwo { divisor } => self.emit_float64_mod_power_of_two(node_id, *divisor),
             Op::Float64Binary { .. } | Op::Float64Min | Op::Float64Max => self.emit_float64_binary(node_id, &node.op),
             Op::Int32Min | Op::Int32Max | Op::Uint32Min => {
                 let (lhs, rhs, output) = (self.input(node_id, 0), self.input(node_id, 1), self.output(node_id));
