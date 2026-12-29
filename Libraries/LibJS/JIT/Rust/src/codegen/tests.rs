@@ -1710,6 +1710,7 @@ mod execution {
             fake_heap::cell(&[fake_heap::compressed(outer_private_environment.as_ptr() as u64), 0]);
         let lexical_environment = fake_heap::cell(&[0; 2]);
         let function_object = fake_heap::cell(&[0, u64::from(FUNCTION_FLAG)]);
+        let callable_htmldda = fake_heap::cell(&[0, u64::from(FUNCTION_FLAG | HTMLDDA_FLAG)]);
         let plain_object = fake_heap::cell(&[0, 0]);
         let object_tag = u64::from(value::OBJECT_TAG) << 48;
         let program = assemble(|_| {
@@ -1725,6 +1726,7 @@ mod execution {
         });
         for (argument, expected) in [
             (function_object.as_ptr() as u64 | object_tag, value::TRUE),
+            (callable_htmldda.as_ptr() as u64 | object_tag, value::TRUE),
             (plain_object.as_ptr() as u64 | object_tag, value::FALSE),
             (value::int32(1), value::FALSE),
         ] {

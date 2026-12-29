@@ -688,7 +688,7 @@ define_ops! {
         /// What `EnterWithOwnEnvironments` does besides `InitializeFrame`: a frame of a function keeps the function's
         /// private environment and its lexical environment as its variable environment.
         KeepOwnEnvironments,
-        /// The `IsCallable` bytecode: a boolean value telling whether input 0 is a function object.
+        /// Whether the tagged input 0 is a function object, as a `Repr::Bool`.
         IsCallable,
         /// `String(value)` of the primitive input 0, through the runtime:
         /// ToString, but the descriptive string of a symbol, or the empty value on overflow.

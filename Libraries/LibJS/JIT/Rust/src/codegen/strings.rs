@@ -584,9 +584,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
-    /// Whether `typeof` of input 0 of `node` is the string of `kind` (or
-    /// not, if not `equal`), without making the string.
-    pub(super) fn emit_typeof_is(&mut self, node: NodeId, kind: TypeofKind, equal: bool) {
+    /// Compare a typeof result without making the string, or test callability.
+    pub(super) fn emit_type_test(&mut self, node: NodeId, op: &Op) {
+        let (kind, equal) = match *op {
+            Op::IsCallable => (TypeofKind::Function, true),
+            Op::TypeofIs { kind, equal } => (kind, equal),
+            _ => unreachable!(),
+        };
         let scratch = self.pinned.scratch;
         let value = self.input(node, 0);
         let output = self.output(node);
@@ -629,7 +633,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 _ => {}
             }
             self.unbox_object_or_branch(scratch, value, is_not);
-            let htmldda = if self.htmldda_objects_may_exist() {
+            // A callable with [[IsHTMLDDA]] is still callable, even though
+            // typeof reports it as undefined.
+            let htmldda = if !matches!(op, Op::IsCallable) && self.htmldda_objects_may_exist() {
                 self.runtime.layout.object_flag_is_htmldda
             } else {
                 0

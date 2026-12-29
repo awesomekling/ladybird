@@ -956,7 +956,8 @@ fn trivial_frame_operations_are_native() {
         [[B1]] (pc 0) <- [[B0]]:
           [[V1]]:pointer = LoadFrameField LexicalEnvironment
           [[V2]] = BoxCell ([[V1]])
-          [[V5]] = IsCallable ([[V2]])
+          [[CALLABLE]]:bool = IsCallable ([[V2]])
+          [[V5]] = BoxBool ([[CALLABLE]])
           [[V6]]:pointer = SetLexicalEnvironment ([[V2]])
           LeavePrivateEnvironment
           CallSlowPath Throw @23 ([[V5]]) [[[FS0]]]

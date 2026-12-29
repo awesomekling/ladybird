@@ -364,7 +364,6 @@ impl Op<'_> {
                 writes: Locations::FRAME,
                 ..P::PURE
             }),
-            Op::IsCallable => OpInfo::pure(I::TAGGED).never_empty(),
             Op::PrimitiveToString => OpInfo::pure(I::TAGGED).with_properties(P::ALLOCATING_CALL),
             Op::CallIntrinsic { intrinsic } => OpInfo::helper_call(*intrinsic),
             // NB: The helper asks whether @@species is unchanged. The first
@@ -554,7 +553,7 @@ impl Op<'_> {
             Op::LoadFunctionEnvironment { .. } => OpInfo::pure(I::POINTER),
             Op::CheckValue { kind, .. } => OpInfo::check(*kind, I::TAGGED),
             Op::EmptyToUndefined | Op::Typeof => OpInfo::pure(I::TAGGED).never_empty(),
-            Op::TypeofIs { .. } => OpInfo::pure(I::TAGGED),
+            Op::IsCallable | Op::TypeofIs { .. } => OpInfo::pure(I::TAGGED),
             Op::CheckShape { .. } => {
                 OpInfo::check(ExitKind::BadShape, I::OBJECT).with_properties(P::reading(Locations::SHAPES))
             }

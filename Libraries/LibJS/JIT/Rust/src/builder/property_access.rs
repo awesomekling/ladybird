@@ -165,9 +165,16 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// which tests the truthiness, type or loose equality with null of a
     /// value. Code depending on it treats every object as truthy, of type
     /// "object" or "function", and not loosely equal to null.
-    pub(super) fn assume_no_htmldda_objects(&mut self) {
-        if self.runtime.no_htmldda_objects {
-            self.assume(Dependency::NoHtmlDdaObjects);
+    pub(super) fn assume_no_htmldda_objects(&mut self, value: NodeId) {
+        if !self.runtime.no_htmldda_objects {
+            return;
+        }
+        // A primitive can never be an HTMLDDA object. Avoid a dependency
+        // and its invalidation point between a comparison and its branch.
+        match self.graph.node(value).op {
+            Op::BoxBool | Op::BoxInt32 | Op::BoxFloat64 | Op::Typeof => {}
+            Op::Constant(bits) if value::tag(bits) != value::OBJECT_TAG => {}
+            _ => self.assume(Dependency::NoHtmlDdaObjects),
         }
     }
 

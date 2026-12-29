@@ -1033,7 +1033,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let Some(kind) = kind else {
             return Ok(None);
         };
-        self.assume_no_htmldda_objects();
+        self.assume_no_htmldda_objects(value);
         // A jump on a kind that a branch condition tests exactly branches on
         // it, which tells the code after the branch what the value is. Only
         // `[[IsHTMLDDA]]` objects are "undefined" and not `undefined`.
@@ -1626,7 +1626,7 @@ impl<'a> GraphBuilder<'a, '_> {
                 self.end_hot_path(&mut paths, &[matches_nullish]);
                 self.start_next_case(&mut paths);
                 if self.runtime.no_htmldda_objects {
-                    self.assume_no_htmldda_objects();
+                    self.assume_no_htmldda_objects(other);
                 } else {
                     let object = self.branch_to_next_case(&mut paths, BranchCondition::Object, &[other], true);
                     let address = self.cell_address(object);

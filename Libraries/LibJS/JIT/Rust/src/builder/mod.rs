@@ -1767,7 +1767,8 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             }
             Instruction::IsCallable { dst, value } => {
                 let value = self.read(value)?;
-                let result = self.emit(Op::IsCallable, &[value], Some(Repr::Tagged));
+                let callable = self.emit(Op::IsCallable, &[value], Some(Repr::Bool));
+                let result = self.emit(Op::BoxBool, &[callable], Some(Repr::Tagged));
                 self.write(dst, result)?;
             }
             Instruction::GetArgumentCount { dst } => {
@@ -1918,7 +1919,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             }
             Instruction::Typeof { dst, src } if self.runtime.layout.typeof_strings.number != 0 => {
                 let value = self.read(src)?;
-                self.assume_no_htmldda_objects();
+                self.assume_no_htmldda_objects(value);
                 let result = self.emit(Op::Typeof, &[value], Some(Repr::Tagged));
                 self.write(dst, result)?;
             }
@@ -1937,7 +1938,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                 if self.runtime.layout.typeof_strings.number != 0 && self.try_build_get_global(dst, cache)? =>
             {
                 let value = self.read(dst)?;
-                self.assume_no_htmldda_objects();
+                self.assume_no_htmldda_objects(value);
                 let result = self.emit(Op::Typeof, &[value], Some(Repr::Tagged));
                 self.write(dst, result)?;
             }
@@ -2143,7 +2144,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         let if_false = self.block_for_label(false_target)?;
         let value = self.read(operand)?;
         if condition == BranchCondition::Truthy {
-            self.assume_no_htmldda_objects();
+            self.assume_no_htmldda_objects(value);
         }
         self.end_with_branch(
             |if_true, if_false| Op::Branch {
@@ -2161,7 +2162,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// value into `dst`, with a truthiness branch and a phi of constants.
     fn build_truthiness_value(&mut self, dst: Operand, src: Operand, negate: bool) -> Result<(), CompileFailure> {
         let value = self.read(src)?;
-        self.assume_no_htmldda_objects();
+        self.assume_no_htmldda_objects(value);
         let (yes, no) = self.branch_both_ways(BranchCondition::Truthy, &[value]);
         self.join_blocks(&[yes, no]);
 

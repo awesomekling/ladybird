@@ -952,6 +952,7 @@ fn fused_comparison_branch(graph: &Graph, allocation: &Allocation, block: BlockI
             | Op::StringEqualsValue { .. }
             | Op::SameValue
             | Op::HasInPrototypeChain
+            | Op::IsCallable
             | Op::TypeofIs { .. }
     );
     (is_comparison
@@ -2017,7 +2018,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 );
                 self.masm.store64(&field, scratch);
             }
-            Op::IsCallable => self.emit_is_callable(node_id),
             Op::CheckClosure { shared_data } => {
                 let exit = self.exit_site(node_id);
                 let (value, function) = (self.input(node_id, 0), self.temp(node_id, 0));
@@ -2340,7 +2340,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     .branch64_imm(Condition::Equal, self.input(node_id, 0), value::EMPTY as i64, exit);
             }
             Op::Typeof => self.emit_typeof(node_id),
-            Op::TypeofIs { kind, equal } => self.emit_typeof_is(node_id, *kind, *equal),
+            Op::IsCallable | Op::TypeofIs { .. } => self.emit_type_test(node_id, &node.op),
             Op::EmptyToUndefined => {
                 let output = self.output(node_id);
                 let done = self.masm.new_label();
@@ -3164,28 +3164,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.emit_frame_initialization(M::ARGUMENT_GPRS[0], M::ARGUMENT_GPRS[1], M::ARGUMENT_FPRS[0])?;
         self.masm.ret();
         Ok(())
-    }
-
-    /// Whether the input is a function object, as a boolean.
-    fn emit_is_callable(&mut self, node: NodeId) {
-        let value = self.input(node, 0);
-        let output = self.output(node);
-        let scratch = self.pinned.scratch;
-        let not_callable = self.masm.new_label();
-        let done = self.masm.new_label();
-        self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, not_callable);
-        self.emit_unbox_cell(scratch, value);
-        self.branch_on_object_flags(
-            Condition::Zero,
-            scratch,
-            self.runtime.object_flag_is_function,
-            not_callable,
-        );
-        self.masm.move_imm64(output, value::TRUE);
-        self.masm.jump(done);
-        self.masm.bind(not_callable);
-        self.masm.move_imm64(output, value::FALSE);
-        self.masm.bind(done);
     }
 
     /// The conditional jump's target, the other successor and whether
