@@ -76,7 +76,6 @@ fn find_split(graph: &Graph, block: BlockId, moved: &mut ZoneVec<NodeId>) -> Opt
     if data.phis.is_empty() || data.is_loop_header || data.predecessors.len() != 2 {
         return None;
     }
-    let movable = |body: &[NodeId]| body.iter().all(|node| is_movable(graph, *node));
     let branch_block = match graph.control(block).op {
         Op::Jump { target } if target.index() > block.index() => {
             let target_data = graph.block(target);
@@ -88,10 +87,6 @@ fn find_split(graph: &Graph, block: BlockId, moved: &mut ZoneVec<NodeId>) -> Opt
         Op::Branch { .. } => block,
         _ => return None,
     };
-    let branch_data = graph.block(branch_block);
-    if !movable(&data.body) || (branch_block != block && !movable(&branch_data.body)) {
-        return None;
-    }
     let control = graph.control(branch_block);
     let Op::Branch {
         condition: BranchCondition::Bool,
@@ -142,6 +137,11 @@ fn find_split(graph: &Graph, block: BlockId, moved: &mut ZoneVec<NodeId>) -> Opt
         {
             return None;
         }
+    }
+    let branch_data = graph.block(branch_block);
+    let movable = |body: &[NodeId]| body.iter().all(|node| is_movable(graph, *node));
+    if !movable(&data.body) || (branch_block != block && !movable(&branch_data.body)) {
+        return None;
     }
     moved.assign(&data.body);
     if branch_block != block {
@@ -243,10 +243,6 @@ fn renamed(renames: &[(NodeId, NodeId)], value: NodeId) -> NodeId {
 /// data of the split that `lists` does not keep goes in `step`.
 fn split_one(graph: &mut Graph, dominators: &mut Dominators, lists: &mut Lists, step: &Zone) -> bool {
     let mut dominators_computed = false;
-    // NB: Splits add nodes, so the set grows ahead of them.
-    if lists.phis.capacity() < graph.nodes.len() {
-        lists.phis = ZoneBitSet::new_in(graph.nodes.len().max(lists.phis.capacity() * 2), lists.zone);
-    }
     for index in 0..graph.blocks.len() {
         let Some(split) = find_split(graph, BlockId::from_index(index), &mut lists.moved) else {
             continue;
@@ -254,6 +250,10 @@ fn split_one(graph: &mut Graph, dominators: &mut Dominators, lists: &mut Lists, 
         if !dominators_computed {
             dominators.compute(graph);
             dominators_computed = true;
+            // NB: Splits add nodes, so the set grows ahead of them.
+            if lists.phis.capacity() < graph.nodes.len() {
+                lists.phis = ZoneBitSet::new_in(graph.nodes.len().max(lists.phis.capacity() * 2), lists.zone);
+            }
         }
         let dominators = &*dominators;
         if !dominators.is_reachable(split.block) {
@@ -360,10 +360,11 @@ fn split_one(graph: &mut Graph, dominators: &mut Dominators, lists: &mut Lists, 
             // NB: The blocks stay as they are while the inputs of their nodes change.
             let block = &graph.blocks[block_index];
             for phi in &block.phis {
-                for (input_index, predecessor) in block.predecessors.iter().enumerate() {
-                    if let Some(side) = side_of(dominators, &split, *predecessor) {
-                        let input = graph.nodes[phi.index()].inputs[input_index];
-                        graph.nodes[phi.index()].inputs[input_index] = rename(side, input);
+                for (predecessor, input) in block.predecessors.iter().zip(&mut graph.nodes[phi.index()].inputs) {
+                    if phis.contains(input.index())
+                        && let Some(side) = side_of(dominators, &split, *predecessor)
+                    {
+                        *input = rename(side, *input);
                     }
                 }
             }
