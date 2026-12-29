@@ -9,6 +9,19 @@ function access(index) {
     words[index] = value;
     return value;
 }
+function wordCount() {
+    return words.length;
+}
+jit.prepare(wordCount);
+for (let i = 0; i < 40; ++i) wordCount();
+jit.compile(wordCount);
+if (wordCount() !== 32) throw new Error("wrong view length");
+
+// CHECK-FUNCTION: wordCount
+// CHECK-PASS: dead code elimination
+// CHECK-COUNT-0: LoadTypedArrayLength
+// CHECK: Return (#32)
+
 jit.prepare(access);
 for (let i = 0; i < 40; ++i) access(i & 15);
 jit.compile(access);
@@ -16,6 +29,7 @@ integers[3] = 42;
 if (access(3) !== 42) throw new Error("wrong element");
 let moved = buffer.transfer();
 if (access(3) !== undefined) throw new Error("read detached storage");
+if (wordCount() !== 0) throw new Error("stale view length after detaching");
 
 // CHECK-FUNCTION: access
 // CHECK-PASS: dead code elimination

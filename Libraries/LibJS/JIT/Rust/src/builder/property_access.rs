@@ -450,6 +450,18 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         };
         let (object, checked_getter) = self.check_accessor_call(base, entries, AccessorPart::Getter)?;
         debug_assert!(checked_getter.is_none(), "all entries have the same checked getter");
+        // The same dependency that lets an indexed access use a constant
+        // bound keeps the getter's result valid until detachment.
+        if slow_paths.is_none()
+            && let Some(view) = self.graph.typed_array_constant(object)
+            && let Some((array, offset)) = view.storage
+            && let Some(length) = view.fixed_length.and_then(|length| i32::try_from(length).ok())
+        {
+            self.assume(Dependency::TypedArrayStorage { array, offset });
+            let result = self.constant(value::int32(length));
+            self.write(dst, result)?;
+            return Ok(true);
+        }
         let typed_array = self.emit_checked(Op::CheckTypedArray, &[object], Some(Repr::Tagged));
         let address = self.cell_address(typed_array);
         let length = self.emit(Op::LoadTypedArrayLength, &[address], Some(Repr::Int32));

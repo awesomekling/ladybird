@@ -2715,6 +2715,15 @@ impl<'z> Graph<'z> {
         }
     }
 
+    /// The typed array snapshot for a constant tagged value, possibly refined.
+    pub fn typed_array_constant(&self, id: NodeId) -> Option<crate::snapshot::TypedArraySnapshot> {
+        let bits = self.constant_value(id)?;
+        self.typed_array_constants
+            .iter()
+            .find(|(value, _)| *value == bits)
+            .map(|(_, array)| *array)
+    }
+
     /// The tag that the tagged value `id` has whenever the code runs, if its node alone tells.
     pub fn known_tag(&self, id: NodeId) -> Option<u16> {
         let node = self.node(self.unrefined(id));

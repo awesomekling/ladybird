@@ -830,9 +830,8 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
             let implies = |known| elements_kind_implies(known, kind) == Some(true);
             // NB: Typed arrays never change their kind of elements.
             let constant_implies = graph
-                .constant_value(object)
-                .and_then(|bits| graph.typed_array_constants.iter().find(|(value, _)| *value == bits))
-                .is_some_and(|(_, array)| implies(ElementsKind::TypedArray(array.element)));
+                .typed_array_constant(object)
+                .is_some_and(|array| implies(ElementsKind::TypedArray(array.element)));
             let known_implies = facts.elements_kind(object).is_some_and(implies);
             remove = constant_implies && can_remove_check(facts, object, None)
                 || known_implies && can_remove_check(facts, object, Some(Established::ElementsKind));
