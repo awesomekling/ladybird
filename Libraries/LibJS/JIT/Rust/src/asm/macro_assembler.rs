@@ -501,6 +501,11 @@ pub trait PortableMacroAssembler: Sized {
     /// Converts `src` to an int32, zero-extended to 64 bits, if it is exactly representable as one, and branches
     /// otherwise: to `nan` for NaN, and to `fail` for all others (fractions, out of range, and -0).
     fn branch_convert_double_to_int32_or_nan(&mut self, dst: Gpr, src: Fpr, fail: Label, nan: Label);
+    /// Like `branch_convert_double_to_int32_or_nan` for inputs known to have
+    /// no fractional part. Both signs of zero, infinities and NaNs are possible.
+    fn branch_convert_rounded_double_to_int32_or_nan(&mut self, dst: Gpr, src: Fpr, fail: Label, nan: Label) {
+        self.branch_convert_double_to_int32_or_nan(dst, src, fail, nan);
+    }
     /// Truncates toward zero to an int32 and zero-extends to 64 bits.
     /// The result for NaN and out of range inputs is unspecified.
     fn truncate_double_to_int32(&mut self, dst: Gpr, src: Fpr);

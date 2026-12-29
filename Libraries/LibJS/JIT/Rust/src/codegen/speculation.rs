@@ -96,7 +96,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     pub(super) fn emit_check_float64_int32(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
         let (input, output) = (self.float_input(node, 0), self.output(node));
-        self.masm.branch_convert_double_to_int32(output, input, exit);
+        if self.input_has_no_fraction(node) {
+            self.masm
+                .branch_convert_rounded_double_to_int32_or_nan(output, input, exit, exit);
+        } else {
+            self.masm.branch_convert_double_to_int32(output, input, exit);
+        }
     }
 
     pub(super) fn emit_check_identity_comparable(&mut self, node: NodeId) {

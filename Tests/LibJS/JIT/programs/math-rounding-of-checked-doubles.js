@@ -61,3 +61,15 @@ for (const x of [
     roundBoth(x);
     print(x, doubles[0], Object.is(doubles[0], -0), bytes[0]);
 }
+
+// Boxing and checking a rounded value must distinguish the two zeros
+// and the smallest int32 from an out-of-range conversion.
+function truncateAndIndex(x) {
+    const n = Math.trunc(x);
+    return [n, n % 17];
+}
+for (let i = 0; i < 2000; ++i) truncateAndIndex(i + 0.25);
+for (const x of [-2147483648.5, 0.25, -0.25, 2147483648, -2147483649, NaN, -Infinity, Infinity]) {
+    const [n, index] = truncateAndIndex(x);
+    print(n, Object.is(n, -0), index, Object.is(index, -0));
+}

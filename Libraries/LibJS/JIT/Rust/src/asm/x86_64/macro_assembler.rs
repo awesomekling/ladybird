@@ -263,6 +263,15 @@ impl MacroAssembler<'_> {
         }
     }
 
+    fn check_int32_round_trip(&mut self, dst: Gpr, src: Fpr, fail: Label) {
+        // Compare all the bits of the round trip, including the sign of zero.
+        // CVTSI2SD takes its upper lane from src, so that lane always matches.
+        self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
+        self.assembler.xorpd(FP_SCRATCH, src);
+        self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
+        self.assembler.jcc(Cond::NotEqual, fail);
+    }
+
     fn convert_integer_to_double(&mut self, width: Width, dst: Fpr, src: Gpr) {
         // Break the dependency on the previous value of dst.
         if self.assembler.cpu_features().avx {
@@ -1541,12 +1550,21 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             self.assembler.jcc(Cond::Parity, nan);
         }
         self.truncate_double_to_int32(dst, src);
-        // Compare all the bits of the round trip, including the sign of zero.
-        // CVTSI2SD takes its upper lane from src, so that lane always matches.
-        self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
-        self.assembler.xorpd(FP_SCRATCH, src);
-        self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
-        self.assembler.jcc(Cond::NotEqual, fail);
+        self.check_int32_round_trip(dst, src, fail);
+    }
+
+    fn branch_convert_rounded_double_to_int32_or_nan(&mut self, dst: Gpr, src: Fpr, fail: Label, nan: Label) {
+        // CVTTSD2SI gives INT_MIN for NaN and overflow. Only that result
+        // and zero (which could have been -0) need the round trip.
+        let done = self.new_short_label();
+        self.truncate_double_to_int32(dst, src);
+        self.branch_test32(Condition::NonZero, dst, i32::MAX as u32, done);
+        if nan != fail {
+            self.assembler.ucomisd(src, src);
+            self.assembler.jcc(Cond::Parity, nan);
+        }
+        self.check_int32_round_trip(dst, src, fail);
+        self.bind(done);
     }
 
     fn truncate_double_to_int32(&mut self, dst: Gpr, src: Fpr) {
