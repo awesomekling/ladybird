@@ -113,7 +113,7 @@ fn need(node: &Node, layout: &FrameLayout) -> Need {
     // initialized, and the garbage collector visits them.
     let observes_slot = |slot: u32| slot >= RESERVED_REGISTER_COUNT && slot < layout.arguments_base();
     match &node.op {
-        Op::StoreSlot { slot } | Op::LoadSlot { slot } => {
+        Op::StoreSlot { slot } | Op::LoadSlot { slot } | Op::CheckInt32Slot { slot } => {
             if observes_slot(*slot) {
                 Need::Initialized
             } else {

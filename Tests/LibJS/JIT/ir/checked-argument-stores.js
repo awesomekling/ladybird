@@ -21,9 +21,9 @@ for (const f of [coerceArguments, coerceDouble, copyArgument]) {
 
 // CHECK-FUNCTION: coerceArguments
 // CHECK-PASS: graph building
-// CHECK: CheckInt32
+// CHECK: CheckInt32Slot a0
 // CHECK-NOT: StoreSlot
-// CHECK: CheckInt32
+// CHECK: CheckInt32Slot a1
 // CHECK-NOT: StoreSlot
 
 // CHECK-FUNCTION: coerceDouble

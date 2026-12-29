@@ -327,6 +327,9 @@ impl Op<'_> {
         match self {
             Op::Constant(_) | Op::Phi => OpInfo::pure(I::Unchecked),
             Op::LoadSlot { .. } => OpInfo::pure(I::NONE).with_properties(P::reading(Locations::FRAME)),
+            Op::CheckInt32Slot { .. } => OpInfo::pure(I::NONE)
+                .with_properties(P::reading(Locations::FRAME))
+                .exiting(ExitKind::NotInt32),
             Op::StoreSlot { .. } => OpInfo::pure(I::Unchecked).with_properties(P::writing(Locations::FRAME)),
             Op::InitializeFrame | Op::EnsureFrameInitialized | Op::PublishFrame => {
                 OpInfo::pure(I::NONE).with_properties(P::writing(Locations::FRAME))

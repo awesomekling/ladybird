@@ -419,7 +419,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             may_leave_from_inlined_callee: true,
             ..plain
         },
-        Op::CheckInt32 | Op::CheckNumber | Op::CheckNumberToInt32 => plain,
+        Op::CheckInt32 | Op::CheckInt32Slot { .. } | Op::CheckNumber | Op::CheckNumberToInt32 => plain,
         Op::BoxInt32 | Op::BoxBool | Op::EmptyToUndefined => LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
@@ -704,6 +704,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::BoolToInt32
             | Op::CheckFloat64Int32
             | Op::CheckInt32
+            | Op::CheckInt32Slot { .. }
             | Op::CheckNumberToInt32
             | Op::Float64ToInt32
             | Op::Float64ToUint8Clamped

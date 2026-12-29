@@ -605,6 +605,11 @@ define_ops! {
         LoadSlot {
             slot: u32,
         },
+        /// Reads an int32 directly from frame slot `slot`, exiting unless
+        /// the slot holds a tagged int32.
+        CheckInt32Slot {
+            slot: u32,
+        },
         /// Writes input 0 to frame slot `slot`.
         StoreSlot {
             slot: u32,

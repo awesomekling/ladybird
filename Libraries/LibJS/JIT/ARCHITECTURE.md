@@ -164,6 +164,7 @@ names every op.
 | StoreSlot | Writes input 0 to a frame slot: a written constant, an argument the legacy `arguments` shows, or a slot the next call reading the frame or `Suspend` reads. The verifier enforces this. |
 | BoxInt32, BoxBool | The tagged value of an unboxed input. |
 | CheckInt32 | Input 0 as an int32; exits unless it is one. |
+| CheckInt32Slot | The int32 in the frame slot, exiting unless it holds a tagged int32. |
 | CheckFloat64Int32 | The float64 input 0 as an int32; exits unless it is one (-0 is none). What an int32 check of a boxed double becomes once checks of doubles no longer go. |
 | CheckNumber | Input 0 as a float64; exits unless it is a number. |
 | CheckNumberToInt32 | ToInt32 of a tagged number, with the exit of the `CheckNumber` it absorbs. |

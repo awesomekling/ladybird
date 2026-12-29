@@ -2031,6 +2031,20 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.emit_unbox_cell(output, input);
             }
             Op::CheckInt32 => self.emit_check_int32(node_id),
+            Op::CheckInt32Slot { slot } => {
+                let address = self.slot_address(*slot)?;
+                let tag = Address {
+                    displacement: address
+                        .displacement
+                        .checked_add(4)
+                        .ok_or(CompileFailure::CodeGeneration)?,
+                    ..*address
+                };
+                let exit = self.exit_site(node_id);
+                self.masm
+                    .branch32_memory_imm(Condition::NotEqual, &tag, i32::from(value::INT32_TAG) << 16, exit);
+                self.masm.load32(self.output(node_id), &address);
+            }
             Op::CheckFloat64Int32 => self.emit_check_float64_int32(node_id),
             Op::CheckNumber => self.emit_check_number(node_id),
             Op::CheckNoAlias => {
