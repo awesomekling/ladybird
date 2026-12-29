@@ -163,7 +163,7 @@ fn is_int32_identity(op: BinaryOp, rhs: i32, wrapping: bool) -> bool {
     }
 }
 
-/// Double arithmetic of int32 values, which ToInt32 of its result can do
+/// Double arithmetic of int32 and uint32 values, which ToInt32 of its result can do
 /// as wrapping int32 arithmetic instead.
 enum Int32Term<'w> {
     Value(NodeId),
@@ -172,18 +172,18 @@ enum Int32Term<'w> {
 }
 
 /// How many levels of additions and subtractions `int32_term()` looks
-/// through: the exact results of at most 2^8 int32 values are below 2^53,
+/// through: the exact sums of at most 2^8 signed or unsigned 32-bit values are below 2^53,
 /// so doubles hold them exactly, and ToInt32 of them is what wrapping int32
 /// arithmetic computes.
 const MAX_INT32_TERM_DEPTH: u32 = 8;
 
 /// `value`, a `Repr::Float64`, as double arithmetic of int32 values, if it
-/// is that: conversions of int32 values, int32 constants, and additions and
+/// is that: conversions of int32 or uint32 values, int32 constants, and additions and
 /// subtractions of such. The terms it is made of are in `work`.
 fn int32_term<'w>(graph: &Graph, value: NodeId, depth: u32, work: &'w Zone) -> Option<Int32Term<'w>> {
     let node = graph.node(graph.unrefined(value));
     match node.op {
-        Op::Int32ToFloat64 => Some(Int32Term::Value(node.inputs[0])),
+        Op::Int32ToFloat64 | Op::Uint32ToFloat64 => Some(Int32Term::Value(node.inputs[0])),
         Op::Constant(bits) if node.repr == Some(Repr::Float64) => {
             let number = f64::from_bits(bits);
             let integer = number as i32;
