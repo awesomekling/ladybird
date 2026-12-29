@@ -5,7 +5,7 @@
  */
 
 //! The surfaces that the WebGL and the placeholder canvases of WebContent processes show, and what the canvases of every
-//! kind share: where their IDs and the generations of their content come from.
+//! kind share: where the IDs that the compositor hands out and the generations of their content come from.
 
 use crate::host::WebContentClientId;
 use crate::surfaces::painting_surface::PaintingSurface;
@@ -57,10 +57,12 @@ pub struct CanvasSurfaces {
 }
 
 impl CanvasSurfaces {
-    /// Reserves canvas IDs that name nothing else, as many as asked for, and answers the first of them.
+    /// Reserves canvas IDs that name nothing else, as many as asked for, and answers the first of them. They are below
+    /// the IDs that WebContent names its 2D canvases with.
     pub fn reserve_ids(&self, count: u64) -> u64 {
         let last_id = self.last_reserved_id.get();
         self.last_reserved_id.set(last_id + count);
+        assert!(last_id + count < CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0);
         last_id + 1
     }
 

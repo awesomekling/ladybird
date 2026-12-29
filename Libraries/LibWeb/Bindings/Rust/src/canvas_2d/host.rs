@@ -10,15 +10,15 @@
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use std::ops::Range;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use libcompositing_rust::display_list::canvas_2d_recorder::{
     AlphaType, ColorSpace, PendingBatch, Transport, is_valid_canvas_2d_size,
 };
 use libcompositing_rust::display_list::commands::{CanvasId, FontResourceId, ImageFrameResourceId};
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
-    CreateCanvas2dContext, DestroyCanvas2dContext, ReadBackCanvas2dPixels, ReserveCanvasIds,
+    CreateCanvas2dContext, DestroyCanvas2dContext, ReadBackCanvas2dPixels,
 };
 use libcompositing_rust::video_frame_hold::VideoFrameHold;
 use libgfx_rust::font::FontHandle;
@@ -30,38 +30,11 @@ use crate::compositor_connection::SharedBuffer;
 
 use super::stream::{Canvas2DStream, flush, shared_stream};
 
-struct ReservedCanvasIds {
-    connection_serial: u64,
-    ids: Range<u64>,
-}
-
-thread_local! {
-    static RESERVED_CANVAS_IDS: RefCell<Option<ReservedCanvasIds>> = const { RefCell::new(None) };
-}
-
-fn reserve_canvas_id(connection: &CompositorConnection, size: IntSize) -> Option<CanvasId> {
+/// An ID for a 2D context that no other canvas of this process has, whichever connection it is created through.
+fn next_canvas_id(size: IntSize) -> Option<CanvasId> {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0);
     // NB: The Compositor refuses the same sizes, so a context it is asked to create always exists afterwards.
-    if !is_valid_canvas_2d_size(size) {
-        return None;
-    }
-    let connection_serial = connection.serial();
-    let reserved_id = RESERVED_CANVAS_IDS.with_borrow_mut(|reserved| {
-        reserved
-            .as_mut()
-            .filter(|reserved| reserved.connection_serial == connection_serial)
-            .and_then(|reserved| reserved.ids.next())
-    });
-    if let Some(canvas_id) = reserved_id {
-        return Some(CanvasId(canvas_id));
-    }
-    // OPTIMIZATION: Creating a context is asynchronous, under an ID from a range reserved up front. A synchronous
-    //               reply would wait for the Compositor to replay every canvas command queued before it.
-    let response = connection.request(ReserveCanvasIds)?;
-    let first_canvas_id = response.first_canvas_id.0;
-    let mut ids = first_canvas_id..first_canvas_id.checked_add(response.count)?;
-    let canvas_id = ids.next();
-    RESERVED_CANVAS_IDS.set(Some(ReservedCanvasIds { connection_serial, ids }));
-    canvas_id.map(CanvasId)
+    is_valid_canvas_2d_size(size).then(|| CanvasId(NEXT_ID.fetch_add(1, Ordering::Relaxed)))
 }
 
 fn read_back_pixels(
@@ -142,9 +115,11 @@ impl Transport for CompositorTransport {
 
     fn create_context(&self, size: IntSize, alpha: bool, will_read_frequently: bool, color_space: ColorSpace) -> bool {
         assert!(self.canvas_id.get().is_none(), "a transport creates one context");
-        let Some(canvas_id) = reserve_canvas_id(&self.connection, size) else {
+        let Some(canvas_id) = next_canvas_id(size) else {
             return false;
         };
+        // OPTIMIZATION: Creating a context is asynchronous. A synchronous reply would wait for the Compositor to replay
+        //               every canvas command queued before it, and for the frame it is at.
         let message = CreateCanvas2dContext {
             canvas_id,
             size,

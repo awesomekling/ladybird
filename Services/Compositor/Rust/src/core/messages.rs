@@ -62,17 +62,17 @@ use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
     PrepareRemoteDescendantsForScreenshotResponse, PresentFrame, RasterizeDisplayList, RasterizeDisplayListResponse,
     RasterizeDisplayListWithoutReply, ReadBackCanvas2dPixels, ReadBackCanvas2dPixelsResponse, RegisterEncodedImages,
     RegisterImageFrames, RegisterTypeface, ReleasePlaceholderCanvas, ReleaseSnapshot, ReleaseVideoFrameHold,
-    RemoveVideoSink, RequestRenderingOpportunity, ReserveCanvasIds, ReserveCanvasIdsResponse,
-    RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse, ScreenshotFrameReady, ScrollStateForTesting,
-    ScrollStateForTestingResponse, SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime,
-    SetParentContext, ShowDragImage, StillImagePixelsForTesting, StillImagePixelsForTestingResponse,
-    StillImagesAwaitPixelsForTesting, StillImagesAwaitPixelsForTestingResponse, StopCanvasCapture,
-    StopPresentingToClient, SynchronizeForTesting, SynchronizeForTestingResponse, TakeInputTraceForTesting,
-    TakeInputTraceForTestingResponse, TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse,
-    TakeWheelEventFromMainThread, TakeWheelEventFromMainThreadResponse, UnregisterImageFrame, UnregisterTypeface,
-    UpdateCanvas2dStream, UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer,
-    WebglCommands, WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse,
-    WebglPresentCanvas, WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
+    RemoveVideoSink, RequestRenderingOpportunity, RouteFirstWheelStepForTesting, RouteFirstWheelStepForTestingResponse,
+    ScreenshotFrameReady, ScrollStateForTesting, ScrollStateForTestingResponse,
+    SetDelayBeforeDecodingStillImagesSmallerForTesting, SetImageAnimationStartTime, SetParentContext, ShowDragImage,
+    StillImagePixelsForTesting, StillImagePixelsForTestingResponse, StillImagesAwaitPixelsForTesting,
+    StillImagesAwaitPixelsForTestingResponse, StopCanvasCapture, StopPresentingToClient, SynchronizeForTesting,
+    SynchronizeForTestingResponse, TakeInputTraceForTesting, TakeInputTraceForTestingResponse,
+    TakePendingAsyncScrollUpdates, TakePendingAsyncScrollUpdatesResponse, TakeWheelEventFromMainThread,
+    TakeWheelEventFromMainThreadResponse, UnregisterImageFrame, UnregisterTypeface, UpdateCanvas2dStream,
+    UpdateDisplayList, UpdateScrollState, UpdateVisualContextTree, WebglClearDrawingBuffer, WebglCommands,
+    WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglDrainCommandBufferResponse, WebglPresentCanvas,
+    WebglReadBackDrawingBuffer, WebglReadBackDrawingBufferResponse, WebglReadBufferSubData,
     WebglReadBufferSubDataResponse, WebglReadPixels, WebglReadPixelsResponse, WebglSetCommandBuffer, WebglSyncCall,
     WebglSyncCallResponse, WheelEventCanceled, WheelEventLetThrough, WheelEventLetThroughResponse,
 };
@@ -745,18 +745,6 @@ impl compositor_web_content_server::Handler for MessagesFromWebContent<'_> {
         self.core
             .set_delay_before_decoding_still_images_smaller_for_testing(self.client_id, message.delay_in_milliseconds);
         Ok(())
-    }
-
-    fn reserve_canvas_ids(&mut self, _: ReserveCanvasIds) -> Result<ReserveCanvasIdsResponse, Misbehavior> {
-        let reserved_ids = self
-            .core
-            .canvas_2d_contexts()
-            .reserve_ids(self.client_id, self.core.raster())
-            .map_err(Misbehavior)?;
-        Ok(ReserveCanvasIdsResponse {
-            first_canvas_id: CanvasId(reserved_ids.start),
-            count: reserved_ids.end - reserved_ids.start,
-        })
     }
 
     fn create_canvas_2d_context(&mut self, message: CreateCanvas2dContext) -> Result<(), Misbehavior> {

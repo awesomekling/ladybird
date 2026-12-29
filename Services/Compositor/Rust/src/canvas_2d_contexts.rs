@@ -21,10 +21,7 @@ use libcompositing_rust::ipc_types::Web_Bindings_PredefinedColorSpace;
 use libgfx_rust::{Color, IntSize};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
-use std::ops::Range;
 use std::rc::Rc;
-
-const RESERVED_CANVAS_ID_COUNT: u64 = 1 << 20;
 
 // Skia starts a render task each time the drawing moves to another surface, and orders the tasks of a flush in a time
 // that is cubic in their number where they alternate between the same surfaces.
@@ -38,16 +35,23 @@ pub struct Canvas2DContexts {
 
 #[derive(Default)]
 struct CanvasSwitches {
-    latest_canvas_drawn_into: Option<CanvasId>,
+    latest_canvas_drawn_into: Option<(WebContentClientId, CanvasId)>,
     count_since_flush: usize,
 }
 
 impl CanvasSwitches {
-    fn will_draw_into(&mut self, raster: &RasterHost, canvas_id: CanvasId, surface: &PaintingSurface) {
-        if surface.gpu_backend_context().is_null() || self.latest_canvas_drawn_into == Some(canvas_id) {
+    fn will_draw_into(
+        &mut self,
+        raster: &RasterHost,
+        client: WebContentClientId,
+        canvas_id: CanvasId,
+        surface: &PaintingSurface,
+    ) {
+        let canvas = Some((client, canvas_id));
+        if surface.gpu_backend_context().is_null() || self.latest_canvas_drawn_into == canvas {
             return;
         }
-        self.latest_canvas_drawn_into = Some(canvas_id);
+        self.latest_canvas_drawn_into = canvas;
         self.count_since_flush += 1;
         if self.count_since_flush > CANVAS_SWITCHES_PER_SKIA_FLUSH {
             self.count_since_flush = 0;
@@ -73,7 +77,7 @@ struct RecordedCommands {
 
 #[derive(Default)]
 struct ClientContexts {
-    reserved_ids: Range<u64>,
+    last_id: Option<CanvasId>,
     contexts: HashMap<CanvasId, Context>,
     recordings: Recordings<RecordedCommands>,
 }
@@ -86,6 +90,19 @@ struct Drawing<'a> {
 }
 
 impl ClientContexts {
+    /// Takes the ID that the client names a new context with. The client names its contexts in ascending order, so each
+    /// ID names one context only.
+    fn take_id(&mut self, canvas_id: CanvasId) -> Result<(), &'static str> {
+        if canvas_id.0 < CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0 {
+            return Err("WebContent named a 2D canvas context with an ID that the compositor hands out");
+        }
+        if self.last_id.is_some_and(|last_id| canvas_id.0 <= last_id.0) {
+            return Err("WebContent named a 2D canvas context with an ID that it used before");
+        }
+        self.last_id = Some(canvas_id);
+        Ok(())
+    }
+
     fn record(
         &mut self,
         client: WebContentClientId,
@@ -152,9 +169,12 @@ impl ClientContexts {
             if commands.summary.draws && segment.position > context.presented.position {
                 context.will_draw_past_presented_content(drawing.raster);
             }
-            drawing
-                .canvas_switches
-                .will_draw_into(drawing.raster, segment.canvas_id, &context.draw_surface);
+            drawing.canvas_switches.will_draw_into(
+                drawing.raster,
+                drawing.client,
+                segment.canvas_id,
+                &context.draw_surface,
+            );
             if context.play(
                 drawing,
                 &commands.tape,
@@ -400,16 +420,6 @@ pub struct ContextCreation {
 }
 
 impl Canvas2DContexts {
-    pub fn reserve_ids(&mut self, client: WebContentClientId, raster: &RasterHost) -> Result<Range<u64>, &'static str> {
-        let contexts = self.clients.entry(client).or_default();
-        if !contexts.reserved_ids.is_empty() {
-            return Err("WebContent reserved canvas IDs before using up its range");
-        }
-        let first_id = raster.canvas_surfaces().reserve_ids(RESERVED_CANVAS_ID_COUNT);
-        contexts.reserved_ids = first_id..first_id + RESERVED_CANVAS_ID_COUNT;
-        Ok(contexts.reserved_ids.clone())
-    }
-
     pub fn create(
         &mut self,
         client: WebContentClientId,
@@ -417,11 +427,7 @@ impl Canvas2DContexts {
         creation: ContextCreation,
     ) -> Result<(), &'static str> {
         let contexts = self.clients.entry(client).or_default();
-        // NB: WebContent names its contexts with the IDs of its range in order, so each ID names one context only.
-        if contexts.reserved_ids.is_empty() || creation.canvas_id.0 != contexts.reserved_ids.start {
-            return Err("WebContent named a 2D canvas context with an ID other than the next one it reserved");
-        }
-        contexts.reserved_ids.start += 1;
+        contexts.take_id(creation.canvas_id)?;
         // NB: A context that cannot be created is not a protocol violation: commands recorded for it are dropped.
         if let Some(context) = Context::new(client, raster, &creation) {
             contexts.contexts.insert(creation.canvas_id, context);
@@ -596,5 +602,25 @@ impl Canvas2DContexts {
 
     pub fn forget_client(&mut self, client: WebContentClientId) {
         self.clients.remove(&client);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_names_each_context_with_an_id_of_its_own() {
+        let first = CanvasId::FIRST_NAMED_BY_WEB_CONTENT;
+        let mut contexts = ClientContexts::default();
+        assert!(contexts.take_id(CanvasId(first.0 - 1)).is_err());
+        assert!(contexts.take_id(first).is_ok());
+        assert!(contexts.take_id(first).is_err());
+        // The IDs between are those of the other connections of its process.
+        assert!(contexts.take_id(CanvasId(first.0 + 7)).is_ok());
+        assert!(contexts.take_id(CanvasId(first.0 + 3)).is_err());
+
+        let mut contexts_of_other_client = ClientContexts::default();
+        assert!(contexts_of_other_client.take_id(first).is_ok());
     }
 }

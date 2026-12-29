@@ -631,10 +631,8 @@ void PageClient::compositor_process_lost()
 
 void PageClient::compositor_process_reconnected(bool replaced_another_connection)
 {
-    // Drop canvas commands recorded for the previous Compositor process: the
-    // new process allocates canvas ids from scratch, so flushing stale
-    // segments could target the wrong canvas. Without a previous process, every
-    // canvas with backing storage has it in this one.
+    // Drop canvas commands recorded for the previous Compositor process: the new process knows none of the canvases
+    // they draw into. Without a previous process, every canvas with backing storage has it in this one.
     if (replaced_another_connection) {
         if (auto* compositor_host = m_owner.compositor_host())
             compositor_host->discard_canvas_2d_stream();

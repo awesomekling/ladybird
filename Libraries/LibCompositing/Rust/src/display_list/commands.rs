@@ -341,6 +341,12 @@ pub struct DisplayListResourceId(pub u64);
 #[repr(transparent)]
 pub struct CanvasId(pub u64);
 
+impl CanvasId {
+    /// WebContent names its 2D canvases with the IDs from here on. The compositor hands out those below, for the
+    /// canvases that it creates itself.
+    pub const FIRST_NAMED_BY_WEB_CONTENT: Self = Self(1 << 48);
+}
+
 #[derive(
     Clone,
     Copy,

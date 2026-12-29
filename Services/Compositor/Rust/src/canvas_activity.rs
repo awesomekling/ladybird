@@ -24,7 +24,6 @@ pub const LONGEST_TIME_BETWEEN_CHANGES_OF_ANIMATED_CANVAS: Duration = Duration::
 pub const LONGEST_WAIT_FOR_MORE_CANVASES_TO_COME_TO_REST: Duration = Duration::from_milliseconds(250);
 
 struct Canvas {
-    client: WebContentClientId,
     /// None until a new canvas first presents.
     changed_at: Option<MonotonicTime>,
     is_still: bool,
@@ -40,14 +39,13 @@ pub struct CanvasThatCameToRest {
 
 #[derive(Default)]
 pub struct CanvasActivity {
-    // NB: The compositor hands out the IDs of the canvases of every client, so an ID names one canvas only.
-    canvases: HashMap<CanvasId, Canvas>,
+    // NB: Each client names its 2D canvases itself, so canvases of several clients can have the same ID.
+    canvases: HashMap<(WebContentClientId, CanvasId), Canvas>,
 }
 
 impl CanvasActivity {
     pub fn still_canvas_was_created(&mut self, client: WebContentClientId, canvas: CanvasId) {
-        self.canvases.entry(canvas).or_insert(Canvas {
-            client,
+        self.canvases.entry((client, canvas)).or_insert(Canvas {
             changed_at: None,
             is_still: true,
             is_at_rest: true,
@@ -56,15 +54,11 @@ impl CanvasActivity {
 
     /// Answers whether the canvas stopped being still.
     pub fn canvas_changed(&mut self, client: WebContentClientId, canvas: CanvasId, now: MonotonicTime) -> bool {
-        let entry = self.canvases.entry(canvas).or_insert(Canvas {
-            client,
+        let entry = self.canvases.entry((client, canvas)).or_insert(Canvas {
             changed_at: None,
             is_still: false,
             is_at_rest: false,
         });
-        if entry.client != client {
-            return false;
-        }
         let stops_being_still = entry.is_still
             && entry
                 .changed_at
@@ -78,19 +72,15 @@ impl CanvasActivity {
     }
 
     pub fn canvas_was_destroyed(&mut self, client: WebContentClientId, canvas: CanvasId) {
-        if self.canvases.get(&canvas).is_some_and(|entry| entry.client == client) {
-            self.canvases.remove(&canvas);
-        }
+        self.canvases.remove(&(client, canvas));
     }
 
     pub fn forget_client(&mut self, client: WebContentClientId) {
-        self.canvases.retain(|_, canvas| canvas.client != client);
+        self.canvases.retain(|&(owner, _), _| owner != client);
     }
 
     fn is_still(&self, client: WebContentClientId, canvas: CanvasId) -> bool {
-        self.canvases
-            .get(&canvas)
-            .is_some_and(|entry| entry.client == client && entry.is_still)
+        self.canvases.get(&(client, canvas)).is_some_and(|entry| entry.is_still)
     }
 
     pub fn time_next_canvas_comes_to_rest(&self) -> Option<MonotonicTime> {
@@ -112,16 +102,16 @@ impl CanvasActivity {
                         .changed_at
                         .is_some_and(|changed_at| now - changed_at >= TIME_UNTIL_CANVAS_COMES_TO_REST)
             })
-            .map(|(&id, canvas)| {
+            .map(|(&(client, id), canvas)| {
                 canvas.is_at_rest = true;
                 CanvasThatCameToRest {
-                    client: canvas.client,
+                    client,
                     canvas: id,
                     became_still: !std::mem::replace(&mut canvas.is_still, true),
                 }
             })
             .collect();
-        canvases_that_came_to_rest.sort_unstable_by_key(|canvas| canvas.canvas);
+        canvases_that_came_to_rest.sort_unstable_by_key(|canvas| (canvas.client, canvas.canvas));
         canvases_that_came_to_rest
     }
 
@@ -238,6 +228,28 @@ mod tests {
         activity.canvas_was_destroyed(other_client, CANVAS);
         assert!(activity.is_still(CLIENT, CANVAS));
 
+        activity.forget_client(CLIENT);
+        assert!(!activity.is_still(CLIENT, CANVAS));
+    }
+
+    #[test]
+    fn canvases_of_several_clients_with_the_same_id_are_told_apart() {
+        const OTHER_CLIENT: WebContentClientId = WebContentClientId(2);
+        let mut activity = CanvasActivity::default();
+        activity.canvas_changed(CLIENT, CANVAS, at(0));
+        activity.canvas_changed(OTHER_CLIENT, CANVAS, at(500));
+        assert_eq!(
+            activity.take_canvases_that_came_to_rest(at(1000)),
+            [CanvasThatCameToRest {
+                client: CLIENT,
+                canvas: CANVAS,
+                became_still: true
+            }]
+        );
+        assert!(!activity.is_still(OTHER_CLIENT, CANVAS));
+
+        activity.canvas_was_destroyed(OTHER_CLIENT, CANVAS);
+        assert!(activity.is_still(CLIENT, CANVAS));
         activity.forget_client(CLIENT);
         assert!(!activity.is_still(CLIENT, CANVAS));
     }
