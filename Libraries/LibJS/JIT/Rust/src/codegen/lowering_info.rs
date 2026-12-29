@@ -426,10 +426,10 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain
         },
         // NB: Comparisons and int32 arithmetic take a constant right-hand side as an immediate.
-        // A checked product still needs both operands to check for negative zero.
-        Op::Int32Binary { op: BinaryOp::Mul } => plain.with_immediate(1),
-        // The quotient of a remainder.
-        Op::Int32Binary { op: BinaryOp::Mod } => plain.with_immediate(1).with_temps(1),
+        // Products and remainders still need the operands to check for negative zero.
+        Op::Int32Binary {
+            op: BinaryOp::Mul | BinaryOp::Mod,
+        } => plain.with_immediate(1),
         Op::Int32Binary {
             op: BinaryOp::LeftShift | BinaryOp::RightShift | BinaryOp::UnsignedRightShift,
         }

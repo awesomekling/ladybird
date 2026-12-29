@@ -213,7 +213,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     /// The remainder of int32 values, which exits for a zero divisor and a
-    /// zero remainder of a negative dividend (-0). Needs a temp.
+    /// zero remainder of a negative dividend (-0).
     ///
     /// NB: There is no portable integer division here, so the quotient is
     ///     the truncated double quotient, which is exact for int32 operands:
@@ -221,39 +221,27 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ///     quotient that is not an integer is at least 1 / |rhs| away from
     ///     one.
     ///
-    /// OPTIMIZATION: Nonnegative dividends of positive powers of two (like the sizes of ring buffers and hash
-    ///     tables) take a mask instead. A divisor that is no constant is tested for being one in a few instructions.
+    /// OPTIMIZATION: Remainders by powers of two (like the sizes of ring
+    ///     buffers and hash tables) can use a mask instead of division.
     fn emit_int32_remainder(&mut self, node: NodeId) {
         let (lhs, output) = (self.input(node, 0), self.output(node));
-        let (scratch, quotient) = (self.pinned.scratch, self.temp(node, 0));
         let exit = self.exit_site(node);
         let rhs = self.input_value(node, 1);
-        let (divide, done) = (self.masm.new_label(), self.masm.new_label());
-        match rhs {
-            InputValue::Register(rhs) => {
-                self.masm.sub32_imm(quotient, rhs, 1);
-                self.masm
-                    .branch_test32_register(Condition::NonZero, quotient, rhs, divide);
-                self.masm.branch32_imm(Condition::LessThanOrEqual, rhs, 0, divide);
-                self.masm.branch32_imm(Condition::LessThan, lhs, 0, divide);
-                self.masm.and32(output, lhs, quotient);
-                self.masm.jump(done);
-            }
-            InputValue::Constant(bits) => {
-                let divisor = (bits as u32).cast_signed();
-                if divisor > 0 && divisor.cast_unsigned().is_power_of_two() {
-                    self.masm.branch32_imm(Condition::LessThan, lhs, 0, divide);
-                    self.masm.and32_imm(output, lhs, (divisor - 1).cast_unsigned());
-                    self.masm.jump(done);
-                }
-            }
-        }
-        self.masm.bind(divide);
+        let done = self.masm.new_label();
         let lhs_number = Self::lowering_fpr(0);
-        self.masm.convert_int32_to_double(lhs_number, lhs);
         let rhs_number = match rhs {
             InputValue::Register(rhs) => {
-                self.masm.branch_test32(Condition::Zero, rhs, u32::MAX, exit);
+                let divide = self.masm.new_label();
+                self.masm.branch32_imm(Condition::Equal, rhs, 0, exit);
+                // A single set bit includes INT_MIN, which works too: its mask is INT_MAX.
+                self.masm.sub32_imm(output, rhs, 1);
+                self.masm
+                    .branch_test32_register(Condition::NonZero, output, rhs, divide);
+                self.masm.branch32_imm(Condition::LessThan, lhs, 0, divide);
+                self.masm.and32(output, lhs, output);
+                self.masm.jump(done);
+
+                self.masm.bind(divide);
                 let rhs_number = Self::lowering_fpr(1);
                 self.masm.convert_int32_to_double(rhs_number, rhs);
                 DoubleOperand::Register(rhs_number)
@@ -262,24 +250,35 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 let divisor = (bits as u32).cast_signed();
                 if divisor == 0 {
                     self.masm.jump(exit);
+                    return;
+                }
+                let magnitude = divisor.unsigned_abs();
+                if magnitude.is_power_of_two() {
+                    self.masm.and32_imm(output, lhs, magnitude - 1);
+                    self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
+                    // The mask rounded the quotient down. For negative dividends
+                    // adjust to truncation, or exit for negative zero.
+                    self.masm.branch32_imm(Condition::Equal, output, 0, exit);
+                    self.masm.sub32_imm(output, output, magnitude.cast_signed());
+                    self.masm.bind(done);
+                    return;
                 }
                 DoubleOperand::Constant(f64::from(divisor))
             }
         };
+        self.masm.convert_int32_to_double(lhs_number, lhs);
         self.masm.div_double(lhs_number, lhs_number, rhs_number);
         // The quotient can be 2^31 (INT_MIN / -1), but the remainder always
         // fits in int32, so only the low 32 bits of the product matter.
+        let quotient = self.pinned.scratch;
         self.masm.truncate_double_to_int64(quotient, lhs_number);
         match rhs {
             InputValue::Register(rhs) => self.masm.mul32(quotient, quotient, rhs),
             InputValue::Constant(bits) => self.masm.mul32_imm(quotient, quotient, bits as u32),
         }
-        self.masm.sub32(scratch, lhs, quotient);
-        let nonzero = self.masm.new_label();
-        self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, nonzero);
+        self.masm.sub32(output, lhs, quotient);
+        self.masm.branch32_imm(Condition::NotEqual, output, 0, done);
         self.masm.branch32_imm(Condition::LessThan, lhs, 0, exit);
-        self.masm.bind(nonzero);
-        self.masm.move32(output, scratch);
         self.masm.bind(done);
     }
 

@@ -41,3 +41,19 @@ for (const x of [NaN, Infinity, -Infinity]) {
 if (mod4(11.5) !== 3.5 || modMinusOne(-7.25) !== -0.25 || mod4(Number.MIN_VALUE) !== Number.MIN_VALUE)
     throw new Error("Wrong fraction");
 if (mod4(2 ** 52 + 3) !== 3 || mod4("-5.25") !== -1.25) throw new Error("Wrong remainder");
+
+// With int32 feedback, correct a negative remainder and exit for -0.
+function modMinusEight(x) {
+    return x % -8;
+}
+
+jit.prepare(modMinusEight);
+for (let i = 0; i < 10; ++i) modMinusEight(i);
+jit.compile(modMinusEight);
+
+// CHECK-FUNCTION: modMinusEight
+// CHECK-PASS: frame initialization
+// CHECK: Int32Mod ({{v[0-9]+}}, #i32:-8)
+
+if (modMinusEight(15) !== 7 || modMinusEight(-15) !== -7 || !Object.is(modMinusEight(-16), -0))
+    throw new Error("Wrong int32 remainder");
