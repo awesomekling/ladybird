@@ -278,24 +278,27 @@ fn combine_bounds(graph: &mut Graph, check: NodeId, bounds: &mut ZoneMap<NodeId,
 /// covers the length. Ordinary arrays also need a capacity check.
 fn guard_loop_limit(
     graph: &mut Graph,
+    dominators: &Dominators,
     header: BlockId,
     preheader: BlockId,
     state: FrameStateId,
     block_of: &mut ZoneVec<Option<usize>>,
     replacements: &mut edit::Replacements,
 ) {
-    let [entry, body] = graph.block(header).predecessors[..] else {
+    let [entry, back_edge] = graph.block(header).predecessors[..] else {
         return;
     };
     let Some(test) = graph.int32_branch(header) else {
         return;
     };
-    // Only the true arm of the loop test enters the body, which is also the only back edge.
+    // Every trip around the loop must take the true arm of the test,
+    // even if the body can break before reaching the back edge.
+    let body = test.if_true;
     if entry != preheader
         || test.comparison != Comparison::LessThan
-        || test.if_true != body
         || test.if_false == body
         || graph.block(body).predecessors != [header]
+        || !dominators.dominates(body, back_edge)
     {
         return;
     }
@@ -517,7 +520,15 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         }
         graph.blocks[preheader.index()].body.extend_from_slice(&hoisted);
         if let Some(state) = exit_state.flatten() {
-            guard_loop_limit(graph, loop_.header, preheader, state, &mut block_of, &mut replacements);
+            guard_loop_limit(
+                graph,
+                dominators,
+                loop_.header,
+                preheader,
+                state,
+                &mut block_of,
+                &mut replacements,
+            );
         }
         if let Some(guard) = guard {
             for &object in &guarded {

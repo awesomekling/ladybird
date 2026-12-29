@@ -71,3 +71,51 @@ jit.compile(sumTyped);
 // CHECK-COUNT-0: CheckLoopLimit
 
 if (sumTyped(view) !== 10 || sumTyped(new Int32Array(0)) !== 0) throw new Error("typed array bounds");
+
+// A match exits early. Every path to the increment still passes the loop test.
+function indexOfId(nodes, target) {
+    for (let i = 0; i < nodes.length; ++i) {
+        if (nodes[i].id === target) return i;
+    }
+    return -1;
+}
+
+const nodes = [{ id: 2 }, { id: 4 }, { id: 8 }];
+jit.prepare(indexOfId);
+for (let i = 0; i < 16; ++i) indexOfId(nodes, i & 1 ? 4 : 9);
+jit.compile(indexOfId);
+
+// CHECK-FUNCTION: indexOfId
+// CHECK-PASS: refinement removal
+// CHECK: CheckLoopLimit
+// CHECK: loop:
+// CHECK: BranchInt32LessThan
+// CHECK: LoadElementAt Packed
+// CHECK-COUNT-0: CheckBounds
+
+if (indexOfId(nodes, 8) !== 2 || indexOfId(nodes, 7) !== -1) throw new Error("early exit");
+
+// Here the false arm can also reach the increment. The comparison
+// puts no upper bound on the counter at the back edge.
+function sometimesRead(a, n) {
+    let total = 0;
+    for (let i = 0; ; i = (i + 1) | 0) {
+        if (i < a.length) total = (total + a[i]) | 0;
+        if (i >= n) break;
+    }
+    return total;
+}
+
+const numbers = [1, 2, 3];
+jit.prepare(sometimesRead);
+for (let i = 0; i < 16; ++i) sometimesRead(numbers, i);
+jit.compile(sometimesRead);
+
+// CHECK-FUNCTION: sometimesRead
+// CHECK-PASS: refinement removal
+// CHECK: loop:
+// CHECK: BranchInt32LessThan
+// CHECK: CheckBounds
+// CHECK-COUNT-0: CheckLoopLimit
+
+if (sometimesRead(numbers, 10) !== 6) throw new Error("counter past the end");
