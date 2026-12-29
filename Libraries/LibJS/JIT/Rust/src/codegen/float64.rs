@@ -276,12 +276,46 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    /// Truncate scaled numbers whose range rules out overflow and the slow path.
+    fn try_truncate_scaled_number(&mut self, value: NodeId, input: Fpr, output: Gpr) -> bool {
+        let node = self.graph.node(value);
+        let Op::Float64Binary { op } = node.op else {
+            return false;
+        };
+        let Op::Constant(bits) = self.graph.node(node.inputs[1]).op else {
+            return false;
+        };
+        let scale = f64::from_bits(bits);
+        match self.graph.node(node.inputs[0]).op {
+            // Exclude -1, which could turn INT32_MIN into 2^31.
+            Op::Int32ToFloat64
+                if (op == BinaryOp::Mul && scale.abs() < 1.0) || (op == BinaryOp::Div && scale.abs() > 1.0) =>
+            {
+                self.masm.truncate_double_to_int32(output, input);
+            }
+            // Math.random() is below 1. Scaling by 2^32 is exact, so even at that
+            // upper bound the truncated result fits in the low 32 bits.
+            Op::CallFloat64Function {
+                function: Float64Function::Random,
+            } if op == BinaryOp::Mul && (0.0..=(1u64 << 32) as f64).contains(&scale) => {
+                self.masm.truncate_double_to_int64(output, input);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// ToInt32 of a double or a tagged number. Doubles in the int64 range
     /// truncate to an int64 whose low half it is.
     pub(in crate::codegen) fn emit_number_to_int32(&mut self, node: NodeId) {
         let (input, output) = (self.number_to_int32_input(node), self.output(node));
+        let conversion = self.graph.node(node);
+        let tagged_input = conversion.op == Op::CheckNumberToInt32;
+        if !tagged_input && self.try_truncate_scaled_number(conversion.inputs[0], input, output) {
+            return;
+        }
         let done = self.masm.new_short_label();
-        if self.graph.node(node).op == Op::CheckNumberToInt32 {
+        if tagged_input {
             let exit = self.exit_site(node);
             let tagged = self.input(node, 0);
             self.masm.move32(output, tagged);

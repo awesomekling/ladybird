@@ -1548,8 +1548,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         }
         // fcvtzs saturates and turns NaN into 0, so converting back and
         // comparing catches every inexact case ("ne" includes unordered).
-        self.assembler
-            .convert_to_integer(true, W32, FloatSize::Double, dst, src);
+        self.truncate_double_to_int32(dst, src);
         self.assembler
             .convert_to_float(true, W32, FloatSize::Double, FP_SCRATCH, dst);
         self.assembler.float_compare(FloatSize::Double, FP_SCRATCH, src);
@@ -1562,6 +1561,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.float_to_gpr(FloatSize::Double, VALUE_SCRATCH, src);
         self.assembler.tbnz(VALUE_SCRATCH, 63, fail);
         self.assembler.bind(done);
+    }
+
+    fn truncate_double_to_int32(&mut self, dst: Gpr, src: Fpr) {
+        self.assembler
+            .convert_to_integer(true, W32, FloatSize::Double, dst, src);
     }
 
     fn truncate_double_to_int64(&mut self, dst: Gpr, src: Fpr) {

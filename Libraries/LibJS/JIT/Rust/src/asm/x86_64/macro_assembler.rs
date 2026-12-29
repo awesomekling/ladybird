@@ -1540,13 +1540,17 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             self.assembler.jcc(Cond::NotEqual, fail);
             self.assembler.jcc(Cond::Parity, nan);
         }
-        self.assembler.cvttsd2si(W32, dst, src);
+        self.truncate_double_to_int32(dst, src);
         // Compare all the bits of the round trip, including the sign of zero.
         // CVTSI2SD takes its upper lane from src, so that lane always matches.
         self.assembler.vcvtsi2s(Precision::Double, W32, FP_SCRATCH, src, dst);
         self.assembler.xorpd(FP_SCRATCH, src);
         self.assembler.ptest(FP_SCRATCH, FP_SCRATCH);
         self.assembler.jcc(Cond::NotEqual, fail);
+    }
+
+    fn truncate_double_to_int32(&mut self, dst: Gpr, src: Fpr) {
+        self.assembler.cvttsd2si(W32, dst, src);
     }
 
     fn truncate_double_to_int64(&mut self, dst: Gpr, src: Fpr) {
