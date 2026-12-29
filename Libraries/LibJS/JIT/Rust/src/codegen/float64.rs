@@ -44,7 +44,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let (input, output) = (self.input(node, 0), self.float_output(node));
         let paired = self.paired_number.take();
         let other = self.masm.new_label();
-        let done = paired.unwrap_or_else(|| self.masm.new_short_label());
+        let done = paired.map_or_else(|| self.masm.new_short_label(), |(_, done)| done);
+        let mut ordered = done;
         // Every non-double is a NaN as a double. Ordered doubles skip the int32 conversion,
         // int32 values fall through it, and only the other NaNs need the deferred check.
         let load = self.pending_tagged_load.take();
@@ -66,10 +67,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 let rhs = self.float_output(next);
                 self.masm.move_gpr_to_double(rhs, self.input(next, 0));
                 self.masm.branch_double(DoubleCondition::Ordered, output, rhs, both);
-                self.paired_number = Some(both);
+                // If only the first is ordered, the second is definitely a NaN.
+                ordered = self.masm.new_short_label();
+                self.paired_number = Some((ordered, both));
             }
         }
-        self.masm.branch_double(DoubleCondition::Ordered, output, output, done);
+        self.masm
+            .branch_double(DoubleCondition::Ordered, output, output, ordered);
+        if let Some((convert, _)) = paired {
+            self.masm.bind(convert);
+        }
         if load.is_some() {
             self.masm.move_double_to_gpr(input, output);
         }

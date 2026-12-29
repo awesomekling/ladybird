@@ -443,8 +443,8 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     /// next CheckNumber or CheckInt32 to read directly.
     pending_tagged_load: Option<Address>,
     /// Two adjacent CheckNumber nodes can share a test for two ordered doubles.
-    /// The first has already loaded both doubles and branches past the second.
-    paired_number: Option<Label>,
+    /// The first can branch to the second's conversion or past it.
+    paired_number: Option<(Label, Label)>,
     /// The target of the branch on the result of the cache probe being
     /// emitted, which the probe branches to itself where it finds nothing
     /// (see `fused_probe_branch()`).
