@@ -32,6 +32,27 @@ jit.compile(escapes);
 // CHECK: InitializeNamed +0 ([[OBJECT]],
 // CHECK: Return ([[OBJECT]])
 
+// Exiting at the subtraction must recreate the point, including its
+// double, int32 and boolean properties, from the unboxed values.
+function adjusted(x, y, z) {
+    const point = { x: x * 0.25, y: y + 1, above: x > y };
+    return z - 1 + point.x + point.y + (point.above ? 2 : 0);
+}
+jit.prepare(adjusted);
+for (let i = 0; i < 32; ++i) adjusted(i, i & 7, 3);
+jit.compile(adjusted);
+if (adjusted(3, 2, 7.5) !== 12.25) throw new Error("wrong point on exit");
+
+// CHECK-FUNCTION: adjusted
+// CHECK-PASS: frame initialization
+// CHECK: Float64Mul
+// CHECK-NOT: BoxFloat64
+// CHECK: Int32Add
+// CHECK-NOT: BoxInt32
+// CHECK: Int32GreaterThan
+// CHECK-NOT: BoxBool
+// CHECK: Int32Sub
+
 // An object held by one that does not escape is allocated when a loop merges the property that holds it: frame states
 // in the loop describe the outer object with the inner one as a value.
 

@@ -13,7 +13,9 @@
 //! which dominates its boxing and thus the exit, and dead code elimination
 //! removes the boxing.
 
+use super::edit::Replacements;
 use crate::ir::BinaryOp;
+use crate::ir::Block;
 use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::Node;
@@ -26,6 +28,28 @@ fn can_unbox_for_exit(op: &Op) -> bool {
     // Widening a signed int32 to a double is exact. An exit can box
     // the integer directly, just as BoxFloat64 would.
     matches!(op, Op::BoxInt32 | Op::BoxFloat64 | Op::BoxBool | Op::Int32ToFloat64)
+}
+
+/// A store to a replaced object may have been the last use of a
+/// boxing outside frame states. Virtual object properties are exit
+/// values too, so both can refer to its input instead.
+pub(super) fn unbox_virtual_properties(graph: &mut Graph, work: &Zone) {
+    let used = work.alloc_slice_fill(graph.nodes.len(), false);
+    for node in graph.blocks.iter().flat_map(Block::nodes) {
+        for &input in &graph.node(node).inputs {
+            used[input.index()] = true;
+        }
+    }
+    let mut replacements = Replacements::new(graph, work);
+    for block in &graph.blocks {
+        for &node in &block.body {
+            let data = graph.node(node);
+            if !used[node.index()] && can_unbox_for_exit(&data.op) {
+                replacements.replace(node, data.inputs[0]);
+            }
+        }
+    }
+    replacements.apply(graph);
 }
 
 /// Only one input can make an increment, decrement or absolute value

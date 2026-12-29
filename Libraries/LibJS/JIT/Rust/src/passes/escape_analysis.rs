@@ -479,6 +479,9 @@ pub fn run(graph: &mut Graph, work: &Zone, steps: &mut [Zone; 2]) -> bool {
             }
         }
     }
+    if graph.has_virtual_objects {
+        super::exit_unboxing::unbox_virtual_properties(graph, work);
+    }
     resolve_legacy_arguments_guards(graph, work);
     changed
 }
