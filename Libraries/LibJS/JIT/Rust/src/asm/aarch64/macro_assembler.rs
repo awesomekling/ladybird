@@ -887,6 +887,10 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.add(W32, dst, lhs, rhs, Shift::Lsl, 0);
     }
 
+    fn add32_scaled(&mut self, dst: Gpr, base: Gpr, index: Gpr, scale: Scale) {
+        self.assembler.add(W32, dst, base, index, Shift::Lsl, scale.log2());
+    }
+
     fn add32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: i32) {
         self.arithmetic_imm(ArithmeticOp::Add, W32, dst, lhs, i64::from(imm));
     }

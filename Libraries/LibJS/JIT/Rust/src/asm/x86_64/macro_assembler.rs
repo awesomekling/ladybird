@@ -695,6 +695,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.add(W32, dst, lhs, rhs);
     }
 
+    fn add32_scaled(&mut self, dst: Gpr, base: Gpr, index: Gpr, scale: Scale) {
+        self.assembler.lea(W32, dst, &Address::indexed(base, index, scale, 0));
+    }
+
+    fn add32_scaled_imm(&mut self, dst: Gpr, base: i32, index: Gpr, scale: Scale) {
+        self.assembler.lea_scaled(W32, dst, index, scale, base);
+    }
+
     fn add32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: i32) {
         if dst == lhs {
             self.assembler.add_ri(W32, dst, imm);
@@ -863,8 +871,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         // OPTIMIZATION: LEA takes the place of a move and a shift, but is longer than a shift alone.
         match amount {
             1 if dst != src => self.add(W32, dst, src, src),
-            2 if dst != src => self.assembler.lea_scaled(W32, dst, src, Scale::Four),
-            3 if dst != src => self.assembler.lea_scaled(W32, dst, src, Scale::Eight),
+            2 if dst != src => self.assembler.lea_scaled(W32, dst, src, Scale::Four, 0),
+            3 if dst != src => self.assembler.lea_scaled(W32, dst, src, Scale::Eight, 0),
             _ => self.shift_imm(ShiftOp::Shl, W32, dst, src, amount),
         }
     }

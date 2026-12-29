@@ -103,9 +103,9 @@ fn memory_operands() {
         "movsxd rax, dword ptr [rcx]" => |a| a.movsxd_rm(RAX, &base(RCX, 0));
         "lea rax, [rbx+rcx*8+0x10]" => |a| a.lea(W64, RAX, &indexed(RBX, RCX, Scale::Eight, 0x10));
         "lea eax, [rbx+5]" => |a| a.lea(W32, RAX, &base(RBX, 5));
-        "lea eax, [rcx*4]" => |a| a.lea_scaled(W32, RAX, RCX, Scale::Four);
-        "lea r9d, [r13*8]" => |a| a.lea_scaled(W32, R9, R13, Scale::Eight);
-        "lea r9, [rbp*2]" => |a| a.lea_scaled(W64, R9, RBP, Scale::Two);
+        "lea eax, [rcx*4]" => |a| a.lea_scaled(W32, RAX, RCX, Scale::Four, 0);
+        "lea r9d, [r13*8]" => |a| a.lea_scaled(W32, R9, R13, Scale::Eight, 0);
+        "lea r9, [rbp*2]" => |a| a.lea_scaled(W64, R9, RBP, Scale::Two, 0);
         "lea r12, [rsp-8]" => |a| a.lea(W64, R12, &base(RSP, -8));
     });
     // [rbp] and [r13] need an explicit zero displacement.
@@ -535,6 +535,8 @@ mod macro_assembler {
     fn operations_are_legalized() {
         assert_encodings!(MacroAssembler, disassembler::x86_64, {
             "add rax, rbx" => |m| m.add64(RAX, RBX, RAX);
+            "lea ecx, [rdx+rsi*4]" => |m| m.add32_scaled(RCX, RDX, RSI, Scale::Four);
+            "lea ecx, [rsi*8-0x10]" => |m| m.add32_scaled_imm(RCX, -16, RSI, Scale::Eight);
             "lea ecx, [rdx+rsi]" => |m| m.add32(RCX, RDX, RSI);
             "lea rcx, [rsi+r13]" => |m| m.add64(RCX, R13, RSI);
             "lea rcx, [rsp+rsi]" => |m| m.add64(RCX, RSI, RSP);

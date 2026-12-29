@@ -16,6 +16,9 @@
 //!
 //! A branch on the result of a bitwise AND can test the bits directly,
 //! without computing the masked value into a register.
+//!
+//! A wrapping add of a value shifted left by 1, 2 or 3 bits is one
+//! instruction on both targets. A checked add must still detect overflow.
 
 use super::branch_fusion::count_uses;
 use super::edit;
@@ -85,6 +88,27 @@ fn fuse_bit_test(graph: &mut Graph, and: NodeId, branch: NodeId) -> bool {
     true
 }
 
+fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
+    let inputs = &graph.node(scaled).inputs;
+    let Some(amount) = graph.int32_constant(inputs[1]) else {
+        return false;
+    };
+    let shift = (amount & 31) as u8;
+    if !(1..=3).contains(&shift) {
+        return false;
+    }
+    let index = inputs[0];
+    let data = &mut graph.nodes[add.index()];
+    let base = match data.inputs[..] {
+        [lhs, rhs] if lhs == scaled => rhs,
+        [lhs, rhs] if rhs == scaled => lhs,
+        _ => return false,
+    };
+    data.op = Op::Int32ScaledAdd { shift };
+    data.inputs.assign(&[index, base]);
+    true
+}
+
 pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
@@ -93,16 +117,27 @@ pub fn run(graph: &mut Graph, work: &Zone) {
         for position in 0..graph.blocks[index].body.len() {
             let block = &graph.blocks[index];
             let input = block.body[position];
-            let next = block.body.get(position + 1).copied();
-            let fuse = match graph.node(input).op {
-                Op::Uint32Min => fuse_bounds,
-                Op::Int32Binary {
-                    op: BinaryOp::BitwiseAnd,
-                } if next.is_none() => fuse_bit_test,
-                _ => continue,
-            };
-            let Some(user) = next.or(block.control) else {
+            let Some(user) = block.body.get(position + 1).copied().or(block.control) else {
                 continue;
+            };
+            let fuse = match (&graph.node(input).op, &graph.node(user).op) {
+                (Op::Uint32Min, _) => fuse_bounds,
+                (
+                    Op::Int32Binary {
+                        op: BinaryOp::LeftShift,
+                    },
+                    Op::Int32WrappingBinary { op: BinaryOp::Add },
+                ) => fuse_scaled_add,
+                (
+                    Op::Int32Binary {
+                        op: BinaryOp::BitwiseAnd,
+                    },
+                    Op::Branch {
+                        condition: BranchCondition::Int32(_),
+                        ..
+                    },
+                ) => fuse_bit_test,
+                _ => continue,
             };
             let (uses, removed) =
                 tables.get_or_insert_with(|| (count_uses(graph, work), ZoneBitSet::new_in(graph.nodes.len(), work)));

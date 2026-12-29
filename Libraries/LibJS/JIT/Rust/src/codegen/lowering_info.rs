@@ -159,7 +159,7 @@ pub enum OutputConstraint {
 pub enum InPlace {
     Never,
     FirstInput,
-    /// Input 0 or input 1: the operation is commutative.
+    /// The output can overwrite either input, as for a commutative operation or a scaled add.
     EitherInput,
 }
 
@@ -452,7 +452,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         }
         | Op::Int32WrappingBinary {
             op: BinaryOp::Add | BinaryOp::Mul,
-        } => LoweringInfo {
+        }
+        | Op::Int32ScaledAdd { .. } => LoweringInfo {
             in_place: InPlace::EitherInput,
             ..plain.with_immediate(1)
         },
@@ -686,6 +687,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::Int32CountLeadingZeros
             | Op::Int32Max
             | Op::Int32Min
+            | Op::Int32ScaledAdd { .. }
             | Op::Int32WrappingBinary { .. }
             | Op::LoadDataViewValue { .. }
             | Op::LoadElementAt { .. }

@@ -836,6 +836,10 @@ define_ops! {
         Int32WrappingBinary {
             op: BinaryOp,
         },
+        /// The low 32 bits of `(input 0 << shift) + input 1` for two int32s and a shift of 1, 2 or 3.
+        Int32ScaledAdd {
+            shift: u8,
+        },
         /// `input 0 comparison input 1` of two `Repr::Int32` inputs, as a
         /// `Repr::Bool`. Equalities and inequalities are strict and loose alike.
         Int32Compare {

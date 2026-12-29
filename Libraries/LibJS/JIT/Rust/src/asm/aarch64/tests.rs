@@ -882,6 +882,7 @@ mod macro_assembler {
             "frintz d0, d1" => |m| m.trunc_double(D0, D1);
             "clz w0, w1" => |m| m.count_leading_zeros32(X0, X1);
             "fcvt s0, d1; fcvt d0, s0" => |m| m.round_double_to_float(D0, D1);
+            "add w0, w1, w2, lsl #0x2" => |m| m.add32_scaled(X0, X1, X2, Scale::Four);
             "rev w0, w1" => |m| m.byte_swap32(X0, X1);
             "rev w30, w30" => |m| m.byte_swap32(X30, X30);
             "mov w0, w1; movk x0, #0x7ffa, lsl #0x30" => |m| m.zero_extend32_with_high16(X0, X1, 0x7ffa);

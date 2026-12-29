@@ -248,6 +248,12 @@ pub trait PortableMacroAssembler: Sized {
 
     // Integer arithmetic and logic.
     fn add32(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
+    /// The low 32 bits of `base + index * scale`.
+    fn add32_scaled(&mut self, dst: Gpr, base: Gpr, index: Gpr, scale: Scale);
+    fn add32_scaled_imm(&mut self, dst: Gpr, base: i32, index: Gpr, scale: Scale) {
+        self.shl32_imm(dst, index, scale.log2());
+        self.add32_imm(dst, dst, base);
+    }
     fn add32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: i32);
     fn add64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn add64_imm(&mut self, dst: Gpr, lhs: Gpr, imm: i64);

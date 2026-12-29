@@ -242,6 +242,7 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
         }
         Op::Int32Binary { op } => inputs.after(f, format_args!("Int32{op:?}")),
         Op::Int32WrappingBinary { op } => inputs.after(f, format_args!("Int32Wrapping{op:?}")),
+        Op::Int32ScaledAdd { shift } => inputs.after(f, format_args!("Int32ScaledAdd {shift}")),
         Op::Int32Compare { comparison } => inputs.after(f, format_args!("Int32{comparison:?}")),
         Op::StrictlyEquals { equal: true } => inputs.after(f, format_args!("StrictlyEquals")),
         Op::StrictlyEquals { equal: false } => inputs.after(f, format_args!("StrictlyInequals")),

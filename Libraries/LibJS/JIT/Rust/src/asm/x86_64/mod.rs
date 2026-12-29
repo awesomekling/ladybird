@@ -669,13 +669,14 @@ impl<'a> Assembler<'a> {
         self.op_rm(width, &[0x8d], dst.0, address);
     }
 
-    /// `lea dst, [index * scale]`.
-    pub fn lea_scaled(&mut self, width: Width, dst: Gpr, index: Gpr, scale: Scale) {
+    /// `lea dst, [index * scale + displacement]`.
+    pub fn lea_scaled(&mut self, width: Width, dst: Gpr, index: Gpr, scale: Scale, displacement: i32) {
         assert_ne!(index.0, 4, "rsp cannot be an index register");
         let rex = 0x40 | (u8::from(width == Width::W64) << 3) | ((dst.0 >> 3) << 2) | ((index.0 >> 3) << 1);
         // NB: Without a base, the operand always has a disp32.
         let sib = (scale.log2() << 6) | ((index.0 & 7) << 3) | 0b101;
-        let instruction = [rex, 0x8d, ((dst.0 & 7) << 3) | 0b100, sib, 0, 0, 0, 0];
+        let mut instruction = [rex, 0x8d, ((dst.0 & 7) << 3) | 0b100, sib, 0, 0, 0, 0];
+        instruction[4..].copy_from_slice(&displacement.to_le_bytes());
         self.buffer.emit_bytes(&instruction[usize::from(rex == 0x40)..]);
     }
 

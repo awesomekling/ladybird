@@ -406,7 +406,9 @@ impl Op<'_> {
                     info
                 }
             }
-            Op::Int32WrappingBinary { .. } | Op::Int32Compare { .. } => OpInfo::pure(I::INT32_2),
+            Op::Int32WrappingBinary { .. } | Op::Int32ScaledAdd { .. } | Op::Int32Compare { .. } => {
+                OpInfo::pure(I::INT32_2)
+            }
             Op::TaggedEquals { .. } | Op::SameValue | Op::StrictlyEquals { .. } => OpInfo::pure(I::TAGGED_2),
             // NB: The elements kind of a typed array never changes.
             Op::CheckElements {
