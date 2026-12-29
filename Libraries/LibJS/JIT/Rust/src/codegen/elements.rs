@@ -336,6 +336,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    pub(super) fn emit_store_boxed_double_element(&mut self, node: NodeId) {
+        let slot = self.element_address(node, self.pinned.scratch, ElementsKind::Packed);
+        self.store_boxed_double_in_cell(slot, node, 2);
+    }
+
     /// A `StoreElementAt` node.
     pub(super) fn emit_store_element_at(&mut self, node: NodeId, kind: ElementsKind) {
         let scratch = self.pinned.scratch;

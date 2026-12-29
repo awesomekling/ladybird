@@ -994,6 +994,9 @@ define_ops! {
         StoreElementAt {
             kind: ElementsKind,
         },
+        /// A packed or holey `StoreElementAt` that boxes its `Repr::Float64`
+        /// input 2 directly into the element slot.
+        StoreBoxedDoubleElement,
         /// Like `LoadElementAt` and `StoreElementAt`, with the address
         /// computed from input 1 according to `offset`.
         LoadElementAtOffset {

@@ -452,6 +452,10 @@ impl Op<'_> {
                     .with_properties(P::reading(kind.locations()))
             }
             // NB: Stores within the bounds change no element count.
+            Op::StoreBoxedDoubleElement => {
+                OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer]))
+                    .with_properties(P::writing(Locations::ELEMENTS))
+            }
             Op::StoreElementAt { kind } | Op::StoreElementAtOffset { kind, .. } => {
                 let inputs = match kind.stored_repr() {
                     Repr::Float64 => I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Float64, Repr::Pointer]),
@@ -856,7 +860,9 @@ impl Op<'_> {
                 ElementsKind::Packed | ElementsKind::Holey => Op::LoadElementsStorage,
                 ElementsKind::TypedArray(_) => Op::TypedArrayDataAddress,
             }),
-            Op::LoadElementsCapacity | Op::AppendElement | Op::PopElement => Some(Op::LoadElementsStorage),
+            Op::LoadElementsCapacity | Op::AppendElement | Op::PopElement | Op::StoreBoxedDoubleElement => {
+                Some(Op::LoadElementsStorage)
+            }
             Op::LoadDataViewValue { .. } | Op::StoreDataViewValue { .. } | Op::AtomicsAccess { .. } => {
                 Some(Op::TypedArrayDataAddress)
             }

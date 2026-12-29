@@ -14,6 +14,7 @@ use crate::asm::Fpr;
 use crate::asm::Gpr;
 use crate::asm::Label;
 use crate::asm::PortableMacroAssembler;
+use crate::asm::StoreAddress;
 use crate::ir::NodeId;
 use crate::ir::value;
 
@@ -168,10 +169,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Boxes a double the way `JS::Value(double)` does: as an int32 if it is
     /// one (but not -0), and with NaN canonicalized.
     pub(super) fn box_number(&mut self, dst: Gpr, number: Fpr) {
-        self.box_double(dst, number, false);
+        self.box_double(dst, number, false, None);
     }
 
-    pub(super) fn box_double(&mut self, dst: Gpr, number: Fpr, rounded: bool) {
+    pub(super) fn box_double(&mut self, dst: Gpr, number: Fpr, rounded: bool, slot: Option<&StoreAddress>) {
         let (not_int32, nan, done) = (
             self.masm.new_short_label(),
             self.masm.new_short_label(),
@@ -185,12 +186,23 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 .branch_convert_double_to_int32_or_nan(dst, number, not_int32, nan);
         }
         self.masm.xor64_imm_of_u48(dst, dst, value::tagged(value::INT32_TAG));
+        if let Some(slot) = slot {
+            self.masm.store64(slot, dst);
+        }
         self.masm.jump(done);
         self.masm.bind(nan);
-        self.masm.move_imm64(dst, value::CANONICAL_NAN);
+        if let Some(slot) = slot {
+            self.masm.store_imm64(slot, value::CANONICAL_NAN);
+        } else {
+            self.masm.move_imm64(dst, value::CANONICAL_NAN);
+        }
         self.masm.jump(done);
         self.masm.bind(not_int32);
-        self.masm.move_double_to_gpr(dst, number);
+        if let Some(slot) = slot {
+            self.masm.store_double(slot, number);
+        } else {
+            self.masm.move_double_to_gpr(dst, number);
+        }
         self.masm.bind(done);
     }
 

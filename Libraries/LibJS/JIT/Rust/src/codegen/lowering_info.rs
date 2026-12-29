@@ -486,6 +486,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             },
             ..plain.with_immediate(1).keeping_owner_alive(2)
         },
+        Op::StoreBoxedDoubleElement => plain.with_immediate(1).with_temps(1).keeping_owner_alive(3),
         // A clamping store needs a temporary for the element address.
         Op::StoreElementAt { kind } | Op::StoreElementAtOffset { kind, .. } => plain
             .with_immediate(1)

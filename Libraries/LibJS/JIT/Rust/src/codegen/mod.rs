@@ -2148,6 +2148,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::StoreElementAt { kind } | Op::StoreElementAtOffset { kind, .. } => {
                 self.emit_store_element_at(node_id, *kind);
             }
+            Op::StoreBoxedDoubleElement => self.emit_store_boxed_double_element(node_id),
             Op::LoadDataViewValue { element } => self.emit_load_data_view_value(node_id, *element),
             Op::LoadAtomicTypedArrayLength => self.emit_load_atomic_typed_array_length(node_id),
             Op::LoadAtomicTypedArrayDataOffset => self.emit_load_atomic_typed_array_data_offset(node_id),

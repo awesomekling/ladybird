@@ -14,12 +14,12 @@
 //! removes the boxing.
 
 use crate::ir::BinaryOp;
+use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::Node;
 use crate::ir::Op;
 use crate::ir::value;
 use ak::Zone;
-use ak::ZoneBitSet;
 use ak::ZoneVec;
 
 fn is_boxing(op: &Op) -> bool {
@@ -46,28 +46,54 @@ fn input_on_overflow(graph: &Graph, node: &Node) -> Option<i32> {
 pub fn run(graph: &mut Graph, work: &Zone) {
     // NB: Boxings that other nodes use stay in frame states, where they
     //     cost nothing more than the unboxed value would.
-    let mut used = ZoneBitSet::new_in(graph.nodes.len(), work);
+    let used = work.alloc_slice_fill(graph.nodes.len(), false);
     let mut overflows = ZoneVec::new_in(work);
+    let mut stores = ZoneVec::new_in(work);
     for block in &graph.blocks {
+        let mut last_box = None;
         for node in block.nodes() {
             let data = graph.node(node);
-            if let Some(frame) = data.frame_state
-                && !graph.stress_exits
-                && let Some(limit) = input_on_overflow(graph, data)
-            {
-                overflows.push((node, frame, data.inputs[0], limit));
+            if let Some(frame) = data.frame_state {
+                if !graph.stress_exits
+                    && let Some(limit) = input_on_overflow(graph, data)
+                {
+                    overflows.push((node, frame, data.inputs[0], limit));
+                }
+            } else {
+                match data.op {
+                    Op::BoxFloat64 => last_box = Some(node),
+                    Op::StoreElementAt {
+                        kind: ElementsKind::Packed | ElementsKind::Holey,
+                    } if last_box == Some(data.inputs[2]) => {
+                        // Only the stored value can be a boxing. Let one store in the
+                        // same block do the boxing unless another node also needs it.
+                        last_box = None;
+                        stores.push(node);
+                        continue;
+                    }
+                    _ => {}
+                }
             }
             for input in &data.inputs {
-                used.insert(input.index());
+                used[input.index()] = true;
             }
         }
     }
+    for &store in &stores {
+        let boxed = graph.node(store).inputs[2];
+        if !used[boxed.index()] {
+            let number = graph.node(boxed).inputs[0];
+            let data = &mut graph.nodes[store.index()];
+            data.op = Op::StoreBoxedDoubleElement;
+            data.inputs[2] = number;
+        }
+    }
+
     let nodes = &graph.nodes;
     for frame_state in &mut graph.frame_states {
         for (_, value) in &mut frame_state.values {
-            let node = &nodes[value.index()];
-            if is_boxing(&node.op) && !used.contains(value.index()) {
-                *value = node.inputs[0];
+            if !used[value.index()] && is_boxing(&nodes[value.index()].op) {
+                *value = nodes[value.index()].inputs[0];
             }
         }
     }

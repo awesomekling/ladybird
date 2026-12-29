@@ -66,6 +66,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    pub(super) fn store_boxed_double_in_cell(&mut self, slot: Address, node: NodeId, index: usize) {
+        // A boxed number is never a cell.
+        let address = StoreAddress::with_barrier(slot, TakesBarrier);
+        let number = self.float_input(node, index);
+        self.box_double(
+            self.temp(node, 0),
+            number,
+            self.input_has_no_fraction(node, index),
+            Some(&address),
+        );
+    }
+
     fn is_known_cell(&self, input: NodeId) -> bool {
         let is_cell = |id| {
             self.graph

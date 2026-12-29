@@ -71,10 +71,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.branch_on_base_tag_bits(Condition::NotEqual, scratch, yes);
     }
 
-    pub(super) fn input_has_no_fraction(&self, node: NodeId) -> bool {
+    pub(super) fn input_has_no_fraction(&self, node: NodeId, index: usize) -> bool {
         use Float64UnaryOp::*;
         matches!(
-            self.graph.node(self.graph.node(node).inputs[0]).op,
+            self.graph.node(self.graph.node(node).inputs[index]).op,
             Op::Float64Unary {
                 op: Floor | Ceil | Round | Trunc | Sign
             } | Op::Int32ToFloat64
@@ -85,7 +85,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `BoxFloat64`: the tagged number of a double.
     pub(in crate::codegen) fn emit_box_float64(&mut self, node: NodeId) {
         let (input, output) = (self.float_input(node, 0), self.output(node));
-        self.box_double(output, input, self.input_has_no_fraction(node));
+        self.box_double(output, input, self.input_has_no_fraction(node, 0), None);
     }
 
     /// `Float64Unary`: `op` of a double. Floor, ceil and trunc are machine
