@@ -2398,7 +2398,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::StoreNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
-                let storage = self.temp(node_id, 0);
+                let storage = self.pinned.scratch;
                 let slot = self.named_property_address(storage, *offset)?;
                 let cell = self.cell_address_of(node_id, storage, 2);
                 let storage_field = Address::new(cell, self.runtime.offsets.object_named_properties as i32);
@@ -2833,11 +2833,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     fn emit_add_named(&mut self, node_id: NodeId, offset: u32, shape: CellId) -> Result<(), CompileFailure> {
         // NB: Nothing can collect garbage between giving the object
         //     the shape with the property and storing its value.
-        let storage = self.temp(node_id, 0);
-        let cell = self.cell_address_of(node_id, storage, 2);
+        let cell = self.input(node_id, 2);
         let offsets = self.runtime.offsets;
         let shape_field = Address::new(cell, offsets.object_shape as i32);
         self.store_constant_compressed_cell_in_cell(&shape_field, shape.compressed());
+        let storage = self.pinned.scratch;
         self.masm
             .load64(storage, &Address::new(cell, offsets.object_named_properties as i32));
         let slot = self.named_property_address(storage, offset)?;

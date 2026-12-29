@@ -507,8 +507,6 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckNotHole | Op::CheckInitialized | Op::CellAddress | Op::CheckElements { .. } | Op::CheckArray => plain,
         // The heap and a value.
         Op::AllocateObject { .. } => plain.with_temps(2).saving_registers(),
-        // The object's property storage.
-        Op::InitializeNamed { .. } => plain.with_immediate(1).with_object_address(2),
         // The element storage and a value.
         Op::AllocateArray { .. } => plain.with_temps(2).saving_registers(),
         // The array's elements.
@@ -540,9 +538,15 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckAccessorFunction { .. } => plain.with_object_address(1).with_temps(1),
         Op::LoadDirectGetter { .. } => plain.with_temps(1),
         Op::ProbeDirectIndexedGetter { .. } => plain.with_temps(2),
-        Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => plain.with_object_address(1),
-        // The object's property storage.
-        Op::AddNamed { .. } | Op::StoreNamed { .. } => plain.with_immediate(1).with_object_address(2).with_temps(1),
+        // The property storage address can overwrite the object address on its last use.
+        Op::LoadAccessorFunction { .. } | Op::LoadNamed { .. } => LoweringInfo {
+            in_place: InPlace::EitherInput,
+            ..plain.with_object_address(1)
+        },
+        // The object's property storage goes in the scratch register.
+        Op::InitializeNamed { .. } | Op::AddNamed { .. } | Op::StoreNamed { .. } => {
+            plain.with_immediate(1).with_object_address(2)
+        }
         Op::Jump { .. } => plain,
         Op::Branch { condition, .. } => branch_lowering_info(*condition, plain),
         Op::BranchTruthy { .. } | Op::BranchOnPc { .. } => plain,
