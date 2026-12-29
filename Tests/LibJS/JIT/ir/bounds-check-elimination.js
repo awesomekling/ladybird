@@ -24,7 +24,7 @@ jit.compile(fill);
 // CHECK-NOT: CheckBounds
 // CHECK: StoreElementAt
 
-// The first two accesses cover the offsets in between, even for wrapping additions.
+// Check the whole span at the first access, even for wrapping additions.
 function inside(i) {
     i |= 0;
     return (heap[i] + heap[(i + 3) | 0] + heap[(i + 1) | 0] + heap[(i + 2) | 0]) | 0;
@@ -45,18 +45,37 @@ jit.compile(inside);
 jit.compile(below);
 heap.set([1, 2, 4, 8], 4092);
 if (inside(4092) !== 15 || !Number.isNaN(below(-1))) throw new Error("wrong range");
+if (inside(4093) !== 0 || inside(-1) !== 0) throw new Error("outside the span");
 
 // CHECK-FUNCTION: inside
 // CHECK-PASS: bounds check elimination
-// CHECK: CheckBounds
-// CHECK: CheckBounds
-// CHECK-NOT: CheckBounds
-// CHECK: Return
+// CHECK: CheckBounds ({{v[0-9]+}}, #i32:4093)
+// CHECK-COUNT-1: CheckBounds
 
 // CHECK-FUNCTION: below
 // CHECK-PASS: bounds check elimination
 // CHECK: CheckBounds
 // CHECK: CheckBounds
+
+// Use the tighter count even across different views. If the second
+// access misses, resume before the first one and update exactly once.
+const small = new Int32Array(17);
+function updateThenRead(i) {
+    i |= 0;
+    heap[i] = (heap[i] + 1) | 0;
+    return small[(i + 2) | 0];
+}
+jit.prepare(updateThenRead);
+for (let i = 0; i < 10; ++i) updateThenRead(i);
+jit.compile(updateThenRead);
+if (updateThenRead(14) !== 0 || updateThenRead(15) !== undefined || heap[15] !== 1) throw new Error("wrong update");
+
+// CHECK-FUNCTION: updateThenRead
+// CHECK-PASS: bounds check elimination
+// CHECK: CheckBounds ({{v[0-9]+}}, #i32:15)
+// CHECK: StoreElementAt
+// CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(8)
+// CHECK-COUNT-1: CheckBounds
 
 // A bound on a shifted index covers the whole group of bytes, even
 // when the first byte isn't aligned. The last access is in a successor.
@@ -89,7 +108,9 @@ if (separatePaths(4095 * 4) !== undefined) throw new Error("missing bounds check
 
 // CHECK-FUNCTION: byteOffsets
 // CHECK-PASS: bounds check elimination
-// CHECK-COUNT-2: CheckBounds
+// CHECK: CheckBounds ({{v[0-9]+}}, #i32:4093)
+// CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(12)
+// CHECK-COUNT-1: CheckBounds
 
 // CHECK-FUNCTION: belowBytes
 // CHECK-PASS: bounds check elimination
@@ -97,4 +118,4 @@ if (separatePaths(4095 * 4) !== undefined) throw new Error("missing bounds check
 
 // CHECK-FUNCTION: separatePaths
 // CHECK-PASS: bounds check elimination
-// CHECK-COUNT-3: CheckBounds
+// CHECK-COUNT-2: CheckBounds

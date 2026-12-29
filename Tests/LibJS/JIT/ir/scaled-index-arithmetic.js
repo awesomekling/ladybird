@@ -60,8 +60,8 @@ if (aligned(7) !== 8 || unaligned(7) !== 5 || overflow(4) !== -536870910) throw 
 // CHECK-PASS: bounds check elimination
 // CHECK-COUNT-2: Int32RightShift
 
-// Both endpoints of each span must still be checked. The access in
-// between can use a displacement from the first checked index.
+// One check covers both endpoints at nonnegative offsets. The access
+// in between can use a displacement from the first checked index.
 function shifted(i) {
     i |= 0;
     const sum = heap[i >> 2] + heap[(i + 16) >> 2];
@@ -92,7 +92,9 @@ if (shifted(16384) !== undefined || backwards(0) !== 0) throw new Error("missing
 // CHECK-FUNCTION: shifted
 // CHECK-PASS: frame initialization
 // CHECK: [[INDEX:v[0-9]+]]:int32 = Int32RightShift
-// CHECK-COUNT-2: CheckBounds
+// CHECK: CheckBounds ([[INDEX]], #i32:4092)
+// CHECK-COUNT-1: CheckBounds
+// CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(16) ({{v[0-9]+}}, [[INDEX]],
 // CHECK: LoadElementAtOffset TypedArray(Int32) IndexPlusBytes(12) ({{v[0-9]+}}, [[INDEX]],
 // CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(12) ({{v[0-9]+}}, [[INDEX]],
 

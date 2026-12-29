@@ -773,14 +773,16 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut bounded: Bounds = ZoneMap::new_in(work);
     let mut previous = None;
     let mut displaced = None;
-    for (index, block) in graph.blocks.iter().enumerate() {
+    for index in 0..graph.blocks.len() {
         let block_id = BlockId::from_index(index);
         record_comparison(graph, block_id, &mut bounded, work);
-        for phi in &block.phis {
+        for phi in &graph.blocks[index].phis {
             phi_blocks.insert(*phi, block_id);
         }
-        for (position, node) in block.body.iter().enumerate() {
-            let check = graph.node(*node);
+        let mut last_check: Option<(NodeId, NodeId, i32)> = None;
+        for position in 0..graph.blocks[index].body.len() {
+            let node = graph.blocks[index].body[position];
+            let check = graph.node(node);
             if bounds_index(&check.op) {
                 let input = graph.unrefined(check.inputs[0]);
                 bounded.entry(input).or_insert_with(|| ZoneVec::new_in(work)).push((
@@ -791,24 +793,40 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 if check.op == Op::CheckBounds
                     && let Some(count) = graph.int32_constant(check.inputs[1])
                 {
-                    if already_checked(graph, dominators, &mut previous, block_id, input, count) {
-                        passing.push(*node);
-                        // A passing check of i + k can use [i * size + k * size]
-                        // if i itself is nonnegative. Then zero-extending both
-                        // indices preserves their difference. For (x + k) >> s
-                        // use the checked x >> s from shifted_offset().
-                        displaced = match scaled.last() {
-                            Some(&(shift, base, offset)) if shift == input => Some((*node, base, offset)),
-                            _ if previous.is_some_and(|last| last.range.min >= 0) => {
-                                let (base, offset) = base_and_offset(graph, input);
-                                (offset != 0).then_some((*node, base, offset))
-                            }
-                            _ => None,
-                        };
+                    let covered = already_checked(graph, dominators, &mut previous, block_id, input, count);
+                    let shifted = scaled
+                        .last()
+                        .and_then(|&(shift, base, offset)| (shift == input).then_some((base, offset)));
+                    let (base, offset) = shifted.unwrap_or_else(|| base_and_offset(graph, input));
+                    // In one block, checking i < count - k (unsigned) covers
+                    // both i and i + k. With 0 < k < count the addition cannot
+                    // wrap on the passing path, even for wrapping arithmetic.
+                    if let Some((first, index, limit)) = last_check
+                        && base == index
+                        && offset > 0
+                        && offset < i64::from(count)
+                    {
+                        let needed = count - offset as i32;
+                        if needed < limit {
+                            let bound = graph.typed_constant(needed as u64, Repr::Int32);
+                            graph.nodes[first.index()].inputs[1] = bound;
+                            last_check = Some((first, base, needed));
+                        }
+                        passing.push(node);
+                        displaced = Some((node, base, offset));
+                    } else if covered {
+                        passing.push(node);
+                        // Zero-extending both indices preserves their difference
+                        // when the checked base is nonnegative.
+                        displaced = (shifted.is_some()
+                            || offset != 0 && previous.is_some_and(|last| last.range.min >= 0))
+                        .then_some((node, base, offset));
                     } else {
-                        checks.push(*node);
+                        last_check = (count > 0).then_some((node, input, count));
+                        checks.push(node);
                     }
                 }
+                continue;
             }
             match check.op {
                 Op::Int32Binary {
@@ -817,15 +835,15 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                     if let Some((value, offset)) =
                         previous.and_then(|last| last.shifted_offset(graph, dominators, block_id, check))
                     {
-                        scaled.push((*node, value, offset));
+                        scaled.push((node, value, offset));
                     } else {
-                        shifts.push(*node);
+                        shifts.push(node);
                     }
                 }
                 Op::Int32Binary {
                     op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
                 }
-                | Op::Int32AbsChecked => arithmetic.push((*node, block_id, position)),
+                | Op::Int32AbsChecked => arithmetic.push((node, block_id, position)),
                 // A byte store to a clamped array only needs to clamp once.
                 Op::StoreElementAt {
                     kind: ElementsKind::TypedArray(TypedArrayElement::Uint8Clamped),
