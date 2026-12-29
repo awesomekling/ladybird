@@ -28,6 +28,8 @@ use core::ops::ControlFlow;
 
 use crate::code::Repr;
 use crate::ir::BranchCondition;
+use crate::ir::Builtin;
+use crate::ir::Comparison;
 use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::Locations;
@@ -375,29 +377,23 @@ impl<K: PartialEq + Copy> PartialEq for FactSet<'_, K> {
     }
 }
 
-/// A branch on a condition that tests nothing but the values of its inputs,
-/// which never change, so that a branch decides every later one on the same
-/// values: the condition, and the inputs, where constants are their values.
+/// A comparison of values, which never change. The inputs are already
+/// resolved, and the graph interns constants by bits and representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BranchKey {
-    condition: u64,
-    inputs: [BranchInput; 2],
+enum BranchKey {
+    Int32(Comparison, NodeId, NodeId),
+    Float64(Comparison, NodeId, NodeId),
+    TaggedEquals(bool, NodeId, NodeId),
+    Builtin(Builtin, NodeId),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum BranchInput {
-    Absent,
-    Value(NodeId),
-    Constant(u64),
-}
-
-/// The number of a `BranchKey` in `BranchKeys`.
+/// The number of a test of values in `BranchKeys`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct BranchKeyId(u32);
 
-/// Numbers for the branch keys of a function.
-// OPTIMIZATION: Facts remember the outcome of every branch on the way to a point, and both edges of each branch copy
-//               that list. So the lists hold these numbers instead of the keys, which are several times as large.
+/// Numbers for tests that the values of their inputs alone decide.
+// OPTIMIZATION: Facts on both edges copy the outcomes of earlier branches.
+//               A number in each entry takes less space than a whole key.
 pub struct BranchKeys<'w>(ZoneMap<'w, BranchKey, BranchKeyId>);
 
 impl<'w> BranchKeys<'w> {
@@ -405,40 +401,21 @@ impl<'w> BranchKeys<'w> {
         Self(ZoneMap::new_in(zone))
     }
 
-    /// The number of `key`, which stays the same from now on.
-    pub fn id(&mut self, key: BranchKey) -> BranchKeyId {
-        let next = BranchKeyId(u32::try_from(self.0.len()).expect("the branches of a graph fit in 2^32"));
-        *self.0.entry(key).or_insert(next)
-    }
-}
-
-impl BranchKey {
-    /// The key of a branch on `condition` of `inputs` (as the analysis knows
-    /// them), if the condition tests their values alone.
-    pub fn of(graph: &Graph, condition: BranchCondition, inputs: &[NodeId]) -> Option<Self> {
-        let condition = match condition {
-            BranchCondition::Bool => 0,
-            BranchCondition::Int32(comparison) => 1 << 32 | comparison as u64,
-            BranchCondition::Float64(comparison) => 2 << 32 | comparison as u64,
-            BranchCondition::TaggedEquals { equal } => 3 << 32 | u64::from(equal),
-            BranchCondition::Builtin(builtin) => 4 << 32 | builtin as u64,
-            BranchCondition::Truthy => 5 << 32,
-            BranchCondition::Float64Truthy => 6 << 32,
+    pub fn id(&mut self, condition: BranchCondition, inputs: &[NodeId]) -> Option<BranchKeyId> {
+        // A node has one representation, hence one truthiness test. Give
+        // it an even number directly, reserving odd numbers for comparisons.
+        let key = match (condition, inputs) {
+            (BranchCondition::Bool | BranchCondition::Truthy | BranchCondition::Float64Truthy, &[value]) => {
+                return value.0.checked_mul(2).map(BranchKeyId);
+            }
+            (BranchCondition::Int32(op), &[a, b]) => BranchKey::Int32(op, a, b),
+            (BranchCondition::Float64(op), &[a, b]) => BranchKey::Float64(op, a, b),
+            (BranchCondition::TaggedEquals { equal }, &[a, b]) => BranchKey::TaggedEquals(equal, a, b),
+            (BranchCondition::Builtin(builtin), &[input]) => BranchKey::Builtin(builtin, input),
             _ => return None,
         };
-        let input = |index: usize| match inputs.get(index) {
-            None => BranchInput::Absent,
-            Some(input) => graph
-                .constant_value(*input)
-                .map_or(BranchInput::Value(*input), BranchInput::Constant),
-        };
-        if inputs.len() > 2 {
-            return None;
-        }
-        Some(Self {
-            condition,
-            inputs: [input(0), input(1)],
-        })
+        let next = BranchKeyId(u32::try_from(self.0.len()).ok()?.checked_mul(2)? + 1);
+        Some(*self.0.entry(key).or_insert(next))
     }
 }
 
@@ -677,7 +654,7 @@ pub(super) struct Facts<'w> {
     /// paths have none. Killed with the facts.
     anchors: FactMap<'w, (NodeId, Established), NodeId>,
     /// Whether branches on conditions of the values they test alone (see
-    /// `BranchKey`) held, where they went the same way on every path here.
+    /// `BranchKeys`) held, where they went the same way on every path here.
     branch_outcomes: FactMap<'w, BranchKeyId, bool>,
 }
 
@@ -1263,14 +1240,27 @@ mod tests {
     }
 
     #[test]
+    fn branch_numbers_distinguish_tests_of_the_same_inputs() {
+        let mut keys = BranchKeys::new_in(crate::test_zone());
+        let (a, b) = (NodeId(0), NodeId(1));
+        let truth = keys.id(BranchCondition::Truthy, &[a]).unwrap();
+        let equal = keys.id(BranchCondition::TaggedEquals { equal: true }, &[a, b]).unwrap();
+        let unequal = keys
+            .id(BranchCondition::TaggedEquals { equal: false }, &[a, b])
+            .unwrap();
+        assert_ne!(truth, equal);
+        assert_ne!(equal, unequal);
+        assert_eq!(
+            keys.id(BranchCondition::TaggedEquals { equal: true }, &[a, b]),
+            Some(equal)
+        );
+        assert_eq!(keys.id(BranchCondition::Truthy, &[NodeId(u32::MAX)]), None);
+    }
+
+    #[test]
     fn both_edges_remember_the_outcome_of_a_branch() {
         let mut keys = BranchKeys::new_in(crate::test_zone());
-        let mut key = |value| {
-            keys.id(BranchKey {
-                condition: 0,
-                inputs: [BranchInput::Value(NodeId(value)), BranchInput::Absent],
-            })
-        };
+        let mut key = |value| keys.id(BranchCondition::Truthy, &[NodeId(value)]).unwrap();
         assert!(key(1) < key(2) && key(2) < key(3));
         let mut failed = facts();
         // Insert between two outcomes that the edges have in common.

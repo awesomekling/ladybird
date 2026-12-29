@@ -41,7 +41,6 @@ use core::ops::ControlFlow;
 
 use super::edit;
 use super::edit::Replacements;
-use super::facts::BranchKey;
 use super::facts::BranchKeys;
 use super::facts::ElementField;
 use super::facts::Established;
@@ -626,10 +625,10 @@ fn visit_value_branch<'f>(
         edges.push((target, facts));
         return None;
     }
-    let Some(key) = BranchKey::of(graph, condition, inputs) else {
+    let Some(key) = decisions.branch_keys.id(condition, inputs) else {
         return Some(facts);
     };
-    let mut passed = match facts.split_on_branch(decisions.branch_keys.id(key)) {
+    let mut passed = match facts.split_on_branch(key) {
         ControlFlow::Break(holds) => {
             let target = if holds { if_true } else { if_false };
             decisions.controls.push((control, NewControl::Jump { target }));

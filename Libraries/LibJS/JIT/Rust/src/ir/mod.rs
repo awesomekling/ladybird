@@ -470,7 +470,7 @@ pub struct Int32Branch {
 }
 
 /// A comparison of two operands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Comparison {
     LessThan,
     LessThanEquals,
