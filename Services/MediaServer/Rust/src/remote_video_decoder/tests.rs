@@ -2463,3 +2463,24 @@ fn a_task_posted_to_a_connection_event_loop_whose_thread_is_gone_is_neither_run_
 
 #[cfg(cpp_media_libraries)]
 mod real_server;
+
+#[test]
+fn a_server_is_ready_once_it_has_created_a_decoder_and_until_it_is_lost() {
+    let _guard = set_up();
+    let stream = test_stream();
+    // A server that an earlier test left running may be ready already.
+    let decoder = create_remote_decoder(&stream).decoder;
+    assert!(RemoteVideoDecoder::server_is_ready());
+    drop(decoder);
+    assert!(RemoteVideoDecoder::server_is_ready());
+
+    let mut decoder = create_remote_decoder(&stream).decoder;
+    close_the_running_server();
+    take_output_until_answered(&mut *decoder, DecoderErrorCategory::NeedsResubmission);
+    assert!(!RemoteVideoDecoder::server_is_ready());
+
+    VideoDecoderClientConnection::acquire().unwrap();
+    assert!(!RemoteVideoDecoder::server_is_ready());
+    let _decoder = create_remote_decoder(&stream).decoder;
+    assert!(RemoteVideoDecoder::server_is_ready());
+}

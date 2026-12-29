@@ -13,7 +13,8 @@ use libmedia_rust::gfx::Size;
 use libmedia_rust::media_clock::MediaClock;
 use libmedia_rust::monotonic_media_clock::MonotonicMediaClock;
 use libmedia_rust::sinks::displaying_video_sink::{DisplayingVideoSink, DisplayingVideoSinkEffect};
-use libmediadecoders_rust::decoder_registrations::hardware_video_decoders;
+use libmedia_rust::video_decoder_registry::{DecoderSearch, create_video_decoder_in_set};
+use libmediadecoders_rust::decoder_registrations::{hardware_video_decoders, platform_software_video_decoders};
 #[cfg(target_os = "linux")]
 use libmediadecoders_rust::ffmpeg::ffmpeg_decoder_shim::load_system_library;
 
@@ -1527,4 +1528,250 @@ fn displaying_video_sink_demand_seeks_a_suspended_input() {
             .is_some_and(|current_frame| !Arc::ptr_eq(&current_frame, &initial_frame))
     }));
     assert!(sink.current_frame().unwrap().timestamp() > initial_frame.timestamp());
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OtherProcess {
+    Starting,
+    Running,
+    Lost,
+}
+
+// The process that hosts the delegated decoders of these tests.
+static OTHER_PROCESS: Mutex<OtherProcess> = Mutex::new(OtherProcess::Running);
+static OTHER_PROCESS_CHANGED: Condvar = Condvar::new();
+static DECODER_CREATIONS_ANSWERED: AtomicUsize = AtomicUsize::new(0);
+
+fn set_other_process(state: OtherProcess) {
+    *OTHER_PROCESS.lock().unwrap() = state;
+    OTHER_PROCESS_CHANGED.notify_all();
+}
+
+fn create_decoder_of_other_process(
+    codec: &ParsedCodec,
+    codec_initialization_data: &[u8],
+    decoder_index: u32,
+    _: DecoderSearch,
+) -> DecoderErrorOr<VideoDecoderInSet> {
+    let _count_answer = ScopeGuard::new(|| {
+        DECODER_CREATIONS_ANSWERED.fetch_add(1, Ordering::SeqCst);
+    });
+    let state = OTHER_PROCESS_CHANGED
+        .wait_while(OTHER_PROCESS.lock().unwrap(), |state| *state == OtherProcess::Starting)
+        .unwrap();
+    if *state == OtherProcess::Lost || decoder_index > 0 {
+        return Err(DecoderError::with_description(
+            DecoderErrorCategory::NotImplemented,
+            "The process has no decoder to give",
+        ));
+    }
+    let inner = [platform_software_video_decoders(), ffmpeg_video_decoders()]
+        .into_iter()
+        .find_map(|set| {
+            let search = DecoderSearch::FromIndexOnward;
+            create_video_decoder_in_set(set, &CodecQuery::new(codec), codec_initialization_data, 0, search).ok()
+        })
+        .unwrap();
+    Ok(VideoDecoderInSet {
+        decoder: Box::new(CountingVideoDecoder {
+            inner: inner.decoder,
+            was_used: false,
+        }),
+        index: 0,
+    })
+}
+
+// Installs delegated decoders ahead of those of this process. A decoder is told from the other by its name.
+fn install_decoders_of_other_process(state: OtherProcess) {
+    set_other_process(state);
+    install_video_decoders(vec![
+        VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
+            capabilities: ffmpeg_video_decoder_capabilities,
+            create: create_decoder_of_other_process,
+            is_ready: || *OTHER_PROCESS.lock().unwrap() == OtherProcess::Running,
+            keeps_its_priority_for_every_stream: false,
+        }),
+        VideoDecoderSet::Registrations(platform_software_video_decoders()),
+        VideoDecoderSet::Registrations(ffmpeg_video_decoders()),
+    ]);
+}
+
+struct PlaybackWithOtherProcess {
+    event_loop: Arc<ManuallyPumpedEventLoop>,
+    producer: Arc<DecodedVideoProducer>,
+}
+
+impl PlaybackWithOtherProcess {
+    fn start(path: &str) -> Self {
+        let event_loop = ManuallyPumpedEventLoop::create();
+        let producer = create_started_producer(&event_loop, path);
+        Self { event_loop, producer }
+    }
+
+    fn take_frames(&self, count: usize) -> Vec<Duration> {
+        let mut timestamps = Vec::new();
+        for index in 0..count {
+            let frame = take_frame_within_time_limit(&*self.producer, &self.event_loop, Duration::from_seconds(5));
+            timestamps.push(
+                frame
+                    .unwrap_or_else(|| panic!("Timed out waiting for frame {index}"))
+                    .timestamp(),
+            );
+        }
+        timestamps
+    }
+
+    fn take_remaining_frames(&self) -> Vec<Duration> {
+        let mut timestamps = Vec::new();
+        let deadline = MonotonicTime::now_coarse() + Duration::from_seconds(30);
+        loop {
+            let output = self.producer.peek();
+            match output.status {
+                PipelineStatus::HaveData => {
+                    timestamps.push(output.frame.unwrap().timestamp());
+                    self.producer.consume();
+                }
+                PipelineStatus::EndOfStream => return timestamps,
+                status => assert!(status != PipelineStatus::Error),
+            }
+            assert!(MonotonicTime::now_coarse() < deadline, "Timed out");
+            self.event_loop.pump();
+        }
+    }
+
+    fn uses_other_process(&self) -> bool {
+        self.producer.debug_info().decoding.decoder_name.as_deref() == Some("Counting test decoder")
+    }
+}
+
+// Gives nothing if this process has no decoder for the stream.
+fn all_frames_of(path: &str) -> Option<Vec<Duration>> {
+    install_video_decoders(vec![
+        VideoDecoderSet::Registrations(platform_software_video_decoders()),
+        VideoDecoderSet::Registrations(ffmpeg_video_decoders()),
+    ]);
+    let codec = *demuxer_and_video_track_for(path).track.parsed_codec();
+    if video_decoder_capabilities(&codec).is_none() {
+        eprintln!("No decoder for {path}, skipping");
+        return None;
+    }
+    Some(PlaybackWithOtherProcess::start(path).take_remaining_frames())
+}
+
+fn wait_for_an_answer_after(answers_before: usize) {
+    let deadline = MonotonicTime::now() + Duration::from_seconds(5);
+    while DECODER_CREATIONS_ANSWERED.load(Ordering::SeqCst) == answers_before {
+        assert!(MonotonicTime::now() < deadline, "The process did not answer");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn a_stream_starts_here_and_moves_to_the_decoder_of_a_starting_process_without_a_seam() {
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    for path in [
+        "./vp9_in_webm.webm",
+        "./av1_in_webm.webm",
+        "./big_buck_bunny_5s.webm",
+        "./vfr.mkv",
+        "./avc.mp4",
+    ] {
+        let Some(expected) = all_frames_of(path) else {
+            continue;
+        };
+        for frames_before_the_answer in [1, 2, 5, 12] {
+            install_decoders_of_other_process(OtherProcess::Starting);
+            let _end_wait = ScopeGuard::new(|| set_other_process(OtherProcess::Running));
+            let answers_before = DECODER_CREATIONS_ANSWERED.load(Ordering::SeqCst);
+            let playback = PlaybackWithOtherProcess::start(path);
+            let frames_before_the_answer = frames_before_the_answer.min(expected.len() - 1);
+            let mut timestamps = playback.take_frames(frames_before_the_answer);
+            assert!(!playback.uses_other_process());
+
+            set_other_process(OtherProcess::Running);
+            wait_for_an_answer_after(answers_before);
+            timestamps.extend(playback.take_remaining_frames());
+            assert_eq!(timestamps, expected, "{path} after {frames_before_the_answer} frames");
+            assert!(
+                playback.uses_other_process(),
+                "{path} after {frames_before_the_answer} frames"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stream_far_past_its_only_keyframe_moves_to_the_decoder_of_another_process_at_the_next_seek() {
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    let path = "./vp9_clamp_reference_mvs.webm";
+    let expected = all_frames_of(path).unwrap();
+    install_decoders_of_other_process(OtherProcess::Starting);
+    let _end_wait = ScopeGuard::new(|| set_other_process(OtherProcess::Running));
+    let answers_before = DECODER_CREATIONS_ANSWERED.load(Ordering::SeqCst);
+    let playback = PlaybackWithOtherProcess::start(path);
+    let mut timestamps = playback.take_frames(60);
+
+    set_other_process(OtherProcess::Running);
+    wait_for_an_answer_after(answers_before);
+    timestamps.extend(playback.take_frames(20));
+    assert_eq!(timestamps, expected[..80]);
+    assert!(!playback.uses_other_process());
+
+    // As when the video loops.
+    playback.producer.seek(Duration::zero(), InvalidateHeldData::No);
+    assert_eq!(playback.take_remaining_frames(), expected);
+    assert!(playback.uses_other_process());
+}
+
+#[test]
+fn a_stream_stays_here_if_the_starting_process_is_lost() {
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    let path = "./vp9_in_webm.webm";
+    let expected = all_frames_of(path).unwrap();
+    install_decoders_of_other_process(OtherProcess::Starting);
+    let _end_wait = ScopeGuard::new(|| set_other_process(OtherProcess::Running));
+    let answers_before = DECODER_CREATIONS_ANSWERED.load(Ordering::SeqCst);
+    let playback = PlaybackWithOtherProcess::start(path);
+    let mut timestamps = playback.take_frames(2);
+    set_other_process(OtherProcess::Lost);
+    wait_for_an_answer_after(answers_before);
+    timestamps.extend(playback.take_remaining_frames());
+    assert_eq!(timestamps, expected);
+
+    playback.producer.seek(Duration::zero(), InvalidateHeldData::No);
+    assert_eq!(playback.take_remaining_frames(), expected);
+    assert!(!playback.uses_other_process());
+    // It is not asked again for the same stream.
+    assert_eq!(DECODER_CREATIONS_ANSWERED.load(Ordering::SeqCst), answers_before + 1);
+}
+
+#[test]
+fn a_stream_starts_in_a_process_that_is_ready() {
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    install_decoders_of_other_process(OtherProcess::Running);
+    let playback = PlaybackWithOtherProcess::start("./vp9_in_webm.webm");
+    playback.take_frames(1);
+    assert!(playback.uses_other_process());
+}
+
+#[test]
+fn a_stream_of_large_pictures_waits_for_a_starting_process() {
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    install_decoders_of_other_process(OtherProcess::Starting);
+    let _end_wait = ScopeGuard::new(|| set_other_process(OtherProcess::Running));
+    let playback = PlaybackWithOtherProcess::start("./vp9_4k.webm");
+    let frame_without_waiting = take_frame_within_time_limit(
+        &*playback.producer,
+        &playback.event_loop,
+        Duration::from_milliseconds(300),
+    );
+    assert!(frame_without_waiting.is_none());
+    set_other_process(OtherProcess::Running);
+    playback.take_frames(1);
+    assert!(playback.uses_other_process());
 }

@@ -17,6 +17,7 @@ pub fn remote_video_decoders(decode_every_stream_they_can: bool) -> DelegatedVid
     DelegatedVideoDecoderSet {
         capabilities: RemoteVideoDecoder::capabilities,
         create: RemoteVideoDecoder::try_create,
+        is_ready: RemoteVideoDecoder::server_is_ready,
         keeps_its_priority_for_every_stream: decode_every_stream_they_can,
     }
 }

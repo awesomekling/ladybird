@@ -1108,6 +1108,10 @@ impl DemuxerTrackControl for LiveDemuxer {
         self.request_keyframe_while_locked(&mut state);
     }
 
+    fn source_is_live(&self) -> bool {
+        true
+    }
+
     fn reader_is_caught_up_with_live_source(&self) -> bool {
         let state = self.lock();
         self.track_type == TrackType::Video && !state.ended && state.video_frames.unread_count() == 0

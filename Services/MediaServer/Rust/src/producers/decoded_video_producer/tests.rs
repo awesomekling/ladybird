@@ -1208,6 +1208,8 @@ impl VideoDecoder for FrameCountingVideoDecoder {
     }
 }
 
+static OTHER_PROCESS_IS_READY: AtomicBool = AtomicBool::new(true);
+
 #[test]
 fn a_live_stream_of_low_pictures_that_grow_moves_to_the_decoders_of_another_process() {
     static HOSTED_DECODER: [VideoDecoderRegistration; 1] = [VideoDecoderRegistration::Functions {
@@ -1225,10 +1227,12 @@ fn a_live_stream_of_low_pictures_that_grow_moves_to_the_decoders_of_another_proc
                     index: decoder_index,
                 })
             },
+            is_ready: || OTHER_PROCESS_IS_READY.load(Ordering::SeqCst),
             keeps_its_priority_for_every_stream: false,
         }),
         VideoDecoderSet::Registrations(&HOSTED_DECODER),
     ]);
+    OTHER_PROCESS_IS_READY.store(true, Ordering::SeqCst);
     HOSTS_OF_DECODED_FRAMES.lock().unwrap().clear();
 
     let event_loop = ManuallyPumpedEventLoop::create();
@@ -1264,5 +1268,82 @@ fn a_live_stream_of_low_pictures_that_grow_moves_to_the_decoders_of_another_proc
         );
         assert_eq!(*HOSTS_OF_DECODED_FRAMES.lock().unwrap(), expected_hosts);
     }
+    live_demuxer.end();
+}
+
+// A stream like that is not read again from its last keyframe, so it asks for another one.
+#[test]
+fn a_live_stream_moves_to_the_decoder_of_a_starting_process_at_a_keyframe() {
+    static HOSTED_DECODER: [VideoDecoderRegistration; 1] = [VideoDecoderRegistration::Functions {
+        capabilities: FrameCountingVideoDecoder::capabilities,
+        create: |_, _| Ok(FrameCountingVideoDecoder::create(DecoderHost::ThisProcess)),
+    }];
+    let _installed_decoders = install_test_video_decoders();
+    let _restore_decoders = ScopeGuard::new(restore_test_video_decoders);
+    install_video_decoders(vec![
+        VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
+            capabilities: FrameCountingVideoDecoder::capabilities,
+            create: |_, _, decoder_index, _| {
+                while !OTHER_PROCESS_IS_READY.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                Ok(VideoDecoderInSet {
+                    decoder: FrameCountingVideoDecoder::create(DecoderHost::AnotherProcess),
+                    index: decoder_index,
+                })
+            },
+            is_ready: || OTHER_PROCESS_IS_READY.load(Ordering::SeqCst),
+            keeps_its_priority_for_every_stream: false,
+        }),
+        VideoDecoderSet::Registrations(&HOSTED_DECODER),
+    ]);
+    OTHER_PROCESS_IS_READY.store(false, Ordering::SeqCst);
+    // The thread that creates the decoder must not outlive the test.
+    let _become_ready = ScopeGuard::new(|| OTHER_PROCESS_IS_READY.store(true, Ordering::SeqCst));
+    HOSTS_OF_DECODED_FRAMES.lock().unwrap().clear();
+
+    let event_loop = ManuallyPumpedEventLoop::create();
+    let clock = AnchoredClock::new(Duration::zero(), MediaTimeProgression::Stopped);
+    let live_demuxer = LiveDemuxer::create_for_video(event_loop.handle(), 1, Utf16String::default());
+    live_demuxer.set_playback_timing(clock.reader(), Arc::default());
+    let keyframe_requests = Arc::new(AtomicUsize::new(0));
+    live_demuxer.set_on_keyframe_needed(Some(Box::new({
+        let keyframe_requests = keyframe_requests.clone();
+        move || {
+            keyframe_requests.fetch_add(1, Ordering::SeqCst);
+        }
+    })));
+    let track = live_demuxer.track();
+    let demuxer: Arc<dyn Demuxer> = live_demuxer.clone();
+    let producer = try_create_producer(&event_loop, demuxer, &track);
+    producer.set_error_handler(Some(fail_on_decoding_error()));
+
+    // RFC 6386, 9.1: A VP8 keyframe header for 640x480, and the tag of an interframe.
+    let keyframe: [u8; 10] = [0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01];
+    let interframe: [u8; 10] = [0x11, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let time_limit = Duration::from_seconds(5);
+    let mut frame_count = 0;
+    let mut decode = |flags: FrameFlags, data: [u8; 10]| {
+        live_demuxer.push_video_frame(CodecID::VP8, flags, clock.anchor, Box::new(data));
+        frame_count += 1;
+        assert!(event_loop.pump_until(
+            || HOSTS_OF_DECODED_FRAMES.lock().unwrap().len() >= frame_count,
+            time_limit
+        ));
+        *HOSTS_OF_DECODED_FRAMES.lock().unwrap().last().unwrap()
+    };
+    producer.start();
+    assert_eq!(decode(FrameFlags::Keyframe, keyframe), DecoderHost::ThisProcess);
+    assert_eq!(decode(FrameFlags::Keyframe, keyframe), DecoderHost::ThisProcess);
+
+    let requests_before = keyframe_requests.load(Ordering::SeqCst);
+    OTHER_PROCESS_IS_READY.store(true, Ordering::SeqCst);
+    let deadline = MonotonicTime::now() + time_limit;
+    while keyframe_requests.load(Ordering::SeqCst) == requests_before {
+        assert!(MonotonicTime::now() < deadline, "No keyframe was asked for");
+        assert_eq!(decode(FrameFlags::None, interframe), DecoderHost::ThisProcess);
+    }
+    assert_eq!(decode(FrameFlags::Keyframe, keyframe), DecoderHost::AnotherProcess);
+    assert_eq!(decode(FrameFlags::None, interframe), DecoderHost::AnotherProcess);
     live_demuxer.end();
 }

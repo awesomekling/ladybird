@@ -167,6 +167,7 @@ fn decoders_of_another_process_are_asked_only_about_what_this_one_cannot_decode(
         VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
             capabilities,
             create: create_no_delegated_decoder,
+            is_ready: || true,
             keeps_its_priority_for_every_stream: false,
         })
     };
@@ -408,6 +409,7 @@ fn delegated_test_decoders(
     VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
         capabilities: capable,
         create,
+        is_ready: || true,
         keeps_its_priority_for_every_stream,
     })
 }

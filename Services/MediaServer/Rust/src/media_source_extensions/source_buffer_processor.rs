@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::decoders::registry::decoder_capabilities;
+use crate::decoders::registry::can_decode;
 use crate::media_source_extensions::byte_stream_parser::{ByteStreamParser, DemuxedCodedFrame, SegmentType};
 use crate::media_source_extensions::source_buffer_demuxer::{
     ChangeBatch, EarliestEvictableGroup, LatestEvictableFrame, SourceBufferDemuxer,
@@ -174,7 +174,7 @@ fn codecs_are_supported(tracks: &[Track]) -> bool {
         if track.r#type() == TrackType::Subtitles {
             continue;
         }
-        if decoder_capabilities(track.parsed_codec()).is_none() {
+        if !can_decode(track.parsed_codec()) {
             return false;
         }
     }

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::decoders::registry::decoder_capabilities;
+use crate::decoders::registry::can_decode;
 use crate::live_demuxer::LiveDemuxer;
 use crate::live_playback_delay::LivePlaybackDelay;
 use crate::playback_states::playback_state_handler::{PlaybackStateHandler, Transition};
@@ -1298,9 +1298,8 @@ impl PlaybackManagerCore {
         codec_support: CodecSupportCheck,
     ) -> DecoderErrorOr<()> {
         // A track that no installed decoder supports is left out, so that the rest can play.
-        let codec_is_supported = |track: &Track| {
-            codec_support == CodecSupportCheck::Skipped || decoder_capabilities(track.parsed_codec()).is_some()
-        };
+        let codec_is_supported =
+            |track: &Track| codec_support == CodecSupportCheck::Skipped || can_decode(track.parsed_codec());
 
         // Create the video tracks and their producers.
         let all_video_tracks = demuxer.get_tracks_for_type(TrackType::Video)?;

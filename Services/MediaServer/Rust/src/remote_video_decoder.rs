@@ -347,6 +347,8 @@ struct VideoDecoderClientConnection {
     dispatcher: ServerDispatcherSlot,
     died: AtomicBool,
 
+    // Opening the GPU and creating the first decoder take a new server much longer than anything it does later.
+    has_answered_a_decoder_creation: AtomicBool,
     decoders: Mutex<HashMap<u64, Arc<SharedState>>>,
 }
 
@@ -476,6 +478,7 @@ impl VideoDecoderClientConnection {
                 connection: server_connection,
                 dispatcher,
                 died: AtomicBool::new(false),
+                has_answered_a_decoder_creation: AtomicBool::new(false),
                 decoders: Mutex::new(HashMap::new()),
             }
         })
@@ -846,6 +849,14 @@ impl RemoteVideoDecoder {
         read_capabilities(&table)?.capabilities(codec)
     }
 
+    // Whether a server is running that has nothing left to do before it can create a decoder.
+    pub fn server_is_ready() -> bool {
+        let has_answered = VideoDecoderClientConnection::current().and_then(|connection| {
+            connection.with_target(|connection| connection.has_answered_a_decoder_creation.load(Ordering::Relaxed))
+        });
+        has_answered == Some(true)
+    }
+
     // Returns the decoder along with the index of the server's decoder it decodes with.
     pub fn try_create(
         codec: &ParsedCodec,
@@ -972,6 +983,9 @@ impl RemoteVideoDecoder {
                                 ))
                             }
                         };
+                        connection
+                            .has_answered_a_decoder_creation
+                            .store(true, Ordering::Relaxed);
                         let mut valid = true;
                         connection.with_decoder(decoder_id, |state| {
                             state.note_progress_while_locked();

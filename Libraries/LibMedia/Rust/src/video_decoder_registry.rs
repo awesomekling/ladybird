@@ -115,6 +115,9 @@ pub struct DelegatedVideoDecoderSet {
         decoder_index: u32,
         search: DecoderSearch,
     ) -> DecoderErrorOr<VideoDecoderInSet>,
+    // Whether the other process can create a decoder without having to start up first. Creating one while it cannot waits
+    // for that.
+    pub is_ready: fn() -> bool,
     // Whether the set keeps its place even in VideoDecoderOrder::HostedFirst.
     pub keeps_its_priority_for_every_stream: bool,
 }

@@ -80,6 +80,11 @@ pub trait DemuxerTrackControl: Send + Sync {
     // Does nothing if the source can't send a keyframe on request.
     fn request_keyframe_for_track(&self) {}
 
+    // Whether the source goes on by itself, so that its reader can only move forward.
+    fn source_is_live(&self) -> bool {
+        false
+    }
+
     // Whether the source is live and its reader has been given all that it has so far, so that nothing says when more
     // follows.
     fn reader_is_caught_up_with_live_source(&self) -> bool {

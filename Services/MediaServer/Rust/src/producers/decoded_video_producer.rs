@@ -5,7 +5,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::decoders::registry::create_video_decoder;
+use crate::decoders::registry::{
+    VideoDecoderReceiver, create_video_decoder_in_order, delegated_video_decoders_are_starting,
+    start_creating_delegated_video_decoder_before,
+};
 use ak::time::{Duration, MonotonicTime};
 use libcore_rust::event_loop_handle::EventLoopHandle;
 use libmedia_rust::codec_id::CodecID;
@@ -32,6 +35,7 @@ use libmedia_rust::video_frame::VideoFrame;
 use libmedia_rust::video_frame_metadata::VideoFrameMetadata;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::ThreadId;
 
@@ -256,6 +260,30 @@ struct WaitState {
     output_should_interrupt_demuxer_reads: AtomicBool,
 }
 
+// A stream whose decoder has to wait for another process to start is decoded here until then, unless that is so much work
+// that it might not keep up: more than 1080p pictures at 60 frames per second. Containers round the duration of a frame.
+const MAXIMUM_PIXEL_COUNT_WHILE_WAITING_FOR_DECODER: i64 = 1920 * 1088;
+const MINIMUM_FRAME_DURATION_WHILE_WAITING_FOR_DECODER: Duration = Duration::from_milliseconds(15);
+
+// Moving to another decoder between keyframes decodes the frames since the last one again, while the frames that are held
+// are shown. With more than this, those could run out, so the move waits for the next keyframe or seek.
+const MAXIMUM_FRAMES_TO_DECODE_AGAIN_FOR_ANOTHER_DECODER: usize = 30;
+
+struct ChosenDecoder {
+    created: CreatedVideoDecoder,
+    // The order that it was found in.
+    order: VideoDecoderOrder,
+}
+
+// The decoder of another process that the stream moves to once it has been created.
+struct AwaitedDecoder {
+    receiver: VideoDecoderReceiver,
+    created: Option<CreatedVideoDecoder>,
+    // What it is created for.
+    codec: ParsedCodec,
+    configuration: Box<[u8]>,
+}
+
 struct FramePassedByDecoder {
     timestamp: Duration,
     earliest_target_reachable_without_moving_demuxer: Duration,
@@ -275,7 +303,12 @@ struct DecodeThreadState {
     frame_awaiting_decoder_replacement: Option<CodedFrame>,
     intent_awaiting_decoder_replacement: DecodeIntent,
     // Created ahead of the drain, when the frame awaiting it is already known to suit another decoder.
-    replacement_decoder: Option<CreatedVideoDecoder>,
+    replacement_decoder: Option<ChosenDecoder>,
+    // Set while the decoder stands in for one whose process is still starting.
+    awaited_decoder: Option<AwaitedDecoder>,
+    latest_keyframe_timestamp: Duration,
+    // Those that the decoder is done with, of the many that it can have taken by then.
+    frames_passed_since_keyframe: usize,
     // Only the decode thread uses this, and only while reporting.
     format_tracker: Option<Box<StreamFormatTracker>>,
     decoder: Option<Box<dyn VideoDecoder>>,
@@ -305,6 +338,9 @@ impl DecodeThreadState {
             frame_awaiting_decoder_replacement: None,
             intent_awaiting_decoder_replacement: DecodeIntent::Output,
             replacement_decoder: None,
+            awaited_decoder: None,
+            latest_keyframe_timestamp: Duration::zero(),
+            frames_passed_since_keyframe: 0,
             format_tracker: None,
             decoder: None,
             awaiting_sequence_parameter_set: false,
@@ -328,6 +364,9 @@ impl DecodeThreadState {
         earliest_target_reachable_without_moving_demuxer: Duration,
     ) {
         assert!(self.is_current_thread());
+        if timestamp >= self.latest_keyframe_timestamp {
+            self.frames_passed_since_keyframe = self.frames_passed_since_keyframe.saturating_add(1);
+        }
         if let Some(latest_frame_passed_by_decoder) = &self.latest_frame_passed_by_decoder
             && timestamp < latest_frame_passed_by_decoder.timestamp
         {
@@ -470,6 +509,7 @@ impl ThreadData {
         state.current_halting_status = status;
         if status == PipelineStatus::Error {
             decode_thread.replacement_decoder = None;
+            decode_thread.awaited_decoder = None;
         }
         if let Some(error) = error {
             self.invoke_on_main_thread_while_locked(state, move |self_| {
@@ -579,7 +619,7 @@ impl ThreadData {
         decode_thread: &mut DecodeThreadState,
         frame: &CodedFrame,
         intent: DecodeIntent,
-        replacement: Option<CreatedVideoDecoder>,
+        replacement: Option<ChosenDecoder>,
     ) {
         decode_thread.frame_awaiting_decoder_replacement = Some(frame.clone());
         decode_thread.intent_awaiting_decoder_replacement = intent;
@@ -630,7 +670,7 @@ impl ThreadData {
         decode_thread: &DecodeThreadState,
         frame: &CodedFrame,
         after: VideoDecoderSelection,
-    ) -> DecoderErrorOr<CreatedVideoDecoder> {
+    ) -> DecoderErrorOr<ChosenDecoder> {
         let Some(codec_initialization_data) = frame.new_codec_configuration() else {
             return Err(DecoderError::with_description(
                 DecoderErrorCategory::Corrupted,
@@ -638,7 +678,137 @@ impl ThreadData {
             ));
         };
         let traits = Self::traits_of_stream_starting_with(frame);
-        create_video_decoder(&decode_thread.codec, codec_initialization_data, after, &traits)
+        let order = Self::decoder_order_for_stream_starting_with(frame, &traits);
+        // The search can only go on in the order that it began in. In another one, every decoder is offered the stream
+        // again.
+        let after = if order == decode_thread.decoder_order {
+            after
+        } else {
+            VideoDecoderSelection::default()
+        };
+        let created =
+            create_video_decoder_in_order(&decode_thread.codec, codec_initialization_data, after, &traits, order)?;
+        Ok(ChosenDecoder { created, order })
+    }
+
+    fn decoder_order_for_stream_starting_with(frame: &CodedFrame, traits: &VideoStreamTraits) -> VideoDecoderOrder {
+        let order = traits.decoder_order();
+        if order == VideoDecoderOrder::ByPriority
+            && Self::stream_can_be_decoded_here_meanwhile(frame)
+            && delegated_video_decoders_are_starting()
+        {
+            return VideoDecoderOrder::HostedFirst;
+        }
+        order
+    }
+
+    fn stream_can_be_decoded_here_meanwhile(frame: &CodedFrame) -> bool {
+        let Some(size) = picture_size_of_stream_starting_with(frame) else {
+            return false;
+        };
+        let pixel_count = i64::from(size.width()) * i64::from(size.height());
+        let has_known_duration = frame.duration() > Duration::zero();
+        pixel_count <= MAXIMUM_PIXEL_COUNT_WHILE_WAITING_FOR_DECODER
+            && (!has_known_duration || frame.duration() >= MINIMUM_FRAME_DURATION_WHILE_WAITING_FOR_DECODER)
+    }
+
+    // Has another process create the decoder that the current one stands in for, if it stands in for one.
+    fn update_awaited_decoder(decode_thread: &mut DecodeThreadState, frame: &CodedFrame) {
+        let stands_in_for_another = decode_thread.decoder_order == VideoDecoderOrder::HostedFirst
+            && Self::traits_of_stream_starting_with(frame).decoder_order() == VideoDecoderOrder::ByPriority;
+        let Some(configuration) = decode_thread
+            .decoder_configuration
+            .as_ref()
+            .filter(|_| stands_in_for_another)
+        else {
+            decode_thread.awaited_decoder = None;
+            return;
+        };
+        if decode_thread
+            .awaited_decoder
+            .as_ref()
+            .is_some_and(|awaited| awaited.codec == decode_thread.codec && awaited.configuration == *configuration)
+        {
+            return;
+        }
+        decode_thread.awaited_decoder = start_creating_delegated_video_decoder_before(
+            decode_thread.decoder_selection,
+            &decode_thread.codec,
+            configuration,
+        )
+        .map(|receiver| AwaitedDecoder {
+            receiver,
+            created: None,
+            codec: decode_thread.codec,
+            configuration: configuration.clone(),
+        });
+    }
+
+    fn awaited_decoder_is_ready(&self, decode_thread: &mut DecodeThreadState) -> bool {
+        let Some(awaited) = &mut decode_thread.awaited_decoder else {
+            return false;
+        };
+        if awaited.created.is_some() {
+            return true;
+        }
+        match awaited.receiver.try_recv() {
+            Ok(Ok(created)) => {
+                awaited.created = Some(created);
+                // A live stream can go on for long without a keyframe, and is not read again from its last one.
+                if self.demuxer_track_control.source_is_live() {
+                    self.demuxer_track_control.request_keyframe_for_track();
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => false,
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                // The current decoder is now the first one in either order that can decode the stream.
+                decode_thread.awaited_decoder = None;
+                decode_thread.decoder_order = VideoDecoderOrder::ByPriority;
+                false
+            }
+        }
+    }
+
+    // Gives the awaited decoder if it is ready and suits the frame, which starts a decode sequence.
+    fn take_awaited_decoder_for(
+        &self,
+        decode_thread: &mut DecodeThreadState,
+        frame: &CodedFrame,
+    ) -> Option<ChosenDecoder> {
+        if !self.awaited_decoder_is_ready(decode_thread) {
+            return None;
+        }
+        let awaited = decode_thread.awaited_decoder.take()?;
+        if awaited.codec != decode_thread.codec
+            || frame.new_codec_configuration() != Some(&*awaited.configuration)
+            || Self::traits_of_stream_starting_with(frame).decoder_order() != VideoDecoderOrder::ByPriority
+        {
+            return None;
+        }
+        Some(ChosenDecoder {
+            created: awaited.created?,
+            order: VideoDecoderOrder::ByPriority,
+        })
+    }
+
+    // Whether to go back to the last keyframe now and decode from there with the awaited decoder. The frames that are
+    // held stay, and what follows them is what the awaited decoder gives next.
+    fn should_move_to_awaited_decoder(&self, decode_thread: &mut DecodeThreadState) -> bool {
+        if !self.awaited_decoder_is_ready(decode_thread) || self.demuxer_track_control.source_is_live() {
+            return false;
+        }
+        if decode_thread.frame_awaiting_decoder_replacement.is_some()
+            || decode_thread.decoder_is_draining_before_unavailable_data
+            || decode_thread.frames_passed_since_keyframe > MAXIMUM_FRAMES_TO_DECODE_AGAIN_FOR_ANOTHER_DECODER
+        {
+            return false;
+        }
+        // Until the frame before the keyframe is out, going back would lead to the keyframe before it.
+        self.take_lock()
+            .last_queued_frame
+            .as_ref()
+            .is_some_and(|last_queued_frame| decode_thread.latest_keyframe_timestamp <= last_queued_frame.end())
     }
 
     fn traits_of_stream_starting_with(frame: &CodedFrame) -> VideoStreamTraits {
@@ -657,14 +827,15 @@ impl ThreadData {
     fn install_decoder(
         &self,
         decode_thread: &mut DecodeThreadState,
-        created_decoder: CreatedVideoDecoder,
+        chosen_decoder: ChosenDecoder,
         frame: &CodedFrame,
     ) {
         decode_thread.configuration_for_next_keyframe = None;
         decode_thread.decoder_configuration = frame.new_codec_configuration().map(Box::from);
-        let decoder = decode_thread.decoder.insert(created_decoder.decoder);
-        decode_thread.decoder_selection = created_decoder.selection;
-        decode_thread.decoder_order = Self::traits_of_stream_starting_with(frame).decoder_order();
+        decode_thread.decoder_selection = chosen_decoder.created.selection;
+        decode_thread.decoder_order = chosen_decoder.order;
+        Self::update_awaited_decoder(decode_thread, frame);
+        let decoder = decode_thread.decoder.insert(chosen_decoder.created.decoder);
         // Only the decode thread waits for storage, so a release on the decode thread itself never needs a wake:
         // its next attempt to take output comes after this release in program order.
         let wait_state = self.wait_state.clone();
@@ -819,6 +990,10 @@ impl ThreadData {
         intent: DecodeIntent,
     ) -> DecoderErrorOr<()> {
         assert!(decode_thread.frame_awaiting_decoder_replacement.is_none());
+        if has_flag(frame.flags(), FrameFlags::Keyframe) {
+            decode_thread.latest_keyframe_timestamp = frame.presentation_timestamp();
+            decode_thread.frames_passed_since_keyframe = 0;
+        }
         let frame_with_kept_configuration;
         let mut frame = frame;
         if decode_thread.decoder.is_none() && decode_thread.configuration_for_next_keyframe.is_some() {
@@ -847,12 +1022,30 @@ impl ThreadData {
             decode_thread.codec = parsed_codec_for_coded_frame(frame, self.track.parsed_codec());
         }
         self.update_codec_in_debug_info(decode_thread, frame);
+        // A live stream moves to the decoder that it waited for at a keyframe.
+        if decode_thread.decoder.is_some()
+            && has_flag(frame.flags(), FrameFlags::Keyframe)
+            && self.demuxer_track_control.source_is_live()
+            && self.awaited_decoder_is_ready(decode_thread)
+        {
+            let mut copy = frame.clone();
+            if copy.new_codec_configuration().is_none()
+                && let Some(configuration) = &decode_thread.decoder_configuration
+            {
+                copy.set_new_codec_configuration(configuration.clone());
+            }
+            if let Some(awaited_decoder) = self.take_awaited_decoder_for(decode_thread, &copy) {
+                Self::replace_decoder_once_drained(decode_thread, &copy, intent, Some(awaited_decoder));
+                return Ok(());
+            }
+        }
         // A live stream can grow without a new configuration, and must not stay with a decoder that suits only low
         // pictures.
         let grown_frame_with_configuration;
         if frame.new_codec_configuration().is_none()
             && decode_thread.decoder.is_some()
             && decode_thread.decoder_order == VideoDecoderOrder::HostedFirst
+            && decode_thread.awaited_decoder.is_none()
             && has_flag(frame.flags(), FrameFlags::Keyframe)
             && let Some(configuration) = &decode_thread.decoder_configuration
         {
@@ -873,18 +1066,19 @@ impl ThreadData {
             if decode_thread.awaiting_sequence_parameter_set {
                 return Ok(());
             }
-            // A decoder that could not decode the stream is passed over for the next one. A stream of another kind, or
-            // whose size puts the decoders in another order, is offered every decoder again.
+            // A decoder that could not decode the stream is passed over for the next one. A stream of another kind is
+            // offered every decoder again.
             let mut decoder_to_pass_over =
                 std::mem::take(&mut decode_thread.decoder_that_failed_due_to_missing_features);
-            if stream_kind_changed
-                || decode_thread.decoder_order != Self::traits_of_stream_starting_with(frame).decoder_order()
-            {
+            if stream_kind_changed {
                 decoder_to_pass_over = VideoDecoderSelection::default();
             }
-            let created_decoder = Self::create_decoder_for_frame(decode_thread, frame, decoder_to_pass_over)
-                .inspect_err(|_| Self::keep_configuration_for_next_keyframe(decode_thread, frame))?;
-            self.install_decoder(decode_thread, created_decoder, frame);
+            let chosen_decoder = match self.take_awaited_decoder_for(decode_thread, frame) {
+                Some(awaited_decoder) => awaited_decoder,
+                None => Self::create_decoder_for_frame(decode_thread, frame, decoder_to_pass_over)
+                    .inspect_err(|_| Self::keep_configuration_for_next_keyframe(decode_thread, frame))?,
+            };
+            self.install_decoder(decode_thread, chosen_decoder, frame);
             return self.receive_into_decoder(decode_thread, frame, intent);
         }
 
@@ -901,12 +1095,13 @@ impl ThreadData {
                 return self.receive_into_decoder(decode_thread, frame, intent);
             }
             let replacement = replacement_or_error?;
-            if stream_kind_changed || replacement.selection != decode_thread.decoder_selection {
+            if stream_kind_changed || replacement.created.selection != decode_thread.decoder_selection {
                 Self::replace_decoder_once_drained(decode_thread, frame, intent, Some(replacement));
                 return Ok(());
             }
-            decode_thread.decoder_order = Self::traits_of_stream_starting_with(frame).decoder_order();
+            decode_thread.decoder_order = replacement.order;
             decode_thread.decoder_configuration = frame.new_codec_configuration().map(Box::from);
+            Self::update_awaited_decoder(decode_thread, frame);
         }
         self.receive_into_decoder(decode_thread, frame, intent)
     }
@@ -1093,6 +1288,7 @@ impl ThreadData {
         decode_thread.decoder = None;
         decode_thread.frame_awaiting_decoder_replacement = None;
         decode_thread.replacement_decoder = None;
+        decode_thread.awaited_decoder = None;
         decode_thread.format_tracker = None;
         locker.decoding_debug_info = TrackDecodingDebugInfo::default();
         locker.decoding_debug_info.is_suspended = true;
@@ -1263,6 +1459,8 @@ impl ThreadData {
         let mut codec_configuration_needed_for_debug_info = false;
         loop {
             let mut decoder_has_passed_the_target = false;
+            // Set to the timestamp of the last frame held when decoding goes on behind it.
+            let mut resume_after: Option<Duration> = None;
             {
                 let mut locker = self.take_lock();
                 seek_id = self.seek_id.load(Ordering::Relaxed);
@@ -1291,12 +1489,26 @@ impl ThreadData {
                     decode_thread.decoder_needs_keyframe_next_seek = true;
                 }
 
+                // Decoding starts over at a keyframe, so this is where the stream moves to the decoder it waited for.
+                if decode_thread.decoder.is_some()
+                    && !self.demuxer_track_control.source_is_live()
+                    && self.awaited_decoder_is_ready(decode_thread)
+                {
+                    decode_thread.decoder = None;
+                    decode_thread.decoder_that_failed_due_to_missing_features = VideoDecoderSelection::default();
+                    decode_thread.decoder_needs_keyframe_next_seek = true;
+                }
+
                 if seek_reason == SeekReason::DecoderResetNeeded
                     && !seek_was_externally_requested
                     && !has_clamped_target
                 {
                     if let Some(last_queued_frame) = &locker.last_queued_frame {
                         timestamp = last_queued_frame.end();
+                        // The timestamps of a live source start over.
+                        if !self.demuxer_track_control.source_is_live() {
+                            resume_after = Some(last_queued_frame.timestamp());
+                        }
                     }
                 } else {
                     decoder_has_passed_the_target = decode_thread.decoder_has_passed_a_frame_needed_for(timestamp);
@@ -1378,6 +1590,7 @@ impl ThreadData {
                 last_frame = None;
             }
 
+            let output_target = resume_after.unwrap_or(timestamp);
             let mut new_seek_id = self.seek_id.load(Ordering::SeqCst);
             let mut decoding_for_output = false;
             let mut greatest_coded_timestamp = Duration::zero();
@@ -1392,7 +1605,7 @@ impl ThreadData {
                         .decoder
                         .as_mut()
                         .unwrap()
-                        .take_next_output(&self.track.video_data().color_metadata, Some(timestamp));
+                        .take_next_output(&self.track.video_data().color_metadata, Some(output_target));
                     let current_frame = match frame_result {
                         Ok(current_frame) => current_frame,
                         Err(error) => {
@@ -1476,6 +1689,18 @@ impl ThreadData {
                         self.update_decoder_name_in_debug_info(decode_thread);
                     }
 
+                    // Durations are not exact, so what tells the frames that are held already is their timestamps.
+                    if let Some(timestamp_of_last_held_frame) = resume_after {
+                        if current_frame.timestamp() > timestamp_of_last_held_frame {
+                            let mut locker = self.take_lock();
+                            self.resolve_handled_seek_while_locked(&locker, seek_id);
+                            self.queue_frame(&mut locker, &current_frame);
+                            return;
+                        }
+                        new_seek_id = self.seek_id.load(Ordering::SeqCst);
+                        continue;
+                    }
+
                     if current_frame.contains_timestamp(timestamp) {
                         let mut locker = self.take_lock();
                         self.resolve_handled_seek_while_locked(&locker, seek_id);
@@ -1550,7 +1775,7 @@ impl ThreadData {
                 // be displayed (eventually, in reordered codecs).
                 let conservative_end_of_coded_frame =
                     VideoFrame::conservative_end_of(coded_frame.presentation_timestamp(), coded_frame.duration());
-                if conservative_end_of_coded_frame >= timestamp
+                if conservative_end_of_coded_frame >= output_target
                     || self.demuxer_track_control.reader_is_caught_up_with_live_source()
                 {
                     decoding_for_output = true;
@@ -1633,6 +1858,12 @@ impl ThreadData {
 
         while decode_thread.decoder.is_some() {
             if self.seek_is_pending(pass_seek_id) {
+                return;
+            }
+
+            if self.should_move_to_awaited_decoder(decode_thread) {
+                let mut locker = self.take_lock();
+                self.seek_to_resubmit_while_locked(&mut locker);
                 return;
             }
 
