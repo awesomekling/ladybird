@@ -32,7 +32,6 @@ use ak::ZoneVec;
 
 use super::dominators::{Dominators, Loop};
 use crate::ir::BlockId;
-use crate::ir::BranchCondition;
 use crate::ir::Comparison;
 use crate::ir::Graph;
 use crate::ir::NodeId;
@@ -60,15 +59,7 @@ fn tested_bound(
     exits_on_overflow: bool,
 ) -> Option<NodeId> {
     loop_.blocks.iter().map(BlockId::from_index).find_map(|block| {
-        let control = graph.control(block);
-        let Op::Branch {
-            condition: BranchCondition::Bool,
-            if_true,
-            if_false,
-        } = control.op
-        else {
-            return None;
-        };
+        let branch = graph.int32_branch(block)?;
         if !loop_
             .back_edge_sources
             .iter()
@@ -76,23 +67,20 @@ fn tested_bound(
         {
             return None;
         }
-        let compare = graph.node(graph.unrefined(control.inputs[0]));
-        let Op::Int32Compare { comparison } = compare.op else {
-            return None;
-        };
-        let counter = graph.unrefined(compare.inputs[0]);
+        let comparison = branch.comparison;
+        let counter = branch.lhs;
         if counter != phi && counter != graph.unrefined(next) {
             return None;
         }
         let stays_in_loop_if_true = match (
-            loop_.blocks.contains(if_true.index()),
-            loop_.blocks.contains(if_false.index()),
+            loop_.blocks.contains(branch.if_true.index()),
+            loop_.blocks.contains(branch.if_false.index()),
         ) {
             (true, false) => true,
             (false, true) => false,
             _ => return None,
         };
-        let bound = graph.unrefined(compare.inputs[1]);
+        let bound = branch.rhs;
         if let Some(equal) = comparison.equality() {
             // A loop like `do { i = (i + 4) | 0 } while (i != end)` must land exactly on end.
             // Require one constant start and one back edge, testing the updated counter.

@@ -524,7 +524,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             output: OutputConstraint::Return,
             ..plain
         },
-        Op::CheckNoAlias => plain,
+        Op::CheckNoAlias | Op::CheckLoopLimit => plain,
         Op::CheckIdentityComparable => plain,
         Op::CheckObject | Op::CheckObjectOrNull => plain,
         // The function object.

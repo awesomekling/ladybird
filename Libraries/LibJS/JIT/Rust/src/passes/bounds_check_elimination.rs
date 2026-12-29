@@ -410,27 +410,15 @@ impl Ranges<'_, '_> {
         let [branch_block] = self.graph.block(source).predecessors[..] else {
             return None;
         };
-        let branch = self.graph.control(branch_block);
-        let Op::Branch {
-            condition: BranchCondition::Bool,
-            if_true,
-            if_false,
-        } = branch.op
-        else {
-            return None;
-        };
-        let compare = self.graph.node(self.graph.unrefined(branch.inputs[0]));
-        let Op::Int32Compare { comparison } = compare.op else {
-            return None;
-        };
-        if self.graph.unrefined(compare.inputs[0]) != next {
+        let branch = self.graph.int32_branch(branch_block)?;
+        if branch.lhs != next {
             return None;
         }
-        let bound = self.constant(compare.inputs[1])?;
-        let comparison = if if_true == source {
-            comparison
-        } else if if_false == source {
-            match comparison {
+        let bound = self.constant(branch.rhs)?;
+        let comparison = if branch.if_true == source {
+            branch.comparison
+        } else if branch.if_false == source {
+            match branch.comparison {
                 Comparison::GreaterThanEquals => Comparison::LessThan,
                 Comparison::GreaterThan => Comparison::LessThanEquals,
                 Comparison::StrictlyEquals => Comparison::StrictlyInequals,
@@ -700,21 +688,12 @@ type Bounds<'w> = ZoneMap<'w, NodeId, ZoneVec<'w, (BlockId, usize, Bound)>>;
 /// A signed comparison narrows its left operand on each branch. Even if
 /// the right operand is unknown, i < n implies that i + 1 fits in int32.
 fn record_comparison<'w>(graph: &Graph, block: BlockId, bounded: &mut Bounds<'w>, work: &'w Zone) {
-    let branch = graph.control(block);
-    let Op::Branch {
-        condition: BranchCondition::Bool,
-        if_true,
-        if_false,
-    } = branch.op
-    else {
+    let Some(branch) = graph.int32_branch(block) else {
         return;
     };
-    let compare = graph.node(graph.unrefined(branch.inputs[0]));
-    let Op::Int32Compare { comparison } = compare.op else {
-        return;
-    };
+    let (if_true, if_false) = (branch.if_true, branch.if_false);
     // Split into lhs < rhs and lhs >= rhs (or <= and >).
-    let (low, high, strict) = match comparison {
+    let (low, high, strict) = match branch.comparison {
         Comparison::LessThan => (if_true, if_false, true),
         Comparison::GreaterThanEquals => (if_false, if_true, true),
         Comparison::LessThanEquals => (if_true, if_false, false),
@@ -724,16 +703,15 @@ fn record_comparison<'w>(graph: &Graph, block: BlockId, bounded: &mut Bounds<'w>
     if low == high {
         return;
     }
-    let input = graph.unrefined(compare.inputs[0]);
     let mut record = |arm: BlockId, limit| {
         if graph.block(arm).predecessors.len() == 1 {
             bounded
-                .entry(input)
+                .entry(branch.lhs)
                 .or_insert_with(|| ZoneVec::new_in(work))
                 .push((arm, 0, limit));
         }
     };
-    let rhs = graph.int32_constant(compare.inputs[1]);
+    let rhs = graph.int32_constant(branch.rhs);
     if let Some(max) = rhs.unwrap_or(i32::MAX).checked_sub(i32::from(strict))
         && max < i32::MAX
     {

@@ -46,6 +46,7 @@ use crate::codegen::lowering_info::lowering_info;
 use crate::ir::Block;
 use crate::ir::BlockId;
 use crate::ir::BranchCondition;
+use crate::ir::Comparison;
 use crate::ir::ElementsKind;
 use crate::ir::FrameStateId;
 use crate::ir::Graph;
@@ -273,6 +274,73 @@ fn combine_bounds(graph: &mut Graph, check: NodeId, bounds: &mut ZoneMap<NodeId,
     Some(limit)
 }
 
+/// In `for (let i = 0; i < a.length; ++i) ... a[i] ...`, the loop test
+/// covers the length. Check once that the capacity covers it too.
+fn guard_loop_limit(
+    graph: &mut Graph,
+    header: BlockId,
+    preheader: BlockId,
+    state: FrameStateId,
+    block_of: &mut ZoneVec<Option<usize>>,
+    replacements: &mut edit::Replacements,
+) {
+    let [entry, body] = graph.block(header).predecessors[..] else {
+        return;
+    };
+    let Some(test) = graph.int32_branch(header) else {
+        return;
+    };
+    // Only the true arm of the loop test enters the body, which is also the only back edge.
+    if entry != preheader
+        || test.comparison != Comparison::LessThan
+        || test.if_true != body
+        || test.if_false == body
+        || graph.block(body).predecessors != [header]
+    {
+        return;
+    }
+    let (index, limit) = (test.lhs, test.rhs);
+    if !graph.block(header).phis.contains(&index) {
+        return;
+    }
+    let phi = graph.node(index);
+    // Even a wrapping increment cannot overflow when i < limit as signed int32s.
+    if graph.int32_constant(phi.inputs[0]) != Some(0) || !matches!(graph.int32_step(index, phi.inputs[1]), Some((1, _)))
+    {
+        return;
+    }
+    let frame = graph.frame_state(state);
+    if graph
+        .exit_sites
+        .contains(&(frame.executable, frame.pc, ExitKind::Hoisted))
+    {
+        return;
+    }
+
+    for &check in &graph.block(body).body {
+        let data = graph.node(check);
+        if data.op != Op::CheckBounds || data.inputs[0] != index {
+            continue;
+        }
+        let count = data.inputs[1];
+        let bound = graph.node(count);
+        if block_of[count.index()] != Some(preheader.index()) || bound.op != Op::Uint32Min || bound.inputs[0] != limit {
+            continue;
+        }
+        let guard = graph.add_node(Node {
+            op: Op::CheckLoopLimit,
+            inputs: graph.list(&[limit, bound.inputs[1]]),
+            repr: None,
+            frame_state: Some(state),
+        });
+        block_of.push(Some(preheader.index()));
+        graph.blocks[preheader.index()].body.push(guard);
+        graph.blocks[body.index()].body.retain(|node| *node != check);
+        replacements.replace(check, index);
+        break;
+    }
+}
+
 pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     // NB: Loops have a back edge from a later block or the block itself.
     let has_loops = graph.blocks.iter().enumerate().any(|(index, block)| {
@@ -300,6 +368,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut hoisted = ZoneVec::new_in(work);
     let mut body = ZoneVec::new_in(work);
     let mut guarded = ZoneVec::new_in(work);
+    let mut replacements = edit::Replacements::new(graph, work);
     for (index, block) in graph.blocks.iter().enumerate() {
         for node in block.nodes() {
             block_of[node.index()] = Some(index);
@@ -442,6 +511,9 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             }
         }
         graph.blocks[preheader.index()].body.extend_from_slice(&hoisted);
+        if let Some(state) = exit_state.flatten() {
+            guard_loop_limit(graph, loop_.header, preheader, state, &mut block_of, &mut replacements);
+        }
         if let Some(guard) = guard {
             for &object in &guarded {
                 let check = graph.add_node(Node {
@@ -455,4 +527,5 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             }
         }
     }
+    replacements.apply(graph);
 }
