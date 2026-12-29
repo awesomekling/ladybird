@@ -257,11 +257,12 @@ for (const f of [countUp, countDown, countWrapped]) {
 if (countUp(3) !== 1 || countDown(-3) !== -1 || countWrapped(3) !== -2147483649)
     throw new Error("Wrong arithmetic on loop counters");
 
-// Both comparisons bound x before the product. A non-strict comparison
-// against an unknown limit, or one arm of a merge, cannot rule out INT32_MAX.
+// Both comparisons bound x before the product, which in turn bounds the sum.
+// A non-strict comparison against an unknown limit, or one arm of a merge,
+// cannot rule out INT32_MAX.
 function scaleIndex(x) {
     if (x < 0 || x >= 400) return -1;
-    return x * 1024;
+    return x * 1024 + 7;
 }
 function inclusive(x, n) {
     if (x <= n) return x + 1;
@@ -280,6 +281,7 @@ for (const f of [scaleIndex, inclusive, separate]) {
 // CHECK-FUNCTION: scaleIndex
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32WrappingMul
+// CHECK: Int32WrappingAdd
 
 // CHECK-FUNCTION: inclusive
 // CHECK-PASS: bounds check elimination
@@ -289,6 +291,6 @@ for (const f of [scaleIndex, inclusive, separate]) {
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32Add
 
-if (scaleIndex(399) !== 408576 || scaleIndex(400) !== -1) throw new Error("Wrong scaled index");
+if (scaleIndex(399) !== 408583 || scaleIndex(400) !== -1) throw new Error("Wrong scaled index");
 if (inclusive(2147483647, 2147483647) !== 2147483648 || separate(2147483647, 42, true) !== 2147483648)
     throw new Error("Lost an overflow check after a comparison");

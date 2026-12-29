@@ -747,15 +747,18 @@ enum ArithmeticReduction {
     CheckProductOverflow,
 }
 
-/// Which checks can go away given the operand ranges?
+/// Which checks can go away given the operand ranges, and the resulting range.
 fn reduce_arithmetic(
     graph: &Graph,
     node: &Node,
     mut operand: impl FnMut(NodeId) -> Option<Range>,
-) -> Option<ArithmeticReduction> {
+) -> Option<(ArithmeticReduction, Range)> {
     let lhs = operand(node.inputs[0])?;
     let op = match node.op {
-        Op::Int32AbsChecked => return (lhs.min > Range::INT32.min).then_some(ArithmeticReduction::UncheckedAbs),
+        Op::Int32AbsChecked => {
+            let result = Range::new(0, lhs.min.abs().max(lhs.max.abs()))?;
+            return Some((ArithmeticReduction::UncheckedAbs, result));
+        }
         Op::Int32Binary { op } => op,
         _ => unreachable!("only int32 arithmetic is collected"),
     };
@@ -766,12 +769,15 @@ fn reduce_arithmetic(
         return None;
     }
     let (min, max) = lhs.arithmetic(op, rhs);
-    if Range::new(min, max).is_some() {
-        return Some(ArithmeticReduction::Wrapping);
+    if let Some(result) = Range::new(min, max) {
+        return Some((ArithmeticReduction::Wrapping, result));
     }
     // Products of two registers normally check for -0 after the multiply.
-    (non_square_product && graph.int32_constant(node.inputs[1]).is_none())
-        .then_some(ArithmeticReduction::CheckProductOverflow)
+    if non_square_product && graph.int32_constant(node.inputs[1]).is_none() {
+        let result = Range::new(min.max(Range::INT32.min), max.min(Range::INT32.max))?;
+        return Some((ArithmeticReduction::CheckProductOverflow, result));
+    }
+    None
 }
 
 pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
@@ -918,7 +924,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             }
             range
         });
-        if let Some(reduction) = reduction {
+        if let Some((reduction, result)) = reduction {
+            // The input bounds hold at the definition, so every use of its
+            // result can rely on the tighter range, including across blocks.
+            ranges.known.insert(node, Some(result));
             reduced.push((node, reduction));
         } else {
             guard_roots.truncate(start);
