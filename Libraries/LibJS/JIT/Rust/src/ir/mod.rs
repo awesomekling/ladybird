@@ -2108,6 +2108,8 @@ pub struct Graph<'z> {
     pub has_virtual_objects: bool,
     /// Whether a constant standing in for an arguments object has been added to the graph.
     pub has_virtual_arguments: bool,
+    /// Stress exits can take a node's exit before running its check.
+    pub stress_exits: bool,
     /// Blocks in linear order. Block 0 is the entry, and every block comes
     /// after all its predecessors except those reaching it over a loop back
     /// edge, and cold ones once the passes moved cold blocks last.
@@ -2211,6 +2213,7 @@ impl<'z> Graph<'z> {
             constants: ZoneMap::new_in(zone),
             has_virtual_objects: false,
             has_virtual_arguments: false,
+            stress_exits: false,
             blocks: ZoneVec::new_in(zone),
             frame_states: ZoneVec::new_in(zone),
             embedded_cells: ZoneVec::new_in(zone),
@@ -2250,6 +2253,7 @@ impl<'z> Graph<'z> {
             constants,
             has_virtual_objects,
             has_virtual_arguments,
+            stress_exits,
             blocks,
             frame_states,
             embedded_cells,
@@ -2286,6 +2290,7 @@ impl<'z> Graph<'z> {
             constants: ZoneMap::from_iter_in(constants.iter().map(|(&key, &id)| (key, id)), zone),
             has_virtual_objects: *has_virtual_objects,
             has_virtual_arguments: *has_virtual_arguments,
+            stress_exits: *stress_exits,
             nodes: ZoneVec::from_iter_in(
                 nodes.iter().map(|node| Node {
                     op: node.op.clone(),
