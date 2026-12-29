@@ -311,10 +311,20 @@ fn integer_operations_with_immediates() {
 }
 
 #[test]
-fn overflow_checking_arithmetic() {
+fn checked_arithmetic() {
     type Emit = fn(&mut MacroAssembler, Gpr, Gpr, Gpr, super::Label);
     type Reference = fn(u64, u64) -> Option<u64>;
-    let operations: [(&str, Emit, Reference); 7] = [
+    let operations: [(&str, Emit, Reference); 9] = [
+        (
+            "branch_sar32_imm_inexact(1)",
+            |m, d, l, _, o| m.branch_sar32_imm_inexact(d, l, 1, o),
+            |a, _| (a & 1 == 0).then_some(u64::from(((low32(a) as i32) / 2) as u32)),
+        ),
+        (
+            "branch_sar32_imm_inexact(2)",
+            |m, d, l, _, o| m.branch_sar32_imm_inexact(d, l, 2, o),
+            |a, _| (a & 3 == 0).then_some(u64::from(((low32(a) as i32) / 4) as u32)),
+        ),
         (
             "branch_add32_overflow",
             |m, d, l, r, o| m.branch_add32_overflow(d, l, r, o),

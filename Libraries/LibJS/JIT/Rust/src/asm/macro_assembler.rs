@@ -343,6 +343,8 @@ pub trait PortableMacroAssembler: Sized {
     /// Arithmetic (signed) right shift.
     fn sar32(&mut self, dst: Gpr, src: Gpr, amount: Gpr);
     fn sar32_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
+    /// Arithmetic right shift by 1..=31. Branch if any shifted-out bit was set.
+    fn branch_sar32_imm_inexact(&mut self, dst: Gpr, src: Gpr, amount: u8, inexact: Label);
     fn sar64_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
     /// `dst` = the low 32 bits of `src`, with `high` in the high 16 bits and zeros between them.
     fn zero_extend32_with_high16(&mut self, dst: Gpr, src: Gpr, high: u16) {

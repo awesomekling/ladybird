@@ -2510,8 +2510,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::Int32DivPowerOfTwo { shift } => {
                 let (input, exit) = (self.input(node_id, 0), self.exit_site(node_id));
                 self.masm
-                    .branch_test32(Condition::NonZero, input, (1 << shift) - 1, exit);
-                self.masm.sar32_imm(self.output(node_id), input, *shift);
+                    .branch_sar32_imm_inexact(self.output(node_id), input, *shift, exit);
             }
             Op::Int32ToFloat64 => {
                 let (output, input) = (self.float_output(node_id), self.input(node_id, 0));

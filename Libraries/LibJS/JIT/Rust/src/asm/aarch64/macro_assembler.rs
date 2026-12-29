@@ -1129,6 +1129,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.shift_imm(Shift::Asr, W32, dst, src, amount);
     }
 
+    fn branch_sar32_imm_inexact(&mut self, dst: Gpr, src: Gpr, amount: u8, inexact: Label) {
+        self.branch_test32(Condition::NonZero, src, (1 << amount) - 1, inexact);
+        self.sar32_imm(dst, src, amount);
+    }
+
     fn sar64_imm(&mut self, dst: Gpr, src: Gpr, amount: u8) {
         self.shift_imm(Shift::Asr, W64, dst, src, amount);
     }
