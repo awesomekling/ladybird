@@ -179,7 +179,7 @@ const MAX_INT32_TERM_DEPTH: u32 = 8;
 
 /// `value`, a `Repr::Float64`, as double arithmetic of int32 values, if it
 /// is that: conversions of int32 or uint32 values, int32 constants, and additions and
-/// subtractions of such. The terms it is made of are in `work`.
+/// subtractions of such, or a single exact product. The terms it is made of are in `work`.
 fn int32_term<'w>(graph: &Graph, value: NodeId, depth: u32, work: &'w Zone) -> Option<Int32Term<'w>> {
     let node = graph.node(graph.unrefined(value));
     match node.op {
@@ -197,6 +197,26 @@ fn int32_term<'w>(graph: &Graph, value: NodeId, depth: u32, work: &'w Zone) -> O
             work.alloc(int32_term(graph, node.inputs[0], depth + 1, work)?),
             work.alloc(int32_term(graph, node.inputs[1], depth + 1, work)?),
         )),
+        // A 32-bit integer times an integer with at most 21 significant bits fits in a double's 53 bits of
+        // precision. Trailing zeros only shift the product. A sum involving it could still round, so only
+        // do this where ToInt32 consumes the product directly.
+        Op::Float64Binary { op: BinaryOp::Mul } if depth == 0 => {
+            let input = graph.node(graph.unrefined(node.inputs[0]));
+            if !matches!(input.op, Op::Int32ToFloat64 | Op::Uint32ToFloat64) {
+                return None;
+            }
+            let number = float64_of(graph, node.inputs[1])?;
+            let factor = number as i32;
+            let width = u32::BITS - factor.unsigned_abs().leading_zeros();
+            if f64::from(factor) != number || width > 21 + factor.trailing_zeros() {
+                return None;
+            }
+            Some(Int32Term::Binary(
+                BinaryOp::Mul,
+                work.alloc(Int32Term::Value(input.inputs[0])),
+                work.alloc(Int32Term::Constant(factor)),
+            ))
+        }
         _ => None,
     }
 }

@@ -44,3 +44,39 @@ jit.compile(storeUnsignedSum);
 
 storeUnsignedSum(-1, -1, 0x7fffffff);
 if (heap[1] !== 0x7fffffff) throw new Error("Wrong low word of unsigned sum");
+
+// 0x01010100 has just 17 significant bits. Multiplying even a uint32 by it is exact.
+function exactProduct(x) {
+    return ((x >>> 0) * 0x01010100) | 0;
+}
+function roundedProduct(x) {
+    return ((x >>> 0) * 0x200001) | 0;
+}
+function roundedSum(x) {
+    return ((x | 0) * 0x1000000 + 1) | 0;
+}
+for (const f of [exactProduct, roundedProduct, roundedSum]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(0x7fffffff - i);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: exactProduct
+// CHECK-PASS: dead code elimination
+// CHECK: Int32WrappingMul ({{v[0-9]+}}, #i32:16843008)
+// CHECK-NOT: Float64ToInt32
+
+// A 22-bit factor can cause rounding, as can an addition after an exact product.
+// CHECK-FUNCTION: roundedProduct
+// CHECK-PASS: dead code elimination
+// CHECK: Float64Mul
+// CHECK: Float64ToInt32
+
+// CHECK-FUNCTION: roundedSum
+// CHECK-PASS: dead code elimination
+// CHECK: Float64Mul
+// CHECK: Float64Add
+// CHECK: Float64ToInt32
+
+if (exactProduct(-1) !== -16843008 || roundedProduct(-1) !== -2097152 || roundedSum(0x7fffffff) !== -16777216)
+    throw new Error("Wrong low word of product");
