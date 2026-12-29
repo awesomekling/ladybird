@@ -1064,7 +1064,25 @@ impl<'w> Allocator<'_, 'w> {
                 taken = taken.with(register);
             }
         }
+        let next_loop = match self.graph.control(join).op {
+            Op::Jump { target } => self.loops.headed_by(target),
+            _ => None,
+        };
+        let end = self.liveness.positions[self.graph.control_id(join).index()];
         for (phi, input) in liveness::phi_inputs_from(self.graph, predecessor, join) {
+            // If the loop leaves this value on the stack, only bring it into
+            // a register here if the preheader itself reads it.
+            if let Some(loop_) = next_loop
+                && self.loops.leaves_in_stack(loop_, phi)
+                && self
+                    .liveness
+                    .use_positions(phi)
+                    .first()
+                    .is_none_or(|position| *position > end)
+            {
+                self.place_phi(phi, None);
+                continue;
+            }
             let own = self.value_registers[input.index()]
                 .filter(|register| is_allocated_value(self.graph, input) && !taken.contains(*register));
             let register = own.or_else(|| {
