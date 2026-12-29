@@ -1,0 +1,49 @@
+diff --git a/src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.cpp b/src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.cpp
+index 4336fb0..3a31c9e 100644
+--- a/src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.cpp
++++ b/src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.cpp
+@@ -9,6 +9,8 @@
+ 
+ #include "src/gpu/ganesh/d3d/GrD3DPipelineStateBuilder.h"
+ 
++#include "include/core/SkData.h"
++#include "include/core/SkString.h"
+ #include "include/gpu/ganesh/GrDirectContext.h"
+ #include "include/gpu/ganesh/d3d/GrD3DTypes.h"
+ #include "src/base/SkAutoLocaleSetter.h"
+@@ -96,12 +98,35 @@ static gr_cp<ID3DBlob> GrCompileHLSLShader(GrD3DGpu* gpu,
+     compileFlags |= D3DCOMPILE_PACK_MATRIX_ROW_MAJOR;
+ 
+     gr_cp<ID3DBlob> shader;
++
++    // Ladybird: Keep the compiled shader as well. The cache of a program only holds its HLSL, and compiling that takes
++    // most of the time.
++    auto persistentCache = gpu->getContext()->priv().getPersistentCache();
++    sk_sp<SkData> cacheKey;
++    if (persistentCache) {
++        const uint32_t header[] = {SkSetFourByteTag('D', 'X', 'B', 'C'), static_cast<uint32_t>(kind), compileFlags};
++        cacheKey = SkData::MakeUninitialized(sizeof(header) + hlsl.length());
++        char* key = static_cast<char*>(cacheKey->writable_data());
++        memcpy(key, header, sizeof(header));
++        memcpy(key + sizeof(header), hlsl.data(), hlsl.length());
++        if (sk_sp<SkData> cached = persistentCache->load(*cacheKey);
++            cached && SUCCEEDED(D3DCreateBlob(cached->size(), &shader))) {
++            memcpy(shader->GetBufferPointer(), cached->data(), cached->size());
++            return shader;
++        }
++    }
++
+     gr_cp<ID3DBlob> errors;
+     HRESULT hr = D3DCompile(hlsl.c_str(), hlsl.length(), nullptr, nullptr, nullptr, "main",
+                             compileTarget, compileFlags, 0, &shader, &errors);
+     if (!SUCCEEDED(hr)) {
+         gpu->getContext()->priv().getShaderErrorHandler()->compileError(
+                 hlsl.c_str(), reinterpret_cast<char*>(errors->GetBufferPointer()));
++    } else if (persistentCache) {
++        persistentCache->store(
++                *cacheKey,
++                *SkData::MakeWithoutCopy(shader->GetBufferPointer(), shader->GetBufferSize()),
++                SkString("DXBC"));
+     }
+     return shader;
+ }

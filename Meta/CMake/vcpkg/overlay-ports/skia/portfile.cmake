@@ -30,6 +30,7 @@ vcpkg_from_github(
         019-metal-dont-keep-sampled-textures-alive.patch
         020-purge-unused-coretext-typefaces.patch
         021-metal-draw-copies-and-mipmaps.patch
+        022-direct3d-cache-compiled-shaders.patch
 )
 
 # De-vendor
