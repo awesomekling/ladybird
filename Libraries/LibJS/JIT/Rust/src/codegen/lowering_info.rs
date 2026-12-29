@@ -324,11 +324,6 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         | Op::IsCallable => plain,
         // The function, besides the scratch register.
         Op::KeepOwnEnvironments => plain.with_temps(1),
-        Op::ToBoolean => LoweringInfo {
-            inputs: InputConstraints::all(InputConstraint::Fixed(FixedRegister::Argument(0)), 1),
-            output: OutputConstraint::Return,
-            ..plain
-        },
         // NB: The VM is the first argument. The values of a last
         //     `HelperOperand::Values` go on the native stack from wherever
         //     they are, so their count needs no registers.
@@ -555,7 +550,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         }
         Op::Jump { .. } => plain,
         Op::Branch { condition, .. } => branch_lowering_info(*condition, plain),
-        Op::BranchTruthy { .. } | Op::BranchOnPc { .. } => plain,
+        Op::BranchOnPc { .. } => plain,
         Op::Return => LoweringInfo {
             inputs: InputConstraints::all(InputConstraint::Fixed(FixedRegister::Return), 1),
             ..plain
@@ -746,6 +741,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
 #[inline(always)]
 fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> LoweringInfo {
     match condition {
+        BranchCondition::Truthy => plain.saving_registers(),
         BranchCondition::Bool
         | BranchCondition::IdentityComparable
         | BranchCondition::Nullish

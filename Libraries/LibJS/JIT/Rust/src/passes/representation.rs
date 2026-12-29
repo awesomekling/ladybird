@@ -25,6 +25,7 @@ use super::edit;
 use super::edit::Replacements;
 use crate::code::Repr;
 use crate::ir::BlockId;
+use crate::ir::BranchCondition;
 use crate::ir::Graph;
 use crate::ir::NodeId;
 use crate::ir::Op;
@@ -68,7 +69,15 @@ const UNBOXED: [Unboxed; 3] = [
             _ => None,
         },
         check_op: None,
-        wants_unboxed: |op| matches!(op, Op::BranchTruthy { .. }),
+        wants_unboxed: |op| {
+            matches!(
+                op,
+                Op::Branch {
+                    condition: BranchCondition::Truthy,
+                    ..
+                }
+            )
+        },
         converts_int32: false,
     },
     Unboxed {

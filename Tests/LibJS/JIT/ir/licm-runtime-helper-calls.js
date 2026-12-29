@@ -1,6 +1,5 @@
-// Calls of runtime helpers that run no code, like ToBoolean for the truthiness
-// of a value that may be an object, write only what they say they do, so loads
-// they do not write move out of loops around them.
+// The truthiness helper cannot call JavaScript or change object properties.
+// The load of object.weight can move out of the loop.
 
 function weighNodes(node, object) {
     let total = 0;
@@ -15,13 +14,13 @@ jit.compile(weighNodes);
 // CHECK-FUNCTION: weighNodes
 // CHECK-PASS: global value numbering
 // CHECK: loop:
-// CHECK: ToBoolean
+// CHECK: BranchTruthy
 // CHECK: LoadNamed +0
 // CHECK-PASS: loop invariant code motion
 // CHECK: [[WEIGHT:v[0-9]+]] = LoadNamed +0
 // CHECK-NEXT: [[INTEGER:v[0-9]+]]:int32 = CheckInt32 ([[WEIGHT]])
 // CHECK: loop:
-// CHECK: ToBoolean
+// CHECK: BranchTruthy
 // CHECK: Int32WrappingAdd ({{v[0-9]+}}, [[INTEGER]])
 
 console.log(weighNodes(list, { weight: 3 }));

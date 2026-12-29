@@ -38,19 +38,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.branch_test16_memory(condition, &flags, mask, target);
     }
 
-    /// Branches on the truthiness of `value`: to `if_true` or `if_false` for
-    /// objects (falsy only if they are `[[IsHTMLDDA]]`), strings (falsy only
-    /// if empty) and doubles other than NaN, to `low_bits` for booleans,
-    /// int32s, undefined, null and NaN, which are falsy if their low 32 bits
-    /// are zero, and to `fallback` for everything else.
-    pub(super) fn emit_truthiness(
-        &mut self,
-        value: Gpr,
-        low_bits: Label,
-        if_true: Label,
-        if_false: Label,
-        fallback: Label,
-    ) {
+    /// Branch on objects, strings and doubles inline. Continue with a
+    /// test of the low 32 bits for booleans, int32s, undefined, null
+    /// and NaN. Only other cells need the runtime helper.
+    pub(super) fn emit_truthiness(&mut self, node: NodeId, if_true: Label, if_false: Label) {
+        let value = self.input(node, 0);
+        let low_bits = self.masm.new_label();
+        let fallback = self.masm.new_label();
+        self.deferred_truthiness_calls.push((node, fallback, if_true, if_false));
         const {
             assert!(value::BASE_TAG | 0b111 == i16::MAX as u16);
             assert!(value::CELL_TAG_BITS | 0b111 == u16::MAX);
@@ -103,6 +98,25 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.branch_test64(Condition::NonZero, value, !(1 << 63), if_true);
         self.masm.jump(if_false);
+        self.masm.bind(low_bits);
+    }
+
+    /// ToBoolean cannot run JavaScript or collect. Preserve registers
+    /// on the path through the helper, including a live return register.
+    pub(super) fn emit_deferred_truthiness_calls(&mut self) {
+        for (node, fallback, if_true, if_false) in self.deferred_truthiness_calls.take() {
+            self.annotate(super::CodeAnnotation::Deferred(node));
+            self.masm.bind(fallback);
+            let saved = self.registers_live_across_call(node);
+            self.emit_save_across_call(node, &saved);
+            self.masm.move64(M::ARGUMENT_GPRS[0], self.input(node, 0));
+            self.masm.call_absolute(self.runtime.to_boolean);
+            let result = self.pinned.scratch;
+            self.masm.move32(result, M::RETURN_GPRS[0]);
+            self.emit_restore_after_call(node, &saved);
+            self.masm.branch_test32(Condition::NonZero, result, u32::MAX, if_true);
+            self.masm.jump(if_false);
+        }
     }
 
     /// Compare the tag for equality or inequality. Callers that need the extracted tag must use

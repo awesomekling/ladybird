@@ -1681,7 +1681,8 @@ impl<'a> GraphBuilder<'a, '_> {
         }
         let mut slow_paths = self.start_slow_paths(Some(Repr::Tagged))?;
         let condition = self.read(condition)?;
-        self.branch_to_slow_path_unless_truthy(&mut slow_paths, condition);
+        self.assume_no_htmldda_objects();
+        self.branch_to_slow_path(&mut slow_paths, BranchCondition::Truthy, &[condition], true);
         let undefined = self.constant(value::UNDEFINED);
         self.finish(slow_paths, undefined, *dst).map(Some)
     }

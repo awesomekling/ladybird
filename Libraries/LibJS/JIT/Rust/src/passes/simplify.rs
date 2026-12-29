@@ -357,6 +357,7 @@ fn constant_condition(graph: &Graph, condition: BranchCondition, input: NodeId, 
         //     resolved when the code runs.
         BranchCondition::Int32(_) => unreachable!("compared above"),
         BranchCondition::Bool
+        | BranchCondition::Truthy
         | BranchCondition::Int32Test { .. }
         | BranchCondition::Float64(_)
         | BranchCondition::ResolvedString
@@ -832,101 +833,62 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
 
         // Branches.
         let control = graph.control_id(block);
-        let input = graph
-            .node(control)
-            .inputs
-            .first()
-            .map(|input| replacements.resolve(*input));
+        let Op::Branch {
+            condition,
+            if_true,
+            if_false,
+        } = graph.node(control).op
+        else {
+            continue;
+        };
+        let input = replacements.resolve(graph.node(control).inputs[0]);
+        let branch = |condition| Op::Branch {
+            condition,
+            if_true,
+            if_false,
+        };
+        let jump = |holds| Op::Jump {
+            target: if holds { if_true } else { if_false },
+        };
         control_inputs.clear();
-        let new_op = match (graph.node(control).op.clone(), input) {
-            (
-                Op::BranchTruthy { if_true, if_false, .. }
-                | Op::Branch {
-                    condition: BranchCondition::Bool,
-                    if_true,
-                    if_false,
-                },
-                Some(input),
-            ) if graph.constant_value(input).is_some() => {
+        let new_op = match condition {
+            BranchCondition::Truthy | BranchCondition::Bool if let Some(bits) = graph.constant_value(input) => {
                 let repr = graph.node(input).repr.unwrap_or(Repr::Tagged);
-                constant_truthiness(graph.constant_value(input).expect("a constant"), repr).map(|truthy| Op::Jump {
-                    target: if truthy { if_true } else { if_false },
-                })
+                constant_truthiness(bits, repr).map(jump)
             }
-            (
-                Op::BranchTruthy { if_true, if_false, .. }
-                | Op::Branch {
-                    condition: BranchCondition::NonNegativeInt32,
-                    if_true,
-                    if_false,
-                },
-                Some(input),
-            ) if graph.node(input).op == Op::BoxInt32 => {
-                let comparison = if matches!(graph.node(control).op, Op::BranchTruthy { .. }) {
+            BranchCondition::Truthy | BranchCondition::NonNegativeInt32 if graph.node(input).op == Op::BoxInt32 => {
+                let comparison = if condition == BranchCondition::Truthy {
                     Comparison::StrictlyInequals
                 } else {
                     Comparison::GreaterThanEquals
                 };
                 control_inputs.push(graph.node(input).inputs[0]);
                 control_inputs.push(graph.typed_constant(0, Repr::Int32));
-                Some(Op::Branch {
-                    condition: BranchCondition::Int32(comparison),
-                    if_true,
-                    if_false,
-                })
+                Some(branch(BranchCondition::Int32(comparison)))
             }
-            (
-                Op::Branch {
-                    condition,
-                    if_true,
-                    if_false,
-                },
-                Some(input),
-            ) => constant_condition(
-                graph,
-                condition,
-                input,
-                graph
-                    .node(control)
-                    .inputs
-                    .get(1)
-                    .map(|input| replacements.resolve(*input)),
-            )
-            .map(|holds| Op::Jump {
-                target: if holds { if_true } else { if_false },
-            }),
-            (Op::BranchTruthy { if_true, if_false, .. }, Some(input))
-                if no_htmldda_objects && object_or_null(graph, block, input, work) =>
-            {
+            BranchCondition::Truthy if no_htmldda_objects && object_or_null(graph, block, input, work) => {
                 control_inputs.push(input);
-                Some(Op::Branch {
-                    condition: BranchCondition::Object,
-                    if_true,
-                    if_false,
-                })
+                Some(branch(BranchCondition::Object))
             }
             // A property probe produces a tagged boolean or the empty sentinel.
             // The builder handles the sentinel before using the result as a JS value.
-            (Op::BranchTruthy { if_true, if_false, .. }, Some(input))
-                if matches!(graph.node(graph.unrefined(input)).op, Op::ProbeHasProperty { .. }) =>
-            {
+            BranchCondition::Truthy if matches!(graph.node(graph.unrefined(input)).op, Op::ProbeHasProperty { .. }) => {
                 control_inputs.push(input);
                 control_inputs.push(graph.constant(value::TRUE));
-                Some(Op::Branch {
-                    condition: BranchCondition::TaggedEquals { equal: true },
-                    if_true,
-                    if_false,
-                })
+                Some(branch(BranchCondition::TaggedEquals { equal: true }))
             }
-            (Op::BranchTruthy { if_true, if_false, .. }, Some(input)) if graph.node(input).op == Op::BoxBool => {
+            BranchCondition::Truthy if graph.node(input).op == Op::BoxBool => {
                 control_inputs.push(graph.node(input).inputs[0]);
-                Some(Op::Branch {
-                    condition: BranchCondition::Bool,
-                    if_true,
-                    if_false,
-                })
+                Some(branch(BranchCondition::Bool))
             }
-            _ => None,
+            _ => {
+                let other = graph
+                    .node(control)
+                    .inputs
+                    .get(1)
+                    .map(|input| replacements.resolve(*input));
+                constant_condition(graph, condition, input, other).map(jump)
+            }
         };
         if let Some(op) = new_op {
             let data = &mut graph.nodes[control.index()];

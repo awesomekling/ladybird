@@ -14,3 +14,29 @@ if (elementOr(data, 0) !== 65536 || elementOr(data, 2) !== 2) throw new Error("w
 // CHECK: [[ELEMENT:v\d+]]:int32 = LoadElementAt TypedArray(Uint16)
 // CHECK-NOT: BranchTruthy
 // CHECK: BranchInt32StrictlyInequals ([[ELEMENT]], #i32:0)
+
+// Both integer and floating point values live across the truthiness
+// helper for BigInts and symbols. Exercise both ways out of the helper.
+function weigh(values, step) {
+    let mask = 0;
+    let sum = 0.25;
+    for (let i = 0; i < values.length; ++i) {
+        mask <<= 1;
+        if (values[i]) {
+            mask |= 1;
+            sum += step;
+        } else {
+            sum -= step;
+        }
+    }
+    return mask + sum;
+}
+const mixed = [0n, 1n, Symbol(), -5n, 0n];
+jit.prepare(weigh);
+for (let i = 0; i < 10; ++i) weigh(mixed, 1.25);
+jit.compile(weigh);
+if (weigh(mixed, 1.25) !== 15.5 || weigh([Symbol(), 0n], 2.5) !== 2.25) throw new Error("wrong sum");
+
+// CHECK-FUNCTION: weigh
+// CHECK-PASS: frame initialization
+// CHECK: BranchTruthy

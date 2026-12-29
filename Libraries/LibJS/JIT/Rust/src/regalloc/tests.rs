@@ -333,28 +333,14 @@ fn swapping_loop_phis_go_through_a_temp_slot() {
         b2:
           v12 Phi -> r0
           v13 Phi -> r1
-          v14 BranchTruthy (r0)
+          v14 Branch (r0)
         b3:
+          moves r0 -> s0, r1 -> r0, s0 -> r1
           v15 Jump
         b4:
-          v16 Jump
-        b5:
-          moves r0 -> r1
-          v17 ToBoolean (r1) -> r0
-          v18 Branch (r0)
-        b6:
-          moves s0 -> r0, s1 -> r1
-          v19 Jump
-        b7:
-          moves s1 -> r1
-          v20 Jump
-        b8:
-          moves r0 -> s2, r1 -> r0, s2 -> r1
-          v21 Jump
-        b9:
           moves r1 -> r0
-          v23 Return (r0)
-        spill slots: 3
+          v17 Return (r0)
+        spill slots: 1
         ",
     );
 }
@@ -384,7 +370,14 @@ fn loop_phis_share_spill_slots_with_their_inputs() {
             },
             Instruction::JumpFalse {
                 condition: l(0),
-                target: label(12),
+                target: label(13),
+            },
+            // Keep all three phis live across a call before updating them.
+            Instruction::Add {
+                arith_feedback: 0,
+                dst: r(5),
+                lhs: l(0),
+                rhs: l(1),
             },
             Instruction::Increment {
                 arith_feedback: 0,

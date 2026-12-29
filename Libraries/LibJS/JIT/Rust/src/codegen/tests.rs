@@ -2313,13 +2313,15 @@ mod execution {
 
 #[test]
 fn jumps_skip_blocks_that_only_jump_on() {
-    // The builder splits the edges of a truthiness branch into blocks of their own, which only jump on.
+    // Both arms of the truthiness branch jump on to a return.
     let program = assemble(|label| {
         vec![
             Instruction::JumpFalse {
                 condition: a(0),
                 target: label(2),
             },
+            Instruction::Jump { target: label(3) },
+            Instruction::Jump { target: label(4) },
             Instruction::Return { value: c(1) },
             Instruction::Return { value: c(0) },
         ]
