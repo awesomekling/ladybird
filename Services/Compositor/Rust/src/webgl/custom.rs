@@ -17,6 +17,7 @@ use libcompositing_rust::webgl::vocabulary::{commands, sync_calls};
 use libcompositing_rust::webgl::wire::{encode_reply, reply_data_spans};
 use libgfx_rust::IntSize;
 
+use super::capabilities::encode_string_reply;
 use super::gl::GlFunctions;
 use super::gl_constants::*;
 use super::host::{DefaultBuffers, ImageConversion, ImageConversionOutcome, ImageCopy, WebGLHost};
@@ -82,6 +83,21 @@ fn format_is_integer(format: u32) -> bool {
         format,
         GL_RED_INTEGER | GL_RG_INTEGER | GL_RGB_INTEGER | GL_RGBA_INTEGER
     )
+}
+
+/// The string with the NUL after it, which is empty where GL has none.
+///
+/// # Safety
+///
+/// A context is current, and stays so for as long as the string is used.
+pub(super) unsafe fn string_of_gl(gl: &GlFunctions, name: u32) -> &[u8] {
+    // SAFETY: Guaranteed by the caller.
+    let string = unsafe { (gl.get_string)(name) };
+    if string.is_null() {
+        return b"\0";
+    }
+    // SAFETY: GL answers a NUL-terminated string.
+    unsafe { CStr::from_ptr(string.cast::<c_char>()) }.to_bytes_with_nul()
 }
 
 /// The extensions that GL has enabled, or that ANGLE can enable on request.
@@ -971,17 +987,8 @@ impl<H: WebGLHost> Replayer<'_, H> {
 
     pub(super) fn get_string(&mut self, payload: &[u8]) -> Result<Vec<u8>, ReplayError> {
         let request: sync_calls::GetStringRequest = decode(payload)?;
-        // SAFETY: The context of the replayer is current, and GL answers a string or null.
-        let value = unsafe { (self.gl.get_string)(request.name) };
-        let value: &[u8] = if value.is_null() {
-            b"\0"
-        } else {
-            // SAFETY: GL answers a NUL-terminated string.
-            unsafe { CStr::from_ptr(value.cast::<c_char>()) }.to_bytes_with_nul()
-        };
-        let [value_span] = reply_data_spans::<sync_calls::GetStringReply, 1>([value.len()]);
-        let reply = sync_calls::GetStringReply { value: value_span };
-        Ok(encode_reply(&reply, &[value]))
+        // SAFETY: The context of the replayer is current, and the reply takes a copy of the string.
+        Ok(encode_string_reply(unsafe { string_of_gl(self.gl, request.name) }))
     }
 
     pub(super) fn get_vertex_attrib_pointerv_robust_angle(&mut self, payload: &[u8]) -> Result<Vec<u8>, ReplayError> {

@@ -9,7 +9,8 @@
 use libjs_rust::api::Vm;
 
 use super::context_loss::{
-    fire_webgl_context_event, lose_contexts_of_this_thread, register_context, restore_contexts_of_this_thread,
+    fire_webgl_context_event, lose_context_that_was_not_created, lose_contexts_of_this_thread, register_context,
+    restore_contexts_of_this_thread,
 };
 use super::host::{ContextCreation, RemoteContext};
 use super::proxy::recorder::Proxy;
@@ -90,6 +91,12 @@ pub(crate) fn create_context(
 pub extern "C" fn web_webgl_lose_contexts_of_this_thread() {
     let vm = Vm::of_this_thread();
     lose_contexts_of_this_thread(vm);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_webgl_context_creation_failed(canvas_id: u64) {
+    let vm = Vm::of_this_thread();
+    lose_context_that_was_not_created(vm, canvas_id);
 }
 
 #[unsafe(no_mangle)]

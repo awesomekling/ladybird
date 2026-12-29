@@ -40,6 +40,7 @@ use crate::presenting::{ContextPresenting, PurgeableTiles};
 use crate::raster_host::{DrawnResourceIds, RasterHost};
 use crate::remote_layers::RemoteLayers;
 use crate::surfaces::painting_surface::PaintingSurface;
+use crate::webgl::capabilities::WebGLCapabilities;
 use crate::wheel_gesture_routing::WheelGestureIdAllocator;
 use ak::time::{Duration, MonotonicTime};
 use libcompositing_rust::display_list::summary::DisplayListSummary;
@@ -98,6 +99,8 @@ pub struct CompositorCore {
     client_work_queues: ClientWorkQueues<Result<PreparedWebContentMessage, libipc_rust::DecodeError>>,
     remote_layers: RefCell<RemoteLayers>,
     webgl_contexts: RefCell<crate::webgl::WebGLContexts>,
+    /// Those that are known of so far, one for each version.
+    webgl_capabilities: RefCell<Vec<WebGLCapabilities>>,
     placeholder_canvases: RefCell<PlaceholderCanvases>,
     canvas_activity: RefCell<crate::canvas_activity::CanvasActivity>,
     pub(crate) canvas_captures: RefCell<crate::canvas_capture::CanvasCaptures>,
@@ -247,6 +250,7 @@ impl CompositorCore {
             client_work_queues,
             remote_layers: RefCell::default(),
             webgl_contexts: RefCell::default(),
+            webgl_capabilities: RefCell::default(),
             placeholder_canvases: RefCell::default(),
             canvas_activity: RefCell::default(),
             canvas_captures: RefCell::default(),
@@ -278,6 +282,14 @@ impl CompositorCore {
 
     pub fn webgl_contexts(&self) -> std::cell::RefMut<'_, crate::webgl::WebGLContexts> {
         self.webgl_contexts.borrow_mut()
+    }
+
+    /// From now on, WebContent processes create the contexts of the version without waiting for them.
+    pub fn webgl_is_ready(&self, capabilities: WebGLCapabilities) {
+        for client in self.display_list_chunk_stores.clients() {
+            self.host.post_to_web_content(client, capabilities.message());
+        }
+        self.webgl_capabilities.borrow_mut().push(capabilities);
     }
 
     /// Schedules what a message the core took asked for.

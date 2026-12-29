@@ -117,6 +117,9 @@ endpoint CompositorWebContentServer
     // The commands of a WebGL context name the images that they upload by their position among the image sources sent
     // with them.
     create_webgl_context(Compositing::WebGL::WebGLVersion webgl_version, Gfx::IntSize size, bool alpha, bool premultiplied_alpha, bool depth, bool stencil, bool antialias) => (bool success, Compositing::CanvasId canvas_id, Vector<String> supported_extensions)
+    // As above, for a version that webgl_is_ready() has come for, without waiting: webgl_context_creation_failed() comes if
+    // there is no context after all. WebContent chooses the ID, as for a 2D context.
+    create_webgl_context_named_by_web_content(Compositing::CanvasId canvas_id, Compositing::WebGL::WebGLVersion webgl_version, Gfx::IntSize size, bool alpha, bool premultiplied_alpha, bool depth, bool stencil, bool antialias) =|
     destroy_webgl_context(Compositing::CanvasId canvas_id) =|
     webgl_set_command_buffer(Compositing::CanvasId canvas_id, Core::AnonymousBuffer command_buffer) =|
     webgl_commands_from_shared_buffer(Compositing::CanvasId canvas_id, u64 offset, u64 size_in_bytes, u64 flush_sequence_number, Vector<Compositing::WebGL::ImageSource> image_sources) =|

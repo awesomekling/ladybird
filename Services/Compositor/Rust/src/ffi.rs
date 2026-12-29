@@ -5,17 +5,20 @@
  */
 
 //! The entry points of the compositor's logic for the C++ of the Compositor around it, which calls them from its event
-//! loop only.
+//! loop only, unless they say otherwise.
 
 use crate::core::CompositorCore;
 use crate::core::video_sinks::VideoSinks;
 use crate::host::{FfiCompositorCoreHost, Host};
 use crate::raster_host::{FfiRasterHost, RasterHost};
 use crate::resources::Resources;
+use crate::webgl::capabilities::WebGLCapabilities;
+use crate::webgl::gl::GlFunctions;
 use ak::time::MonotonicTime;
 use libcompositing_rust::display_list::commands::CompositorContextId;
 use libcompositing_rust::ipc_types::compositor_control_client::messages::GpuDeviceReported;
 use libcompositing_rust::ipc_types::{Gfx_DrmRenderNode, Gfx_GpuDeviceIdentity};
+use std::ffi::{c_char, c_void};
 use std::rc::Rc;
 
 fn time(nanoseconds: i64) -> MonotonicTime {
@@ -126,4 +129,33 @@ pub extern "C" fn compositor_core_frame_ready_for_hand_off(core: &CompositorCore
 #[unsafe(no_mangle)]
 pub extern "C" fn compositor_core_timer_fired(core: &CompositorCore, timer_number: u64, now_nanoseconds: i64) {
     core.timer_fired(timer_number, MonotonicTime::from_nanoseconds(now_nanoseconds));
+}
+
+/// Asks the WebGL context that is current on the thread, whichever it is, for what WebContent has to know of its version
+/// ahead. The caller passes the answer to `compositor_core_webgl_is_ready`. It is null where GL lacks a function that
+/// WebGL needs.
+///
+/// # Safety
+///
+/// The context must be a new one of the version, and `gl_proc_address` must answer the address of the GL function that
+/// it is asked for or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn compositor_webgl_capabilities_of_current_context(
+    webgl2: bool,
+    gl_proc_address: extern "C" fn(name: *const c_char) -> *const c_void,
+) -> *mut WebGLCapabilities {
+    // SAFETY: Guaranteed by the caller.
+    match unsafe { GlFunctions::load(|name| gl_proc_address(name.as_ptr())) } {
+        Ok(gl) => Box::into_raw(Box::new(WebGLCapabilities::of_current_context(&gl, webgl2))),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+///
+/// `capabilities` must be from `compositor_webgl_capabilities_of_current_context`, which nothing uses afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn compositor_core_webgl_is_ready(core: &CompositorCore, capabilities: *mut WebGLCapabilities) {
+    // SAFETY: Guaranteed by the caller.
+    core.webgl_is_ready(*unsafe { Box::from_raw(capabilities) });
 }

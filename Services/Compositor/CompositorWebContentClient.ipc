@@ -1,5 +1,6 @@
 #include <LibCompositing/ResourceIds.h>
 #include <LibCompositing/Types.h>
+#include <LibCompositing/WebGL/Types.h>
 #include <LibGfx/Size.h>
 #include <LibWebCommon/Page/InputEvent.h>
 
@@ -21,4 +22,8 @@ endpoint CompositorWebContentClient
     paint_contexts_for_screenshot(Vector<Web::CompositorContextId> context_ids) => async ()
     did_lose_compositor() =|
     placeholder_canvas_committed(Compositing::CanvasId canvas_id, Gfx::IntSize size, bool origin_clean) =|
+    // Contexts of the version can be created. The calls are the synchronous ones that every such context has the same
+    // reply for, as webgl_sync_call() carries them, each with its reply at the same place of the other list.
+    webgl_is_ready(Compositing::WebGL::WebGLVersion webgl_version, Vector<String> supported_extensions, Vector<ByteBuffer> constant_calls, Vector<ByteBuffer> constant_replies) =|
+    webgl_context_creation_failed(Compositing::CanvasId canvas_id) =|
 }

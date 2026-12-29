@@ -59,6 +59,9 @@ pub(crate) trait Transport {
     fn present_canvas(&self, preserve_drawing_buffer: bool);
     fn clear_drawing_buffer(&self);
 
+    /// Appends the reply to a synchronous call whose reply is the same whatever the context did, where it is known
+    /// without the replayer, and answers whether it is.
+    fn append_known_reply(&self, request: &[u8], reply: &mut Vec<u8>) -> bool;
     /// A call that failed appends nothing to `reply`.
     fn sync_call(&self, request: &[u8], reply: &mut Vec<u8>);
     #[expect(clippy::too_many_arguments, reason = "the arguments of the GL function")]

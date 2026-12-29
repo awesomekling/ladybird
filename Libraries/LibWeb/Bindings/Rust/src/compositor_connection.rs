@@ -6,9 +6,10 @@
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use libcompositing_rust::display_list::canvas_2d_recorder::{AlphaType, ColorSpace};
-use libcompositing_rust::display_list::commands::CompositorContextId;
+use libcompositing_rust::display_list::commands::{CanvasId, CompositorContextId};
 use libcompositing_rust::ipc_types::Core_AnonymousBuffer;
 use libcore_rust::anonymous_buffer::SharedMemoryHandle;
 use libgfx_rust::image_frame::ImageFrameHandle;
@@ -30,6 +31,13 @@ unsafe extern "C" {
     ) -> *mut c_void;
     #[expect(improper_ctypes, reason = "C++ holds the connection opaque, by pointer")]
     fn web_compositor_context_of_document(document: *mut c_void, context: &mut CompositorContext<'_>) -> bool;
+}
+
+/// An ID for a new 2D or WebGL context that no other canvas of this process has, whichever connection it is created
+/// through. The compositor has to be asked for the context before the thread takes another ID, as it takes them in order.
+pub(crate) fn next_canvas_id() -> CanvasId {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0);
+    CanvasId(NEXT_ID.fetch_add(1, Ordering::Relaxed))
 }
 
 /// The context that the compositor shows a document in. Laid out as CompositorContextOfDocument in Page/Pointers.h.

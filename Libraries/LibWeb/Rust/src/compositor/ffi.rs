@@ -60,6 +60,7 @@ pub struct FfiCompositorConnectionHost {
     /// Paints the contexts, and hands over their frames before it returns.
     pub paint_contexts_for_screenshot: extern "C" fn(context_ids: Span<'_, u64>),
     pub placeholder_canvas_committed: extern "C" fn(canvas_id: u64, size: IntSize, origin_clean: bool),
+    pub webgl_context_creation_failed: extern "C" fn(canvas_id: u64),
 }
 
 /// What C++ has an answer handed to, once at most. It is destroyed without one if the connection goes away first.

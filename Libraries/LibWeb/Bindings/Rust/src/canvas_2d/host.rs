@@ -11,7 +11,6 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use libcompositing_rust::display_list::canvas_2d_recorder::{
     AlphaType, ColorSpace, PendingBatch, Transport, is_valid_canvas_2d_size,
@@ -26,16 +25,9 @@ use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::{IntRect, IntSize};
 use libweb_rust::compositor::connection::CompositorConnection;
 
-use crate::compositor_connection::SharedBuffer;
+use crate::compositor_connection::{SharedBuffer, next_canvas_id};
 
 use super::stream::{Canvas2DStream, flush, shared_stream};
-
-/// An ID for a 2D context that no other canvas of this process has, whichever connection it is created through.
-fn next_canvas_id(size: IntSize) -> Option<CanvasId> {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0);
-    // NB: The Compositor refuses the same sizes, so a context it is asked to create always exists afterwards.
-    is_valid_canvas_2d_size(size).then(|| CanvasId(NEXT_ID.fetch_add(1, Ordering::Relaxed)))
-}
 
 fn read_back_pixels(
     connection: &CompositorConnection,
@@ -115,9 +107,11 @@ impl Transport for CompositorTransport {
 
     fn create_context(&self, size: IntSize, alpha: bool, will_read_frequently: bool, color_space: ColorSpace) -> bool {
         assert!(self.canvas_id.get().is_none(), "a transport creates one context");
-        let Some(canvas_id) = next_canvas_id(size) else {
+        // NB: The Compositor refuses the same sizes, so a context it is asked to create always exists afterwards.
+        if !is_valid_canvas_2d_size(size) {
             return false;
-        };
+        }
+        let canvas_id = next_canvas_id();
         // OPTIMIZATION: Creating a context is asynchronous. A synchronous reply would wait for the Compositor to replay
         //               every canvas command queued before it, and for the frame it is at.
         let message = CreateCanvas2dContext {

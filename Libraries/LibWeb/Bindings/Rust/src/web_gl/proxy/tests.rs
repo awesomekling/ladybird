@@ -136,6 +136,8 @@ struct MockReplayer {
     executes_at_once: Cell<bool>,
     wait_succeeds: Cell<bool>,
     sync_replies: RefCell<VecDeque<Vec<u8>>>,
+    /// Whether the transport knows the next reply without the replayer.
+    knows_next_reply: Cell<bool>,
     read_data: RefCell<Vec<u8>>,
     read_pixels_result: Cell<ReadPixelsResult>,
     read_buffer_sub_data_succeeds: Cell<bool>,
@@ -153,6 +155,7 @@ impl MockReplayer {
             executes_at_once: Cell::new(true),
             wait_succeeds: Cell::new(true),
             sync_replies: RefCell::new(VecDeque::new()),
+            knows_next_reply: Cell::new(false),
             read_data: RefCell::new(Vec::new()),
             read_pixels_result: Cell::new(ReadPixelsResult::default()),
             read_buffer_sub_data_succeeds: Cell::new(true),
@@ -318,6 +321,15 @@ impl Transport for MockTransport {
 
     fn clear_drawing_buffer(&self) {
         self.replayer.called(Call::ClearDrawingBuffer);
+    }
+
+    fn append_known_reply(&self, _: &[u8], reply: &mut Vec<u8>) -> bool {
+        let is_known = self.replayer.knows_next_reply.replace(false);
+        if is_known {
+            let known_reply = self.replayer.sync_replies.borrow_mut().pop_front();
+            reply.extend_from_slice(&known_reply.expect("a reply was queued"));
+        }
+        is_known
     }
 
     fn sync_call(&self, request: &[u8], reply: &mut Vec<u8>) {
@@ -816,6 +828,32 @@ fn a_call_without_a_reply_loses_the_context() {
     let recorder = replayer.recorder(SMALL_CAPACITY);
     assert_eq!(recorder.get_error(), 0);
     assert!(recorder.is_lost());
+}
+
+#[test]
+fn a_reply_that_is_known_already_does_not_wait_for_the_replayer() {
+    let replayer = MockReplayer::new();
+    let recorder = replayer.recorder(SMALL_CAPACITY);
+    replayer.take_calls();
+    record_viewport(&recorder);
+
+    let reply = sync_calls::GetIntegervRobustANGLEReply {
+        length: 1,
+        data: DataSpan { offset: 16, size: 4 },
+    };
+    replayer.queue_reply(&reply, bytes_of(&[16384i32]));
+    replayer.knows_next_reply.set(true);
+    let mut max_texture_size = [0i32; 1];
+    recorder.get_integerv_robust_angle(0x0D33, 1, &mut max_texture_size);
+    assert_eq!(max_texture_size, [16384]);
+    assert_eq!(replayer.take_calls(), []);
+
+    recorder.set_lost();
+    replayer.queue_reply(&reply, bytes_of(&[16384i32]));
+    replayer.knows_next_reply.set(true);
+    let mut max_texture_size = [0i32; 1];
+    recorder.get_integerv_robust_angle(0x0D33, 1, &mut max_texture_size);
+    assert_eq!(max_texture_size, [0]);
 }
 
 #[test]

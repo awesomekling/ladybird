@@ -498,13 +498,15 @@ impl<T: Transport> Proxy<T> {
         if self.lost.get() {
             return None;
         }
-        self.flush_commands();
 
         let mut request_bytes = self.sync_request_bytes.take();
         let mut reply_bytes = self.sync_reply_bytes.take();
         let output = if encode_sync_request(&mut request_bytes, request, inline_data) {
             reply_bytes.clear();
-            self.transport().sync_call(&request_bytes, &mut reply_bytes);
+            if !self.transport().append_known_reply(&request_bytes, &mut reply_bytes) {
+                self.flush_commands();
+                self.transport().sync_call(&request_bytes, &mut reply_bytes);
+            }
             if reply_bytes.is_empty() {
                 self.set_lost();
             }

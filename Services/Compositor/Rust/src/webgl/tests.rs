@@ -13,6 +13,7 @@ use libcompositing_rust::webgl::wire::{
 };
 use libgfx_rust::{IntRect, IntSize};
 
+use super::capabilities::WebGLCapabilities;
 use super::gl::recording;
 use super::host::{ContextOptions, ImageConversionOutcome};
 use super::replay::{ReplayError, has_only_pixel_data};
@@ -773,7 +774,7 @@ fn the_errors_of_the_compositor_are_collected_before_those_of_gl() {
     gl.get_error = errors_of_the_compositor_and_then_of_the_page;
     let mut contexts = WebGLContexts::with_gl_functions(gl);
     let canvas_id = contexts.create(&host, CLIENT, options(false)).unwrap().canvas_id;
-    let (context, gl) = contexts.context_and_gl(CLIENT, canvas_id).unwrap();
+    let (context, gl) = contexts.context_and_gl(CLIENT, canvas_id).unwrap().unwrap();
     let mut replayer = super::replay::Replayer {
         gl,
         host: &host,
@@ -1181,4 +1182,57 @@ fn copies_from_a_multisampled_default_framebuffer_read_its_resolved_copy() {
         take_calls(),
         ["host.make_current", "glCopyTexImage2D(3553, 0, 6408, 0, 0, 4, 4, 0)"]
     );
+}
+
+#[test]
+fn a_context_that_could_not_be_created_ignores_what_webcontent_asks_of_it() {
+    reset();
+    let host = FakeHost::default();
+    host.can_create_contexts.set(false);
+    let mut contexts = WebGLContexts::default();
+    let canvas_id = CanvasId::FIRST_NAMED_BY_WEB_CONTENT;
+    assert!(!contexts.create_named_by_client(&host, CLIENT, canvas_id, options(false)));
+    take_calls();
+
+    let command_buffer = TestMemory::new(&[0; SHARED_DATA_REGION_OFFSET + 64]);
+    let executed_flush = command_buffer.bytes().as_ptr().cast::<u64>();
+    contexts
+        .set_command_buffer(CLIENT, canvas_id, Some(Box::new(command_buffer)))
+        .unwrap();
+    contexts
+        .execute_commands_from_shared_buffer(&host, CLIENT, canvas_id, 0, 32, 5, &[])
+        .unwrap();
+    // SAFETY: The context holds the memory, which is aligned for a u64.
+    assert_eq!(unsafe { executed_flush.read() }, 5);
+
+    replay(&mut contexts, &host, canvas_id, &[gen_buffers(&ids(&[1]), 1)], &[]).unwrap();
+    let mut request = Vec::new();
+    let is_enabled = sync_calls::IsEnabledRequest { cap: GL_SCISSOR_TEST };
+    assert!(encode_sync_request(&mut request, &is_enabled, InlineData::NONE));
+    assert_eq!(
+        contexts.execute_sync_call(&host, CLIENT, canvas_id, &request),
+        Ok(Vec::new())
+    );
+    assert_eq!(contexts.present(&host, CLIENT, canvas_id, false), Ok(false));
+    contexts.clear_drawing_buffer(&host, CLIENT, canvas_id);
+    contexts.destroy(&host, CLIENT, canvas_id);
+    assert!(take_calls().is_empty());
+    assert!(contexts.present(&host, CLIENT, canvas_id, false).is_err());
+}
+
+#[test]
+fn constants_that_are_told_ahead_are_what_a_context_replies() {
+    let host = FakeHost::default();
+    for webgl2 in [false, true] {
+        let (mut contexts, canvas_id) = contexts_with_one(&host, webgl2);
+        let message = WebGLCapabilities::of_current_context(&recording::functions(), webgl2).message();
+        assert!(message.constant_calls.len() > 20);
+        assert_eq!(message.constant_calls.len(), message.constant_replies.len());
+        for (call, reply) in message.constant_calls.iter().zip(&message.constant_replies) {
+            assert_eq!(
+                contexts.execute_sync_call(&host, CLIENT, canvas_id, call).as_ref(),
+                Ok(reply)
+            );
+        }
+    }
 }

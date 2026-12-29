@@ -113,6 +113,23 @@ pub(crate) fn lose_contexts_of_this_thread(vm: &Vm) {
     }
 }
 
+/// The Compositor could not create the context after all. The page hears of that as of any other loss, and what restores
+/// the context, if the page wants that, waits for the Compositor to create it.
+pub(super) fn lose_context_that_was_not_created(vm: &Vm, canvas_id: u64) {
+    let contexts = live_contexts_of_this_thread(vm);
+    for index in 0..contexts.len() {
+        let context = contexts.get(index).expect("the index is in bounds");
+        let state = context.state();
+        if state.proxy.canvas_id() != Some(canvas_id) || !state.mark_lost() {
+            continue;
+        }
+        state.proxy.destroy_context();
+        // NB: The display list names the canvas that is gone, so it has to be recorded again.
+        state.canvas().did_create_backing_storage();
+        queue_task_to_announce_loss(vm, context);
+    }
+}
+
 fn queue_task_to_announce_loss(vm: &Vm, context: ContextRef) {
     queue_a_task(vm, TaskSource::WebGL, context, |vm, context| {
         with_temporary_execution_context_and_callbacks(context.state().realm(), || {

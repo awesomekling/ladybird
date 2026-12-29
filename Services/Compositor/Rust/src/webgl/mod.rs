@@ -7,6 +7,7 @@
 //! The WebGL contexts of the clients: the GL contexts that C++ makes for them, and what replaying their commands needs
 //! to know between messages.
 
+pub mod capabilities;
 pub mod custom;
 pub mod gl;
 pub mod gl_constants;
@@ -57,6 +58,9 @@ pub struct ReadPixelsResult {
 }
 
 struct WebGLContext {
+    /// Whether there is no GL context, which WebContent has yet to hear, or to act on. What it asks of the context until
+    /// then is ignored, and its synchronous calls go without a reply.
+    failed: bool,
     webgl2: bool,
     /// Whether the drawing buffer has an alpha channel (WebGLContextAttributes.alpha).
     alpha: bool,
@@ -77,6 +81,7 @@ struct WebGLContext {
 impl WebGLContext {
     fn new(webgl2: bool, alpha: bool) -> Self {
         Self {
+            failed: false,
             webgl2,
             alpha,
             page_color_mask: [1, 1, 1, 1],
@@ -86,6 +91,13 @@ impl WebGLContext {
             drawing_count: 0,
             stashed_errors: Vec::new(),
             scratch: Vec::new(),
+        }
+    }
+
+    fn failed() -> Self {
+        Self {
+            failed: true,
+            ..Self::new(false, false)
         }
     }
 
@@ -205,6 +217,15 @@ unsafe fn replay_records_in_shared_memory<H: WebGLHost>(
     Ok(())
 }
 
+/// # Safety
+///
+/// `command_buffer` is the start of the mapping of a shared command buffer.
+unsafe fn store_executed_flush_sequence_number(command_buffer: *mut u8, flush_sequence_number: u64) {
+    // SAFETY: The mapping starts at a page, where the u64 that the sequence number is stored in is, and WebContent only
+    //         reads it.
+    unsafe { AtomicU64::from_ptr(command_buffer.cast::<u64>()) }.store(flush_sequence_number, Ordering::Release);
+}
+
 #[derive(Default)]
 pub struct WebGLContexts {
     gl: Option<Box<GlFunctions>>,
@@ -220,21 +241,32 @@ impl WebGLContexts {
         }
     }
 
+    fn context_among(
+        clients: &mut HashMap<WebContentClientId, HashMap<CanvasId, WebGLContext>>,
+        client: WebContentClientId,
+        canvas_id: CanvasId,
+    ) -> Result<&mut WebGLContext, ReplayError> {
+        clients
+            .get_mut(&client)
+            .and_then(|contexts| contexts.get_mut(&canvas_id))
+            .ok_or(ReplayError("WebContent named a WebGL context that it has not created"))
+    }
+
+    /// None for a context that could not be created.
     fn context_and_gl(
         &mut self,
         client: WebContentClientId,
         canvas_id: CanvasId,
-    ) -> Result<(&mut WebGLContext, &GlFunctions), ReplayError> {
-        let context = self
-            .clients
-            .get_mut(&client)
-            .and_then(|contexts| contexts.get_mut(&canvas_id))
-            .ok_or(ReplayError("WebContent named a WebGL context that it has not created"))?;
+    ) -> Result<Option<(&mut WebGLContext, &GlFunctions)>, ReplayError> {
+        let context = Self::context_among(&mut self.clients, client, canvas_id)?;
+        if context.failed {
+            return Ok(None);
+        }
         let gl = self
             .gl
             .as_deref()
             .expect("the GL functions are loaded before the first context is created");
-        Ok((context, gl))
+        Ok(Some((context, gl)))
     }
 
     /// None where the context could not be created, which is no misbehavior: the canvas has no context then.
@@ -244,11 +276,45 @@ impl WebGLContexts {
         client: WebContentClientId,
         options: ContextOptions,
     ) -> Option<CreatedContext> {
+        let canvas_id = host.allocate_canvas_id();
+        let gl = self.create_with_id(host, client, canvas_id, options)?;
+        Some(CreatedContext {
+            canvas_id,
+            supported_extensions: supported_extensions(gl),
+        })
+    }
+
+    /// Creates a context with an ID that the client chose, and goes on using without hearing whether there is a context.
+    /// Answers whether there is.
+    pub fn create_named_by_client<H: WebGLHost>(
+        &mut self,
+        host: &H,
+        client: WebContentClientId,
+        canvas_id: CanvasId,
+        options: ContextOptions,
+    ) -> bool {
+        let is_created = self.create_with_id(host, client, canvas_id, options).is_some();
+        if !is_created {
+            self.clients
+                .entry(client)
+                .or_default()
+                .insert(canvas_id, WebGLContext::failed());
+        }
+        is_created
+    }
+
+    /// The new context is current afterwards.
+    fn create_with_id<H: WebGLHost>(
+        &mut self,
+        host: &H,
+        client: WebContentClientId,
+        canvas_id: CanvasId,
+        options: ContextOptions,
+    ) -> Option<&GlFunctions> {
         let dimensions = 1..=MAX_DRAWING_BUFFER_DIMENSION;
         if !dimensions.contains(&options.size.width) || !dimensions.contains(&options.size.height) {
             return None;
         }
-        let canvas_id = host.allocate_canvas_id();
         if !host.create_webgl_context(client, canvas_id, options) {
             return None;
         }
@@ -269,15 +335,11 @@ impl WebGLContexts {
         if !options.alpha {
             clear_buffer_to_default_values(gl, options.webgl2, options.alpha, defaults);
         }
-        let supported_extensions = supported_extensions(gl);
         self.clients
             .entry(client)
             .or_default()
             .insert(canvas_id, WebGLContext::new(options.webgl2, options.alpha));
-        Some(CreatedContext {
-            canvas_id,
-            supported_extensions,
-        })
+        Some(gl)
     }
 
     /// A context that is gone already is no misbehavior, as it is not for a 2D canvas.
@@ -286,7 +348,7 @@ impl WebGLContexts {
             .clients
             .get_mut(&client)
             .and_then(|contexts| contexts.remove(&canvas_id))
-            .is_some()
+            .is_some_and(|context| !context.failed)
         {
             host.destroy_webgl_context(client, canvas_id);
         }
@@ -303,7 +365,7 @@ impl WebGLContexts {
         canvas_id: CanvasId,
         command_buffer: Option<Box<dyn MappedMemory>>,
     ) -> Result<(), ReplayError> {
-        let (context, _) = self.context_and_gl(client, canvas_id)?;
+        let context = Self::context_among(&mut self.clients, client, canvas_id)?;
         let command_buffer = command_buffer
             .filter(|command_buffer| command_buffer.len() > SHARED_DATA_REGION_OFFSET)
             .ok_or(ReplayError("WebContent sent an invalid WebGL shared command buffer"))?;
@@ -355,7 +417,18 @@ impl WebGLContexts {
         flush_sequence_number: u64,
         image_sources: &[ImageSource],
     ) -> Result<(), ReplayError> {
-        let (context, gl) = self.context_and_gl(client, canvas_id)?;
+        // NB: WebContent waits for the commands of a context that could not be created to be taken as well.
+        let context = Self::context_among(&mut self.clients, client, canvas_id)?;
+        if context.failed {
+            if let Some(command_buffer) = &context.command_buffer {
+                // SAFETY: The context holds the mapping.
+                unsafe { store_executed_flush_sequence_number(command_buffer.as_mut_ptr(), flush_sequence_number) };
+            }
+            return Ok(());
+        }
+        let Some((context, gl)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(());
+        };
         let Some(command_buffer) = context.command_buffer.as_deref() else {
             return Err(ReplayError(
                 "WebContent published WebGL commands without a shared command buffer",
@@ -384,9 +457,8 @@ impl WebGLContexts {
             unsafe { replay_records_in_shared_memory(replayer, &mut scratch, commands, size) }
         });
         // NB: The records were replayed, so WebContent may write over them once it learns that they were taken.
-        // SAFETY: The mapping starts at a page, where the u64 that the sequence number is stored in is, and WebContent
-        //         only reads it.
-        unsafe { AtomicU64::from_ptr(base.cast::<u64>()) }.store(flush_sequence_number, Ordering::Release);
+        // SAFETY: The context holds the mapping.
+        unsafe { store_executed_flush_sequence_number(base, flush_sequence_number) };
         context.give_back_scratch(scratch);
         result
     }
@@ -400,7 +472,9 @@ impl WebGLContexts {
         size_in_bytes: u64,
         image_sources: &[ImageSource],
     ) -> Result<(), ReplayError> {
-        let (context, gl) = self.context_and_gl(client, canvas_id)?;
+        let Some((context, gl)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(());
+        };
         let commands = commands.ok_or(ReplayError("WebContent sent an invalid WebGL command buffer"))?;
         let size = usize::try_from(size_in_bytes)
             .ok()
@@ -417,6 +491,7 @@ impl WebGLContexts {
         result
     }
 
+    /// The reply is empty for a context that could not be created, as one of a lost context is.
     pub fn execute_sync_call<H: WebGLHost>(
         &mut self,
         host: &H,
@@ -424,7 +499,9 @@ impl WebGLContexts {
         canvas_id: CanvasId,
         request: &[u8],
     ) -> Result<Vec<u8>, ReplayError> {
-        let (context, gl) = self.context_and_gl(client, canvas_id)?;
+        let Some((context, gl)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(Vec::new());
+        };
         let mut scratch = core::mem::take(&mut context.scratch);
         // SAFETY: The request is readable.
         let Some(request) = (unsafe { copy_to_scratch(&mut scratch, request.as_ptr(), request.len()) }) else {
@@ -448,7 +525,9 @@ impl WebGLContexts {
         canvas_id: CanvasId,
         preserve_drawing_buffer: bool,
     ) -> Result<bool, ReplayError> {
-        let (context, _) = self.context_and_gl(client, canvas_id)?;
+        let Some((context, _)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(false);
+        };
         let outcome = host.present_webgl_context(
             client,
             canvas_id,
@@ -471,7 +550,7 @@ impl WebGLContexts {
 
     /// A context that is gone already is left alone.
     pub fn clear_drawing_buffer<H: WebGLHost>(&mut self, host: &H, client: WebContentClientId, canvas_id: CanvasId) {
-        let Ok((context, gl)) = self.context_and_gl(client, canvas_id) else {
+        let Ok(Some((context, gl))) = self.context_and_gl(client, canvas_id) else {
             return;
         };
         let defaults = host.make_webgl_context_current(client, canvas_id);
@@ -490,18 +569,20 @@ impl WebGLContexts {
         buffer_size: i32,
         pixels: Option<&dyn MappedMemory>,
     ) -> Result<ReadPixelsResult, ReplayError> {
-        let (context, gl) = self.context_and_gl(client, canvas_id)?;
+        let mut result = ReadPixelsResult {
+            length: 0,
+            columns: 0,
+            rows: 0,
+        };
+        let Some((context, gl)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(result);
+        };
         let pixels_size = pixels.map_or(0, |pixels| pixels.len());
         if usize::try_from(buffer_size).map_or(true, |buffer_size| buffer_size > pixels_size) {
             return Err(ReplayError("WebContent sent an invalid WebGL readPixels buffer"));
         }
         let defaults = host.make_webgl_context_current(client, canvas_id);
         clear_drawing_buffer_if_needed(context, gl, defaults);
-        let mut result = ReadPixelsResult {
-            length: 0,
-            columns: 0,
-            rows: 0,
-        };
         let destination = pixels.map_or(core::ptr::null_mut(), |pixels| pixels.as_mut_ptr());
         // SAFETY: The context is current, and GL writes at most `buffer_size` bytes, which the mapping holds.
         reading_the_resolved_drawing_buffer(host, client, canvas_id, gl, defaults, || unsafe {
@@ -533,7 +614,9 @@ impl WebGLContexts {
         size: i64,
         data: Option<&dyn MappedMemory>,
     ) -> Result<bool, ReplayError> {
-        let (_, gl) = self.context_and_gl(client, canvas_id)?;
+        let Some((_, gl)) = self.context_and_gl(client, canvas_id)? else {
+            return Ok(false);
+        };
         let data_size = data.map_or(0, |data| data.len());
         let Some(size) = usize::try_from(size).ok().filter(|&size| size <= data_size) else {
             return Err(ReplayError("WebContent sent an invalid WebGL buffer readback target"));
@@ -567,8 +650,7 @@ impl WebGLContexts {
         rect: IntRect,
         pixels: Option<&dyn MappedMemory>,
     ) -> Result<IntSize, ReplayError> {
-        let (context, _) = self.context_and_gl(client, canvas_id)?;
-        let Some(pixels) = pixels else {
+        let (Some((context, _)), Some(pixels)) = (self.context_and_gl(client, canvas_id)?, pixels) else {
             return Ok(IntSize::default());
         };
         // SAFETY: The mapping holds as many writable bytes.

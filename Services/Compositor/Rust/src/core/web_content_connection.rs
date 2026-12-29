@@ -117,5 +117,8 @@ impl CompositorCore {
             }
         });
         self.host.add_web_content(client_id, connection);
+        for capabilities in &*self.webgl_capabilities.borrow() {
+            self.host.post_to_web_content(client_id, capabilities.message());
+        }
     }
 }

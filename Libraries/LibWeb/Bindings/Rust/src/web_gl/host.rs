@@ -13,9 +13,9 @@ use libcompositing_rust::display_list::canvas_2d_recorder::{AlphaType, ColorSpac
 use libcompositing_rust::display_list::commands::{CanvasId, ImageFrameResourceId};
 use libcompositing_rust::ipc_types::Compositing_WebGL_WebGLVersion;
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::{
-    CreateWebglContext, DestroyWebglContext, WebglClearDrawingBuffer, WebglCommands, WebglCommandsFromSharedBuffer,
-    WebglDrainCommandBuffer, WebglPresentCanvas, WebglReadBackDrawingBuffer, WebglReadBufferSubData, WebglReadPixels,
-    WebglSetCommandBuffer, WebglSyncCall,
+    CreateWebglContext, CreateWebglContextNamedByWebContent, DestroyWebglContext, WebglClearDrawingBuffer,
+    WebglCommands, WebglCommandsFromSharedBuffer, WebglDrainCommandBuffer, WebglPresentCanvas,
+    WebglReadBackDrawingBuffer, WebglReadBufferSubData, WebglReadPixels, WebglSetCommandBuffer, WebglSyncCall,
 };
 use libcompositing_rust::video_frame_hold::VideoFrameHold;
 use libcompositing_rust::webgl::ImageSource;
@@ -26,7 +26,7 @@ use std::rc::Rc;
 
 use super::proxy::transport::{ReadPixelsResult, SharedMemory, Transport};
 use super::state::MAX_WEBGL_DRAWING_BUFFER_DIMENSION;
-use crate::compositor_connection::SharedBuffer;
+use crate::compositor_connection::{SharedBuffer, next_canvas_id};
 
 fn rect_inside_largest_drawing_buffer(x: i32, y: i32, width: i32, height: i32) -> Option<IntRect> {
     let clamp = |coordinate: i32| coordinate.clamp(0, MAX_WEBGL_DRAWING_BUFFER_DIMENSION);
@@ -67,26 +67,39 @@ pub(crate) struct ContextCreation {
     pub(crate) antialias: bool,
 }
 
+impl ContextCreation {
+    fn webgl_version(&self) -> Compositing_WebGL_WebGLVersion {
+        if self.webgl2 {
+            Compositing_WebGL_WebGLVersion::WebGL2
+        } else {
+            Compositing_WebGL_WebGLVersion::WebGL1
+        }
+    }
+}
+
 pub(crate) struct RemoteContext {
     connection: Rc<CompositorConnection>,
+    webgl2: bool,
     canvas_id: Cell<Option<CanvasId>>,
 }
 
 impl RemoteContext {
+    /// None if the context cannot be created. The Compositor may find out about that only later where it told ahead
+    /// that it can create contexts, which then goes as if the context was lost right after it was created.
     pub(crate) fn create(
         connection: Rc<CompositorConnection>,
         creation: &ContextCreation,
     ) -> Option<(Self, Vec<Vec<u8>>)> {
         let context = Self {
             connection,
+            webgl2: creation.webgl2,
             canvas_id: Cell::new(None),
         };
+        if let Some(supported_extensions) = context.create_without_waiting(creation) {
+            return Some((context, supported_extensions));
+        }
         let response = context.connection.request(CreateWebglContext {
-            webgl_version: if creation.webgl2 {
-                Compositing_WebGL_WebGLVersion::WebGL2
-            } else {
-                Compositing_WebGL_WebGLVersion::WebGL1
-            },
+            webgl_version: creation.webgl_version(),
             size: creation.size,
             alpha: creation.alpha,
             premultiplied_alpha: creation.premultiplied_alpha,
@@ -104,6 +117,33 @@ impl RemoteContext {
             .map(|extension| extension.into_bytes())
             .collect();
         Some((context, supported_extensions))
+    }
+
+    /// Answers the extensions that the context supports, or None where only the Compositor can tell whether it is there.
+    fn create_without_waiting(&self, creation: &ContextCreation) -> Option<Vec<Vec<u8>>> {
+        let capabilities = self.connection.arrived_webgl_capabilities(creation.webgl2)?;
+        let dimensions = 1..=MAX_WEBGL_DRAWING_BUFFER_DIMENSION;
+        if !dimensions.contains(&creation.size.width) || !dimensions.contains(&creation.size.height) {
+            return None;
+        }
+        let canvas_id = next_canvas_id();
+        let was_posted = self
+            .connection
+            .post_or_lose_compositor(CreateWebglContextNamedByWebContent {
+                canvas_id,
+                webgl_version: creation.webgl_version(),
+                size: creation.size,
+                alpha: creation.alpha,
+                premultiplied_alpha: creation.premultiplied_alpha,
+                depth: creation.depth,
+                stencil: creation.stencil,
+                antialias: creation.antialias,
+            });
+        if !was_posted {
+            return None;
+        }
+        self.canvas_id.set(Some(canvas_id));
+        Some(capabilities.supported_extensions().to_vec())
     }
 
     fn image_sources_of(&self, frames: &[Frame]) -> Option<Vec<ImageSource>> {
@@ -246,6 +286,17 @@ impl Transport for RemoteContext {
         if let Some(canvas_id) = self.canvas_id.get() {
             self.connection.post(WebglClearDrawingBuffer { canvas_id });
         }
+    }
+
+    fn append_known_reply(&self, request: &[u8], reply: &mut Vec<u8>) -> bool {
+        let capabilities = self.connection.webgl_capabilities(self.webgl2);
+        let known_reply = capabilities
+            .as_ref()
+            .and_then(|capabilities| capabilities.constant_reply(request));
+        if let Some(known_reply) = known_reply {
+            reply.extend_from_slice(known_reply);
+        }
+        known_reply.is_some()
     }
 
     fn sync_call(&self, request: &[u8], reply: &mut Vec<u8>) {

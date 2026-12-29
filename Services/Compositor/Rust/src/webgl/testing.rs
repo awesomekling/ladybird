@@ -75,6 +75,7 @@ impl MappedMemory for TestMemory {
 }
 
 pub struct FakeHost {
+    pub can_create_contexts: Cell<bool>,
     pub next_canvas_id: Cell<u64>,
     pub defaults: Cell<DefaultBuffers>,
     pub can_copy_images_into_textures: Cell<bool>,
@@ -87,6 +88,7 @@ pub struct FakeHost {
 impl Default for FakeHost {
     fn default() -> Self {
         Self {
+            can_create_contexts: Cell::new(true),
             next_canvas_id: Cell::new(1),
             defaults: Cell::new(DefaultBuffers {
                 framebuffer: 100,
@@ -120,7 +122,7 @@ impl WebGLHost for FakeHost {
             "host.create({}, {}, {}x{})",
             client.0, canvas_id.0, options.size.width, options.size.height
         ));
-        true
+        self.can_create_contexts.get()
     }
 
     fn destroy_webgl_context(&self, client: WebContentClientId, canvas_id: CanvasId) {

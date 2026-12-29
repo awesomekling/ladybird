@@ -94,10 +94,10 @@ impl ClientContexts {
     /// ID names one context only.
     fn take_id(&mut self, canvas_id: CanvasId) -> Result<(), &'static str> {
         if canvas_id.0 < CanvasId::FIRST_NAMED_BY_WEB_CONTENT.0 {
-            return Err("WebContent named a 2D canvas context with an ID that the compositor hands out");
+            return Err("WebContent named a canvas context with an ID that the compositor hands out");
         }
         if self.last_id.is_some_and(|last_id| canvas_id.0 <= last_id.0) {
-            return Err("WebContent named a 2D canvas context with an ID that it used before");
+            return Err("WebContent named a canvas context with an ID that it used before");
         }
         self.last_id = Some(canvas_id);
         Ok(())
@@ -420,6 +420,11 @@ pub struct ContextCreation {
 }
 
 impl Canvas2DContexts {
+    /// Takes the ID that the client names a new WebGL context with, which are of the same series as those of 2D ones.
+    pub fn take_id_for_webgl(&mut self, client: WebContentClientId, canvas_id: CanvasId) -> Result<(), &'static str> {
+        self.clients.entry(client).or_default().take_id(canvas_id)
+    }
+
     pub fn create(
         &mut self,
         client: WebContentClientId,

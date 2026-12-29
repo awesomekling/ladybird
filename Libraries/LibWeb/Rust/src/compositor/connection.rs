@@ -14,6 +14,7 @@ use crate::image_decoder;
 use crate::paint_stage;
 use ak::Span;
 use ak::time::MonotonicTime;
+use libcompositing_rust::ipc_types::Compositing_WebGL_WebGLVersion;
 use libcompositing_rust::ipc_types::compositor_web_content_client::{self, messages::*};
 use libcompositing_rust::ipc_types::compositor_web_content_server::{self, messages as requests};
 use libcompositing_rust::scrolling::{CompositorContextId, PendingAsyncScrollUpdates};
@@ -24,6 +25,7 @@ use libipc_rust::wire::{AsyncMessage, EndpointMessage, Misbehavior, SyncMessage}
 use libipc_rust::{CancellableWait, Endpoint, Reply};
 use libmediaclient_rust::client as media_client;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::io;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,6 +43,45 @@ pub enum AsyncScrollUpdateFreshness {
     FromCompositor,
 }
 
+/// What every WebGL context of a version has in common, which the compositor tells of as soon as it can create one.
+#[derive(Debug)]
+pub struct WebGLCapabilities {
+    supported_extensions: Vec<Vec<u8>>,
+    /// The replies to synchronous calls, both as they travel.
+    constants: HashMap<Vec<u8>, Vec<u8>>,
+}
+
+impl WebGLCapabilities {
+    pub fn supported_extensions(&self) -> &[Vec<u8>] {
+        &self.supported_extensions
+    }
+
+    /// The reply to the call, if it is the same in every context.
+    pub fn constant_reply(&self, call: &[u8]) -> Option<&[u8]> {
+        self.constants.get(call).map(Vec::as_slice)
+    }
+}
+
+impl From<WebglIsReady> for WebGLCapabilities {
+    fn from(message: WebglIsReady) -> Self {
+        Self {
+            supported_extensions: message
+                .supported_extensions
+                .into_iter()
+                .map(|extension| extension.into_bytes())
+                .collect(),
+            constants: message
+                .constant_calls
+                .into_iter()
+                .zip(message.constant_replies)
+                .collect(),
+        }
+    }
+}
+
+/// Of WebGL 1 and WebGL 2.
+type WebGLCapabilitiesOfVersions = [Option<Rc<WebGLCapabilities>>; 2];
+
 pub struct CompositorConnection {
     this: Weak<Self>,
     connection: Rc<HostedConnection<compositor_web_content_client::Endpoint, Server>>,
@@ -55,6 +96,7 @@ pub struct CompositorConnection {
     image_decoder_generation: Cell<Option<u64>>,
     /// The media server that the Browser was asked to connect to the compositor.
     media_server_generation: Cell<Option<u64>>,
+    webgl_capabilities: RefCell<WebGLCapabilitiesOfVersions>,
 }
 
 impl CompositorConnection {
@@ -80,6 +122,7 @@ impl CompositorConnection {
             last_snapshot_token: Cell::new(0),
             image_decoder_generation: Cell::new(None),
             media_server_generation: Cell::new(None),
+            webgl_capabilities: RefCell::default(),
         });
         start_registering(this.unchecked_poster());
         Ok(this)
@@ -187,6 +230,29 @@ impl CompositorConnection {
         if let Err(unsent) = connection.call_local(message, |response| on_response(response.ok())) {
             unsent.fail();
         }
+    }
+
+    /// None while the compositor has not told of them, or once it failed to create a context: whether there will be one
+    /// is worth waiting for then.
+    pub fn webgl_capabilities(&self, webgl2: bool) -> Option<Rc<WebGLCapabilities>> {
+        self.webgl_capabilities.borrow()[usize::from(webgl2)].clone()
+    }
+
+    /// As above, but finds those as well that arrived while the thread was busy.
+    pub fn arrived_webgl_capabilities(&self, webgl2: bool) -> Option<Rc<WebGLCapabilities>> {
+        if !self.can_reach_compositor() {
+            return None;
+        }
+        let connection = self.connection.connection();
+        while let Ok(message) = connection.wait_for_message::<WebglIsReady>(Some(MonotonicTime::now())) {
+            self.webgl_is_ready(message);
+        }
+        self.webgl_capabilities(webgl2)
+    }
+
+    fn webgl_is_ready(&self, message: WebglIsReady) {
+        let version = usize::from(message.webgl_version == Compositing_WebGL_WebGLVersion::WebGL2);
+        self.webgl_capabilities.borrow_mut()[version] = Some(Rc::new(message.into()));
     }
 
     /// Closes the connection to a compositor that cannot be reached any more, once.
@@ -413,6 +479,18 @@ impl compositor_web_content_client::Handler for MessagesFromCompositor {
 
     fn placeholder_canvas_committed(&mut self, message: PlaceholderCanvasCommitted) -> Result<(), Misbehavior> {
         self.tell(|host| (host.placeholder_canvas_committed)(message.canvas_id.0, message.size, message.origin_clean));
+        Ok(())
+    }
+
+    fn webgl_is_ready(&mut self, message: WebglIsReady) -> Result<(), Misbehavior> {
+        self.0.webgl_is_ready(message);
+        Ok(())
+    }
+
+    fn webgl_context_creation_failed(&mut self, message: WebglContextCreationFailed) -> Result<(), Misbehavior> {
+        // NB: Whatever is wrong may concern the other version as well.
+        self.0.webgl_capabilities.take();
+        self.tell(|host| (host.webgl_context_creation_failed)(message.canvas_id.0));
         Ok(())
     }
 
