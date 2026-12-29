@@ -49,9 +49,21 @@ pub(super) fn count_uses<'w>(graph: &Graph, work: &'w Zone) -> ZoneVec<'w, u32> 
             if let Some(frame) = data.frame_state
                 && !seen[frame.index()]
             {
-                seen[frame.index()] = true;
-                for (_, value) in graph.frame_state_values(frame, work) {
-                    uses[value.index()] += 1;
+                // Several exits in an inlined call can share the caller's
+                // frame state. Stop at the first frame already counted.
+                for id in graph.frame_state_chain(frame) {
+                    if seen[id.index()] {
+                        break;
+                    }
+                    seen[id.index()] = true;
+                    for &(_, value) in &graph.frame_state(id).values {
+                        uses[value.index()] += 1;
+                    }
+                }
+                for object in graph.virtual_objects(frame, work) {
+                    for &value in &graph.node(object).inputs {
+                        uses[value.index()] += 1;
+                    }
                 }
             }
         }
