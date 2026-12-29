@@ -104,16 +104,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 self.masm.bind(done);
             }
             Float64UnaryOp::Round => {
-                let (fraction, constant) = (Self::lowering_fpr(0), Self::lowering_fpr(1));
+                let fraction = Self::lowering_fpr(0);
                 let done = self.masm.new_label();
                 // Rounding to nearest preserves the sign of zero, including for -0.5. Math.round
                 // differs only on ties rounded down. The difference is exact for finite inputs
                 // and is NaN for infinities and NaN, which keep their rounded value.
                 self.masm.round_double_to_nearest(output, input);
                 self.masm.sub_double(fraction, input, output);
-                self.masm.move_double_imm(constant, 0.5);
                 self.masm
-                    .branch_double(DoubleCondition::LessThanOrUnordered, fraction, constant, done);
+                    .branch_double(DoubleCondition::LessThanOrUnordered, fraction, 0.5, done);
                 self.masm.add_double(output, output, 1.0);
                 self.masm.bind(done);
             }
@@ -203,13 +202,18 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
+    /// The right input of arithmetic and comparisons of doubles.
+    pub(super) fn double_rhs(&self, node: NodeId) -> DoubleOperand {
+        match self.allocation.inputs(node)[1] {
+            Location::Constant(bits, _) => DoubleOperand::Constant(f64::from_bits(bits)),
+            _ => DoubleOperand::Register(self.float_input(node, 1)),
+        }
+    }
+
     /// Binary arithmetic on doubles, including min and max.
     pub(in crate::codegen) fn emit_float64_binary(&mut self, node: NodeId, op: &Op) {
         let (lhs, output) = (self.float_input(node, 0), self.float_output(node));
-        let rhs = match self.allocation.inputs(node)[1] {
-            Location::Constant(bits, _) => DoubleOperand::Constant(f64::from_bits(bits)),
-            _ => DoubleOperand::Register(self.float_input(node, 1)),
-        };
+        let rhs = self.double_rhs(node);
         match op {
             Op::Float64Binary { op: BinaryOp::Add } => self.masm.add_double(output, lhs, rhs),
             Op::Float64Binary { op: BinaryOp::Sub } => self.masm.sub_double(output, lhs, rhs),
@@ -241,16 +245,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // A zero remainder has the dividend's sign. Multiplying an infinite
         // or NaN dividend by zero also gives the required NaN.
         let done = self.masm.new_label();
-        self.masm.move_double_imm(temp, 0.0);
-        self.masm.branch_double(DoubleCondition::NotEqual, output, temp, done);
-        self.masm.mul_double(output, input, temp);
+        self.masm.branch_double(DoubleCondition::NotEqual, output, 0.0, done);
+        self.masm.mul_double(output, input, 0.0);
         self.masm.bind(done);
     }
 
     /// `Float64Compare`: `comparison` of two doubles, as a boolean. Only
     /// the inequalities hold for NaN.
     pub(in crate::codegen) fn emit_float64_compare(&mut self, node: NodeId, comparison: Comparison) {
-        let (lhs, rhs, output) = (self.float_input(node, 0), self.float_input(node, 1), self.output(node));
+        let (lhs, rhs, output) = (self.float_input(node, 0), self.double_rhs(node), self.output(node));
         self.masm
             .compare_double_set(double_condition(comparison), output, lhs, rhs);
     }
@@ -335,13 +338,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // 3. Let mv be the extended mathematical value of number.
         // 4. Let clamped be the result of clamping mv between 0 and 255.
         self.masm.move_imm32(output, 0);
-        self.masm.move_double_imm(temp, 0.0);
         self.masm
-            .branch_double(DoubleCondition::LessThanOrEqualOrUnordered, input, temp, done);
+            .branch_double(DoubleCondition::LessThanOrEqualOrUnordered, input, 0.0, done);
         self.masm.move_imm32(output, 255);
-        self.masm.move_double_imm(temp, 255.0);
         self.masm
-            .branch_double(DoubleCondition::GreaterThanOrEqual, input, temp, done);
+            .branch_double(DoubleCondition::GreaterThanOrEqual, input, 255.0, done);
         // 5-9. Round to the nearest integer, ties to even.
         self.masm.round_double_to_nearest(temp, input);
         self.masm.truncate_double_to_int64(output, temp);

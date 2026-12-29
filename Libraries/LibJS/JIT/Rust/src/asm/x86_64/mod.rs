@@ -1336,6 +1336,19 @@ impl<'a> Assembler<'a> {
         self.sse_rr(Prefix::OperandSize, false, &[0x0f, 0x2e], lhs.0, rhs.0);
     }
 
+    /// `ucomisd lhs, qword [rip + label]`.
+    pub fn ucomisd_r_label(&mut self, lhs: Fpr, label: Label) {
+        self.emit_instruction(
+            Prefix::OperandSize,
+            false,
+            &[0x0f, 0x2e],
+            lhs.0,
+            Rm::Rip(label),
+            ByteRegisters::No,
+            0,
+        );
+    }
+
     /// `cvtsi2sd dst, r32/r64`.
     pub fn cvtsi2sd(&mut self, width: Width, dst: Fpr, src: Gpr) {
         self.sse_rr(Prefix::Repne, width == Width::W64, &[0x0f, 0x2a], dst.0, src.0);

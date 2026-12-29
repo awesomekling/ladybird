@@ -637,7 +637,8 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             inputs: InputConstraints::all(InputConstraint::Anywhere, node.inputs.len()),
             ..plain
         },
-        Op::Float64Compare { .. } | Op::Float64ToInt32 | Op::Float64ToUint8Clamped | Op::CheckFloat64Int32 => plain,
+        Op::Float64Compare { .. } => plain.with_immediate(1),
+        Op::Float64ToInt32 | Op::Float64ToUint8Clamped | Op::CheckFloat64Int32 => plain,
         Op::Uint32ToFloat64 | Op::StringAddress | Op::StringLength | Op::LoadStringCodeUnit => plain,
         Op::SingleCharacterString => plain,
         Op::SameValue | Op::StrictlyEquals { .. } | Op::StringOrder => plain.saving_registers(),
@@ -755,7 +756,6 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::TypedArray
         | BranchCondition::HoldsValidWatchpointSet
         | BranchCondition::Shape(_)
-        | BranchCondition::Float64(_)
         | BranchCondition::Int32Value
         | BranchCondition::Int32OrBoolean
         | BranchCondition::Double
@@ -763,9 +763,10 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::HtmlDdaObject
         | BranchCondition::ResolvedString => plain,
         // NB: Comparisons take a constant right-hand side as an immediate.
-        BranchCondition::Int32(_) | BranchCondition::Int32Test { .. } | BranchCondition::TaggedEquals { .. } => {
-            plain.with_immediate(1)
-        }
+        BranchCondition::Int32(_)
+        | BranchCondition::Int32Test { .. }
+        | BranchCondition::Float64(_)
+        | BranchCondition::TaggedEquals { .. } => plain.with_immediate(1),
         // The address of the object.
         BranchCondition::Date => plain.with_temps(1),
         BranchCondition::HoleFillableArray => plain,

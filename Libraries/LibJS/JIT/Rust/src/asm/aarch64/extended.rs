@@ -198,6 +198,11 @@ impl Assembler<'_> {
         self.emit(0x1e20_2000 | ftype(size) | vm(rm_) | vn(rn_));
     }
 
+    /// `fcmp sn, #0.0` or `fcmp dn, #0.0`.
+    pub fn float_compare_zero(&mut self, size: FloatSize, rn_: Fpr) {
+        self.emit(0x1e20_2008 | ftype(size) | vn(rn_));
+    }
+
     /// `fcsel rd, rn, rm, cond`.
     pub fn float_select(&mut self, size: FloatSize, rd_: Fpr, rn_: Fpr, rm_: Fpr, cond: Cond) {
         self.emit(0x1e20_0c00 | ftype(size) | vm(rm_) | ((cond as u32) << 12) | vn(rn_) | vd(rd_));

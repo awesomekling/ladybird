@@ -3141,7 +3141,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         if let BranchCondition::Float64(comparison) = condition {
             let condition = float64::double_condition(comparison);
             let condition = if invert { condition.invert() } else { condition };
-            let (lhs, rhs) = (self.float_input(node, 0), self.float_input(node, 1));
+            let (lhs, rhs) = (self.float_input(node, 0), self.double_rhs(node));
             self.masm.branch_double(condition, lhs, rhs, target);
             self.jump_to(other);
             return;

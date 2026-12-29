@@ -195,14 +195,27 @@ enum LogicalOp {
 }
 
 impl MacroAssembler<'_> {
-    fn double_operation(&mut self, op: FloatBinary, dst: Fpr, lhs: Fpr, rhs: DoubleOperand) {
-        let rhs = match rhs {
+    fn double_register(&mut self, operand: DoubleOperand) -> Fpr {
+        match operand {
             DoubleOperand::Register(register) => register,
             DoubleOperand::Constant(value) => {
                 self.move_double_imm(FP_SCRATCH, value);
                 FP_SCRATCH
             }
-        };
+        }
+    }
+
+    fn compare_doubles(&mut self, lhs: Fpr, rhs: DoubleOperand) {
+        if matches!(rhs, DoubleOperand::Constant(0.0)) {
+            self.assembler.float_compare_zero(FloatSize::Double, lhs);
+        } else {
+            let rhs = self.double_register(rhs);
+            self.assembler.float_compare(FloatSize::Double, lhs, rhs);
+        }
+    }
+
+    fn double_operation(&mut self, op: FloatBinary, dst: Fpr, lhs: Fpr, rhs: DoubleOperand) {
+        let rhs = self.double_register(rhs);
         self.assembler.float_binary(op, FloatSize::Double, dst, lhs, rhs);
     }
 
@@ -1545,8 +1558,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         true
     }
 
-    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: Fpr, target: Label) {
-        self.assembler.float_compare(FloatSize::Double, lhs, rhs);
+    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: impl Into<DoubleOperand>, target: Label) {
+        self.compare_doubles(lhs, rhs.into());
         match double_flags(condition) {
             DoubleFlags::Single(cond) => self.assembler.b_cond(cond, target),
             DoubleFlags::Either(first, second) => {
@@ -1556,8 +1569,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         }
     }
 
-    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: Fpr) {
-        self.assembler.float_compare(FloatSize::Double, lhs, rhs);
+    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        self.compare_doubles(lhs, rhs.into());
         self.set_double_condition(condition, dst);
     }
 

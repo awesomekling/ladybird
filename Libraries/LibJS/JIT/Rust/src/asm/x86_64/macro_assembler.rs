@@ -391,11 +391,18 @@ impl MacroAssembler<'_> {
         }
     }
 
-    fn compare_doubles(&mut self, swap: bool, lhs: Fpr, rhs: Fpr) {
-        if swap {
-            self.assembler.ucomisd(rhs, lhs);
-        } else {
-            self.assembler.ucomisd(lhs, rhs);
+    fn compare_doubles(&mut self, swap: bool, lhs: Fpr, rhs: DoubleOperand) {
+        match (swap, rhs) {
+            (false, DoubleOperand::Register(rhs)) => self.assembler.ucomisd(lhs, rhs),
+            (true, DoubleOperand::Register(rhs)) => self.assembler.ucomisd(rhs, lhs),
+            (false, DoubleOperand::Constant(value)) => {
+                let label = self.constant(value.to_bits());
+                self.assembler.ucomisd_r_label(lhs, label);
+            }
+            (true, DoubleOperand::Constant(value)) => {
+                self.move_double_imm(FP_SCRATCH, value);
+                self.assembler.ucomisd(FP_SCRATCH, lhs);
+            }
         }
     }
 
@@ -1548,7 +1555,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         true
     }
 
-    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: Fpr, target: Label) {
+    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: impl Into<DoubleOperand>, target: Label) {
+        let rhs = rhs.into();
         match double_flags(condition) {
             DoubleFlags::Single { swap, cond } => {
                 self.compare_doubles(swap, lhs, rhs);
@@ -1569,7 +1577,8 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         }
     }
 
-    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: Fpr) {
+    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: impl Into<DoubleOperand>) {
+        let rhs = rhs.into();
         match double_flags(condition) {
             DoubleFlags::Single { swap, cond } => {
                 self.compare_and_set(cond, dst, false, |m| m.compare_doubles(swap, lhs, rhs));

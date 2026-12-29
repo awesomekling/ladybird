@@ -38,7 +38,7 @@ pub enum AtomicOperation {
     Exchange,
 }
 
-/// The right operand of double arithmetic. Some targets can read a
+/// The right operand of double arithmetic and comparisons. Some targets can read a
 /// constant from the pool directly, without a temporary register.
 #[derive(Debug, Clone, Copy)]
 pub enum DoubleOperand {
@@ -499,8 +499,8 @@ pub trait PortableMacroAssembler: Sized {
     /// (and maybe for ones at its ends), unless the machine converts these too. Returns whether it may branch there.
     #[must_use]
     fn branch_double_to_int32_modular(&mut self, dst: Gpr, src: Fpr, large: Label) -> bool;
-    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: Fpr, target: Label);
-    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: Fpr);
+    fn branch_double(&mut self, condition: DoubleCondition, lhs: Fpr, rhs: impl Into<DoubleOperand>, target: Label);
+    fn compare_double_set(&mut self, condition: DoubleCondition, dst: Gpr, lhs: Fpr, rhs: impl Into<DoubleOperand>);
 
     // Atomics, of naturally aligned locations of `size` bytes (1, 2 or 4), sequentially consistent with each other on
     // every target. They compute `address` into a scratch register, and give values back zero-extended.
