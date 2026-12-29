@@ -693,7 +693,10 @@ fn entering_counters<'w>(
 
 #[derive(Clone, Copy)]
 enum Bound {
+    /// An unsigned bounds check.
     Below(NodeId),
+    /// A signed comparison, which can still admit negative indices.
+    LessThan(NodeId),
     AtMost(i32),
     AtLeast(i32),
 }
@@ -729,7 +732,9 @@ fn record_comparison<'w>(graph: &Graph, block: BlockId, bounded: &mut Bounds<'w>
         }
     };
     let rhs = graph.int32_constant(branch.rhs);
-    if let Some(max) = rhs.unwrap_or(i32::MAX).checked_sub(i32::from(strict))
+    if strict && rhs.is_none() {
+        record(low, Bound::LessThan(branch.rhs));
+    } else if let Some(max) = rhs.unwrap_or(i32::MAX).checked_sub(i32::from(strict))
         && max < i32::MAX
     {
         record(low, Bound::AtMost(max));
@@ -814,13 +819,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             let check = graph.node(node);
             if bounds_index(&check.op) {
                 let input = graph.unrefined(check.inputs[0]);
-                bounded.entry(input).or_insert_with(|| ZoneVec::new_in(work)).push((
-                    block_id,
-                    position + 1,
-                    Bound::Below(check.inputs[1]),
-                ));
+                let bounds = bounded.entry(input).or_insert_with(|| ZoneVec::new_in(work));
+                let limit = check.inputs[1];
                 if check.op == Op::CheckBounds
-                    && let Some(count) = graph.int32_constant(check.inputs[1])
+                    && let Some(count) = graph.int32_constant(limit)
                 {
                     let covered = already_checked(graph, dominators, &mut previous, block_id, input, count);
                     let shifted = scaled
@@ -855,13 +857,13 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         checks.push(node);
                     }
                 } else if check.op == Op::CheckBounds
-                    && matches!(graph.node(check.inputs[1]).op, Op::Uint32Min | Op::LoadTypedArrayLength)
+                    && matches!(graph.node(limit).op, Op::Uint32Min | Op::LoadTypedArrayLength)
                 {
                     if let Some(size) = group_size(graph, input) {
-                        group = Some((node, input, check.inputs[1], size));
+                        group = Some((node, input, limit, size));
                         members.clear();
                     } else if let Some((first, base, count, size)) = group
-                        && count == check.inputs[1]
+                        && count == limit
                         && let (start, offset) = base_and_offset(graph, input)
                         && start == base
                         && (1..i64::from(size)).contains(&offset)
@@ -885,8 +887,22 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                             }
                             group = None;
                         }
+                    } else if let Some(&(arm, _, Bound::LessThan(length))) = bounds.last()
+                        && let count = graph.node(limit)
+                        && count.op == Op::Uint32Min
+                        && graph.unrefined(count.inputs[0]) == length
+                        && graph.node(count.inputs[1]).op == Op::LoadElementsCapacity
+                    {
+                        // After a signed i < length, checking i against capacity
+                        // unsigned suffices. Capacity fits in a nonnegative
+                        // int32, so a passing index cannot be negative.
+                        dominators.ensure_numbered(graph);
+                        if dominators.dominates(arm, block_id) {
+                            graph.nodes[node.index()].inputs[1] = count.inputs[1];
+                        }
                     }
                 }
+                bounds.push((block_id, position + 1, Bound::Below(limit)));
                 continue;
             }
             match check.op {
@@ -1001,6 +1017,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 let current = range.unwrap_or(Range::INT32);
                 let narrowed = match *bound {
                     Bound::Below(count) => ranges.below_count(range, count),
+                    Bound::LessThan(_) => Range::new(current.min, current.max.min(Range::INT32.max - 1)),
                     Bound::AtMost(max) => Range::new(current.min, current.max.min(i64::from(max))),
                     Bound::AtLeast(min) => Range::new(current.min.max(i64::from(min)), current.max),
                 };
