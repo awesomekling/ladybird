@@ -235,14 +235,15 @@ impl MacroAssembler<'_> {
         let base = address.base;
         let displacement = address.displacement;
         let size = 1 << size_log2;
+        let scaled = displacement >= 0 && displacement % size == 0 && displacement / size < 4096;
+        let offset_fits = scaled || (-256..256).contains(&displacement);
         let Some(Index {
             register: index,
             width,
             scale,
         }) = address.index
         else {
-            let scaled = displacement >= 0 && displacement % size == 0 && displacement / size < 4096;
-            if scaled || (-256..256).contains(&displacement) {
+            if offset_fits {
                 return MemOperand::Offset(base, displacement);
             }
             self.assembler.mov_imm(W64, ADDRESS_SCRATCH, displacement as i64 as u64);
@@ -264,11 +265,12 @@ impl MacroAssembler<'_> {
                 shifted: scale != 0,
             };
         }
-        if displacement == 0 {
-            // The extended form accepts SP as the base.
+        if offset_fits {
+            // Add the scaled index first and let the load or store take the
+            // displacement. The extended form accepts SP as the base.
             self.assembler
                 .add_extended(W64, ADDRESS_SCRATCH, base, index, extend, scale as u8);
-            return MemOperand::Offset(ADDRESS_SCRATCH, 0);
+            return MemOperand::Offset(ADDRESS_SCRATCH, displacement);
         }
         self.assembler.mov_imm(W64, ADDRESS_SCRATCH, displacement as i64 as u64);
         self.assembler
