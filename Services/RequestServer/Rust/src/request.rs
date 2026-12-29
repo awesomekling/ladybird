@@ -3767,8 +3767,7 @@ impl Request {
             return;
         }
 
-        // Empty string lets curl define the accepted encodings.
-        self.set_string_option(CURLOPT_ACCEPT_ENCODING, b"");
+        self.set_string_option(CURLOPT_ACCEPT_ENCODING, curl::accept_encoding().as_bytes());
 
         // Nobody waits on a background revalidation, so nothing else would ever notice one whose connection silently
         // died. While it lives, it holds its cache entry open and every request for the same URL waits on it, so give
