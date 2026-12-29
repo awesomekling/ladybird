@@ -1881,6 +1881,33 @@ impl DateGetter {
 }
 
 impl<'z> Op<'z> {
+    /// The inclusive range of this int32 result, if the operation
+    /// alone limits it independently of its inputs.
+    pub fn fixed_int32_range(&self) -> Option<(i32, i32)> {
+        match self {
+            Op::LoadElementAt {
+                kind: ElementsKind::TypedArray(element),
+            }
+            | Op::LoadElementAtOffset {
+                kind: ElementsKind::TypedArray(element),
+                ..
+            }
+            | Op::LoadDataViewValue { element } => match element {
+                TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped => Some((0, 0xff)),
+                TypedArrayElement::Int8 => Some((-0x80, 0x7f)),
+                TypedArrayElement::Uint16 => Some((0, 0xffff)),
+                TypedArrayElement::Int16 => Some((-0x8000, 0x7fff)),
+                _ => None,
+            },
+            Op::LoadElementsCapacity => Some((0, i32::MAX)),
+            Op::BoolToInt32 => Some((0, 1)),
+            Op::Int32Abs | Op::Int32AbsChecked => Some((0, i32::MAX)),
+            Op::Int32CountLeadingZeros => Some((0, 32)),
+            Op::Float64ToUint8Clamped => Some((0, 0xff)),
+            _ => None,
+        }
+    }
+
     /// The blocks a control node can continue at.
     #[inline]
     pub fn successors(&self) -> Successors<'z> {
@@ -2822,42 +2849,38 @@ impl<'z> Graph<'z> {
 
     /// Whether the `Repr::Int32` value `id` is never negative, whatever its inputs are.
     pub fn is_non_negative_int32(&self, id: NodeId) -> bool {
-        if let Some(integer) = self.int32_constant(id) {
-            return integer >= 0;
-        }
+        self.possible_int32_bits(id).cast_signed() >= 0
+    }
+
+    /// A mask of the bits that may be set in this int32. Only look at
+    /// the operation and its immediate operands.
+    pub fn possible_int32_bits(&self, id: NodeId) -> u32 {
         let node = self.node(self.unrefined(id));
-        let is_unsigned = |element: TypedArrayElement| {
-            matches!(
-                element,
-                TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped | TypedArrayElement::Uint16
-            )
-        };
         match node.op {
-            Op::LoadElementAt {
-                kind: ElementsKind::TypedArray(element),
-            }
-            | Op::LoadElementAtOffset {
-                kind: ElementsKind::TypedArray(element),
-                ..
-            }
-            | Op::LoadDataViewValue { element } => is_unsigned(element),
+            Op::Constant(bits) if node.repr == Some(Repr::Int32) => bits as u32,
             Op::Int32Binary {
                 op: BinaryOp::BitwiseAnd,
             } => node
                 .inputs
                 .iter()
-                .any(|input| self.int32_constant(*input).is_some_and(|mask| mask >= 0)),
-            // NB: Shifting right as an unsigned number by at least one clears the sign bit.
+                .find_map(|input| self.int32_constant(*input))
+                .unwrap_or(-1)
+                .cast_unsigned(),
             Op::Int32Binary {
                 op: BinaryOp::UnsignedRightShift,
             }
             | Op::Int32WrappingBinary {
                 op: BinaryOp::UnsignedRightShift,
-            } => self
-                .int32_constant(node.inputs[1])
-                .is_some_and(|amount| amount & 31 != 0),
-            Op::Int32Abs | Op::Int32AbsChecked | Op::Int32CountLeadingZeros => true,
-            _ => false,
+            } => u32::MAX >> (self.int32_constant(node.inputs[1]).unwrap_or(0) & 31),
+            Op::Int32Binary {
+                op: BinaryOp::LeftShift,
+            } => u32::MAX << (self.int32_constant(node.inputs[1]).unwrap_or(0) & 31),
+            _ => match node.op.fixed_int32_range() {
+                // A nonnegative result uses at most the bits up to
+                // and including the highest bit of its maximum.
+                Some((min, max)) if min >= 0 => (max.cast_unsigned() + 1).next_power_of_two() - 1,
+                _ => u32::MAX,
+            },
         }
     }
 

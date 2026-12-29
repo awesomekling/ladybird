@@ -150,6 +150,23 @@ fn fold_int32_wrapping_binary(op: BinaryOp, lhs: i32, rhs: i32) -> i32 {
     }
 }
 
+/// Does masking this int32 leave it unchanged? Look through one
+/// bitwise operation, for example an AND of two comparisons.
+fn mask_is_identity(graph: &Graph, input: NodeId, mask: i32) -> bool {
+    let node = graph.node(graph.unrefined(input));
+    let bits = |value| graph.possible_int32_bits(value);
+    let possible = match node.op {
+        Op::Int32Binary {
+            op: BinaryOp::BitwiseAnd,
+        } => bits(node.inputs[0]) & bits(node.inputs[1]),
+        Op::Int32Binary {
+            op: BinaryOp::BitwiseOr | BinaryOp::BitwiseXor,
+        } => bits(node.inputs[0]) | bits(node.inputs[1]),
+        _ => bits(input),
+    };
+    possible & !mask.cast_unsigned() == 0
+}
+
 /// Whether `x op rhs` is `x` for every int32 `x`. An unsigned right shift
 /// by 0 is not, unless it wraps: it makes negative values large numbers.
 fn is_int32_identity(op: BinaryOp, rhs: i32, wrapping: bool) -> bool {
@@ -673,7 +690,9 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                     (Some(lhs), Some(rhs)) => fold_int32_binary(op, lhs, rhs)
                         .map(|result| graph.typed_constant(u64::from(result.cast_unsigned()), Repr::Int32)),
                     (None, Some(rhs))
-                        if is_int32_identity(op, rhs, false) && may_stand_for_result(graph, inputs[0]) =>
+                        if (is_int32_identity(op, rhs, false)
+                            || op == BinaryOp::BitwiseAnd && mask_is_identity(graph, inputs[0], rhs))
+                            && may_stand_for_result(graph, inputs[0]) =>
                     {
                         Some(inputs[0])
                     }

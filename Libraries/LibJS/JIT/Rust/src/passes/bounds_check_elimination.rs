@@ -122,28 +122,11 @@ impl Range {
 /// Ranges that follow from the operation alone. The filter for arithmetic
 /// worth analyzing must recognize the same inputs as the range analysis.
 fn fixed_range(op: &Op) -> Option<Range> {
-    match op {
-        Op::LoadElementAt {
-            kind: ElementsKind::TypedArray(element),
-        }
-        | Op::LoadElementAtOffset {
-            kind: ElementsKind::TypedArray(element),
-            ..
-        }
-        | Op::LoadDataViewValue { element } => match element {
-            TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped => Range::new(0, 0xff),
-            TypedArrayElement::Int8 => Range::new(-0x80, 0x7f),
-            TypedArrayElement::Uint16 => Range::new(0, 0xffff),
-            TypedArrayElement::Int16 => Range::new(-0x8000, 0x7fff),
-            _ => None,
-        },
-        Op::LoadElementsCapacity => Range::new(0, Range::INT32.max),
-        Op::BoolToInt32 => Range::new(0, 1),
-        Op::Int32Abs | Op::Int32AbsChecked => Range::new(0, Range::INT32.max),
-        Op::Int32CountLeadingZeros => Range::new(0, 32),
-        Op::Float64ToUint8Clamped => Range::new(0, 0xff),
-        _ => None,
-    }
+    let (min, max) = op.fixed_int32_range()?;
+    Some(Range {
+        min: i64::from(min),
+        max: i64::from(max),
+    })
 }
 
 struct Counter {
