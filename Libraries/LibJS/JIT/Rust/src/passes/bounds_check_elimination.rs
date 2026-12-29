@@ -650,7 +650,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             match check.op {
                 Op::Int32Binary {
                     op: BinaryOp::RightShift,
-                } => shifts.push((*node, block_id)),
+                } => shifts.push(*node),
                 Op::Int32Binary {
                     op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
                 } => arithmetic.push((*node, block_id, position)),
@@ -704,11 +704,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         }
     }));
     let scaled = ZoneVec::from_iter_in(
-        shifts.iter().copied().filter_map(|(shift, block)| {
-            ranges
-                .unscaled(shift)
-                .map(|(value, offset)| (shift, block, value, offset))
-        }),
+        shifts
+            .iter()
+            .copied()
+            .filter_map(|shift| ranges.unscaled(shift).map(|(value, offset)| (shift, value, offset))),
         work,
     );
 
@@ -820,26 +819,16 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         replacements.replace(value, guard);
         guard_nodes.push((guard, value));
     }
-    for (shift, block, value, offset) in scaled.iter().copied() {
-        let replacement = if offset == 0 {
-            value
+    for (shift, value, offset) in scaled.iter().copied() {
+        if offset == 0 {
+            replacements.replace(shift, value);
+            removed.insert(shift.index());
         } else {
             let offset = graph.typed_constant(u64::from((offset as i32).cast_unsigned()), Repr::Int32);
-            let sum = graph.add(
-                Op::Int32WrappingBinary { op: BinaryOp::Add },
-                &[value, offset],
-                Some(Repr::Int32),
-            );
-            let body = &mut graph.blocks[block.index()].body;
-            let position = body
-                .iter()
-                .position(|node| *node == shift)
-                .expect("nodes are in their blocks");
-            body.insert(position, sum);
-            sum
-        };
-        replacements.replace(shift, replacement);
-        removed.insert(shift.index());
+            let sum = &mut graph.nodes[shift.index()];
+            sum.op = Op::Int32WrappingBinary { op: BinaryOp::Add };
+            sum.inputs.assign(&[value, offset]);
+        }
     }
     for (node, ..) in exact.iter().copied() {
         super::edit::make_wrapping(graph, node);
