@@ -787,8 +787,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// Temp `index` of `node`, which its lowering declares (see `LoweringInfo::temps`). Lowerings take every temp
     /// they declare through this, even on paths that do not use it, so that the declarations can be checked.
     pub(super) fn temp(&self, node: NodeId, index: usize) -> Gpr {
-        let requested = &self.requested_temps[node.index()];
-        requested.set(requested.get().max(index as u8 + 1));
+        if self.verify {
+            let requested = &self.requested_temps[node.index()];
+            requested.set(requested.get().max(index as u8 + 1));
+        }
         Gpr(self.allocation.node(node).temps[index])
     }
 

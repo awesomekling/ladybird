@@ -528,6 +528,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
 ) -> Result<GeneratedCode<'a>, CompileFailure> {
     let (_, pinned) = target_registers::<M>();
     let (gpr_dump_count, fpr_dump_count) = register_dump_counts::<M>();
+    let verify = verify || cfg!(debug_assertions);
     let mut masm = M::new(code, work);
     let cell_encoding = embedded.encoding();
     masm.forbid_untyped_cells(embedded);
@@ -602,9 +603,13 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         invalidation_points: ZoneVec::new_in(work),
         fused_probe_failure: None,
         fused_comparison: None,
-        verify: verify || cfg!(debug_assertions),
+        verify,
         emitting: None,
-        requested_temps: work.alloc_slice_from_iter(graph.nodes.iter().map(|_| core::cell::Cell::new(0))),
+        requested_temps: if verify {
+            work.alloc_slice_from_iter(graph.nodes.iter().map(|_| core::cell::Cell::new(0)))
+        } else {
+            &[]
+        },
         undeclared_saves_area_uses: core::cell::RefCell::new(ZoneVec::new_in(work)),
     };
     codegen.lay_out_frame()?;
@@ -1390,10 +1395,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             let offset = u32::try_from(self.masm.offset()).expect("code fits in 4 GiB");
             annotations.push((offset, annotation));
         }
-        self.emitting = match annotation {
-            CodeAnnotation::Node(node) | CodeAnnotation::Deferred(node) => Some(node),
-            _ => None,
-        };
+        if self.verify {
+            self.emitting = match annotation {
+                CodeAnnotation::Node(node) | CodeAnnotation::Deferred(node) => Some(node),
+                _ => None,
+            };
+        }
     }
 
     fn emit_prologue(&mut self) {
