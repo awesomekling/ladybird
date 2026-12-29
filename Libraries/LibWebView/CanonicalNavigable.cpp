@@ -1328,10 +1328,20 @@ RefPtr<WebContentClient> CanonicalNavigable::process_to_host_for_site_isolation(
     }
 
     // A traversable's first document takes the process its initial about:blank came with, unless that document
-    // inherited its creator's origin and shares the creator's process, or a browsing context group switch leaves the
-    // initial about:blank's group. A noopener popup's initial about:blank came with the process of the document that
-    // opened it, which hosts the popup only if all that it has hosted is tabs like it.
-    if (!parent() && active_document().is_initial_about_blank() && active_document().origin().is_opaque() && !active_browsing_context().is_auxiliary() && &document.browsing_context() == &active_browsing_context()) {
+    // inherited its creator's origin and shares the creator's process. A noopener popup's initial about:blank came with
+    // the process of the document that opened it, which hosts the popup only if all that it has hosted is tabs like it.
+    // OPTIMIZATION: A browsing context group switch needs another process only to keep the new group away from what the
+    //               old one holds. A process that has hosted nothing but an initial about:blank that is alone in its
+    //               group holds nothing, so the document need not wait for a new process to start.
+    auto leaves_group_that_holds_something = [&] {
+        if (&document.browsing_context() == &active_browsing_context())
+            return false;
+        if (!process_holding_navigable || !process_holding_navigable->has_hosted_only_about_blank_documents())
+            return true;
+        auto group = active_browsing_context().group();
+        return !group || group->browsing_context_set().size() != 1;
+    };
+    if (!parent() && active_document().is_initial_about_blank() && active_document().origin().is_opaque() && !active_browsing_context().is_auxiliary() && !leaves_group_that_holds_something()) {
         if (process_holding_navigable && process_holding_navigable->has_hosted_documents_unlike(document))
             return nullptr;
         return process_holding_navigable;

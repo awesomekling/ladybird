@@ -212,6 +212,8 @@ public:
     // its site, so it only joins origin-keyed tabs of its origin, in a process that has not hosted iframes of those
     // other origins. The user may let the tabs of all origins of a site share processes, which then go by site.
     void note_hosted_document(CanonicalDocument const&);
+    // Whether nothing it has hosted could hold anything, as an about:blank document starts out empty.
+    bool has_hosted_only_about_blank_documents() const { return !m_has_hosted_more_than_tabs_of_one_origin && !m_origin_of_hosted_tabs.has_value(); }
     bool has_hosted_only_tabs_like(CanonicalDocument const&) const;
     // Whether it has hosted a document already, other than tabs like this one and about:blank documents.
     bool has_hosted_documents_unlike(CanonicalDocument const&) const;
