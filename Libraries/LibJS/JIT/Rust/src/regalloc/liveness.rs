@@ -62,9 +62,9 @@ pub(super) struct ValueLiveness<'w> {
     /// For each value, the positions of the nodes that use it as an input, in order. A phi input is used
     /// at the control node of its predecessor, where the moves into the phis are.
     uses: Lists<'w, u32>,
-    // NB: Only fill() reads what is below.
-    /// The block of each node.
+    /// The defining block of each allocated value, or `NO_DEFINITION`.
     blocks: ZoneVec<'w, u32>,
+    // NB: Only fill() reads what is below.
     /// The uses of values as inputs, as the value in the high half and the position in the low half.
     use_pairs: ZoneVec<'w, u64>,
     /// Where the walks up start: the value in the high half and the block in the low half.
@@ -84,11 +84,9 @@ pub(super) struct ValueLiveness<'w> {
     live_since: ZoneVec<'w, u32>,
 }
 
-/// Whether a node is a value the register allocator tracks.
-pub(super) fn is_allocated_value(graph: &Graph, node: NodeId) -> bool {
-    let node = graph.node(node);
-    node.repr.is_some() && !matches!(node.op, Op::Constant(_) | Op::VirtualObject { .. })
-}
+/// Constants and virtual objects are in no block. Nodes with no output
+/// need no allocation either.
+const NO_DEFINITION: u32 = u32::MAX;
 
 /// For a merge or a loop header: the predecessor whose register state the
 /// block starts with, the first one in linear order, which comes before it.
@@ -161,7 +159,7 @@ impl<'w> ValueLiveness<'w> {
             positions: ZoneVec::from_elem_in(0, size.nodes, work),
             pressure: ZoneVec::with_capacity_in(size.blocks, work),
             uses: Lists::with_capacity_in(size.nodes, size.inputs, work),
-            blocks: ZoneVec::from_elem_in(0, size.nodes, work),
+            blocks: ZoneVec::from_elem_in(NO_DEFINITION, size.nodes, work),
             use_pairs: ZoneVec::with_capacity_in(size.inputs, work),
             seeds: ZoneVec::with_capacity_in(size.inputs, work),
             marks: ZoneVec::from_elem_in(0, size.blocks, work),
@@ -179,6 +177,11 @@ impl<'w> ValueLiveness<'w> {
     #[inline]
     pub fn is_live_in(&self, block: BlockId, value: NodeId) -> bool {
         self.live_in.get(block.index()).binary_search(&value).is_ok()
+    }
+
+    /// Whether a node is a value the register allocator tracks.
+    pub fn is_allocated_value(&self, value: NodeId) -> bool {
+        self.blocks[value.index()] != NO_DEFINITION
     }
 
     /// The values whose last use (on this path) `node` is.
@@ -214,7 +217,7 @@ impl<'w> ValueLiveness<'w> {
         }
         let start = self.frame_uses.len();
         for (_, value) in graph.frame_state_values(frame, work) {
-            if is_allocated_value(graph, value) {
+            if self.is_allocated_value(value) {
                 self.frame_uses.push(value);
             }
         }
@@ -267,7 +270,9 @@ impl<'w> ValueLiveness<'w> {
         for (index, block) in graph.blocks.iter().enumerate() {
             for node in block.nodes() {
                 self.positions[node.index()] = position;
-                self.blocks[node.index()] = index as u32;
+                if graph.node(node).repr.is_some() {
+                    self.blocks[node.index()] = index as u32;
+                }
                 position += 1;
             }
         }
@@ -279,7 +284,7 @@ impl<'w> ValueLiveness<'w> {
                 let node = graph.node(*node_id);
                 let position = self.positions[node_id.index()];
                 for input in &node.inputs {
-                    if is_allocated_value(graph, *input) {
+                    if self.is_allocated_value(*input) {
                         self.note_use(*input, position, index)?;
                     }
                 }
@@ -295,7 +300,7 @@ impl<'w> ValueLiveness<'w> {
             if let [successor] = *graph.successors(block_id) {
                 let end = self.positions[graph.control_id(block_id).index()];
                 for (_, input) in phi_inputs_from(graph, block_id, successor) {
-                    if is_allocated_value(graph, input) {
+                    if self.is_allocated_value(input) {
                         self.note_use(input, end, index)?;
                     }
                 }
@@ -383,7 +388,7 @@ impl<'w> ValueLiveness<'w> {
                     mark_live_out(&mut self.live, &mut self.live_since, value);
                 }
                 for (_, input) in phi_inputs_from(graph, block_id, successor) {
-                    if is_allocated_value(graph, input) {
+                    if self.is_allocated_value(input) {
                         mark_live_out(&mut self.live, &mut self.live_since, input);
                     }
                 }
@@ -399,7 +404,7 @@ impl<'w> ValueLiveness<'w> {
                         calls,
                         node_id.index(),
                     );
-                } else if is_allocated_value(graph, *node_id) {
+                } else if self.is_allocated_value(*node_id) {
                     self.flags[node_id.index()] |= DEAD_OUTPUT;
                 }
                 let info = lowering_info(node);
@@ -434,39 +439,34 @@ impl<'w> ValueLiveness<'w> {
                     }
                 }
                 let mut reusable = 0;
+                let mut needed = [0; 2];
+                needed[RegisterClass::General as usize] = u32::from(info.temps);
                 for (index, &input) in node.inputs.iter().enumerate() {
-                    if !is_allocated_value(graph, input) {
-                        continue;
-                    }
-                    let dies_here = use_value(input);
-                    if dies_here && index < info.in_place.input_count() {
-                        reusable |= REUSE_INPUT << index;
-                    }
-                }
-                self.deaths[node_id.index()] = Run::new(deaths, self.dying.len());
-                let mut needed = live_counts;
-                needed[RegisterClass::General as usize] += u32::from(info.temps);
-                // Constants take a register where the node needs them in one.
-                for index in 0..info.inputs.len() {
-                    let input = node.inputs[index];
-                    if matches!(graph.node(input).op, Op::Constant(_))
+                    if self.blocks[input.index()] != NO_DEFINITION {
+                        if use_value(input) && index < info.in_place.input_count() {
+                            reusable |= REUSE_INPUT << index;
+                        }
+                    } else if matches!(graph.node(input).op, Op::Constant(_))
+                        && index < info.inputs.len()
                         && matches!(
                             info.inputs.get(index),
                             InputConstraint::Register | InputConstraint::Fixed(_)
                         )
                         && !node.inputs[..index].contains(&input)
                     {
+                        // Only constants that need a register contribute to register pressure.
                         needed[class_of(input)] += 1;
                     }
                 }
+                self.deaths[node_id.index()] = Run::new(deaths, self.dying.len());
                 // The output takes one too, unless it is computed in that of an input that dies.
                 if reusable != 0 {
                     self.flags[node_id.index()] |= reusable;
-                } else if is_allocated_value(graph, *node_id) {
+                } else if self.is_allocated_value(*node_id) {
                     needed[class_of(*node_id)] += 1;
                 }
-                for (most, needed) in pressure.iter_mut().zip(needed) {
-                    *most = (*most).max(needed);
+                for (class, most) in pressure.iter_mut().enumerate() {
+                    *most = (*most).max(live_counts[class] + needed[class]);
                 }
             }
             self.pressure.push(pressure);

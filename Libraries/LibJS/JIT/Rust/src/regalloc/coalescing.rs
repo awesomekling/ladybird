@@ -20,7 +20,6 @@ use ak::Zone;
 use ak::ZoneVec;
 
 use super::liveness::ValueLiveness;
-use super::liveness::is_allocated_value;
 use crate::ir::BlockId;
 use crate::ir::Graph;
 use crate::ir::NodeId;
@@ -197,7 +196,9 @@ impl<'w> Coalescing<'w> {
             for phi in &block.phis {
                 for input in &graph.node(*phi).inputs {
                     // NB: Values with a frame slot as their home have no spill slot to share.
-                    if input == phi || !is_allocated_value(graph, *input) || super::frame_home(graph, *input).is_some()
+                    if input == phi
+                        || !liveness.is_allocated_value(*input)
+                        || super::frame_home(graph, *input).is_some()
                     {
                         continue;
                     }

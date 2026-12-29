@@ -79,7 +79,6 @@ use ak::ZoneVec;
 use coalescing::Coalescing;
 use core::fmt;
 use liveness::ValueLiveness;
-use liveness::is_allocated_value;
 use loops::Loops;
 
 /// The number of the first floating point register in `Location`s and
@@ -762,6 +761,7 @@ impl<'w> Allocator<'_, 'w> {
     }
 
     fn assign_register(&mut self, register: u8, value: NodeId) {
+        debug_assert!(self.liveness.is_allocated_value(value));
         debug_assert!(self.contents[register as usize].is_none());
         self.contents[register as usize] = Some(value);
         self.occupied = self.occupied.with(register);
@@ -821,15 +821,15 @@ impl<'w> Allocator<'_, 'w> {
 
     /// Where a value can be read from right now.
     fn current_location(&self, value: NodeId) -> Location {
+        if let Some(register) = self.value_registers[value.index()] {
+            return Location::Register(register);
+        }
         if let Some(bits) = self.graph.constant_value(value) {
             return Location::Constant(bits, constant_repr(self.graph, value));
         }
         // NB: Exits find virtual objects through their properties.
         if matches!(self.graph.node(value).op, Op::VirtualObject { .. }) {
             return Location::Constant(crate::ir::value::EMPTY, Repr::Tagged);
-        }
-        if let Some(register) = self.value_registers[value.index()] {
-            return Location::Register(register);
         }
         if let Some(slot) = frame_home(self.graph, value) {
             return Location::Frame(slot);
@@ -877,8 +877,7 @@ impl<'w> Allocator<'_, 'w> {
                 continue;
             };
             let register = self.registers.fixed(register);
-            let is_value = is_allocated_value(self.graph, input);
-            if !is_value || self.value_registers[input.index()] != Some(register) {
+            if self.value_registers[input.index()] != Some(register) {
                 debug_assert!(!blocked.contains(register), "two inputs need the same register");
                 self.evict(register);
                 let from = self.current_location(input);
@@ -923,12 +922,12 @@ impl<'w> Allocator<'_, 'w> {
                 continue;
             }
             let register = match self.value_registers[input.index()] {
-                Some(register) if is_allocated_value(self.graph, input) => register,
-                _ => {
+                Some(register) => register,
+                None => {
                     let register = self.pick_register(node_id, blocked, RegisterClass::of(self.graph.node(input).repr));
                     let from = self.current_location(input);
                     self.add_move(from, Location::Register(register));
-                    if is_allocated_value(self.graph, input) {
+                    if self.liveness.is_allocated_value(input) {
                         self.assign_register(register, input);
                     }
                     register
@@ -1076,8 +1075,7 @@ impl<'w> Allocator<'_, 'w> {
                 self.place_phi(phi, None);
                 continue;
             }
-            let own = self.value_registers[input.index()]
-                .filter(|register| is_allocated_value(self.graph, input) && !taken.contains(*register));
+            let own = self.value_registers[input.index()].filter(|register| !taken.contains(*register));
             let register = own.or_else(|| {
                 let allocatable = self.registers.allocatable(RegisterClass::of(self.graph.node(phi).repr));
                 let candidates = RegisterMask(allocatable.0 & !taken.0);
