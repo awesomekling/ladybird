@@ -187,30 +187,51 @@ fn aligned(graph: &Graph, value: NodeId, bits: u32, depth: u8) -> bool {
     }
 }
 
-/// A typed array index is in bounds, hence nonnegative (the indexable
-/// length is at most 2^31). A matching right shift loses no high bits
-/// when scaled back up and, with an aligned offset, no low bits either.
-fn fuse_byte_offset(graph: &mut Graph, shift: NodeId, access: NodeId) -> bool {
+/// Fold a shift or a constant addition into the address of an element.
+fn fuse_element_offset(graph: &mut Graph, index: NodeId, access: NodeId) -> bool {
     let node = graph.node(access);
-    if node.inputs[1] != shift {
+    if node.inputs[1] != index {
         return false;
     }
     let (Op::LoadElementAt { kind } | Op::StoreElementAt { kind }) = node.op else {
         return false;
     };
-    let ElementsKind::TypedArray(element) = kind else {
+    let index = graph.node(index);
+    let Some(amount) = graph.int32_constant(index.inputs[1]) else {
         return false;
     };
-    let bits = element.size().ilog2();
-    let shift = graph.node(shift);
-    let Some(amount) = graph.int32_constant(shift.inputs[1]) else {
-        return false;
+    let base = index.inputs[0];
+    let offset = if matches!(index.op, Op::Int32WrappingBinary { op: BinaryOp::Add }) {
+        // Indices are zero-extended. Adding a positive offset cannot wrap
+        // as a u32 if the base is nonnegative, or all the low bits the
+        // offset uses are zero in the base.
+        if amount <= 0
+            || !(graph.is_non_negative_int32(base) || aligned(graph, base, i32::BITS - amount.leading_zeros(), 4))
+        {
+            return false;
+        }
+        let size = match kind {
+            ElementsKind::Packed | ElementsKind::Holey => 8,
+            ElementsKind::TypedArray(element) => i32::from(element.size()),
+        };
+        let Some(bytes) = amount.checked_mul(size) else {
+            return false;
+        };
+        ElementOffset::IndexPlusBytes(bytes)
+    } else {
+        // A typed array index is in bounds, hence nonnegative (the indexable
+        // length is at most 2^31). A matching right shift loses no high bits
+        // when scaled back up and, with an aligned offset, no low bits either.
+        let ElementsKind::TypedArray(element) = kind else {
+            return false;
+        };
+        let bits = element.size().ilog2();
+        if bits == 0 || (amount & 31) as u32 != bits || !aligned(graph, base, bits, 4) {
+            return false;
+        }
+        ElementOffset::Bytes
     };
-    let base = shift.inputs[0];
-    if bits == 0 || (amount & 31) as u32 != bits || !aligned(graph, base, bits, 4) {
-        return false;
-    }
-    graph.nodes[access.index()].fold_element_offset(base, ElementOffset::Bytes);
+    graph.nodes[access.index()].fold_element_offset(base, offset);
     true
 }
 
@@ -549,10 +570,10 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                         op: BinaryOp::RightShift,
                     }
                     | Op::Int32WrappingBinary {
-                        op: BinaryOp::UnsignedRightShift,
+                        op: BinaryOp::UnsignedRightShift | BinaryOp::Add,
                     },
                     Op::LoadElementAt { .. } | Op::StoreElementAt { .. },
-                ) => fuse_byte_offset,
+                ) => fuse_element_offset,
                 (Op::Uint32Min, _) => fuse_bounds,
                 (Op::BoxFloat64, Op::StoreNamed { .. }) => fuse_named_store,
                 (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,

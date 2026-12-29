@@ -152,8 +152,29 @@ if (pixel(pixels, 0) !== 15 || !Number.isNaN(pixel(pixels, 1)) || conditionalPix
 // CHECK: [[LIMIT:v[0-9]+]]:int32 = Int32BitwiseAnd ({{v[0-9]+}}, #i32:-4)
 // CHECK: CheckBounds ([[BASE]], [[LIMIT]])
 // CHECK-COUNT-1: CheckBounds
+// CHECK-PASS: frame initialization
+// CHECK: LoadElementAtOffset Packed IndexPlusBytes(8)
 
 // CHECK-FUNCTION: conditionalPixel
 // CHECK-PASS: bounds check elimination
 // CHECK-NOT: Int32BitwiseAnd
 // CHECK-COUNT-2: CheckBounds
+
+function writePair(a, i, v) {
+    const j = i << 1;
+    a[j] = v;
+    a[j + 1] = v;
+}
+
+jit.prepare(writePair);
+for (let i = 0; i < 10; ++i) writePair(pixels, 0, i);
+jit.compile(writePair);
+writePair(pixels, 0, null);
+if (pixels[0] !== null || pixels[1] !== null || pixels[2] !== 4) throw new Error("wrong pair");
+
+// CHECK-FUNCTION: writePair
+// CHECK-PASS: frame initialization
+// CHECK: [[BASE:v[0-9]+]]:int32 = Int32LeftShift
+// CHECK: StoreElementAt Packed ({{v[0-9]+}}, [[BASE]],
+// CHECK-NOT: Int32WrappingAdd
+// CHECK: StoreElementAtOffset Packed IndexPlusBytes(8) ({{v[0-9]+}}, [[BASE]],
