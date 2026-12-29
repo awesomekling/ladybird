@@ -281,10 +281,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.dispatch_get_entry(&registers, &labels, lookup_cache);
         self.masm.jump(fail);
 
-        let validity = Address::new(
-            entry,
-            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
-        );
         self.masm.bind(labels.inherited);
         self.load_inherited_property_holder(&registers, fail);
         self.masm.bind(labels.own);
@@ -294,7 +290,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(done);
 
         self.masm.bind(labels.missing);
-        self.branch_unless_property_absence_applies(object, shape, &validity, fail);
+        self.branch_unless_property_absence_applies(&registers, fail);
         self.masm.move_imm64(output, value::UNDEFINED);
         self.masm.jump(done);
 

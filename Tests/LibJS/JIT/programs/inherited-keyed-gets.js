@@ -48,12 +48,13 @@ log.push("class " + text);
 const proto = { a: 1, b: 2 };
 const many = [];
 for (let i = 0; i < 64; ++i) {
-    const o = Object.create(proto);
+    const o = Object.create(i % 4 === 0 ? null : proto);
     o["own" + i] = i;
     many.push(o);
 }
 const manyResults = { a: [], b: [], c: [] };
 for (let round = 0; round < 600; ++round) {
+    if (round === 200) Object.setPrototypeOf(many[4], proto);
     if (round === 300) proto.a = 10;
     if (round === 400) Object.setPrototypeOf(proto, { c: 5 });
     if (round === 500) many[7].b = 100;

@@ -3,7 +3,8 @@
 // primitives, while the prototypes change under them.
 const proto = { inherited: "p" };
 function make(i) {
-    const o = Object.create(proto);
+    // Missing properties on objects without a prototype have no chain to validate.
+    const o = Object.create(i % 5 === 0 ? null : proto);
     // Give the same property different offsets as the order of the receivers changes.
     for (let j = 0; j < i % 8; ++j) o["padding" + j] = j;
     o["k" + (i % 40)] = i;
@@ -31,6 +32,7 @@ for (let i = 0; i < 80; i++) objects.push(make(i));
 const primitives = ["str", 1.5, 7, true];
 let out = [];
 for (let round = 0; round < 60; round++) {
+    if (round === 10) Object.setPrototypeOf(objects[5], proto);
     if (round === 20) proto.inherited = "changed";
     if (round === 30) proto.missing = "now here";
     if (round === 40) delete proto.missing;

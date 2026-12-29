@@ -344,29 +344,26 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         Address::indexed(registers.shape, scratch, Scale::Eight, 0)
     }
 
-    /// Branches to `miss` unless a `GetMissingProperty` entry for the shape
-    /// of `object`, whose prototype chain validity is at `validity`, applies
-    /// to it, like `get_with_property_lookup_cache()`: the object must have
-    /// no other properties than those of its shape (see
-    /// `branch_unless_cacheable_for_property_absence()`), and the property
-    /// must also be missing from an unchanged prototype chain. Clobbers
-    /// `shape` and the scratch register.
-    pub(super) fn branch_unless_property_absence_applies(
-        &mut self,
-        object: Gpr,
-        shape: Gpr,
-        validity: &Address,
-        miss: Label,
-    ) {
+    /// Branches to `miss` unless the `GetMissingProperty` entry for the
+    /// matched shape applies. As in `get_with_property_lookup_cache()`, the
+    /// object must have no properties beyond its shape and the prototype
+    /// chain must be unchanged. Clobbers the scratch register.
+    pub(super) fn branch_unless_property_absence_applies(&mut self, registers: &CacheRegisters, miss: Label) {
+        let &CacheRegisters { object, shape, entry } = registers;
         self.branch_unless_cacheable_for_property_absence(object, miss);
-        let offsets = self.runtime.offsets;
         let layout = self.runtime.layout;
+        let validity = self.pinned.scratch;
         let (has_chain, done) = (self.masm.new_short_label(), self.masm.new_short_label());
-        self.masm.load64(shape, validity);
-        self.masm.branch_test64(Condition::NonZero, shape, u64::MAX, has_chain);
-        // Entries without a prototype chain validity are for shapes without
-        // a prototype.
-        self.emit_load_compressed_cell(shape, &Address::new(object, offsets.object_shape as i32));
+        self.masm.load64(
+            validity,
+            &Address::new(
+                entry,
+                layout.property_lookup_cache_entry_prototype_chain_validity as i32,
+            ),
+        );
+        self.masm
+            .branch_test64(Condition::NonZero, validity, u64::MAX, has_chain);
+        // Entries without a prototype chain validity are for shapes without a prototype.
         self.masm.branch32_memory_imm(
             Condition::NotEqual,
             &Address::new(shape, layout.shape_prototype as i32),
@@ -375,7 +372,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.jump(done);
         self.masm.bind(has_chain);
-        self.branch_unless_prototype_chain_valid(shape, miss);
+        self.branch_unless_prototype_chain_valid(validity, miss);
         self.masm.bind(done);
     }
 
@@ -449,9 +446,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     ) -> Result<(), CompileFailure> {
         let output = self.output(node);
         let scratch = self.pinned.scratch;
-        let layout = self.runtime.layout;
         let registers = self.cache_registers(node);
-        let CacheRegisters { object, shape, entry } = registers;
+        let object = registers.object;
         let (failure, done) = (self.probe_failure_label(), self.masm.new_label());
         let fail = failure.0;
         let probe = self.masm.new_label();
@@ -491,11 +487,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(probe);
 
         self.masm.bind(labels.missing);
-        let validity = Address::new(
-            entry,
-            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
-        );
-        self.branch_unless_property_absence_applies(object, shape, &validity, probe);
+        self.branch_unless_property_absence_applies(&registers, probe);
         self.masm.move_imm64(output, value::UNDEFINED);
         self.masm.jump(done);
 
@@ -590,7 +582,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         done: Label,
         miss: Label,
     ) {
-        let &CacheRegisters { object, shape, entry } = registers;
+        let &CacheRegisters { object, entry, .. } = registers;
         let layout = self.runtime.layout;
         let entries = layout.keyed_lookup_cache_entries;
         if !self.emit_vm_keyed_cache_entry(KeyName::Identity(name), registers, entries, miss) {
@@ -602,11 +594,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(miss);
 
         self.masm.bind(labels.missing);
-        let validity = Address::new(
-            entry,
-            layout.property_lookup_cache_entry_prototype_chain_validity as i32,
-        );
-        self.branch_unless_property_absence_applies(object, shape, &validity, miss);
+        self.branch_unless_property_absence_applies(registers, miss);
         self.masm.move_imm64(output, value::UNDEFINED);
         self.masm.jump(done);
 
