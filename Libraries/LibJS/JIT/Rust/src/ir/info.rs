@@ -658,6 +658,8 @@ impl Op<'_> {
             Op::Int32Abs
             | Op::Int32CountLeadingZeros
             | Op::Int32RotateRight { .. }
+            | Op::Int32SignExtend8
+            | Op::Int32SignExtend16
             | Op::Int32WrappingNegate
             | Op::Int32ToFloat64 => OpInfo::pure(I::INT32),
             Op::Int32Min | Op::Int32Max | Op::Uint32Min => OpInfo::pure(I::INT32_2),

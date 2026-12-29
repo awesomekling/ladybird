@@ -2473,6 +2473,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 self.masm.count_leading_zeros32(output, input);
             }
+            Op::Int32SignExtend8 => self
+                .masm
+                .sign_extend8_to_32(self.output(node_id), self.input(node_id, 0)),
+            Op::Int32SignExtend16 => self
+                .masm
+                .sign_extend16_to_32(self.output(node_id), self.input(node_id, 0)),
             Op::Int32RotateRight { amount } => {
                 self.masm
                     .ror32_imm(self.output(node_id), self.input(node_id, 0), *amount);

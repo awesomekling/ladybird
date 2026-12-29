@@ -131,6 +131,24 @@ fn other_input(graph: &Graph, user: NodeId, input: NodeId) -> Option<NodeId> {
     }
 }
 
+/// (x << n) >> n sign-extends the low 32 - n bits of x.
+fn fuse_sign_extension(graph: &mut Graph, left: NodeId, right: NodeId) -> bool {
+    let count = |node| graph.int32_constant(graph.node(node).inputs[1]).map(|n| n & 31);
+    if graph.node(right).inputs[0] != left {
+        return false;
+    }
+    let op = match (count(left), count(right)) {
+        (Some(24), Some(24)) => Op::Int32SignExtend8,
+        (Some(16), Some(16)) => Op::Int32SignExtend16,
+        _ => return false,
+    };
+    let value = graph.node(left).inputs[0];
+    let data = &mut graph.nodes[right.index()];
+    data.op = op;
+    data.inputs.assign(&[value]);
+    true
+}
+
 fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
     let inputs = &graph.node(scaled).inputs;
     let Some(amount) = graph.int32_constant(inputs[1]) else {
@@ -262,6 +280,14 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                     }
                     continue;
                 }
+                (
+                    Op::Int32Binary {
+                        op: BinaryOp::LeftShift,
+                    },
+                    Op::Int32Binary {
+                        op: BinaryOp::RightShift,
+                    },
+                ) => fuse_sign_extension,
                 (Op::Uint32Min, _) => fuse_bounds,
                 (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,
                 (

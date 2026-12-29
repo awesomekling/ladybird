@@ -211,6 +211,8 @@ pub trait PortableMacroAssembler: Sized {
     fn move_cell(&mut self, dst: Gpr, cell: CellConstant);
     /// Zero-extends.
     fn move_imm32(&mut self, dst: Gpr, imm: u32);
+    fn sign_extend8_to_32(&mut self, dst: Gpr, src: Gpr);
+    fn sign_extend16_to_32(&mut self, dst: Gpr, src: Gpr);
     fn sign_extend32_to_64(&mut self, dst: Gpr, src: Gpr);
 
     // Memory.

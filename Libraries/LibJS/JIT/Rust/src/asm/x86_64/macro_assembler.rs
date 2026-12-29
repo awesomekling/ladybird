@@ -552,6 +552,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.assembler.mov_ri32(dst, imm);
     }
 
+    fn sign_extend8_to_32(&mut self, dst: Gpr, src: Gpr) {
+        self.assembler.movsx8_rr(W32, dst, src);
+    }
+
+    fn sign_extend16_to_32(&mut self, dst: Gpr, src: Gpr) {
+        self.assembler.movsx16_rr(W32, dst, src);
+    }
+
     fn sign_extend32_to_64(&mut self, dst: Gpr, src: Gpr) {
         self.assembler.movsxd_rr(dst, src);
     }

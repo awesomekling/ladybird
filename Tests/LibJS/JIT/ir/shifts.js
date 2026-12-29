@@ -74,3 +74,52 @@ for (const f of [shiftedDouble, shiftedPair, unsignedDouble]) {
 if (shiftedDouble(-1.5) !== 134217727 || shiftedPair(-1.5) !== 33538048 || unsignedDouble(-1.5) !== 4294967295) {
     throw new Error("Wrong shift of a double");
 }
+
+// Matching shifts extend the sign of a byte or word, including counts reduced modulo 32.
+function signByte(x) {
+    return (x << 56) >> 24;
+}
+function signWord(x) {
+    return (x << 16) >> -16;
+}
+function differentCounts(x) {
+    return (x << 24) >> 16;
+}
+function keepShift(x) {
+    const shifted = x << 24;
+    return (shifted >> 24) ^ shifted;
+}
+for (const f of [signByte, signWord, differentCounts, keepShift]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: signByte
+// CHECK-PASS: frame initialization
+// CHECK-NOT: Int32LeftShift
+// CHECK: Int32SignExtend8
+// CHECK-NOT: Int32RightShift
+
+// CHECK-FUNCTION: signWord
+// CHECK-PASS: frame initialization
+// CHECK: Int32SignExtend16
+
+// CHECK-FUNCTION: differentCounts
+// CHECK-PASS: frame initialization
+// CHECK: Int32LeftShift
+// CHECK: Int32RightShift
+
+// CHECK-FUNCTION: keepShift
+// CHECK-PASS: frame initialization
+// CHECK: Int32LeftShift
+// CHECK: Int32RightShift
+
+if (
+    signByte(0x180) !== -128 ||
+    signWord(0x1ffff) !== -1 ||
+    differentCounts(255) !== -256 ||
+    keepShift(255) !== 0xffffff
+) {
+    throw new Error("Wrong sign extension");
+}

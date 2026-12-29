@@ -844,6 +844,9 @@ define_ops! {
         Int32ScaledAdd {
             shift: u8,
         },
+        /// The low byte or word of the int32 input, sign-extended to an int32.
+        Int32SignExtend8,
+        Int32SignExtend16,
         /// The bits of the int32 input rotated right by 1 through 31.
         Int32RotateRight {
             amount: u8,
