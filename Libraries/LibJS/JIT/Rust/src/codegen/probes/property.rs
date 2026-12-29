@@ -11,6 +11,7 @@
 
 use super::super::CodeAnnotation;
 use super::super::Codegen;
+use super::super::InputValue;
 use super::super::RegisterList;
 use super::super::slow_path_calls::slow_path_saved_registers;
 use super::keyed::KeyName;
@@ -635,7 +636,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         name_index: u32,
     ) -> Result<(), CompileFailure> {
         let layout = self.runtime.layout;
-        let (source, output) = (self.input(node, 1), self.output(node));
+        let output = self.output(node);
         let registers = self.cache_registers(node);
         let CacheRegisters { object, shape, entry } = registers;
         let (failure, stored, done) = (self.probe_failure_label(), self.masm.new_label(), self.masm.new_label());
@@ -689,7 +690,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let property = self.cached_property_address(&registers, object);
         self.masm.load64(entry, &property);
         self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, probe);
-        self.store_value_in_cell(&property, source);
+        self.store_input_in_cell(&property, node, 1);
         self.masm.jump(stored);
         self.masm.bind(no_data_write);
         self.masm.branch32_memory_imm(
@@ -723,7 +724,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.bind(transition);
         let storage = self.temp(node, 3);
-        self.emit_add_own_property(node, &registers, source, storage, probe);
+        self.emit_add_own_property(node, &registers, 1, storage, probe);
         if let (Some(name), Some(vm_cache)) = (vm_cache_name, vm_cache) {
             self.deferred_vm_cache_probes.push(DeferredVmCacheProbe {
                 node,
@@ -754,14 +755,14 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Adds the property of the `AddOwnProperty` entry in `registers.entry`,
     /// found for the shape of the object in `registers.object`, like
     /// `asm_try_put_by_id_cache()` does: the object takes the entry's new
-    /// shape, and `source` goes in the new property's slot. Storage that must
+    /// shape, and input `source` goes in the new property's slot. Storage that must
     /// grow grows out of line (see `named_storage`), or the addition is left
     /// to `miss`. Uses `storage` and clobbers the shape register.
     pub(super) fn emit_add_own_property(
         &mut self,
         node: NodeId,
         registers: &CacheRegisters,
-        source: Gpr,
+        source: usize,
         storage: Gpr,
         miss: Label,
     ) {
@@ -833,7 +834,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             scratch,
             &Address::new(entry, layout.property_lookup_cache_entry_property_offset as i32),
         );
-        self.store_value_in_cell(&Address::indexed(storage, scratch, Scale::Eight, 0), source);
+        self.store_input_in_cell(&Address::indexed(storage, scratch, Scale::Eight, 0), node, source);
     }
 
     /// The probes of the VM's keyed caches of megamorphic named accesses, out
@@ -984,10 +985,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 self.masm.move64(output.expect("GetById has an output"), result);
             }
             CacheProbe::PutById { pc } => {
-                let source = self.input(node, 1);
                 let record = self.locals.record;
                 self.masm.store64(&self.local_address(record), base);
-                self.masm.store64(&self.local_address(record + 8), source);
+                let slot = self.local_address(record + 8);
+                match self.input_value(node, 1) {
+                    InputValue::Register(source) => self.masm.store64(&slot, source),
+                    InputValue::Constant(bits) => self.store_value(&slot, bits),
+                }
                 self.masm
                     .load_effective_address(arguments[3], &self.local_address(record));
                 let instruction = self.snapshot.executables[executable as usize]

@@ -676,16 +676,17 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         //     but the scratch register, and takes its inputs in the saves area.
         Op::ProbeKeyedStore { .. } | Op::ProbeFieldDefinition { .. } => LoweringInfo {
             uses_saves_area: true,
-            ..plain.with_temps(4)
+            ..plain.with_immediate(2).with_temps(4)
         },
         // The object, its shape, the cache entry and the named property storage of property additions.
         Op::ProbePropertyStore { .. } => LoweringInfo {
             record: Record::Bytes(PUT_BY_ID_RECORD_BYTES),
-            ..plain.with_temps(4).saving_registers()
+            ..plain.with_immediate(1).with_temps(4).saving_registers()
         },
         // The cache, the global declarative environment, the global object
         // and a temp.
-        Op::ProbeGlobalCache { .. } | Op::ProbeGlobalStore { .. } => plain.with_temps(4),
+        Op::ProbeGlobalCache { .. } => plain.with_temps(4),
+        Op::ProbeGlobalStore { .. } => plain.with_immediate(0).with_temps(4),
         // The object or its elements, and the keyed cache's registers.
         Op::ProbeHasProperty { .. } => plain.with_temps(3).saving_registers(),
     }

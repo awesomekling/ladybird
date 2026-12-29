@@ -258,3 +258,31 @@ jit.compile(second);
 // CHECK: LoadElementAtChecked ({{v[0-9]+}}, #i32:1) [fs
 
 if (second([1, 2]) !== 2 || second([]) !== undefined) throw new Error("element at constant index");
+
+// Both cache hits and misses must store a constant, including a cell
+// relocated while the compiled code is live.
+function setConstants(o, k) {
+    o.x = "named";
+    o[k] = "keyed";
+}
+jit.prepare(setConstants);
+for (let i = 0; i < 32; ++i) setConstants({ ["shape" + i]: 1 }, "abc"[i % 3]);
+jit.compile(setConstants);
+
+// CHECK-FUNCTION: setConstants
+// CHECK-PASS: frame initialization
+// CHECK: ProbePropertyStore
+// CHECK: ProbeKeyedStore
+
+gc();
+const target = { x: 0, a: 0 };
+setConstants(target, "a");
+if (target.x !== "named" || target.a !== "keyed") throw new Error("Wrong stored constants");
+let seen;
+const accessor = {
+    set x(value) {
+        seen = value;
+    },
+};
+setConstants(accessor, "missing");
+if (seen !== "named" || accessor.missing !== "keyed") throw new Error("Wrong constants on cache miss");

@@ -336,7 +336,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         cache: u32,
     ) -> Result<(), CompileFailure> {
         let layout = self.runtime.layout;
-        let (key, source) = (self.input(node, 1), self.input(node, 2));
+        let key = self.input(node, 1);
         let output = self.output(node);
         let (object, shape, entry, storage) = (
             self.temp(node, 0),
@@ -378,11 +378,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let property = self.cached_property_address(&registers, object);
         self.masm.load64(entry, &property);
         self.branch_on_tag(Condition::Equal, entry, value::ACCESSOR_TAG, entry, fail);
-        self.store_value_in_cell(&property, source);
+        self.store_input_in_cell(&property, node, 2);
         self.masm.jump(stored);
 
         self.masm.bind(add);
-        self.emit_add_own_property(node, &registers, source, storage, fail);
+        self.emit_add_own_property(node, &registers, 2, storage, fail);
         self.masm.jump(stored);
 
         self.masm.bind(store_cache);
@@ -407,7 +407,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         executable: u32,
         cache: u32,
     ) -> Result<(), CompileFailure> {
-        let (key, source) = (self.input(node, 1), self.input(node, 2));
+        let key = self.input(node, 1);
         let output = self.output(node);
         let registers = CacheRegisters {
             object: self.temp(node, 0),
@@ -430,7 +430,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.branch_unless_dictionary_generation_matches(registers.shape, registers.entry, fail);
         self.branch_if_inherited_entry(registers.entry, fail);
         self.branch_unless_entry_adds_property(registers.entry, fail);
-        self.emit_add_own_property(node, &registers, source, storage, fail);
+        self.emit_add_own_property(node, &registers, 2, storage, fail);
         self.finish_store_probe(output, failure, done);
         Ok(())
     }

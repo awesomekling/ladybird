@@ -175,7 +175,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         node: NodeId,
         cache_index: u32,
     ) -> Result<(), CompileFailure> {
-        let (source, output) = (self.input(node, 0), self.output(node));
+        let output = self.output(node);
         let layout = self.runtime.layout;
         let (failure, stored, done) = (self.probe_failure_label(), self.masm.new_label(), self.masm.new_label());
         let slow = failure.0;
@@ -193,7 +193,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             u8::MAX,
             slow,
         );
-        self.store_value_in_cell(&property, source);
+        self.store_input_in_cell(&property, node, 0);
         self.masm.jump(stored);
 
         self.masm.bind(environment_binding);
@@ -202,7 +202,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(object, &binding);
         self.masm
             .branch64_imm(Condition::Equal, object, value::EMPTY as i64, slow);
-        self.store_value_in_cell(&binding, source);
+        self.store_input_in_cell(&binding, node, 0);
         self.masm.bind(stored);
         self.finish_store_probe(output, failure, done);
         Ok(())

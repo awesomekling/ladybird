@@ -31,7 +31,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Stores a value into a cell, including named properties, array elements and environment bindings. Use
     /// the address of the slot, so a minor collection only reads the changed part of a large storage cell.
     /// Clobbers the scratch register, which can be part of the address.
-    pub(super) fn store_value_in_cell(&mut self, slot: &Address, value: Gpr) {
+    fn store_value_in_cell(&mut self, slot: &Address, value: Gpr) {
         self.masm
             .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value);
         if self.runtime.card_table == 0 {
