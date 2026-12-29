@@ -1043,7 +1043,7 @@ impl Request {
                     && !client.is_private
                     && server.process_keeps_responses_under(&key.top_level_site)
             })
-            .and_then(|_| server.options.disk_cache.clone());
+            .and_then(|_| server.disk_cache.get().cloned());
         let disk_cache_partition = parameters.network_isolation_key.as_ref().and_then(disk_cache_partition);
 
         Rc::new_cyclic(|this| {

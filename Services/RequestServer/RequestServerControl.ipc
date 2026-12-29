@@ -39,6 +39,9 @@ endpoint RequestServerControl
     // Timing of a completed request is included when its body is empty.
     read_response_body_prefix(int source_client_id, u64 source_request_id, u32 byte_count) => async (Optional<ByteBuffer> prefix, Optional<Requests::RequestTimingInfo> timing_info)
 
+    // Has a RequestServer that was started with no cache path keep its disk cache under one. This comes at most once, and
+    // before any client. Only a system that can still open the directory to the sandbox of a running process uses it.
+    open_disk_cache(ByteString cache_path) =|
     set_disk_cache_settings(HTTP::DiskCacheSettings disk_cache_settings) =|
 
     // use_tls: enable DNS over TLS
@@ -71,7 +74,7 @@ endpoint RequestServerControl
     // headers that it goes out with, and the headers of its response; and whether to tell it how each finished.
     // request_body_url_patterns: the match patterns of the URLs of the requests whose body goes along with the start of
     // the request, as listeners read it. None if empty.
-    set_web_request_interception(bool before_request, bool before_send_headers, bool headers_received, bool finished, Vector<String> request_body_url_patterns, Vector<String> observed_url_patterns) => ()
+    set_web_request_interception(bool before_request, bool before_send_headers, bool headers_received, bool finished, Vector<String> request_body_url_patterns, Vector<String> observed_url_patterns) => async ()
     // What the client gets in place of the body.
     write_filtered_response_body(u64 filter_id, ByteBuffer data) =|
     // The UI process took this many bytes of what response_body_filter_data() sent it, and may be sent more.

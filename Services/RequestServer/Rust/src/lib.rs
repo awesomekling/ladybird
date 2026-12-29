@@ -55,7 +55,7 @@ mod tests;
 
 mod entry {
     use core::ffi::c_void;
-    use libhttp_rust::disk_cache::{DiskCache, Mode as DiskCacheMode};
+    use libhttp_rust::disk_cache::{DiskCache, Error as DiskCacheError, Mode as DiskCacheMode};
     use libipc_rust::startup_transport::take_over_startup_transport;
     use std::ffi::CString;
     use std::path::{Path, PathBuf};
@@ -155,6 +155,35 @@ mod entry {
         sandbox_context: *mut c_void,
     }
 
+    /// Whether the disk cache is opened once the process is confined, by a thread of its own. The other systems have the
+    /// process confine itself to the files that it needs, which has to come before it starts any thread. Windows
+    /// confines the process from outside, and opens a directory to it at any time.
+    const OPENS_DISK_CACHE_WHILE_RUNNING: bool = cfg!(windows);
+
+    type DeferredInvoke = fn(Box<dyn FnOnce()>);
+
+    fn open_disk_cache(
+        create: impl FnOnce(DiskCacheMode, &Path, DeferredInvoke) -> Result<Option<DiskCache>, DiskCacheError>,
+        mode: DiskCacheMode,
+        cache_path: &Path,
+    ) -> Option<DiskCache> {
+        // NB: The cache only defers work once the service is running, which is inside the runtime.
+        let deferred_invoke: DeferredInvoke = |function| {
+            tokio::task::spawn_local(async move { function() });
+        };
+        let disk_cache = create(mode, cache_path, deferred_invoke)
+            .inspect_err(|error| ak::warnln!("Unable to create disk cache: {error}"))
+            .ok()
+            .flatten()?;
+        disk_cache.set_write_in_background(Rc::new(|write, written| {
+            let write = tokio::task::spawn_blocking(write);
+            tokio::task::spawn_local(async move {
+                written(write.await.unwrap_or_else(|error| Err(std::io::Error::other(error))));
+            });
+        }));
+        Some(disk_cache)
+    }
+
     /// Confines the process to the files that the service needs.
     fn apply_sandbox(
         options: &FfiOptions,
@@ -224,30 +253,23 @@ mod entry {
             "testing" => Some(DiskCacheMode::Testing),
             _ => return Err("Unrecognized disk cache mode".to_owned()),
         };
-        let disk_cache = disk_cache_mode.and_then(|mode| {
-            // NB: The cache only defers work once the service is running, which is inside the runtime.
-            let deferred_invoke = |function: Box<dyn FnOnce()>| {
-                tokio::task::spawn_local(async move { function() });
-            };
-            DiskCache::create(mode, &cache_path, deferred_invoke)
-                .inspect_err(|error| ak::warnln!("Unable to create disk cache: {error}"))
-                .ok()
-                .flatten()
-        });
-        if let Some(disk_cache) = &disk_cache {
-            disk_cache.set_write_in_background(Rc::new(|write, written| {
-                let write = tokio::task::spawn_blocking(write);
-                tokio::task::spawn_local(async move {
-                    written(write.await.unwrap_or_else(|error| Err(std::io::Error::other(error))));
-                });
-            }));
-        }
-        let disk_cache_directory = disk_cache
-            .as_ref()
-            .map(|disk_cache| path_bytes(disk_cache.cache_directory()));
+        // NB: A RequestServer that was started before it was needed is told later where to keep its disk cache.
+        let has_cache_path = !cache_path.as_os_str().is_empty();
+        let disk_cache_mode_at_start = disk_cache_mode.filter(|_| has_cache_path);
+        let disk_cache = disk_cache_mode_at_start
+            .filter(|_| !OPENS_DISK_CACHE_WHILE_RUNNING)
+            .and_then(|mode| open_disk_cache(DiskCache::create, mode, &cache_path));
+        let disk_cache_directory = if OPENS_DISK_CACHE_WHILE_RUNNING {
+            disk_cache_mode_at_start.map(|mode| DiskCache::directory_for(mode, &cache_path))
+        } else {
+            disk_cache
+                .as_ref()
+                .map(|disk_cache| disk_cache.cache_directory().to_owned())
+        };
+        let disk_cache_directory = disk_cache_directory.as_deref().map(path_bytes);
 
         // Alternative services are no longer persisted, so remove the file that older versions left behind.
-        if !cache_path.as_os_str().is_empty() {
+        if has_cache_path {
             let _ = std::fs::remove_file(cache_path.join("alt-svc-cache.txt"));
         }
 
@@ -256,9 +278,10 @@ mod entry {
         let stats_log = StatsLog::create(&stats_log_directory, "ladybird-net", ffi_options.sample_allocators)?;
 
         let guess_mime_type = ffi_options.guess_mime_type;
-        let options = Options {
+        let mut options = Options {
             stats_log,
             disk_cache,
+            open_disk_cache: None,
             certificate_path: (!certificate_path.is_empty())
                 .then(|| CString::new(certificate_path).ok())
                 .flatten(),
@@ -289,6 +312,23 @@ mod entry {
         // NB: The sandbox goes in before the runtime starts its threads, since Landlock only confines threads that
         //     start after it is applied.
         apply_sandbox(ffi_options, &substituted_files, disk_cache_directory.as_deref())?;
+
+        if OPENS_DISK_CACHE_WHILE_RUNNING && let Some(mode) = disk_cache_mode {
+            let open = move |cache_path: &Path| {
+                open_disk_cache(
+                    |mode, cache_path, deferred_invoke| {
+                        DiskCache::create_and_open_index_in_background(mode, cache_path, deferred_invoke).map(Some)
+                    },
+                    mode,
+                    cache_path,
+                )
+            };
+            if has_cache_path {
+                options.disk_cache = open(&cache_path);
+            } else {
+                options.open_disk_cache = Some(Box::new(open));
+            }
+        }
 
         // SAFETY: The caller promises that the bytes are readable.
         let mach_server_name = unsafe { ffi_options.mach_server_name.to_string() };

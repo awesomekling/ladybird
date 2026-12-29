@@ -7,6 +7,7 @@
 use std::time::{Duration, Instant};
 
 use libhttp_rust::cache::TEST_CACHE_ENABLED_HEADER;
+use libhttp_rust::disk_cache::{DiskCache, Mode};
 use libipc_rust::wire::ByteString;
 
 use super::harness::{
@@ -756,5 +757,65 @@ fn response_from_the_cache_that_an_unsafe_request_invalidates_while_a_listener_d
         );
         assert_eq!(client.read_whole_body(2).await, b"fresh");
         expect_finished_without_error(&mut client, 2, "written-to-cache").await;
+    });
+}
+
+/// Options of a service that is started before it is known where its disk cache goes.
+fn options_without_a_cache_path() -> Options {
+    Options {
+        open_disk_cache: Some(Box::new(|cache_path| {
+            DiskCache::create_and_open_index_in_background(Mode::Testing, cache_path, |function| {
+                tokio::task::spawn_local(async move { function() });
+            })
+            .ok()
+        })),
+        ..default_options()
+    }
+}
+
+fn open_disk_cache(directory: &TemporaryDirectory) -> request_server_control::messages::OpenDiskCache {
+    let path = directory.path().to_str().expect("a path that is text");
+    request_server_control::messages::OpenDiskCache {
+        cache_path: ByteString(path.as_bytes().to_vec()),
+    }
+}
+
+#[test]
+fn a_disk_cache_that_is_opened_after_the_start_stores_responses() {
+    let cache_directory = TemporaryDirectory::new("disk-cache-opened-later");
+    run_test(options_without_a_cache_path(), async |mut service| {
+        let http_server =
+            ScriptedHttpServer::start(|_| Some(ServerResponse::at_once(http_response("max-age=60", "hello"))));
+        let url = http_server.url("/resource");
+
+        service.post(open_disk_cache(&cache_directory));
+        let mut client = service.connect_client(RequestServer_SiteBinding::Unrestricted).await;
+        start(&client, 1, &url);
+        expect_finished_without_error(&mut client, 1, "written-to-cache").await;
+        start(&client, 2, &url);
+        expect_finished_without_error(&mut client, 2, "read-from-cache").await;
+        assert_eq!(http_server.connection_count(), 1);
+    });
+}
+
+#[test]
+fn a_disk_cache_is_not_opened_twice_or_for_clients_that_are_connected() {
+    let cache_directory = TemporaryDirectory::new("disk-cache-opened-twice");
+    run_test(options_without_a_cache_path(), async |mut service| {
+        service.post(open_disk_cache(&cache_directory));
+        service.wait_until_messages_are_handled().await;
+        service.post(open_disk_cache(&cache_directory));
+        service.wait_until_closed().await;
+    });
+    run_test(options_without_a_cache_path(), async |mut service| {
+        let client = service.connect_client(RequestServer_SiteBinding::Unrestricted).await;
+        service.post(open_disk_cache(&cache_directory));
+        service.wait_until_closed().await;
+        drop(client);
+    });
+    // One that was started with a path, or with no cache at all, has none to open.
+    run_test(default_options(), async |mut service| {
+        service.post(open_disk_cache(&cache_directory));
+        service.wait_until_closed().await;
     });
 }

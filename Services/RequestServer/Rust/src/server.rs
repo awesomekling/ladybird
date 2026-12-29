@@ -8,10 +8,11 @@
 //! make requests through it.
 
 use core::ffi::{c_int, c_long};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::net::IpAddr;
+use std::path::Path;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -84,11 +85,15 @@ pub const MAXIMUM_FINISHING_WEBSOCKET_SIZE_PER_SITE: u64 = 32 * 1024 * 1024;
 const MINIMUM_FINISHING_WEBSOCKET_SIZE: u64 = 128 * 1024;
 const MAXIMUM_CONNECTIONS_PER_HOST: c_long = 6;
 
+pub type OpenDiskCache = Box<dyn Fn(&Path) -> Option<DiskCache>>;
+
 pub struct Options {
     /// Where statistics about the process are logged, if anywhere.
     pub stats_log: Option<StatsLog>,
     /// Where responses are stored for later, if anywhere.
     pub disk_cache: Option<DiskCache>,
+    /// Opens the disk cache under a path that the UI process gives later on, for a process that was started without one.
+    pub open_disk_cache: Option<OpenDiskCache>,
     /// A file of certificates to trust in place of the system's.
     pub certificate_path: Option<CString>,
     /// Whether names under the "test" top-level domain are this machine.
@@ -156,6 +161,9 @@ pub struct Server {
     arrivals: UnboundedSender<Incoming>,
     pub options: Options,
     this: Weak<Server>,
+
+    /// Where responses are stored for later, once there is a place for them.
+    pub disk_cache: OnceCell<DiskCache>,
 
     /// The top-level site that the process serves, if it serves only one.
     process_top_level_site: RefCell<Option<Utf16String>>,
@@ -371,6 +379,17 @@ impl Server {
         *self.performance_timer.borrow_mut() = Some(timer);
     }
 
+    fn set_disk_cache(&self, disk_cache: DiskCache) {
+        let weak_server = self.this.clone();
+        disk_cache.set_on_estimated_size_change(Some(Box::new(move || {
+            if let Some(server) = weak_server.upgrade() {
+                server.report_disk_cache_size_later();
+            }
+        })));
+        let _ = self.disk_cache.set(disk_cache);
+        self.report_disk_cache_size_later();
+    }
+
     /// Tells the UI process how large the disk cache is, a while after its size changes.
     fn report_disk_cache_size_later(&self) {
         if self.disk_cache_size_report_timer.borrow().is_some() {
@@ -383,7 +402,7 @@ impl Server {
                 return;
             };
             drop(this.disk_cache_size_report_timer.borrow_mut().take());
-            if let Some(disk_cache) = &this.options.disk_cache {
+            if let Some(disk_cache) = this.disk_cache.get() {
                 this.post_to_control(request_server_control_client::messages::DiskCacheSizeChanged {
                     size: disk_cache.estimated_size(),
                 });
@@ -780,7 +799,7 @@ impl request_server_control::Handler for Rc<Server> {
         message: control::RemoveCacheEntriesAccessedSince,
         reply: Reply<control::RemoveCacheEntriesAccessedSinceResponse>,
     ) -> Result<(), Misbehavior> {
-        if let Some(disk_cache) = &self.options.disk_cache {
+        if let Some(disk_cache) = self.disk_cache.get() {
             disk_cache.remove_entries_accessed_since(message.since);
         }
         self.alternative_services
@@ -793,7 +812,8 @@ impl request_server_control::Handler for Rc<Server> {
     fn set_web_request_interception(
         &mut self,
         message: control::SetWebRequestInterception,
-    ) -> Result<control::SetWebRequestInterceptionResponse, Misbehavior> {
+        reply: Reply<control::SetWebRequestInterceptionResponse>,
+    ) -> Result<(), Misbehavior> {
         self.web_request_interception.set(WebRequestInterception {
             before_request: message.before_request,
             before_send_headers: message.before_send_headers,
@@ -816,7 +836,8 @@ impl request_server_control::Handler for Rc<Server> {
         *self.request_body_urls.borrow_mut() = (!patterns.is_empty())
             .then(|| MatchPatternSet::parse(patterns).ok())
             .flatten();
-        Ok(control::SetWebRequestInterceptionResponse)
+        reply.send(control::SetWebRequestInterceptionResponse);
+        Ok(())
     }
 
     // Messages for a filter that already ended are dropped, as the UI process may not have learned of its end yet.
@@ -858,8 +879,26 @@ impl request_server_control::Handler for Rc<Server> {
         Ok(())
     }
 
+    fn open_disk_cache(&mut self, message: control::OpenDiskCache) -> Result<(), Misbehavior> {
+        // NB: Requests keep the disk cache that there was when they were made.
+        let (Some(open_disk_cache), None, true) = (
+            &self.options.open_disk_cache,
+            self.disk_cache.get(),
+            self.clients.borrow().is_empty(),
+        ) else {
+            return Err(Misbehavior(
+                "open_disk_cache: a cache must be opened at most once, before any client connects",
+            ));
+        };
+        let cache_path = String::from_utf8_lossy(&message.cache_path.0).into_owned();
+        if let Some(disk_cache) = open_disk_cache(Path::new(&cache_path)) {
+            self.set_disk_cache(disk_cache);
+        }
+        Ok(())
+    }
+
     fn set_disk_cache_settings(&mut self, message: control::SetDiskCacheSettings) -> Result<(), Misbehavior> {
-        if let Some(disk_cache) = &self.options.disk_cache {
+        if let Some(disk_cache) = self.disk_cache.get() {
             disk_cache.set_maximum_disk_cache_size(message.disk_cache_settings.maximum_size);
         }
         Ok(())
@@ -871,9 +910,8 @@ impl request_server_control::Handler for Rc<Server> {
         reply: Reply<control::EstimateCacheSizeAccessedSinceResponse>,
     ) -> Result<(), Misbehavior> {
         let sizes = self
-            .options
             .disk_cache
-            .as_ref()
+            .get()
             .map(|disk_cache| disk_cache.estimate_cache_size_accessed_since(message.since))
             .unwrap_or_default();
         reply.send(control::EstimateCacheSizeAccessedSinceResponse {
@@ -891,9 +929,8 @@ impl request_server_control::Handler for Rc<Server> {
         reply: Reply<control::RetrieveCacheAccessProfileResponse>,
     ) -> Result<(), Misbehavior> {
         let buckets = self
-            .options
             .disk_cache
-            .as_ref()
+            .get()
             .map(|disk_cache| disk_cache.access_profile(message.granularity))
             .unwrap_or_default();
         reply.send(control::RetrieveCacheAccessProfileResponse {
@@ -912,7 +949,7 @@ impl request_server_control::Handler for Rc<Server> {
         &mut self,
         message: control::RemoveCacheEntriesAccessedBefore,
     ) -> Result<(), Misbehavior> {
-        if let Some(disk_cache) = &self.options.disk_cache {
+        if let Some(disk_cache) = self.disk_cache.get() {
             disk_cache.remove_entries_accessed_before(message.before);
         }
         Ok(())
@@ -2026,7 +2063,7 @@ thread_local! {
 }
 
 /// Serves the UI process at the other end of `control`, and the clients it connects, until all of them are gone.
-pub async fn run(control: Transport, options: Options) {
+pub async fn run(control: Transport, mut options: Options) {
     // NB: A transport handle travels as attachments, all of which have to fit in one message.
     const _: () = assert!(MAX_MESSAGE_ATTACHMENT_COUNT > 2);
 
@@ -2043,12 +2080,14 @@ pub async fn run(control: Transport, options: Options) {
         dns_settings.loopback_domains.push("test".to_owned());
     }
 
+    let disk_cache = options.disk_cache.take();
     let mut server = Rc::new_cyclic(|this| Server {
         control,
         is_control_open: Cell::new(true),
         arrivals,
         options,
         this: this.clone(),
+        disk_cache: OnceCell::new(),
         process_top_level_site: RefCell::default(),
         site_connections: RefCell::default(),
         disk_cache_size_report_timer: RefCell::default(),
@@ -2079,14 +2118,8 @@ pub async fn run(control: Transport, options: Options) {
     #[cfg(test)]
     STARTED_SERVERS.with_borrow_mut(|servers| servers.push(Rc::downgrade(&server)));
 
-    if let Some(disk_cache) = &server.options.disk_cache {
-        let weak_server = Rc::downgrade(&server);
-        disk_cache.set_on_estimated_size_change(Some(Box::new(move || {
-            if let Some(server) = weak_server.upgrade() {
-                server.report_disk_cache_size_later();
-            }
-        })));
-        server.report_disk_cache_size_later();
+    if let Some(disk_cache) = disk_cache {
+        server.set_disk_cache(disk_cache);
     }
 
     if server.options.stats_log.is_some() {

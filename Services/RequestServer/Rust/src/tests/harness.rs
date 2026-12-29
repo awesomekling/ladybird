@@ -48,6 +48,7 @@ pub fn default_options() -> Options {
     Options {
         stats_log: None,
         disk_cache: None,
+        open_disk_cache: None,
         certificate_path: None,
         is_test_mode: false,
         resource_substitutions: None,
