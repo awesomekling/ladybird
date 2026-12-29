@@ -25,6 +25,32 @@ function compileTable(table, value) {
 
 const expectedSum = value => value * 120 + 16;
 
+test("calls remember the code of their callees until it goes away", () => {
+    const table = makeTable();
+    compileTable(table, 2);
+    if (!jit.enabled || jit.forcesExits || jit.forcesDiscards) return;
+    // NB: This does not use filter(), since discarding the code of that would forget the functions as well.
+    const countRemembered = () => {
+        let count = 0;
+        for (let i = 0; i < table.length; ++i) count += jit.remembersCallee(table[i]) ? 1 : 0;
+        return count;
+    };
+    // NB: Two functions may share the place where they are remembered, and compiles may still end on other threads.
+    const countRememberedAfterCalls = () => {
+        for (const f of table) jit.compile(f);
+        jit.compile(callAll);
+        for (let i = 0; i < 3; ++i) callAll(table, i);
+        return countRemembered();
+    };
+    expect(countRememberedAfterCalls()).toBeGreaterThan(8);
+    jit.discard(table[0]);
+    expect(countRemembered()).toBe(0);
+    expect(countRememberedAfterCalls()).toBeGreaterThan(8);
+    gc();
+    expect(countRemembered()).toBe(0);
+    expect(callAll(table, 3)).toBe(expectedSum(3));
+});
+
 test("callees whose code is discarded and compiled again", () => {
     const table = makeTable();
     compileTable(table, 2);

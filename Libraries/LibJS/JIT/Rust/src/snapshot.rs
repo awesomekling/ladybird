@@ -114,6 +114,9 @@ pub struct ExecutableSnapshot {
     pub cell: CellId,
     /// The function object of an inlining candidate; `None` for index 0.
     pub function: Option<InlinedFunctionSnapshot>,
+    /// For index 0 only: how calls through the callee cache call the
+    /// function that is compiled, if they can.
+    pub cached_calls: Option<CachedCallSnapshot>,
     /// The words of `function` its frames start with (see
     /// `FunctionFrameFields`), if known, for code that pushes frames of it.
     /// For index 0, those of the compiled function.
@@ -267,6 +270,15 @@ pub enum ModuleBindingSnapshot {
         index: u32,
         value: GlobalValueSnapshot,
     },
+}
+
+/// How calls through the callee cache call a function (see
+/// `DynamicCallLayout::callee_cache`), which needs no environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CachedCallSnapshot {
+    pub formal_parameter_count: u32,
+    pub uses_this: bool,
+    pub is_strict: bool,
 }
 
 /// A captured binding that keeps its value while the dependencies
@@ -2243,8 +2255,13 @@ pub struct DynamicCallLayout {
     /// Where the table keeps the address of each slot's executable, as a
     /// byte offset from its entries.
     pub jit_entry_table_owners: u32,
+    /// Where the entries for calls through the callee cache start, as an offset
+    /// from the entries: 0, or the entry of the slot's JIT code that builds
+    /// the frame of the call itself (see
+    /// `Codegen::emit_cached_call_entry()`).
+    pub cached_call_entries: u32,
     /// The address of the entries of the callee cache (`CalleeCacheEntry`), in which the call stub remembers the
-    /// functions it called, or 0 without one. A collection clears it.
+    /// functions it called, or 0 without one. Collections and discards of code clear it.
     pub callee_cache: u64,
     /// Indices of entries are masked with this, which keeps them inside the cache.
     pub callee_cache_index_mask: u32,

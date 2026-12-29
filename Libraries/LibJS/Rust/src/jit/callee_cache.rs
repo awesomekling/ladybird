@@ -12,6 +12,9 @@
 //! The stub writes the entries, and only for functions it can call without the help of the runtime. Nothing an entry
 //! holds changes while its function has its executable, which it loses in no other way than through a collection. No
 //! entry is traced, and every collection clears all of them.
+//!
+//! An entry also has the address of the entry for cached calls in the function's JIT code, if the stub saw one. JIT code
+//! calls the function there without the stub, so discarding code clears all entries too.
 
 use core::cell::OnceCell;
 use core::cell::UnsafeCell;
@@ -29,7 +32,8 @@ const EMPTY_CALLEE: u64 = crate::layout::executable::CALL_CACHE_EMPTY_CALLEE;
 
 #[derive(Default)]
 pub struct CalleeCache {
-    /// Made once the call stub is.
+    /// Made once the call stub is. The callee of the one after the last says whether any has a callee: it is
+    /// EMPTY_CALLEE if none does, and 0 otherwise.
     entries: OnceCell<Box<[UnsafeCell<CalleeCacheEntry>]>>,
 }
 
@@ -37,16 +41,37 @@ impl CalleeCache {
     /// The address of the entries, which stays the same for the life of the cache. JIT code writes to them.
     pub fn address(&self) -> u64 {
         let entries = self.entries.get_or_init(|| {
-            (0..CALLEE_CACHE_CAPACITY)
+            (0..=CALLEE_CACHE_CAPACITY)
                 .map(|_| UnsafeCell::new(CalleeCacheEntry::with_callee(EMPTY_CALLEE)))
                 .collect()
         });
         entries.as_ptr() as u64
     }
 
-    /// Forgets every function, for a collection, which may free, move or flush what the entries point at.
+    /// Whether JIT code that calls the function whose value has the bits `callee` enters its JIT code without the call
+    /// stub, for the "remembersCallee" function of the tests.
+    pub fn has_entry_into_code_of(&self, callee: u64) -> bool {
+        self.entries.get().is_some_and(|entries| {
+            entries[..CALLEE_CACHE_CAPACITY].iter().any(|entry| {
+                // SAFETY: As in clear().
+                let entry = unsafe { &*entry.get() };
+                entry.callee == callee && entry.cached_call_entry != 0
+            })
+        })
+    }
+
+    /// Forgets every function, for a collection, which may free, move or flush what the entries point at, or because
+    /// code is discarded that they may point into.
     pub fn clear(&self) {
-        for entry in self.entries.get().into_iter().flatten() {
+        let Some(entries) = self.entries.get() else {
+            return;
+        };
+        // OPTIMIZATION: Collections can discard the code of many functions, one after the other.
+        // SAFETY: As below.
+        if unsafe { (*entries[CALLEE_CACHE_CAPACITY].get()).callee } == EMPTY_CALLEE {
+            return;
+        }
+        for entry in entries {
             // SAFETY: Only JIT code of the thread this runs on accesses the entries otherwise, and it keeps no
             //         references to them.
             unsafe { (*entry.get()).callee = EMPTY_CALLEE };

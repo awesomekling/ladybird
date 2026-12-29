@@ -66,6 +66,8 @@ enum Section {
     OsrPcs,
     /// The code offset of each on-stack replacement entry, in the order of their pcs.
     OsrOffsets,
+    /// See `Artifact::cached_call_entry()`. One word or none.
+    CachedCallEntry,
     /// See `CompiledCode::osr_loop_back_edges()`. Sorted.
     OsrLoopBackEdges,
     /// See `CompiledCode::osr_outer_loop_back_edges()`. Sorted.
@@ -256,6 +258,8 @@ pub struct Frame {
 pub struct Tail<'a> {
     /// See `Artifact::osr_entries()`. In pc order.
     pub osr_entries: &'a [(u32, u32)],
+    /// See `Artifact::cached_call_entry()`.
+    pub cached_call_entry: Option<u32>,
     pub osr_loop_back_edges: &'a [u32],
     pub osr_outer_loop_back_edges: &'a [u32],
     pub uncaught_handlers: &'a [u32],
@@ -650,6 +654,11 @@ impl<'a> ArtifactWriter<'a> {
         }
         end(Section::OsrOffsets, words);
 
+        if let Some(offset) = tail.cached_call_entry {
+            words.try_push(offset)?;
+        }
+        end(Section::CachedCallEntry, words);
+
         for (section, run) in [
             (Section::OsrLoopBackEdges, tail.osr_loop_back_edges),
             (Section::OsrOuterLoopBackEdges, tail.osr_outer_loop_back_edges),
@@ -813,6 +822,12 @@ impl<'a, W: Word> Artifact<'a, W> {
             .binary_search_by(|word| word.word().cmp(&pc))
             .ok()?;
         Some(self.section(Section::OsrOffsets)[index].word())
+    }
+
+    /// The offset within the code of the entry that calls of JIT code enter the function through if they find it in the
+    /// callee cache, if there is one (see `DynamicCallLayout::cached_call_entries`).
+    pub fn cached_call_entry(self) -> Option<u32> {
+        self.section(Section::CachedCallEntry).first().map(W::word)
     }
 
     /// The loop back edges from where a frame running in the interpreter reaches one of the `osr_entries()` without

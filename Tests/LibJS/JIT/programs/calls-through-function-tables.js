@@ -125,6 +125,37 @@ for (let round = 0; round < 40; ++round) {
     for (let i = round; i < counters.length; i += 7) counters[i] = makeCounter(-i);
 }
 
+// Functions whose code leaves for the interpreter in the middle of a call, and is thrown away and compiled again.
+const changing = [
+    x => {
+        "use strict";
+        return x.value + 1;
+    },
+    x => {
+        const doubled = x.value * 2;
+        return doubled + (x.missing ?? 0);
+    },
+    x => (x.value > 3 ? x.value - 1 : -x.value),
+];
+const inputs = [{ value: 1 }, { value: 2.5 }, { value: "three" }, { other: 0, value: 4 }, { value: 5n, missing: 1n }];
+function callChanging(input, count) {
+    let result;
+    for (let i = 0; i < count; ++i) {
+        try {
+            result = changing[i % 3](input);
+        } catch (error) {
+            result = error.name;
+        }
+    }
+    return String(result);
+}
+for (const input of inputs) {
+    const results = [];
+    for (const count of [300, 1, 2, 3, 300, 2]) results.push(callChanging(input, count));
+    for (const earlier of inputs) results.push(callChanging(earlier, 3), callChanging(earlier, 2));
+    console.log(results.join(","));
+}
+
 // Functions that call each other until the stack is full.
 const table = [
     n => 1 + table[(n + 1) & 3](n + 1),

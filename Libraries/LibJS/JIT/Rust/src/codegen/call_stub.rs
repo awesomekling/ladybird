@@ -92,13 +92,16 @@ pub struct CalleeCacheEntry {
     function: u64,
     executable: u64,
     environment: u64,
-    /// The address of the executable's entry in the JIT entry table.
-    entry_address: u64,
+    /// Where calls enter the function's JIT code (see `Codegen::emit_cached_call_entry()`), or 0 if it had no such entry
+    /// when the stub last called the function.
+    pub cached_call_entry: u64,
+    /// The executable's slot in the JIT entry table.
+    entry_slot: u32,
     /// The slots of a frame that has all formal parameters and no more arguments than that.
     slot_count: u32,
-    formal_parameter_count: u32,
+    formal_parameter_count: u16,
     /// The slots before the arguments.
-    registers_and_locals_and_constants_count: u32,
+    registers_and_locals_and_constants_count: u16,
     /// How calls bind their `this` value, one of `this_binding`.
     this_binding: u32,
 }
@@ -106,6 +109,26 @@ pub struct CalleeCacheEntry {
 const _: () = assert!(size_of::<CalleeCacheEntry>() == 1 << CALLEE_CACHE_ENTRY_SHIFT);
 
 const CALLEE_CACHE_ENTRY_SHIFT: u8 = 6;
+
+/// In place of a `JitStatus`: the entry for cached calls did not make the call.
+const CALLEE_NOT_ENTERED: i64 = 3;
+
+/// The parts of a call of `Codegen::emit_cached_call()` that are out of line.
+pub(super) struct UncachedCall {
+    /// Where the call goes with a callee that it cannot enter itself, and nothing done.
+    not_entered: Label,
+    /// Where it goes with the status that its callee returned, unless that is `JitStatus::Returned`.
+    not_returned: Label,
+    /// Where it goes on, with its result in the slot `dst`.
+    done: Label,
+    leave: Label,
+    pc: u32,
+    next_pc: u32,
+    dst: u32,
+    /// The slots of the callee and the `this` value.
+    operands: [u32; 2],
+    argument_count: u32,
+}
 
 /// The size of the smallest function objects is 1 << this, so the bits of their addresses below it say little.
 const FUNCTION_ADDRESS_SHIFT: u8 = 5;
@@ -127,7 +150,8 @@ impl CalleeCacheEntry {
             function: 0,
             executable: 0,
             environment: 0,
-            entry_address: 0,
+            cached_call_entry: 0,
+            entry_slot: 0,
             slot_count: 0,
             formal_parameter_count: 0,
             registers_and_locals_and_constants_count: 0,
@@ -248,6 +272,7 @@ pub(super) fn generate_stub<M: PortableMacroAssembler>(
             fused_probe_failure: None,
             fused_comparison: None,
             deferred_direct_calls: ZoneVec::new_in(&zone),
+            uncached_calls: ZoneVec::new_in(&zone),
             deferred_allocations: ZoneVec::new_in(&zone),
             deferred_storage_growths: ZoneVec::new_in(&zone),
             deferred_equality_calls: ZoneVec::new_in(&zone),
@@ -973,6 +998,270 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.jump(leave);
     }
 
+    /// Makes the call at `pc`, whose inputs are where the call stub takes them, and in the slots that `operands` starts
+    /// with too. Its result ends up in the slot `dst`. Machine code has room for a word above the arguments.
+    ///
+    /// OPTIMIZATION: A function that the callee cache has with an entry for this (see `emit_cached_call_entry()`) is
+    /// entered right here, and all else goes through the call stub. So the processor predicts the callee of each call
+    /// on its own, and finds the entry with few loads that depend on each other, which it waits for if it is wrong.
+    pub(super) fn emit_cached_call(
+        &mut self,
+        pc: u32,
+        next_pc: u32,
+        dst: u32,
+        operands: [u32; 2],
+        argument_count: u32,
+    ) -> Result<(), CompileFailure> {
+        let offsets = self.runtime.offsets;
+        let layout = self.runtime.dynamic_calls;
+        let leave = self.new_leave_stub(&[]);
+        if layout.callee_cache == 0 || layout.cached_call_entries == 0 {
+            self.masm.call_absolute(layout.call_stub);
+            self.branch_unless_continuing(next_pc, leave);
+            return Ok(());
+        }
+        let (callee, entry) = (M::ARGUMENT_GPRS[0], M::ARGUMENT_GPRS[5]);
+        let scratch = self.pinned.scratch;
+        let (vm, frame) = (self.pinned.vm, self.pinned.frame);
+        let vm_field = |offset: u32| StoreAddress::outside_heap(Address::new(vm, offset as i32));
+        let cached = |offset: usize| Address::new(entry, offset as i32);
+        let call = UncachedCall {
+            not_entered: self.masm.new_label(),
+            not_returned: self.masm.new_label(),
+            done: self.masm.new_label(),
+            leave,
+            pc,
+            next_pc,
+            dst,
+            operands,
+            argument_count,
+        };
+        self.emit_callee_cache_entry_address(entry, callee, scratch);
+        self.masm.branch64_memory(
+            Condition::NotEqual,
+            &cached(offset_of!(CalleeCacheEntry, callee)),
+            callee,
+            call.not_entered,
+        );
+        self.masm.load64(scratch, &cached(offset_of!(CalleeCacheEntry, realm)));
+        self.masm.branch64_memory(
+            Condition::NotEqual,
+            &vm_field(offsets.vm_current_realm),
+            scratch,
+            call.not_entered,
+        );
+        self.masm
+            .load64(scratch, &cached(offset_of!(CalleeCacheEntry, cached_call_entry)));
+        self.masm
+            .branch_test64(Condition::Zero, scratch, u64::MAX, call.not_entered);
+        self.masm.call_register(scratch);
+
+        // NB: The program counter stays at the call, like after direct calls. What can observe it stores its own.
+        let [result, status] = [M::RETURN_GPRS[0], M::RETURN_GPRS[1]];
+        self.masm.branch64_imm(
+            Condition::NotEqual,
+            status,
+            JitStatus::Returned as i64,
+            call.not_returned,
+        );
+        // The callee returned: pop its frame like the interpreter's Return.
+        let stack_top = self.local_address(8 * argument_count);
+        self.masm.load64(scratch, &stack_top);
+        self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), scratch);
+        self.masm
+            .store64(&vm_field(offsets.vm_running_execution_context), frame);
+        // NB: JIT code never returns the empty value.
+        let destination = self.slot_address(dst)?;
+        self.masm.store64(&destination, result);
+        self.masm.bind(call.done);
+        self.uncached_calls.push(call);
+        Ok(())
+    }
+
+    /// Emits the rest of the calls of `emit_cached_call()`: what they do if they did not enter a callee, or if its code
+    /// did not return.
+    pub(super) fn emit_uncached_calls(&mut self) -> Result<(), CompileFailure> {
+        let registers = M::ARGUMENT_GPRS;
+        for call in self.uncached_calls.take() {
+            let check = self.masm.new_label();
+            self.masm.bind(call.not_returned);
+            let status = M::RETURN_GPRS[1];
+            self.masm
+                .branch64_imm(Condition::Equal, status, CALLEE_NOT_ENTERED, call.not_entered);
+            // The callee's frame still runs: let the runtime finish the call.
+            self.masm.move64(registers[3], status);
+            self.emit_frame_runtime_call(self.runtime.finish_direct_call, call.pc);
+            self.masm.jump(check);
+
+            self.masm.bind(call.not_entered);
+            for (register, operand) in registers.iter().zip(call.operands) {
+                let address = self.slot_address(operand)?;
+                self.masm.load64(*register, &address);
+            }
+            self.masm.move_imm32(registers[2], call.argument_count);
+            self.masm
+                .move_imm64(registers[3], u64::from(call.pc) | (u64::from(call.next_pc) << 32));
+            self.masm.move_imm32(registers[4], call.dst);
+            self.masm.call_absolute(self.runtime.dynamic_calls.call_stub);
+            self.masm.bind(check);
+            self.branch_unless_continuing(call.next_pc, call.leave);
+            self.masm.jump(call.done);
+        }
+        Ok(())
+    }
+
+    /// Emits the entry of the function for calls through the callee cache, if it can have one, and returns its offset.
+    ///
+    /// `emit_cached_call()` calls this with the inputs of the call stub, and with the function's entry in the cache in
+    /// the last argument register. This builds the callee's frame like the call stub, except that it knows all about
+    /// it, puts its address in the word above the arguments, and goes on at `entry`, which returns to the caller. It
+    /// returns `CALLEE_NOT_ENTERED` with nothing done if the call has too few or too many arguments, has a `this` value
+    /// that needs a conversion, or finds the interpreter stack full.
+    pub(super) fn emit_cached_call_entry(&mut self, entry: Label) -> Result<Option<u32>, CompileFailure> {
+        /// Copying more arguments than this one by one is not worth the code.
+        const MAX_ARGUMENTS: u32 = 8;
+
+        let runtime = self.runtime;
+        let offsets = runtime.offsets;
+        let layout = runtime.dynamic_calls;
+        let executable = self.snapshot.executables[0];
+        let Some(calls) = executable
+            .cached_calls
+            .filter(|calls| calls.formal_parameter_count <= MAX_ARGUMENTS && layout.cached_call_entries != 0)
+        else {
+            return Ok(None);
+        };
+        self.annotate(super::CodeAnnotation::Tail("entry for cached calls"));
+        let offset = u32::try_from(self.masm.offset()).expect("code fits in 4 GiB");
+
+        let registers = M::ARGUMENT_GPRS;
+        let [callee_frame, this_value, argument_count, pcs, dst, cache_entry] = [
+            registers[0],
+            registers[1],
+            registers[2],
+            registers[3],
+            registers[4],
+            registers[5],
+        ];
+        let scratch = self.pinned.scratch;
+        let (vm, frame) = (self.pinned.vm, self.pinned.frame);
+        let vm_field = |offset: u32| StoreAddress::outside_heap(Address::new(vm, offset as i32));
+        let cached = |offset: usize| Address::new(cache_entry, offset as i32);
+        let slot = |index: u32| offsets.execution_context_slots + 8 * index;
+        let formal_count = calls.formal_parameter_count;
+        let arguments_base = executable.layout.arguments_base();
+        let slot_count = arguments_base + formal_count;
+        let frame_size = super::checked_i32(u64::from(slot(slot_count)))?;
+
+        let not_entered = self.masm.new_label();
+        self.masm
+            .branch32_imm(Condition::NotEqual, argument_count, formal_count as i32, not_entered);
+        if calls.uses_this && !calls.is_strict {
+            self.branch_on_tag(Condition::NotEqual, this_value, value::OBJECT_TAG, scratch, not_entered);
+        }
+
+        // Allocate the frame on the interpreter stack.
+        // NB: The code checks the native stack itself.
+        self.masm
+            .load64(callee_frame, &vm_field(offsets.vm_interpreter_stack_top));
+        self.masm.add64_imm(scratch, callee_frame, i64::from(frame_size));
+        self.masm.branch64_memory(
+            Condition::Below,
+            &vm_field(offsets.vm_interpreter_stack_limit),
+            scratch,
+            not_entered,
+        );
+        self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), scratch);
+
+        // NB: This has no frame of its own, only the return address of the call.
+        let argument = |index: u32| Address::new(M::STACK_POINTER, (M::RETURN_ADDRESS_SIZE + 8 * index) as i32);
+        self.masm
+            .store64(&StoreAddress::outside_heap(argument(formal_count)), callee_frame);
+        // Stack traces show the caller at its call.
+        let program_counter =
+            StoreAddress::outside_heap(Address::new(frame, offsets.execution_context_program_counter as i32));
+        self.masm.store32(&program_counter, pcs);
+
+        let field = |offset: u32| StoreAddress::outside_heap(Address::new(callee_frame, offset as i32));
+        for (offset, source) in [
+            (
+                offsets.execution_context_function,
+                offset_of!(CalleeCacheEntry, function),
+            ),
+            (
+                offsets.execution_context_executable,
+                offset_of!(CalleeCacheEntry, executable),
+            ),
+            (
+                offsets.execution_context_lexical_environment,
+                offset_of!(CalleeCacheEntry, environment),
+            ),
+        ] {
+            self.masm.load64(scratch, &cached(source));
+            self.masm.store64(&field(offset), scratch);
+        }
+        self.masm.store64(&field(offsets.execution_context_caller_frame), frame);
+        self.masm.shr64_imm(pcs, pcs, 32);
+        self.masm
+            .store32(&field(offsets.execution_context_caller_return_pc), pcs);
+        self.masm.store32(&field(offsets.execution_context_caller_dst_raw), dst);
+
+        let mut constants = self.spare_fields.take();
+        constants.clear();
+        constants.extend(self.new_frame_constants(true));
+        constants.extend([
+            // NB: Frames get their id when the debugger first needs it.
+            (offsets.execution_context_frame_id, 8, Field::Bits(0)),
+            (
+                offsets.execution_context_passed_argument_count,
+                4,
+                Field::Bits(u64::from(formal_count)),
+            ),
+            (
+                offsets.execution_context_argument_count,
+                4,
+                Field::Bits(u64::from(formal_count)),
+            ),
+            (
+                offsets.execution_context_slot_count,
+                4,
+                Field::Bits(u64::from(slot_count)),
+            ),
+        ]);
+        let this_fields = [offsets.execution_context_this_value, slot(THIS_VALUE_REGISTER)];
+        if calls.uses_this {
+            for offset in this_fields {
+                self.masm.store64(&field(offset), this_value);
+            }
+        } else {
+            constants.extend(this_fields.map(|offset| (offset, 8, Field::Value(value::EMPTY))));
+        }
+        for register in (0..RESERVED_REGISTER_COUNT).filter(|register| *register != THIS_VALUE_REGISTER) {
+            constants.push((slot(register), 8, Field::Value(value::EMPTY)));
+        }
+        self.emit_constant_fields_with_vector(
+            NewMemory::Frame(callee_frame),
+            scratch,
+            &mut constants,
+            Some(M::ARGUMENT_FPRS[0]),
+            &[],
+        )?;
+        self.spare_fields = constants;
+        for index in 0..formal_count {
+            self.masm.load64(scratch, &argument(index));
+            self.masm.store64(&field(slot(arguments_base + index)), scratch);
+        }
+
+        self.masm.move64(registers[1], callee_frame);
+        self.masm.move64(registers[0], vm);
+        self.masm.jump(entry);
+
+        self.masm.bind(not_entered);
+        self.masm.move_imm64(M::RETURN_GPRS[1], CALLEE_NOT_ENTERED as u64);
+        self.masm.ret();
+        Ok(Some(offset))
+    }
+
     /// Computes the address of the entry of the function value `callee` in the callee cache. Clobbers `temp`.
     fn emit_callee_cache_entry_address(&mut self, dst: Gpr, callee: Gpr, temp: Gpr) {
         let layout = self.runtime.dynamic_calls;
@@ -1018,8 +1307,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             executable,
             done,
         );
-        self.masm
-            .load_effective_address(other, &Address::indexed(other, temp, Scale::Eight, 0));
+        self.masm.load64(
+            other,
+            &Address::indexed(other, temp, Scale::Eight, layout.cached_call_entries as i32),
+        );
         let callee_local = self.stub_local(local::CALLEE);
         self.masm.load64(temp, &callee_local);
         self.emit_callee_cache_entry_address(entry, temp, scratch);
@@ -1034,15 +1325,32 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // NB: The metadata has the formal parameter count in its low bits.
         let formal_count = field(offset_of!(CalleeCacheEntry, formal_parameter_count));
         let base_count = field(offset_of!(CalleeCacheEntry, registers_and_locals_and_constants_count));
-        let entry_address = field(offset_of!(CalleeCacheEntry, entry_address));
-        self.masm.branch_add32_overflow(temp, scratch, metadata, done);
+        self.masm.move32(temp, metadata);
+        for count in [scratch, temp] {
+            self.masm
+                .branch32_imm(Condition::Above, count, i32::from(u16::MAX), done);
+        }
+        self.masm.store16(&formal_count, temp);
+        self.masm.store16(&base_count, scratch);
+        self.masm.add32(temp, temp, scratch);
         self.masm
             .store32(&field(offset_of!(CalleeCacheEntry, slot_count)), temp);
-        self.masm.store32(&formal_count, metadata);
-        self.masm.store32(&base_count, scratch);
-        self.masm.store64(&entry_address, other);
+        self.masm
+            .store64(&field(offset_of!(CalleeCacheEntry, cached_call_entry)), other);
+        self.masm
+            .load32(temp, &Address::new(executable, layout.executable_jit_entry_slot as i32));
+        self.masm
+            .store32(&field(offset_of!(CalleeCacheEntry, entry_slot)), temp);
         self.masm.load64(temp, &callee_local);
         self.masm.store64(&field(offset_of!(CalleeCacheEntry, callee)), temp);
+        // NB: The entry after the last says that there are entries to clear.
+        let last = u64::from(layout.callee_cache_index_mask);
+        self.masm
+            .move_imm64(other, layout.callee_cache + ((last + 1) << CALLEE_CACHE_ENTRY_SHIFT));
+        self.masm.store_imm64(
+            &StoreAddress::outside_heap(Address::new(other, offset_of!(CalleeCacheEntry, callee) as i32)),
+            0,
+        );
         self.masm
             .store64(&field(offset_of!(CalleeCacheEntry, function)), function);
         self.masm
@@ -1104,7 +1412,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm
             .branch64_memory(Condition::NotEqual, &vm_field(offsets.vm_current_realm), scratch, miss);
         self.masm
-            .load32(scratch, &cached(offset_of!(CalleeCacheEntry, formal_parameter_count)));
+            .load16(scratch, &cached(offset_of!(CalleeCacheEntry, formal_parameter_count)));
         self.masm.branch32(Condition::Below, scratch, argument_count, miss);
         self.emit_native_stack_check(miss);
         let binding = cached(offset_of!(CalleeCacheEntry, this_binding));
@@ -1207,7 +1515,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // Copy the arguments passed, and fill the other formal parameters with undefined.
         let (destination, index, formal_count) = (this_value, dst, pcs);
-        self.masm.load32(
+        self.masm.load16(
             destination,
             &cached(offset_of!(CalleeCacheEntry, registers_and_locals_and_constants_count)),
         );
@@ -1221,7 +1529,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             ),
         );
         self.emit_stub_copy_arguments(destination, argument_count, index, scratch);
-        self.masm.load32(
+        self.masm.load16(
             formal_count,
             &cached(offset_of!(CalleeCacheEntry, formal_parameter_count)),
         );
@@ -1229,10 +1537,25 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .store32(&field(offsets.execution_context_argument_count), formal_count);
         self.emit_stub_fill_arguments(destination, argument_count, formal_count, scratch);
 
-        // Enter the callee, see `emit_stub_enter_frame()`.
+        // Enter the callee, see `emit_stub_enter_frame()`. The next calls enter it without the stub, if they can.
+        let entries = destination;
         self.masm
-            .load64(entry, &cached(offset_of!(CalleeCacheEntry, entry_address)));
-        self.masm.load64(entry, &Address::new(entry, 0));
+            .load32(scratch, &cached(offset_of!(CalleeCacheEntry, entry_slot)));
+        self.masm
+            .and32_imm(scratch, scratch, self.runtime.dynamic_calls.jit_entry_slot_mask);
+        self.masm
+            .move_imm64(entries, self.runtime.dynamic_calls.jit_entry_table);
+        self.masm
+            .load_effective_address(entries, &Address::indexed(entries, scratch, Scale::Eight, 0));
+        self.masm.load64(
+            scratch,
+            &Address::new(entries, self.runtime.dynamic_calls.cached_call_entries as i32),
+        );
+        self.masm.store64(
+            &StoreAddress::outside_heap(cached(offset_of!(CalleeCacheEntry, cached_call_entry))),
+            scratch,
+        );
+        self.masm.load64(entry, &Address::new(entries, 0));
         self.masm.move64(registers[1], callee_frame);
         self.masm.move64(registers[0], vm);
         self.masm.call_register(entry);

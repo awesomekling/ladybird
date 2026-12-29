@@ -291,6 +291,8 @@ pub struct GeneratedCode<'a> {
     pub annotations: ZoneVec<'a, (u32, CodeAnnotation)>,
     /// The on-stack replacement entry points, as (back edge pc, code offset).
     pub osr_entries: ZoneVec<'a, (u32, u32)>,
+    /// See `Artifact::cached_call_entry()`.
+    pub cached_call_entry: Option<u32>,
     /// What invalidates the code: the bytes to write at each offset (see
     /// `Op::AssumeValid`).
     pub invalidation_patches: ZoneVec<'a, (u32, JumpPatch)>,
@@ -394,6 +396,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_cache_probes: ZoneVec<'a, probes::DeferredCacheProbe>,
     deferred_vm_cache_probes: ZoneVec<'a, probes::DeferredVmCacheProbe>,
     deferred_direct_calls: ZoneVec<'a, call::DeferredDirectCall<'a>>,
+    uncached_calls: ZoneVec<'a, call_stub::UncachedCall>,
     deferred_allocations: ZoneVec<'a, allocation::DeferredAllocation<'a>>,
     deferred_storage_growths: ZoneVec<'a, named_storage::DeferredStorageGrowth>,
     deferred_equality_calls: ZoneVec<'a, (NodeId, Label, ComparisonUse)>,
@@ -578,6 +581,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_cache_probes: ZoneVec::new_in(work),
         deferred_vm_cache_probes: ZoneVec::new_in(work),
         deferred_direct_calls: ZoneVec::new_in(work),
+        uncached_calls: ZoneVec::new_in(work),
         deferred_allocations: ZoneVec::new_in(work),
         deferred_storage_growths: ZoneVec::new_in(work),
         deferred_equality_calls: ZoneVec::new_in(work),
@@ -610,6 +614,8 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         undeclared_saves_area_uses: core::cell::RefCell::new(ZoneVec::new_in(work)),
     };
     codegen.lay_out_frame()?;
+    let entry = codegen.masm.new_label();
+    codegen.masm.bind(entry);
     codegen.emit_prologue();
     for block in &code_order {
         codegen.emit_block(*block)?;
@@ -620,6 +626,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
     codegen.emit_tails();
     codegen.emit_frame_initialization_stub()?;
     let osr_entries = codegen.emit_osr_entries();
+    let cached_call_entry = codegen.emit_cached_call_entry(entry)?;
     if codegen.verify
         && let Err(errors) = codegen.verify_lowerings()
     {
@@ -648,6 +655,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         data_offset,
         annotations,
         osr_entries,
+        cached_call_entry,
         invalidation_patches,
         cell_places,
         site_index_frame_offset,
@@ -1064,7 +1072,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 lowering_info::Record::Bytes(bytes) => record_bytes = record_bytes.max(bytes),
                 // NB: The inputs before the arguments are the callee and the `this` value.
                 lowering_info::Record::CallArguments => {
-                    outgoing_bytes = outgoing_bytes.max(8 * (node.inputs.len() as u32).saturating_sub(2));
+                    // The word above the arguments is for `emit_cached_call()`.
+                    outgoing_bytes = outgoing_bytes.max(8 * ((node.inputs.len() as u32).saturating_sub(2) + 1));
                 }
                 lowering_info::Record::SlowPathOperands => {
                     let (Op::Generic {

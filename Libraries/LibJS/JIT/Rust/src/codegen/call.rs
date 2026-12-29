@@ -1818,9 +1818,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm
             .move_imm64(pcs_register, u64::from(pc) | (u64::from(next_pc) << 32));
         self.masm.move_imm32(dst_register, dst.raw());
-        self.masm.call_absolute(self.runtime.dynamic_calls.call_stub);
-        self.emit_continuation_check(next_pc, &[]);
-        Ok(())
+        self.emit_cached_call(pc, next_pc, dst.raw(), [operands[0], operands[1]], argument_count)
     }
 
     /// Takes `slow` if the native stack is nearly exhausted, since a callee's

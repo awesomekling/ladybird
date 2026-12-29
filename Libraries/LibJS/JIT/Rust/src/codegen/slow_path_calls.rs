@@ -155,7 +155,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_deferred_equality_calls();
         self.emit_deferred_missing_elements();
         self.emit_deferred_large_conversions();
-        Ok(())
+        self.emit_uncached_calls()
     }
 
     /// Publishes the frames of the inlined calls a slow path call `node` is

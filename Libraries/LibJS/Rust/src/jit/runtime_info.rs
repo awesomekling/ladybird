@@ -21,7 +21,7 @@ use libjs_runtime_macros::jit_function_address;
 
 use super::allocation::{AllocationInfos, FUNCTION_ENVIRONMENT_FREE_LIST_COUNT};
 use super::callee_cache::CALLEE_CACHE_INDEX_MASK;
-use super::entry_table::{JIT_ENTRY_SLOT_MASK, JIT_ENTRY_TABLE_OWNERS_OFFSET};
+use super::entry_table::{CACHED_CALL_ENTRIES_OFFSET, JIT_ENTRY_SLOT_MASK, JIT_ENTRY_TABLE_OWNERS_OFFSET};
 use super::offset;
 use crate::build_configuration::HEAP_REGION_OFFSET_MASK;
 use crate::bytecode::executable::{
@@ -565,6 +565,7 @@ fn dynamic_call_layout(vm: &Vm) -> DynamicCallLayout {
         jit_entry_table: entry_table.address(),
         jit_entry_slot_mask: JIT_ENTRY_SLOT_MASK,
         jit_entry_table_owners: offset(JIT_ENTRY_TABLE_OWNERS_OFFSET),
+        cached_call_entries: offset(CACHED_CALL_ENTRIES_OFFSET),
         callee_cache: vm.jit.callee_cache.address(),
         callee_cache_index_mask: CALLEE_CACHE_INDEX_MASK,
         metadata_can_inline_call: asm_call_metadata::CAN_INLINE_CALL,

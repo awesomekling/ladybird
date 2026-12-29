@@ -301,6 +301,7 @@ fn run_stages<M: asm::PortableMacroAssembler>(
     let layout = artifact.finish(
         &Tail {
             osr_entries: &generated.osr_entries,
+            cached_call_entry: generated.cached_call_entry,
             osr_loop_back_edges: &graph.osr_loop_back_edges,
             osr_outer_loop_back_edges: &graph.osr_outer_loop_back_edges,
             uncaught_handlers: &graph.uncaught_handlers,

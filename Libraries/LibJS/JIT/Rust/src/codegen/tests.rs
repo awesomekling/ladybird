@@ -4809,6 +4809,88 @@ fn aarch64_direct_calls_disassemble() {
     assert!(text.matches("blr").count() >= 3, "{text}");
 }
 
+/// The code of calls that remember their callees: the call stub, and a function that makes such a call and has an entry
+/// for them, up to its data.
+fn code_of_cached_calls<M: PortableMacroAssembler>() -> (Column<u8>, CompiledCode) {
+    use crate::builder::tests::inlining::call;
+    use crate::snapshot::CachedCallSnapshot;
+    use crate::snapshot::CallFeedbackSnapshot;
+    use crate::snapshot::DynamicCallLayout;
+
+    let program = assemble_returning_r5(call(r(5), r(6), r(7), vec![c(1)]));
+    let mut snapshot = crate::builder::tests::snapshot_for(&program, test_layout());
+    snapshot.runtime = runtime();
+    snapshot.runtime.heap_region_base = 1 << 39;
+    snapshot.runtime.heap_region_offset_mask = (1 << 35) - 1;
+    snapshot.runtime.dynamic_calls = DynamicCallLayout {
+        object_flag_is_ecmascript_function: 1 << 6,
+        ecmascript_function_shared_data: 16,
+        shared_data_asm_call_metadata: 8,
+        metadata_can_inline_call: 1 << 32,
+        metadata_function_environment_needed: 1 << 33,
+        metadata_uses_this: 1 << 34,
+        metadata_strict: 1 << 35,
+        executable_registers_and_locals_and_constants_count: 24,
+        executable_jit_entry_slot: 32,
+        jit_entry_table: 0x1234_5678_9000,
+        jit_entry_slot_mask: (1 << 20) - 1,
+        // NB: As far away as in the runtime, which takes more than an immediate.
+        jit_entry_table_owners: 8 << 20,
+        cached_call_entries: 24 << 20,
+        callee_cache: 0x2345_6789_a000,
+        callee_cache_index_mask: 2047,
+        call_stub: 0x3456_789a_b000,
+        ..DynamicCallLayout::default()
+    };
+    snapshot.executables[0].cached_calls = Some(CachedCallSnapshot {
+        formal_parameter_count: 1,
+        uses_this: true,
+        is_strict: false,
+    });
+    snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
+        flags: 1,
+        ..CallFeedbackSnapshot::default()
+    }]);
+    let stub = generate_call_stub::<M>(&snapshot.runtime)
+        .expect("the call stub can be generated")
+        .expect("the runtime has a call stub");
+    let compiled = compile_for::<M>(&snapshot, &|_| true, &mut crate::scratch::Scratch::new()).unwrap();
+    (stub, compiled)
+}
+
+#[test]
+fn aarch64_cached_calls_disassemble() {
+    let (stub, compiled) = code_of_cached_calls::<crate::asm::aarch64::MacroAssembler>();
+    // NB: Constants follow the code of the stub.
+    let ret = 0xd65f_03c0u32.to_le_bytes();
+    let last_ret = stub.chunks(4).rposition(|word| *word == ret).expect("the stub returns");
+    let stub = crate::asm::disassembler::aarch64(&stub[..4 * (last_ret + 1)]).join("\n");
+    // The caller and the stub look for the callee in the same place.
+    let lookup = "lsr x5, x0, #0x5\nand w5, w5, #0x7ff\nlsl x5, x5, #0x6\n";
+    assert!(stub.contains(lookup), "{stub}");
+
+    let entry = compiled
+        .artifact()
+        .cached_call_entry()
+        .expect("the function has an entry for cached calls");
+    let code = crate::asm::disassembler::aarch64(&compiled.code[..compiled.data_offset as usize]);
+    let (caller, entry) = code.split_at(entry as usize / 4);
+    let (caller, entry) = (caller.join("\n"), entry.join("\n"));
+    assert!(caller.contains(lookup), "{caller}");
+    // The entry leaves the address of the frame above the only argument, where the caller finds it.
+    let (_, after_call) = caller.split_once("blr x21\ncbnz x1, ").expect("a call of the entry");
+    let (_, after_call) = after_call.split_once('\n').unwrap();
+    assert!(
+        after_call.starts_with("ldr x21, [sp, #0x8]\nstr x21, [x19, #0x18]\n"),
+        "{caller}"
+    );
+    assert!(entry.contains("\nstr x0, [sp, #0x8]\n"), "{entry}");
+    // It goes on to the start of the code, or returns `CALLEE_NOT_ENTERED`, both with the link register of the call.
+    assert!(entry.starts_with("cmp w2, #0x1\nb.ne "), "{entry}");
+    assert!(entry.ends_with("\nb 0x0\nmov x1, #0x3\nret"), "{entry}");
+    assert!(!entry.contains("blr") && !entry.contains(" x30"), "{entry}");
+}
+
 #[test]
 fn aarch64_inlined_calls_disassemble() {
     use crate::builder::tests::inlining::call;

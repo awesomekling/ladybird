@@ -582,11 +582,18 @@ its stub, an exit dumps the registers itself, and storage grows in the runtime.
 
 The call stub remembers the functions it can call without the help of the runtime in the VM's callee
 cache (`jit/callee_cache.rs`): an entry of one cache line, found by the address of the function, has
-all that the frame of a call takes from the function, its shared data and its executable, and the
-address of the JIT entry table's entry to enter it through. So a call of a remembered function
-compares the callee with the entry and touches none of these cells. Entries are not traced, and only
-stay true until the next collection, which can move a function or flush its executable: the VM's
-sweep callback clears them all.
+all that the frame of a call takes from the function, its shared data and its executable, and its
+slot in the JIT entry table to enter it through. So a call of a remembered function compares the
+callee with the entry and touches none of these cells. Entries are not traced, and only stay true
+until the next collection, which can move a function or flush its executable: the VM's sweep
+callback clears them all.
+
+Calls of a remembered function with JIT code do without the stub (`emit_cached_call()`). The code of
+a function that needs no environment has a second entry for them, which builds the frame with sizes,
+counts and argument copies that are constants, and goes on at the first entry. The callee cache has
+its address, which the stub takes from the JIT entry table when it calls the function. As the cache
+then points into code, it is cleared when code is discarded too. The second entry only takes calls
+with as many arguments as the function has formal parameters, and leaves others to the stub.
 
 To be written: per-op lowering, slow path calling conventions and the operand record, the call
 stub, cache probes, the allocation contract, the entry and exit stubs.

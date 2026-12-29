@@ -13,6 +13,7 @@ use libjs_abi::host_member::HostMember;
 
 use libjs_jit::bytecode::{EnvironmentCoordinate, ExceptionHandler, FrameLayout, OpCode};
 use libjs_jit::code::ExitKind;
+use libjs_jit::snapshot::CachedCallSnapshot;
 use libjs_jit::snapshot::FinalBindingSnapshot;
 use libjs_jit::snapshot::{
     AccessorFunctionSnapshot, CallFeedbackSnapshot, CellId, ClosureTemplateSnapshot, CompileOptions, ConstructTarget,
@@ -1657,6 +1658,19 @@ impl SnapshotBuilder<'_> {
             },
             captured_bindings,
             final_bindings,
+            cached_calls: match entry.function {
+                None => self
+                    .target
+                    .function()
+                    .map(|function| function.shared_data())
+                    .filter(|shared_data| shared_data.can_inline_call() && !shared_data.function_environment_needed())
+                    .map(|shared_data| CachedCallSnapshot {
+                        formal_parameter_count: shared_data.formal_parameter_count(),
+                        uses_this: shared_data.uses_this(),
+                        is_strict: shared_data.strict(),
+                    }),
+                Some(_) => None,
+            },
             imports,
             namespace_exports,
             builtin: match entry.function {

@@ -42,7 +42,10 @@ pub const JIT_ENTRY_TABLE_OWNERS_OFFSET: usize = JIT_ENTRY_TABLE_CAPACITY * 8;
 /// Where the code starts, as a byte offset from the entries.
 const JIT_ENTRY_TABLE_CODE_OFFSET: usize = 2 * JIT_ENTRY_TABLE_CAPACITY * 8;
 
-const JIT_ENTRY_TABLE_SIZE: usize = 3 * JIT_ENTRY_TABLE_CAPACITY * 8;
+/// Where the entries for cached calls start, as a byte offset from the entries.
+pub const CACHED_CALL_ENTRIES_OFFSET: usize = 3 * JIT_ENTRY_TABLE_CAPACITY * 8;
+
+const JIT_ENTRY_TABLE_SIZE: usize = 4 * JIT_ENTRY_TABLE_CAPACITY * 8;
 
 /// The slot of executables without one. Its entry has the interpreter run the frame, and it has no owner.
 pub const NO_JIT_ENTRY_SLOT: u32 = 0;
@@ -52,9 +55,11 @@ pub const NO_JIT_ENTRY_SLOT: u32 = 0;
 #[cfg(windows)]
 const SLOTS_COMMITTED_AT_ONCE: u32 = (64 * 1024 / 8) as u32;
 
-/// One reserved mapping of three parallel arrays, indexed by slot: the entries (`Option<JitEntry>`), the owners (the
-/// address of the owning executable's head, as `u64`) and the code (`Option<Box<JitCode>>`). Its address stays the
-/// same for the VM's life, so JIT code embeds it.
+/// One reserved mapping of four parallel arrays, indexed by slot: the entries (`Option<JitEntry>`), the owners (the
+/// address of the owning executable's head, as `u64`), the code (`Option<Box<JitCode>>`), and the addresses of the
+/// entries that JIT code enters the code of functions in the callee cache through (0 where there is none, see
+/// `libjs_jit::artifact::Artifact::cached_call_entry()`). Its address stays the same for the VM's life, so JIT code
+/// embeds it.
 pub struct JitEntryTable {
     base: NonNull<u8>,
     /// What freed slots and new executables' slots get as their entry.
@@ -101,28 +106,36 @@ impl JitEntryTable {
         #[cfg(all(feature = "address-sanitizer", not(windows)))]
         // SAFETY: The code of the table is inside its mapping, which lives as long as the table.
         unsafe {
-            __lsan_register_root_region(table.code_start(), JIT_ENTRY_TABLE_SIZE - JIT_ENTRY_TABLE_CODE_OFFSET);
+            __lsan_register_root_region(
+                table.code_start(),
+                CACHED_CALL_ENTRIES_OFFSET - JIT_ENTRY_TABLE_CODE_OFFSET,
+            );
         }
         table
     }
 
-    /// Commits the next `SLOTS_COMMITTED_AT_ONCE` slots from `slot`, a multiple of that, in all three arrays. Returns
+    /// Commits the next `SLOTS_COMMITTED_AT_ONCE` slots from `slot`, a multiple of that, in all four arrays. Returns
     /// whether that worked, which only fails when the system is out of commit.
     #[cfg(windows)]
     fn commit_slots_from(&self, slot: u32) -> bool {
-        [0, JIT_ENTRY_TABLE_OWNERS_OFFSET, JIT_ENTRY_TABLE_CODE_OFFSET]
-            .into_iter()
-            .all(|array_offset| {
-                let offset = array_offset + 8 * slot as usize;
-                // SAFETY: Slots are inside the table, and the capacity is a multiple of how many get committed at
-                //         once. Committing pages again keeps what they hold.
-                unsafe {
-                    ak::windows_code_memory::make_writable(
-                        self.base.as_ptr().add(offset),
-                        8 * SLOTS_COMMITTED_AT_ONCE as usize,
-                    )
-                }
-            })
+        [
+            0,
+            JIT_ENTRY_TABLE_OWNERS_OFFSET,
+            JIT_ENTRY_TABLE_CODE_OFFSET,
+            CACHED_CALL_ENTRIES_OFFSET,
+        ]
+        .into_iter()
+        .all(|array_offset| {
+            let offset = array_offset + 8 * slot as usize;
+            // SAFETY: Slots are inside the table, and the capacity is a multiple of how many get committed at
+            //         once. Committing pages again keeps what they hold.
+            unsafe {
+                ak::windows_code_memory::make_writable(
+                    self.base.as_ptr().add(offset),
+                    8 * SLOTS_COMMITTED_AT_ONCE as usize,
+                )
+            }
+        })
     }
 
     #[cfg(all(feature = "address-sanitizer", not(windows)))]
@@ -153,6 +166,17 @@ impl JitEntryTable {
                 .base
                 .as_ptr()
                 .add(JIT_ENTRY_TABLE_OWNERS_OFFSET + 8 * (slot & JIT_ENTRY_SLOT_MASK) as usize)
+                .cast()
+        }
+    }
+
+    fn cached_call_entry_cell(&self, slot: u32) -> &Cell<u64> {
+        // SAFETY: The masked slot is inside the entries for cached calls, which live as long as the table.
+        unsafe {
+            &*self
+                .base
+                .as_ptr()
+                .add(CACHED_CALL_ENTRIES_OFFSET + 8 * (slot & JIT_ENTRY_SLOT_MASK) as usize)
                 .cast()
         }
     }
@@ -203,6 +227,7 @@ impl JitEntryTable {
             "only the owner of a JIT entry slot frees it"
         );
         self.entry_cell(slot).set(Some(self.not_compiled_entry));
+        self.cached_call_entry_cell(slot).set(0);
         self.owner_cell(slot).set(0);
         self.free_slots.borrow_mut().push(slot);
         self.code_cell(slot).take().map(|code| *code)
@@ -230,8 +255,10 @@ impl JitEntryTable {
             .expect("a slot that was allocated has an entry")
     }
 
-    /// Makes calls through the slot enter `entry`, or else have the interpreter run the frame.
-    pub fn set_entry(&self, slot: u32, entry: Option<JitEntry>) {
+    /// Makes calls through the slot enter `entry`, or else have the interpreter run the frame. Calls of functions that
+    /// JIT code finds in the callee cache enter `cached_call_entry` instead, unless it is 0.
+    pub fn set_entry(&self, slot: u32, entry: Option<JitEntry>, cached_call_entry: u64) {
+        self.cached_call_entry_cell(slot).set(cached_call_entry);
         self.entry_cell(slot)
             .set(Some(entry.unwrap_or(self.not_compiled_entry)));
     }
@@ -271,7 +298,10 @@ impl Drop for JitEntryTable {
         #[cfg(all(feature = "address-sanitizer", not(windows)))]
         // SAFETY: The region registered when the table was made.
         unsafe {
-            __lsan_unregister_root_region(self.code_start(), JIT_ENTRY_TABLE_SIZE - JIT_ENTRY_TABLE_CODE_OFFSET);
+            __lsan_unregister_root_region(
+                self.code_start(),
+                CACHED_CALL_ENTRIES_OFFSET - JIT_ENTRY_TABLE_CODE_OFFSET,
+            );
         }
         // SAFETY: The table's mapping, which nothing uses anymore.
         #[cfg(not(windows))]

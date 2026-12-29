@@ -454,6 +454,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     const ALLOCATABLE_FPRS: FprSet = FprSet(0x7fff);
     const STACK_POINTER: Gpr = RSP;
     const FRAME_POINTER: Gpr = RBP;
+    const RETURN_ADDRESS_SIZE: u32 = 8;
 
     fn shift_amount_gpr() -> Option<Gpr> {
         (!CpuFeatures::host().bmi2).then_some(RCX)

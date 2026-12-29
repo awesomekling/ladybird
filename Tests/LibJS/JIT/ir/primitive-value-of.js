@@ -34,15 +34,16 @@ if (booleanValue(true) !== true || booleanValue(new Boolean(false)) !== false) t
 // CHECK-COUNT-0: CallNative
 
 // Number.prototype.valueOf first, then String.prototype.valueOf and Object.prototype.valueOf, at one site.
+// NB: With more shapes, the lookups of the objects can push those of the primitives out of the property cache.
 const shapes = [];
-for (let i = 0; i < 12; ++i) shapes.push({ ["key" + i]: i });
+for (let i = 0; i < 8; ++i) shapes.push({ ["key" + i]: i });
 function anyValue(value) {
     return value.valueOf();
 }
 jit.prepare(anyValue);
 anyValue(1);
 anyValue("a");
-for (let i = 0; i < 24; ++i) anyValue(shapes[i % 12]);
+for (let i = 0; i < 24; ++i) anyValue(shapes[i % 8]);
 jit.compile(anyValue);
 if (anyValue(5) !== 5 || anyValue(2.5) !== 2.5 || anyValue("b") !== "b" || anyValue(shapes[3]) !== shapes[3])
     throw new Error("wrong values");

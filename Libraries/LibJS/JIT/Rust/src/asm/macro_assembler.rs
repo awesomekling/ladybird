@@ -137,6 +137,8 @@ pub trait PortableMacroAssembler: Sized {
     const ALLOCATABLE_FPRS: FprSet;
     const STACK_POINTER: Gpr;
     const FRAME_POINTER: Gpr;
+    /// How many bytes of stack a call takes up for its return address.
+    const RETURN_ADDRESS_SIZE: u32;
 
     /// The register that must hold a shift count, if the target requires one.
     fn shift_amount_gpr() -> Option<Gpr> {

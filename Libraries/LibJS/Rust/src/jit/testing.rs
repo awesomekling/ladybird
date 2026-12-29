@@ -60,6 +60,7 @@ const FUNCTIONS: &[(&str, RawNativeFunctionPointer, i32)] = &[
     ("compile", raw_native!(compile), 1),
     ("isCompiled", raw_native!(is_compiled), 1),
     ("discard", raw_native!(discard), 1),
+    ("remembersCallee", raw_native!(remembers_callee), 1),
     ("neverCompile", raw_native!(never_compile), 1),
     ("exitCount", raw_native!(exit_count), 1),
     ("exitSites", raw_native!(exit_sites), 1),
@@ -160,6 +161,13 @@ fn discard(vm: &Vm) -> ThrowCompletionOr<Value> {
         executable.discard_jit_code(vm);
     }
     Ok(Value::UNDEFINED)
+}
+
+/// Whether JIT code that calls the function from a place that calls many enters its JIT code without the call stub now.
+fn remembers_callee(vm: &Vm) -> ThrowCompletionOr<Value> {
+    function_argument(vm)?;
+    let callee = vm.argument(0).0;
+    Ok(Value::from_bool(vm.jit.callee_cache.has_entry_into_code_of(callee)))
 }
 
 fn never_compile(vm: &Vm) -> ThrowCompletionOr<Value> {

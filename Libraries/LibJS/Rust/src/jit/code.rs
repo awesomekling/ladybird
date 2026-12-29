@@ -503,6 +503,13 @@ impl JitCode {
         self.entry
     }
 
+    /// The address of the entry for calls of functions that the call stub has in its cache, or 0.
+    fn cached_call_entry(&self) -> u64 {
+        self.artifact()
+            .cached_call_entry()
+            .map_or(0, |offset| entry_at(&self.memory, offset) as usize as u64)
+    }
+
     /// The entry at `pc` for a frame whose memory holds every value live there: an on-stack replacement entry at a
     /// loop back edge, the resume entry at a continuation of a generator's suspension, or the catch entry after the
     /// `Catch` of an exception handler.
@@ -1136,7 +1143,7 @@ impl Executable {
             .jit_entry_table_slot(vm)
             .expect("only executables with a JIT entry slot are compiled");
         self.measure_hinted_shape_exits(&code.snapshot_executable(0).property_cache_sizes);
-        table.set_entry(slot, Some(code.entry()));
+        table.set_entry(slot, Some(code.entry()), code.cached_call_entry());
         table.attach_code(slot, code, defer_gc);
         self.set_jit_compile_state(CompileState::Installed);
         self.head.tier_up_budget.set(tier_up_budget);
@@ -1147,7 +1154,9 @@ impl Executable {
     pub fn discard_jit_code(&self, vm: &Vm) {
         assert_eq!(self.jit_compile_state(), CompileState::Installed);
         let (table, slot) = self.jit_entry_table_slot(vm).expect("the code is attached");
-        table.set_entry(slot, None);
+        table.set_entry(slot, None, 0);
+        // NB: The cache has the entries of the code for functions that JIT code called.
+        vm.jit.callee_cache.clear();
         self.set_jit_compile_state(CompileState::Discarding);
         if self.detach_discarded_jit_code_if_unused(vm) {
             return;

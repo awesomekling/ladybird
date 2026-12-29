@@ -608,6 +608,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     const ALLOCATABLE_FPRS: FprSet = FprSet(0x7fff_ffff);
     const STACK_POINTER: Gpr = SP;
     const FRAME_POINTER: Gpr = FP;
+    const RETURN_ADDRESS_SIZE: u32 = 0;
 
     fn new<'a>(code: &'a mut Column<u8>, work: &'a Zone) -> MacroAssembler<'a> {
         MacroAssembler {
