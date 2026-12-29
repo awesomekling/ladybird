@@ -1109,6 +1109,14 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         });
     }
 
+    fn branch_test32_memory(&mut self, condition: Condition, address: &Address, mask: u32, target: Label) {
+        debug_assert!(matches!(condition, Condition::Zero | Condition::NonZero));
+        self.branch_group(|m| {
+            m.assembler.test32_mi(address, mask);
+            m.assembler.jcc(condition_code(condition), target);
+        });
+    }
+
     fn branch8_memory_imm(&mut self, condition: Condition, address: &Address, imm: u8, target: Label) {
         // Both operands are zero-extended bytes, so their order is unsigned.
         let condition = match condition {

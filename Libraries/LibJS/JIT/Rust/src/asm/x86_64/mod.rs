@@ -898,6 +898,12 @@ impl<'a> Assembler<'a> {
         self.buffer.emit_u16(imm);
     }
 
+    /// `test dword [address], imm32`.
+    pub fn test32_mi(&mut self, address: &Address, imm: u32) {
+        self.emit_instruction(Prefix::None, false, &[0xf7], 0, Rm::Mem(*address), ByteRegisters::No, 4);
+        self.buffer.emit_u32(imm);
+    }
+
     pub fn neg(&mut self, width: Width, reg: Gpr) {
         self.emit_instruction(
             Prefix::None,

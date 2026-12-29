@@ -629,6 +629,11 @@ mod macro_assembler {
                 m.bind(label);
                 m.branch8_memory_imm(Condition::NotEqual, &base(R9, 11), 0x81, label);
             };
+            "test dword ptr [r9+0xc], 1; jne short 0" => |m| {
+                let label = m.new_label();
+                m.bind(label);
+                m.branch_test32_memory(Condition::NonZero, &base(R9, 12), 1, label);
+            };
             "test word ptr [r9+0xc], 0x8001; je short 0" => |m| {
                 let label = m.new_label();
                 m.bind(label);

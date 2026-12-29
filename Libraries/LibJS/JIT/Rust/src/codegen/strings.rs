@@ -196,11 +196,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // Compare four bytes only for two Latin-1 strings with at least four code units each.
         self.masm.branch32_imm(Condition::Below, scratch, 4, slow);
         for data in [left, right] {
-            self.masm
-                .load32(scratch, &Address::new(data, layout.utf16_string_data_flags as i32));
-            self.masm.branch_test32(
+            self.masm.branch_test32_memory(
                 Condition::NonZero,
-                scratch,
+                &Address::new(data, layout.utf16_string_data_flags as i32),
                 layout.utf16_string_data_has_utf16_storage,
                 slow,
             );
@@ -402,11 +400,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
         // `code_unit` points at the string's data.
         self.masm.bind(long);
-        self.masm
-            .load32(scratch, &Address::new(code_unit, layout.utf16_string_data_flags as i32));
-        self.masm.branch_test32(
+        self.masm.branch_test32_memory(
             Condition::NonZero,
-            scratch,
+            &Address::new(code_unit, layout.utf16_string_data_flags as i32),
             layout.utf16_string_data_has_utf16_storage,
             wide,
         );

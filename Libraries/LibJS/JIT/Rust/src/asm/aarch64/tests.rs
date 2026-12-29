@@ -937,6 +937,7 @@ mod macro_assembler {
             "tst w0, w1; b.ne 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test32_register(Condition::NonZero, X0, X1, l));
             "cbnz x0, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test64(Condition::NonZero, X0, u64::MAX, l));
             "ldrh w16, [x1]; cbz w16, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch16_memory_imm(Condition::Equal, &base(X1, 0), 0, l));
+            "ldr w16, [x1]; tbnz w16, #0x0, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test32_memory(Condition::NonZero, &base(X1, 0), 1, l));
             "ldrh w16, [x1]; tbnz w16, #0xf, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test16_memory(Condition::NonZero, &base(X1, 0), 0x8000, l));
             "ldrb w16, [x1]; tbz w16, #0x2, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test8_memory(Condition::Zero, &base(X1, 0), 4, l));
             "ldrb w16, [x1]; cbnz w16, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_test8_memory(Condition::NonZero, &base(X1, 0), 0xff, l));
