@@ -4,8 +4,21 @@
     // Disconnecting makes this process's media server exit. Media used right afterwards must get a new media server,
     // even if the browser has not yet noticed that the old one is gone.
     asyncTest(async done => {
-        const type = 'video/webm; codecs="vp9"';
-        println(`supported before the media server exits: ${MediaSource.isTypeSupported(type)}`);
+        // MediaSource.isTypeSupported() can answer without a media server, but this always asks one.
+        const isSupported = async () => {
+            const { supported } = await navigator.mediaCapabilities.decodingInfo({
+                type: "media-source",
+                video: {
+                    contentType: 'video/webm; codecs="vp9"',
+                    width: 320,
+                    height: 240,
+                    bitrate: 100000,
+                    framerate: 30,
+                },
+            });
+            return supported;
+        };
+        println(`supported before the media server exits: ${await isSupported()}`);
 
         const video = document.createElement("video");
         const mediaSource = new MediaSource();
@@ -16,7 +29,7 @@
         internals.disconnectMediaServer();
         await error;
 
-        println(`supported after the media server exits: ${MediaSource.isTypeSupported(type)}`);
+        println(`supported after the media server exits: ${await isSupported()}`);
         done();
     });
 </script>

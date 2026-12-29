@@ -6,6 +6,7 @@
 
 use crate::audio_encoder::AudioEncoder;
 use crate::decode_audio_stream::decode_entire_audio_stream;
+use crate::decoders::registry::can_decode;
 use crate::ipc_types::media_client::messages as client_messages;
 use crate::ipc_types::media_server::{self, messages};
 use crate::ipc_types::{media_client, media_server as media_server_endpoint, video_presentation_server};
@@ -500,6 +501,23 @@ impl media_server::Handler for Rc<ConnectionFromClient> {
                     parse_codecs_parameter(&codecs_parameter).and_then(|codecs| combined_decoder_capabilities(&codecs));
                 main_thread_event_loop
                     .deferred_invoke(move || reply.send(messages::RequestDecoderCapabilitiesResponse { capabilities }));
+            }),
+        );
+        Ok(())
+    }
+
+    fn can_decode(
+        &mut self,
+        message: messages::CanDecode,
+        reply: Reply<messages::CanDecodeResponse>,
+    ) -> Result<(), Misbehavior> {
+        let connection = self.connection.clone();
+        let main_thread_event_loop = self.event_loop.clone();
+        let _ = query_workers().submit(
+            Box::new(move || connection.is_open()),
+            Box::new(move || {
+                let can_decode = message.codecs.iter().all(can_decode);
+                main_thread_event_loop.deferred_invoke(move || reply.send(messages::CanDecodeResponse { can_decode }));
             }),
         );
         Ok(())

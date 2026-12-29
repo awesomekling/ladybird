@@ -19,6 +19,8 @@ use libaudio_rust::playback_group_id::PlaybackGroupId;
 use libcore_rust::core_event_loop::OwnedCoreEventLoop;
 use libipc_rust::wire::{Endpoint, EndpointMessage, SyncMessage, Utf8String};
 use libipc_rust::{ConnectionClosed, Dispatcher};
+use libmedia_rust::codec_id::CodecID;
+use libmedia_rust::codec_parameters::ParsedCodec;
 use libmedia_rust::media_source_extensions::MAXIMUM_SOURCE_BUFFERS_PER_PLAYBACK_SESSION;
 use libmedia_rust::media_support::MediaSupport;
 use libmedia_rust::playback_mode::PlaybackMode;
@@ -976,7 +978,15 @@ fn capabilities_and_media_support_are_reported_by_request_id() {
         subtype: Utf8String::from("x-unknown"),
         codecs_parameter: None,
     });
+    let decodable = renderer.call(messages::CanDecode {
+        codecs: vec![ParsedCodec::new(CodecID::Opus), ParsedCodec::new(CodecID::FLAC)],
+    });
+    let not_decodable = renderer.call(messages::CanDecode {
+        codecs: vec![ParsedCodec::new(CodecID::Opus), ParsedCodec::new(CodecID::Unknown)],
+    });
 
+    assert!(renderer.answer(&server, decodable).can_decode);
+    assert!(!renderer.answer(&server, not_decodable).can_decode);
     assert!(renderer.answer(&server, supported).capabilities.is_some());
     assert!(renderer.answer(&server, unknown).capabilities.is_none());
     assert_eq!(renderer.answer(&server, ogg).info.support, MediaSupport::Probably);

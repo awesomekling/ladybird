@@ -10,6 +10,8 @@ endpoint MediaServer
 {
     request_file_media_support(String type, String subtype, Optional<String> codecs_parameter) => async (Media::MediaSupportInfo info)
     request_decoder_capabilities(String codecs_parameter) => async (Optional<Media::DecoderCapabilities> capabilities)
+    // Whether every one of the codecs can be decoded, which can be known sooner than how well. A page may be waiting.
+    can_decode(Vector<Media::ParsedCodec> codecs) => async (bool can_decode)
 
     decode_audio_data(Core::AnonymousBuffer data, u32 output_sample_rate) => async (Optional<Media::DecoderError> error, u32 sample_rate, u32 channel_count, u64 frame_count, Core::AnonymousBuffer planar_samples)
     // The coded frames that start the first video track of a whole media file, in order. Empty on failure.

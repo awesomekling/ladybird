@@ -27,7 +27,7 @@ use libmedia_rust::media_source_extensions::byte_stream_formats::{
 };
 use libmedia_rust::time_ranges::Range;
 use libmedia_rust::track_type::TrackType;
-use libmediaclient_rust::client::Client;
+use libmediaclient_rust::media_support::can_decode_codecs_parameter;
 use libmediaclient_rust::remote_playback_manager::RemotePlaybackManager;
 use libweb_rust::dom::bindings::{
     HAVE_NOTHING, InterfaceObjectRef, MediaNumber, MediaObject, MediaSourceFailureSteps, OnMainThreadByContract,
@@ -255,13 +255,7 @@ pub(crate) fn type_is_supported(r#type: &Utf16String) -> bool {
         return false;
     }
 
-    let Ok(media_client) = Client::acquire() else {
-        return false;
-    };
-    if media_client
-        .query_decoder_capabilities(codecs_parameter_of(&mime_type).unwrap_or_default())
-        .is_none()
-    {
+    if !can_decode_codecs_parameter(codecs_parameter_of(&mime_type).unwrap_or_default()) {
         return false;
     }
 

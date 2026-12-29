@@ -23,6 +23,7 @@ use libcore_rust::event_loop_handle::{EventLoopHandle, LoopBoundWeak, ThreadBoun
 use libipc_rust::wire::{EndpointMessage, Misbehavior, SyncMessage};
 use libipc_rust::{CancellableWait, RequestError};
 use libmedia_rust::codec_id::{CodecID, track_type_from_codec_id};
+use libmedia_rust::codec_parameters::ParsedCodec;
 use libmedia_rust::decoder_capabilities::DecoderCapabilities;
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
 use libmedia_rust::gfx::Size;
@@ -344,46 +345,17 @@ impl Client {
         }
     }
 
-    // The synchronous queries serve APIs that must answer on the spot; everything else asks through a promise.
-    pub fn query_file_media_support(
-        self: &Rc<Self>,
-        r#type: &str,
-        subtype: &str,
-        codecs_parameter: Option<String>,
-    ) -> MediaSupportInfo {
+    // Whether the server can decode every one of the codecs. This waits for the answer, for APIs that must answer on the
+    // spot; everything else asks through a promise.
+    pub(crate) fn query_can_decode(self: &Rc<Self>, codecs: Vec<ParsedCodec>) -> bool {
         if !self.is_open() {
-            return MediaSupportInfo::default();
+            return false;
         }
-        let result = self
-            .connection
-            .request(media_server::messages::RequestFileMediaSupport {
-                r#type: r#type.into(),
-                subtype: subtype.into(),
-                codecs_parameter: codecs_parameter.map(Into::into),
-            });
-        match result {
-            Ok(reply) => reply.info,
+        match self.connection.request(media_server::messages::CanDecode { codecs }) {
+            Ok(reply) => reply.can_decode,
             Err(error) => {
                 self.did_fail_to_hear_from_server(&error, true);
-                MediaSupportInfo::default()
-            }
-        }
-    }
-
-    pub fn query_decoder_capabilities(self: &Rc<Self>, codecs_parameter: &str) -> Option<DecoderCapabilities> {
-        if !self.is_open() {
-            return None;
-        }
-        let result = self
-            .connection
-            .request(media_server::messages::RequestDecoderCapabilities {
-                codecs_parameter: codecs_parameter.into(),
-            });
-        match result {
-            Ok(reply) => reply.capabilities,
-            Err(error) => {
-                self.did_fail_to_hear_from_server(&error, true);
-                None
+                false
             }
         }
     }

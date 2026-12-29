@@ -15,6 +15,7 @@ pub mod ffi;
 pub mod ipc_types;
 pub mod live_audio_feed;
 pub mod media_statistics;
+pub mod media_support;
 pub mod promise;
 pub mod remote_audio_encoder;
 pub mod remote_live_audio_source;

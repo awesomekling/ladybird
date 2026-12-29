@@ -75,14 +75,12 @@ fn a_synchronous_query_takes_the_reply_to_its_own_request_and_defers_the_others(
 
     // The reply to the earlier request arrives before the reply that the query waits for.
     send_response_from_server(earlier_request_id, support_report(MediaSupport::Maybe));
-    let query =
-        answer_next_request::<media_server::messages::RequestFileMediaSupport>(support_report(MediaSupport::Probably));
-    let info = client.query_file_media_support("video", "mp4", Some("avc1.42E01E".to_string()));
-    assert_eq!(info.support, MediaSupport::Probably);
-    assert!(info.capabilities.smooth);
-
-    let query = query.join().unwrap();
-    assert_eq!(query.codecs_parameter.as_ref().unwrap().as_str(), Ok("avc1.42E01E"));
+    let query = answer_next_request::<media_server::messages::CanDecode>(media_server::messages::CanDecodeResponse {
+        can_decode: true,
+    });
+    let codecs = vec![ParsedCodec::new(CodecID::H264)];
+    assert!(client.query_can_decode(codecs.clone()));
+    assert_eq!(query.join().unwrap().codecs, codecs);
 
     // The other reply is handled from the event loop, as it would have been without the query.
     assert!(reported.borrow().is_none());
@@ -94,12 +92,8 @@ fn a_synchronous_query_takes_the_reply_to_its_own_request_and_defers_the_others(
 fn a_synchronous_query_answers_nothing_once_the_server_is_gone() {
     let client = Client::acquire().unwrap();
     disconnect_server();
-    assert_eq!(client.query_decoder_capabilities("vp09.00.10.08"), None);
-    assert_eq!(client.query_decoder_capabilities("vp09.00.10.08"), None);
-    assert_eq!(
-        client.query_file_media_support("video", "webm", None).support,
-        MediaSupportInfo::default().support
-    );
+    assert!(!client.query_can_decode(vec![ParsedCodec::new(CodecID::VP9)]));
+    assert!(!client.query_can_decode(vec![ParsedCodec::new(CodecID::VP9)]));
 }
 
 #[test]
@@ -346,7 +340,7 @@ fn a_synchronous_query_that_loses_the_server_ends_the_connection_before_it_retur
     let support_request = client.request_file_media_support("audio", "ogg", None);
     take_posted_message_ids();
     let server = disconnect_server_after_next_message();
-    assert_eq!(client.query_decoder_capabilities("vp09.00.10.08"), None);
+    assert!(!client.query_can_decode(vec![ParsedCodec::new(CodecID::VP9)]));
     assert!(Client::current_client_of_this_thread().is_none());
     assert!(support_request.is_rejected());
     server.join().unwrap();

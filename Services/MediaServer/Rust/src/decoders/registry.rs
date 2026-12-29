@@ -254,5 +254,23 @@ pub fn decoder_capabilities(codec: &ParsedCodec) -> Option<DecoderCapabilities> 
     }
 }
 
+// As decoder_capabilities(), but without the decoders that another process hosts.
+pub fn capabilities_of_hosted_decoders(codec: &ParsedCodec) -> Option<DecoderCapabilities> {
+    if track_type_from_codec_id(codec.codec_id()) != TrackType::Video {
+        return decoder_capabilities(codec);
+    }
+    let codec_query = CodecQuery::new(codec);
+    installed_video_decoder_sets().iter().find_map(|set| match set {
+        VideoDecoderSet::Registrations(registrations) => video_decoder_set_capabilities(registrations, &codec_query),
+        VideoDecoderSet::Delegated(_) | VideoDecoderSet::Wrapping(_) => None,
+    })
+}
+
+// Whether any decoder can decode the codec. What another process hosts matters only if this one has no decoder for it, and
+// it can take a graphics driver's startup to find out.
+pub fn can_decode(codec: &ParsedCodec) -> bool {
+    capabilities_of_hosted_decoders(codec).is_some() || decoder_capabilities(codec).is_some()
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

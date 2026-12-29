@@ -17,7 +17,8 @@ use libmedia_rust::coded_frame::CodedFrame;
 use libmedia_rust::color::color_metadata::ColorMetadata;
 use libmedia_rust::video_decoder::{DecodeCompletedCallback, DecodeIntent, StorageFreedCallback};
 use libmedia_rust::video_decoder_registry::{
-    VideoDecoderRegistration, WrappingVideoDecoderSet, first_wrapped_decoder_position, wrapped_decoder_index,
+    DelegatedVideoDecoderSet, VideoDecoderRegistration, WrappingVideoDecoderSet, first_wrapped_decoder_position,
+    wrapped_decoder_index,
 };
 use libmedia_rust::video_frame::VideoFrame;
 use std::sync::MutexGuard;
@@ -143,6 +144,45 @@ fn capabilities_come_from_the_decoders_of_the_codecs_track_type() {
     install_audio_decoders(vec![&TEST_AUDIO_DECODERS[..1]]);
     assert!(decoder_capabilities(&ParsedCodec::new(CodecID::VP9)).is_some());
     assert!(decoder_capabilities(&ParsedCodec::new(CodecID::Vorbis)).is_none());
+}
+
+fn never_asked(_: &ParsedCodec) -> Option<DecoderCapabilities> {
+    panic!("The decoders of the other process are asked about a codec that needs none of them");
+}
+
+fn create_no_delegated_decoder(
+    _: &ParsedCodec,
+    _: &[u8],
+    _: u32,
+    _: DecoderSearch,
+) -> DecoderErrorOr<VideoDecoderInSet> {
+    unreachable!()
+}
+
+#[test]
+fn decoders_of_another_process_are_asked_only_about_what_this_one_cannot_decode() {
+    let _guard = install_test_decoders();
+    let vp9 = ParsedCodec::new(CodecID::VP9);
+    let delegated = |capabilities: fn(&ParsedCodec) -> Option<DecoderCapabilities>| {
+        VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
+            capabilities,
+            create: create_no_delegated_decoder,
+        })
+    };
+
+    install_video_decoders(vec![
+        delegated(never_asked),
+        VideoDecoderSet::Registrations(&TEST_VIDEO_DECODERS),
+    ]);
+    assert!(can_decode(&vp9));
+    assert!(can_decode(&ParsedCodec::new(CodecID::Vorbis)));
+
+    install_video_decoders(vec![delegated(capable)]);
+    assert!(can_decode(&vp9));
+    assert!(capabilities_of_hosted_decoders(&vp9).is_none());
+
+    install_video_decoders(vec![delegated(incapable)]);
+    assert!(!can_decode(&vp9));
 }
 
 #[test]

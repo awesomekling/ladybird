@@ -27,9 +27,9 @@ use libgc_api::WeakImpl;
 use libmedia_rust::media_support::MediaSupport;
 use libmedia_rust::playback_states::playback_state::PlaybackState;
 use libmedia_rust::seek_mode::SeekDecision;
-use libmediaclient_rust::client::Client;
 use libmediaclient_rust::ffi::playback_manager_from_facade;
 use libmediaclient_rust::ffi::release_playback_manager_of_facade;
+use libmediaclient_rust::media_support::file_media_support;
 use libmediaclient_rust::remote_playback_manager::RemotePlaybackManager;
 use libwebcommon_rust::mime_sniff::mime_type::MimeType;
 
@@ -2515,16 +2515,11 @@ pub(crate) fn can_play_type(r#type: Utf16StringUnits<'_>) -> MediaSupport {
         return MediaSupport::NotSupported;
     };
 
-    let Ok(media_client) = Client::acquire() else {
-        return MediaSupport::NotSupported;
-    };
     let codecs_parameter = mime_type
         .parameters()
         .find(|(name, _)| *name == "codecs")
-        .map(|(_, codecs)| codecs.to_owned());
-    media_client
-        .query_file_media_support(mime_type.type_(), mime_type.subtype(), codecs_parameter)
-        .support
+        .map(|(_, codecs)| codecs);
+    file_media_support(mime_type.type_(), mime_type.subtype(), codecs_parameter)
 }
 
 /// The process candidate step of the resource selection algorithm of `element`, and the steps that follow it up to the
