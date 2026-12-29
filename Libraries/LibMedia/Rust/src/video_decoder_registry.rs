@@ -52,6 +52,28 @@ pub struct VideoStreamTraits {
     pub has_alpha_coded_beside_pictures: bool,
 }
 
+// The order in which the sets of decoders are gone through for a stream. A selection continues the search only in the
+// order that it was made in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoDecoderOrder {
+    // As the sets were installed.
+    #[default]
+    ByPriority,
+    // The sets of this process, as they were installed, before those that another process hosts.
+    HostedFirst,
+}
+
+impl VideoStreamTraits {
+    pub fn decoder_order(&self) -> VideoDecoderOrder {
+        // Two decoders of another process and the copies out of it do not beat decoding here, and the process takes a
+        // while to start, which would hold up the first frame.
+        if self.has_alpha_coded_beside_pictures {
+            return VideoDecoderOrder::HostedFirst;
+        }
+        VideoDecoderOrder::ByPriority
+    }
+}
+
 pub struct CreatedVideoDecoder {
     pub decoder: Box<dyn VideoDecoder>,
     pub selection: VideoDecoderSelection,
@@ -82,10 +104,12 @@ pub struct DelegatedVideoDecoderSet {
         decoder_index: u32,
         search: DecoderSearch,
     ) -> DecoderErrorOr<VideoDecoderInSet>,
+    // Whether the set keeps its place even in VideoDecoderOrder::HostedFirst.
+    pub keeps_its_priority_for_every_stream: bool,
 }
 
-// Makes decoders out of those of the sets after it, starting at the set index given. It refuses what it need not
-// wrap, and must index each decoder by wrapped_decoder_index().
+// Makes decoders out of those of the sets installed after it, the first of which has the set index given. It refuses
+// what it need not wrap, and must index each decoder by wrapped_decoder_index().
 #[derive(Clone, Copy)]
 pub struct WrappingVideoDecoderSet {
     pub create: fn(
@@ -111,28 +135,36 @@ pub fn wrapped_decoder_index(wrapped: VideoDecoderSelection) -> u32 {
         .wrapping_add(wrapped.decoder_index())
 }
 
-// Where a wrapping set starts looking for a decoder to wrap, given the first index of the wrapping set that it may use.
+// Where a search goes on from, in a set that it has got to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WrappedDecoderPosition {
+pub struct VideoDecoderPosition {
     pub set_index: i32,
     pub first_decoder_index: u32,
 }
 
+impl VideoDecoderPosition {
+    pub fn after(selection: VideoDecoderSelection) -> Self {
+        Self {
+            set_index: selection.set_index(),
+            first_decoder_index: selection.decoder_index().wrapping_add(1),
+        }
+    }
+}
+
+// Where a wrapping set goes on looking for a decoder to wrap, given the first index of the wrapping set that it may use,
+// or None if it has not wrapped any yet.
 pub const fn first_wrapped_decoder_position(
     first_decoder_index: u32,
     first_wrapped_set_index: i32,
-) -> WrappedDecoderPosition {
-    let position = WrappedDecoderPosition {
+) -> Option<VideoDecoderPosition> {
+    let position = VideoDecoderPosition {
         set_index: (first_decoder_index / MAXIMUM_DECODER_COUNT_IN_SET) as i32,
         first_decoder_index: first_decoder_index % MAXIMUM_DECODER_COUNT_IN_SET,
     };
     if position.set_index < first_wrapped_set_index {
-        return WrappedDecoderPosition {
-            set_index: first_wrapped_set_index,
-            first_decoder_index: 0,
-        };
+        return None;
     }
-    position
+    Some(position)
 }
 
 // For the decoders of a set that this process hosts, including on behalf of a process that delegates to it.
@@ -338,17 +370,12 @@ mod tests {
         assert_eq!(wrapped_decoder_index(VideoDecoderSelection::new(2, 3)), (2 << 24) + 3);
         assert_eq!(
             first_wrapped_decoder_position((2 << 24) + 3, 1),
-            WrappedDecoderPosition {
+            Some(VideoDecoderPosition {
                 set_index: 2,
                 first_decoder_index: 3
-            }
+            })
         );
-        assert_eq!(
-            first_wrapped_decoder_position(3, 1),
-            WrappedDecoderPosition {
-                set_index: 1,
-                first_decoder_index: 0
-            }
-        );
+        assert_eq!(first_wrapped_decoder_position(0, 1), None);
+        assert_eq!(first_wrapped_decoder_position(3, 1), None);
     }
 }

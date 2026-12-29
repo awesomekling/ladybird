@@ -102,7 +102,7 @@ mod audiotoolbox {
     fn aac_selects_the_audiotoolbox_decoder_first() {
         load_bundled_ffmpeg().unwrap();
         let _guard = lock_installed_decoders_for_test();
-        install_media_server_decoders();
+        install_media_server_decoders(false);
 
         let created = create_audio_decoder(
             &ParsedCodec::new(CodecID::AAC),

@@ -547,6 +547,8 @@ static ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_m
 {
     Vector<ByteString> arguments;
     arguments.append(ByteString::formatted("--platform-features={}", WebView::Application::the().platform_features_for(PlatformFeatures::FeatureProcess::MediaServer).to_byte_string()));
+    if (WebView::Application::browser_options().force_video_decoder_server == ForceVideoDecoderServer::Yes)
+        arguments.append("--force-video-decoder-server"sv);
     return launch_server_process_for<MediaClient::MediaServerControllerClient>(owner_child_id, is_private, "ladybird-media"sv, arguments, MediaServer::sandbox_policy(), {}, may_be_inspected);
 }
 

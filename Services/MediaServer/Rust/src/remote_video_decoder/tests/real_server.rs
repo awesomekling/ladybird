@@ -208,7 +208,7 @@ fn release_next_withheld_output() -> bool {
 
 fn use_remote_ffmpeg_decoders() {
     install_video_decoders(vec![
-        VideoDecoderSet::Delegated(remote_video_decoders()),
+        VideoDecoderSet::Delegated(remote_video_decoders(false)),
         VideoDecoderSet::Registrations(ffmpeg_video_decoders()),
     ]);
 }

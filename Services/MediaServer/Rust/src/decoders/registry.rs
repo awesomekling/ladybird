@@ -16,8 +16,8 @@ use libmedia_rust::decoder_selection::{
 use libmedia_rust::track_type::TrackType;
 use libmedia_rust::video_decoder::VideoDecoder;
 use libmedia_rust::video_decoder_registry::{
-    CreatedVideoDecoder, DecoderSearch, VideoDecoderInSet, VideoDecoderSet, VideoStreamTraits,
-    create_video_decoder_in_set, video_decoder_set_capabilities,
+    CreatedVideoDecoder, DecoderSearch, VideoDecoderInSet, VideoDecoderOrder, VideoDecoderPosition, VideoDecoderSet,
+    VideoStreamTraits, create_video_decoder_in_set, video_decoder_set_capabilities,
 };
 use std::sync::{Arc, Mutex};
 
@@ -58,25 +58,38 @@ pub fn create_video_decoder(
     after: VideoDecoderSelection,
     traits: &VideoStreamTraits,
 ) -> DecoderErrorOr<CreatedVideoDecoder> {
-    if !after.has_value() {
-        return create_video_decoder_starting_at(codec, codec_initialization_data, 0, 0, traits);
-    }
-    create_video_decoder_starting_at(
+    create_video_decoder_from_sets(
         codec,
         codec_initialization_data,
-        after.set_index(),
-        after.decoder_index().wrapping_add(1),
         traits,
+        traits.decoder_order(),
+        0,
+        after.has_value().then(|| VideoDecoderPosition::after(after)),
     )
 }
 
-// Creates the first decoder that can decode the codec, from the given index of the given set onward.
-pub fn create_video_decoder_starting_at(
+// The indices of the sets from the given one onward, in the order that they are gone through.
+fn set_indices_in_order(sets: &[VideoDecoderSet], order: VideoDecoderOrder, first_set_index: i32) -> Vec<i32> {
+    let mut indices: Vec<i32> = (first_set_index..sets.len() as i32).collect();
+    if order == VideoDecoderOrder::HostedFirst {
+        // NB: The sort is stable, so the hosted sets stay in the order of their priority.
+        indices.sort_by_key(|index| match &sets[*index as usize] {
+            VideoDecoderSet::Delegated(delegated) => !delegated.keeps_its_priority_for_every_stream,
+            VideoDecoderSet::Registrations(_) | VideoDecoderSet::Wrapping(_) => false,
+        });
+    }
+    indices
+}
+
+// Creates the first decoder that can decode the codec among the sets from the given one onward, which are gone through in
+// the given order. If a position is given, the search goes on from there.
+pub fn create_video_decoder_from_sets(
     codec: &ParsedCodec,
     codec_initialization_data: &[u8],
-    mut set_index: i32,
-    mut first_decoder_index: u32,
     traits: &VideoStreamTraits,
+    order: VideoDecoderOrder,
+    first_set_index: i32,
+    position: Option<VideoDecoderPosition>,
 ) -> DecoderErrorOr<CreatedVideoDecoder> {
     if track_type_from_codec_id(codec.codec_id()) != TrackType::Video {
         return Err(DecoderError::format(
@@ -87,8 +100,16 @@ pub fn create_video_decoder_starting_at(
 
     let sets = installed_video_decoder_sets();
     let codec_query = CodecQuery::new(codec);
-    assert!(set_index >= 0);
-    while set_index < sets.len() as i32 {
+    let set_indices = set_indices_in_order(&sets, order, first_set_index);
+    let mut first_decoder_index = 0;
+    let mut remaining_set_indices = set_indices.as_slice();
+    if let Some(position) = position {
+        let progress = set_indices.iter().position(|index| *index == position.set_index);
+        remaining_set_indices = &set_indices[progress.unwrap()..];
+        first_decoder_index = position.first_decoder_index;
+    }
+    for &set_index in remaining_set_indices {
+        let first_decoder_index = std::mem::take(&mut first_decoder_index);
         let decoder_or_error = match &sets[set_index as usize] {
             VideoDecoderSet::Registrations(registrations) => create_video_decoder_in_set(
                 registrations,
@@ -114,8 +135,6 @@ pub fn create_video_decoder_starting_at(
         if let Err(error) = &decoder_or_error
             && error.category() == DecoderErrorCategory::NotImplemented
         {
-            set_index = set_index.wrapping_add(1);
-            first_decoder_index = 0;
             continue;
         }
         let decoder = decoder_or_error?;

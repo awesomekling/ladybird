@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::decoders::registry::{create_video_decoder_at, create_video_decoder_starting_at};
+use crate::decoders::registry::{create_video_decoder_at, create_video_decoder_from_sets};
 use crate::decoders::separate_alpha_video_decoder::SeparateAlphaVideoDecoder;
 use libmedia_rust::codec_parameters::ParsedCodec;
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
 use libmedia_rust::video_decoder_registry::{
-    VideoDecoderInSet, VideoStreamTraits, WrappedDecoderPosition, WrappingVideoDecoderSet,
+    VideoDecoderInSet, VideoDecoderPosition, VideoStreamTraits, WrappingVideoDecoderSet,
     first_wrapped_decoder_position, wrapped_decoder_index,
 };
 
@@ -30,12 +30,13 @@ fn create_alpha_video_decoder(
 
     let mut position = first_wrapped_decoder_position(first_decoder_index, first_wrapped_set_index);
     loop {
-        let color = create_video_decoder_starting_at(
+        let color = create_video_decoder_from_sets(
             codec,
             codec_initialization_data,
-            position.set_index,
-            position.first_decoder_index,
             &VideoStreamTraits::default(),
+            traits.decoder_order(),
+            first_wrapped_set_index,
+            position,
         )?;
         let selection = color.selection;
         let alpha_decoder = match create_video_decoder_at(codec, codec_initialization_data, selection) {
@@ -51,10 +52,7 @@ fn create_alpha_video_decoder(
         if alpha_decoder.category() != DecoderErrorCategory::NotImplemented {
             return Err(alpha_decoder);
         }
-        position = WrappedDecoderPosition {
-            set_index: selection.set_index(),
-            first_decoder_index: selection.decoder_index().wrapping_add(1),
-        };
+        position = Some(VideoDecoderPosition::after(selection));
     }
 }
 

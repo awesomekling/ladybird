@@ -26,10 +26,10 @@ fn create_audio_output_factory(audio_output_session: &Arc<OutputSession>) -> Arc
     AudioOutputFactory::create_for_session(audio_output_session.clone())
 }
 
-fn initialize(mach_server_name: &str) -> Result<(), String> {
+fn initialize(mach_server_name: &str, force_video_decoder_server: bool) -> Result<(), String> {
     let event_loop = CoreEventLoop::current();
 
-    install_media_server_decoders();
+    install_media_server_decoders(force_video_decoder_server);
 
     ConnectionFromController::create(
         take_over_startup_transport(mach_server_name)?,
@@ -75,10 +75,10 @@ fn initialize(mach_server_name: &str) -> Result<(), String> {
 // Serves the UI process's controller connection, and the renderer connections it brokers, on the Core::EventLoop of
 // the calling thread, which the caller runs once this returns 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn media_server_initialize(mach_server_name: ak::Span<'_, u8>) -> i32 {
+pub extern "C" fn media_server_initialize(mach_server_name: ak::Span<'_, u8>, force_video_decoder_server: bool) -> i32 {
     abort_on_panic(|| {
         let mach_server_name = String::from_utf8_lossy(mach_server_name.as_slice());
-        match initialize(&mach_server_name) {
+        match initialize(&mach_server_name, force_video_decoder_server) {
             Ok(()) => 0,
             Err(error) => {
                 ak::warnln!("MediaServer: {error}");

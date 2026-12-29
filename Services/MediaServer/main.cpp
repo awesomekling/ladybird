@@ -24,7 +24,7 @@
 #endif
 
 // Serves the connections of the process on the event loop of this thread, which runs once this returns 0.
-extern "C" int media_server_initialize(ReadonlyBytes mach_server_name);
+extern "C" int media_server_initialize(ReadonlyBytes mach_server_name, bool force_video_decoder_server);
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
@@ -40,6 +40,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     StringView mach_server_name;
     bool wait_for_debugger = false;
     bool disable_sandbox = false;
+    bool force_video_decoder_server = false;
 
     StringView stats_log_directory;
     StringView platform_features;
@@ -49,6 +50,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     args_parser.add_option(mach_server_name, "Mach server name", "mach-server-name", 0, "mach_server_name");
     args_parser.add_option(wait_for_debugger, "Wait for debugger", "wait-for-debugger");
     args_parser.add_option(disable_sandbox, "Disable process sandboxing", "disable-sandbox");
+    args_parser.add_option(force_video_decoder_server, "Use the VideoDecoderServer for every video it can decode, for testing", "force-video-decoder-server");
     args_parser.add_option(platform_features, "The platform features the Browser decided this process may use", "platform-features", 0, "feature,...");
     args_parser.parse(arguments);
 
@@ -91,7 +93,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     if (!disable_sandbox)
         TRY(MediaServer::apply_sandbox(mach_server_name));
 
-    if (auto result = media_server_initialize(mach_server_name.bytes()); result != 0)
+    if (auto result = media_server_initialize(mach_server_name.bytes(), force_video_decoder_server); result != 0)
         return result;
 
     if (stats_log)

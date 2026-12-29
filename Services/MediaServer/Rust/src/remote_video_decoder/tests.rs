@@ -980,7 +980,7 @@ fn close_the_running_server() {
 
 fn use_remote_decoders() {
     install_video_decoders(vec![
-        VideoDecoderSet::Delegated(remote_video_decoders()),
+        VideoDecoderSet::Delegated(remote_video_decoders(false)),
         VideoDecoderSet::Registrations(raw_video_decoders()),
     ]);
 }
@@ -1376,7 +1376,7 @@ fn a_stream_one_server_decoder_refuses_falls_back_to_the_next_server_decoder() {
     let expected = decode_every_frame_locally(&stream);
 
     // Without a local decoder to fall back to, only the server's next decoder can decode the stream.
-    install_video_decoders(vec![VideoDecoderSet::Delegated(remote_video_decoders())]);
+    install_video_decoders(vec![VideoDecoderSet::Delegated(remote_video_decoders(false))]);
     REFUSING_DECODER_IS_HOSTED.store(true, Ordering::SeqCst);
     let refused_before = REFUSED_STREAM_COUNT.load(Ordering::SeqCst);
     let actual = decode_every_frame(&stream);

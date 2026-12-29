@@ -13,10 +13,11 @@ use libmedia_rust::video_decoder_registry::{DelegatedVideoDecoderSet, VideoDecod
 use libmediadecoders_rust::decoder_registrations::{ffmpeg_video_decoders, platform_software_video_decoders};
 
 // The decoders hosted by the VideoDecoderServer, reached through RemoteVideoDecoder.
-pub fn remote_video_decoders() -> DelegatedVideoDecoderSet {
+pub fn remote_video_decoders(decode_every_stream_they_can: bool) -> DelegatedVideoDecoderSet {
     DelegatedVideoDecoderSet {
         capabilities: RemoteVideoDecoder::capabilities,
         create: RemoteVideoDecoder::try_create,
+        keeps_its_priority_for_every_stream: decode_every_stream_they_can,
     }
 }
 
@@ -29,12 +30,13 @@ pub fn raw_video_decoders() -> &'static [VideoDecoderRegistration] {
     &DECODERS
 }
 
-// Installs the decoders that the MediaServer uses, in priority order.
-pub fn install_media_server_decoders() {
+// Installs the decoders that the MediaServer uses, in priority order. Those of the VideoDecoderServer come after its own
+// for the streams that prefer that, unless it is to decode every stream that it can, for testing.
+pub fn install_media_server_decoders(remote_decoders_decode_every_stream_they_can: bool) {
     install_video_decoders(vec![
         VideoDecoderSet::Registrations(raw_video_decoders()),
         VideoDecoderSet::Wrapping(alpha_video_decoders()),
-        VideoDecoderSet::Delegated(remote_video_decoders()),
+        VideoDecoderSet::Delegated(remote_video_decoders(remote_decoders_decode_every_stream_they_can)),
         VideoDecoderSet::Registrations(platform_software_video_decoders()),
         VideoDecoderSet::Registrations(ffmpeg_video_decoders()),
     ]);

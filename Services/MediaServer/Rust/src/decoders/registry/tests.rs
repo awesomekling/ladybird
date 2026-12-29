@@ -167,6 +167,7 @@ fn decoders_of_another_process_are_asked_only_about_what_this_one_cannot_decode(
         VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
             capabilities,
             create: create_no_delegated_decoder,
+            keeps_its_priority_for_every_stream: false,
         })
     };
 
@@ -289,12 +290,13 @@ fn create_wrapped_decoder(
     first_wrapped_set_index: i32,
 ) -> DecoderErrorOr<VideoDecoderInSet> {
     let position = first_wrapped_decoder_position(first_decoder_index, first_wrapped_set_index);
-    let wrapped = create_video_decoder_starting_at(
+    let wrapped = create_video_decoder_from_sets(
         codec,
         codec_initialization_data,
-        position.set_index,
-        position.first_decoder_index,
         &VideoStreamTraits::default(),
+        VideoDecoderOrder::ByPriority,
+        first_wrapped_set_index,
+        position,
     )?;
     Ok(VideoDecoderInSet {
         decoder: wrapped.decoder,
@@ -376,4 +378,121 @@ fn a_stream_with_alpha_coded_beside_its_pictures_is_given_a_pair_of_one_decoder(
     let without_alpha = create_video_decoder_after(&codec, VideoDecoderSelection::default()).unwrap();
     assert_eq!(without_alpha.decoder.name(), "Test decoder");
     assert_eq!(without_alpha.selection, VideoDecoderSelection::new(1, 1));
+}
+
+fn create_delegated_test_decoder(
+    _: &ParsedCodec,
+    _: &[u8],
+    decoder_index: u32,
+    search: DecoderSearch,
+) -> DecoderErrorOr<VideoDecoderInSet> {
+    // The other process hosts one decoder.
+    if decoder_index > 0 {
+        return Err(DecoderError::with_description(
+            DecoderErrorCategory::NotImplemented,
+            "The set has no further decoder",
+        ));
+    }
+    assert!(search == DecoderSearch::FromIndexOnward || decoder_index == 0);
+    Ok(VideoDecoderInSet {
+        decoder: create_test_decoder(CodecID::VP9, &[])?,
+        index: decoder_index,
+    })
+}
+
+fn delegated_test_decoders(
+    create: DelegatedDecoderFactory,
+    keeps_its_priority_for_every_stream: bool,
+) -> VideoDecoderSet {
+    VideoDecoderSet::Delegated(DelegatedVideoDecoderSet {
+        capabilities: capable,
+        create,
+        keeps_its_priority_for_every_stream,
+    })
+}
+
+type DelegatedDecoderFactory = fn(&ParsedCodec, &[u8], u32, DecoderSearch) -> DecoderErrorOr<VideoDecoderInSet>;
+
+// Every decoder that a stream is given until none is left, each made after the one before it.
+fn selections_for(traits: &VideoStreamTraits) -> Vec<VideoDecoderSelection> {
+    let mut selections = Vec::new();
+    let mut after = VideoDecoderSelection::default();
+    while let Ok(created) = create_video_decoder(&ParsedCodec::new(CodecID::VP9), &[], after, traits) {
+        after = created.selection;
+        selections.push(after);
+        assert!(selections.len() < 100, "The search goes around in circles");
+    }
+    selections
+}
+
+const WITH_ALPHA: VideoStreamTraits = VideoStreamTraits {
+    has_alpha_coded_beside_pictures: true,
+};
+
+#[test]
+fn a_stream_with_alpha_coded_beside_its_pictures_goes_through_the_hosted_decoders_first() {
+    let _guard = lock_installed_decoders_for_test();
+    let wrapped = |set_index, decoder_index| {
+        VideoDecoderSelection::new(
+            0,
+            wrapped_decoder_index(VideoDecoderSelection::new(set_index, decoder_index)),
+        )
+    };
+    let install = |keeps_its_priority_for_every_stream| {
+        install_video_decoders(vec![
+            VideoDecoderSet::Wrapping(alpha_video_decoders()),
+            delegated_test_decoders(create_delegated_test_decoder, keeps_its_priority_for_every_stream),
+            VideoDecoderSet::Registrations(&FIRST_WRAPPED_SET),
+            VideoDecoderSet::Registrations(&SECOND_WRAPPED_SET),
+        ]);
+    };
+
+    install(false);
+    assert_eq!(
+        selections_for(&WITH_ALPHA),
+        [
+            wrapped(2, 1),
+            wrapped(3, 0),
+            wrapped(1, 0),
+            // Without a pair, the stream is decoded opaque, in the same order.
+            VideoDecoderSelection::new(2, 1),
+            VideoDecoderSelection::new(3, 0),
+            VideoDecoderSelection::new(1, 0),
+        ]
+    );
+    let by_priority = [
+        VideoDecoderSelection::new(1, 0),
+        VideoDecoderSelection::new(2, 1),
+        VideoDecoderSelection::new(3, 0),
+    ];
+    assert_eq!(selections_for(&VideoStreamTraits::default()), by_priority);
+
+    install(true);
+    assert_eq!(
+        selections_for(&WITH_ALPHA),
+        [&[wrapped(1, 0), wrapped(2, 1), wrapped(3, 0)], by_priority.as_slice()].concat()
+    );
+}
+
+#[test]
+fn a_stream_with_alpha_needs_no_other_process_unless_no_hosted_decoder_can_decode_it() {
+    let _guard = lock_installed_decoders_for_test();
+    install_video_decoders(vec![
+        VideoDecoderSet::Wrapping(alpha_video_decoders()),
+        delegated_test_decoders(create_no_delegated_decoder, false),
+        VideoDecoderSet::Registrations(&SECOND_WRAPPED_SET),
+    ]);
+    let codec = ParsedCodec::new(CodecID::VP9);
+    let created = create_video_decoder(&codec, &[], VideoDecoderSelection::default(), &WITH_ALPHA).unwrap();
+    assert_eq!(created.decoder.name(), "Test decoder with alpha");
+
+    install_video_decoders(vec![
+        VideoDecoderSet::Wrapping(alpha_video_decoders()),
+        delegated_test_decoders(create_delegated_test_decoder, false),
+    ]);
+    let created = create_video_decoder(&codec, &[], VideoDecoderSelection::default(), &WITH_ALPHA).unwrap();
+    assert_eq!(
+        created.selection,
+        VideoDecoderSelection::new(0, wrapped_decoder_index(VideoDecoderSelection::new(1, 0)))
+    );
 }
