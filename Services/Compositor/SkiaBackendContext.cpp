@@ -27,7 +27,10 @@
 #endif
 
 #ifdef USE_DIRECTX
+#    include <AK/JsonObject.h>
+#    include <AK/LexicalPath.h>
 #    include <AK/Windows.h>
+#    include <Compositor/ShaderCache.h>
 #    include <Compositor/SkiaDirect3DMemoryAllocator.h>
 #    include <gpu/ganesh/d3d/GrD3DBackendContext.h>
 #    include <gpu/ganesh/d3d/GrD3DDirectContext.h>
@@ -403,16 +406,49 @@ private:
     NonnullRefPtr<Direct3DContext> m_direct3d_context;
 };
 
-RefPtr<SkiaBackendContext> SkiaBackendContext::create_direct3d_context(NonnullRefPtr<Direct3DContext> direct3d_context)
+static sk_sp<GrDirectContext> create_skia_direct3d_context(Direct3DContext const& direct3d_context, sk_sp<GrD3DMemoryAllocator> memory_allocator)
 {
     GrD3DBackendContext backend_context;
-    backend_context.fAdapter.retain(direct3d_context->adapter());
-    backend_context.fDevice.retain(direct3d_context->device());
-    backend_context.fQueue.retain(direct3d_context->queue());
+    backend_context.fAdapter.retain(direct3d_context.adapter());
+    backend_context.fDevice.retain(direct3d_context.device());
+    backend_context.fQueue.retain(direct3d_context.queue());
     backend_context.fProtectedContext = GrProtected::kNo;
-    backend_context.fMemoryAllocator = create_skia_direct3d_memory_allocator(*direct3d_context);
+    backend_context.fMemoryAllocator = move(memory_allocator);
 
-    auto context = GrDirectContexts::MakeD3D(backend_context);
+    GrContextOptions options;
+    options.fPersistentCache = &Compositor::ShaderCache::the();
+    return GrDirectContexts::MakeD3D(backend_context, options);
+}
+
+void SkiaBackendContext::persist_shaders_in(StringView directory)
+{
+    Compositor::ShaderCache::the().persist_in(LexicalPath::join(directory, "Direct3DShaders"sv).string());
+}
+
+void SkiaBackendContext::add_shader_statistics(JsonObject& values)
+{
+    auto statistics = Compositor::ShaderCache::the().statistics();
+    values.set("gpu.shader_cache_bytes"sv, statistics.bytes);
+    values.set("gpu.shaders_found_in_cache"sv, statistics.found);
+    values.set("gpu.shaders_compiled"sv, statistics.compiled);
+    values.set("gpu.shaders_compiled_on_painting_thread"sv, statistics.compiled_on_painting_thread);
+}
+
+RefPtr<SkiaBackendContext> SkiaBackendContext::create_gpu_backend_for_compiling_shaders()
+{
+    auto direct3d_context = Gfx::create_direct3d_context();
+    if (direct3d_context.is_error())
+        return {};
+    // NB: Our memory allocator uses a timer. Without one, Skia brings its own.
+    auto context = create_skia_direct3d_context(*direct3d_context.value(), nullptr);
+    if (!context)
+        return {};
+    return adopt_ref(*new SkiaDirect3DBackendContext(move(context), direct3d_context.release_value()));
+}
+
+RefPtr<SkiaBackendContext> SkiaBackendContext::create_direct3d_context(NonnullRefPtr<Direct3DContext> direct3d_context)
+{
+    auto context = create_skia_direct3d_context(*direct3d_context, create_skia_direct3d_memory_allocator(*direct3d_context));
     if (!context) {
         dbgln("Skia Direct3D context creation failed");
         return {};

@@ -14,6 +14,11 @@ list(APPEND TEST_SOURCES
     TestYUVData.cpp
 )
 
+if (HAS_DIRECTX)
+    list(APPEND TEST_SOURCES TestShaderCache.cpp)
+    target_link_libraries(TestCompositor PRIVATE LibCore LibFileSystem)
+endif()
+
 if (APPLE)
     list(APPEND TEST_SOURCES TestVideoSurfaceImage.mm)
     target_link_libraries(TestCompositor PRIVATE "-framework CoreVideo")

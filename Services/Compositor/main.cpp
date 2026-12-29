@@ -26,6 +26,10 @@
 #include <LibMain/Main.h>
 #include <LibPlatformFeatures/ProcessFeatures.h>
 
+#if defined(USE_DIRECTX)
+#    include <Compositor/ShaderWarmUp.h>
+#endif
+
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
 #if !defined(AK_OS_WINDOWS)
@@ -138,6 +142,10 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     // Test results must not depend on which of Skia's raster pipelines the CPU that runs them gets.
     if (!enable_test_mode)
         Gfx::SkiaBackendContext::initialize_cpu_raster_for_this_cpu();
+#if defined(USE_DIRECTX)
+    if (features.is_enabled(PlatformFeatures::Feature::GpuPainting) && !cache_path.is_empty())
+        Gfx::SkiaBackendContext::persist_shaders_in(cache_path);
+#endif
     if (features.is_enabled(PlatformFeatures::Feature::GpuPainting))
         Gfx::SkiaBackendContext::initialize_gpu_backend(preferred_gpu_device);
     auto skia_backend_context = Gfx::SkiaBackendContext::the_main_thread_context();
@@ -153,6 +161,12 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     } else {
         Core::CrashHandler::record_vulkan_device("none (CPU painting)"sv);
     }
+#endif
+
+#if defined(USE_DIRECTX)
+    OwnPtr<Compositor::ShaderWarmUp> shader_warm_up;
+    if (skia_backend_context && !enable_test_mode)
+        shader_warm_up = Compositor::ShaderWarmUp::start();
 #endif
 
     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
@@ -194,6 +208,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
         stats_log->start_sampling([](JsonObject& values) {
             if (auto context = Gfx::SkiaBackendContext::the_main_thread_context())
                 values.set("gpu.skia_resource_cache_bytes"sv, context->resource_cache_bytes());
+#if defined(USE_DIRECTX)
+            Gfx::SkiaBackendContext::add_shader_statistics(values);
+#endif
         });
 
     return event_loop.exec();

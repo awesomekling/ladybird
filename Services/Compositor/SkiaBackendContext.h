@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/AtomicRefCounted.h>
+#include <AK/Forward.h>
 #include <AK/Function.h>
 #include <AK/Noncopyable.h>
 #include <AK/Optional.h>
@@ -43,6 +44,13 @@ class SkiaBackendContext : public AtomicRefCounted<SkiaBackendContext> {
 public:
 #ifdef USE_DIRECTX
     static RefPtr<SkiaBackendContext> create_direct3d_context(NonnullRefPtr<Direct3DContext>);
+
+    // For a thread without an event loop, which nothing that uses timers can run on. Only Skia's context may be used.
+    static RefPtr<SkiaBackendContext> create_gpu_backend_for_compiling_shaders();
+
+    // Lets this process start with the shaders that earlier ones compiled. The directory is that of the profile's cache.
+    static void persist_shaders_in(StringView directory);
+    static void add_shader_statistics(JsonObject&);
 #endif
 
 #ifdef USE_VULKAN
