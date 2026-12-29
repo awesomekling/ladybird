@@ -106,3 +106,30 @@ if (shifted(16384) !== undefined || backwards(0) !== 0) throw new Error("missing
 // CHECK-PASS: frame initialization
 // CHECK-NOT: LoadElementAtOffset
 // CHECK: Return
+
+// LICM puts all three bounds checks before the loop. Both displaced
+// accesses can use the first index, including on subsequent iterations.
+function accumulate(i, n) {
+    i |= 0;
+    for (let j = 0; j < n; ++j) {
+        heap[i] += j;
+        heap[i + 1] += j;
+        heap[i + 2] += j;
+    }
+}
+
+jit.prepare(accumulate);
+for (let i = 0; i < 16; ++i) accumulate(i, 8);
+jit.compile(accumulate);
+
+// CHECK-FUNCTION: accumulate
+// CHECK-PASS: frame initialization
+// CHECK: CheckBounds ([[BASE:v[0-9]+]], #i32:4094)
+// CHECK: loop:
+// CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(4) ({{v[0-9]+}}, [[BASE]],
+// CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(8) ({{v[0-9]+}}, [[BASE]],
+
+heap.fill(0);
+accumulate(4093, 4);
+accumulate(4094, 3);
+if (heap[4093] !== 6 || heap[4094] !== 9 || heap[4095] !== 9) throw new Error("displaced stores");

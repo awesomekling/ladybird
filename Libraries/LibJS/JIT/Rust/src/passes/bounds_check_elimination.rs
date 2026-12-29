@@ -772,7 +772,8 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut arithmetic = ZoneVec::new_in(work);
     let mut bounded: Bounds = ZoneMap::new_in(work);
     let mut previous = None;
-    let mut displaced = None;
+    // LICM can put several checks in a preheader, away from their accesses.
+    let mut displaced = ZoneMap::new_in(work);
     for index in 0..graph.blocks.len() {
         let block_id = BlockId::from_index(index);
         record_comparison(graph, block_id, &mut bounded, work);
@@ -813,14 +814,14 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                             last_check = Some((first, base, needed));
                         }
                         passing.push(node);
-                        displaced = Some((node, base, offset));
+                        displaced.insert(node, (base, offset));
                     } else if covered {
                         passing.push(node);
                         // Zero-extending both indices preserves their difference
                         // when the checked base is nonnegative.
-                        displaced = (shifted.is_some()
-                            || offset != 0 && previous.is_some_and(|last| last.range.min >= 0))
-                        .then_some((node, base, offset));
+                        if shifted.is_some() || offset != 0 && previous.is_some_and(|last| last.range.min >= 0) {
+                            displaced.insert(node, (base, offset));
+                        }
                     } else {
                         last_check = (count > 0).then_some((node, input, count));
                         checks.push(node);
@@ -859,8 +860,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 }
                 | Op::StoreElementAt {
                     kind: ElementsKind::TypedArray(element),
-                } if let Some((index, base, offset)) = displaced
-                    && check.inputs[1] == index
+                } if let Some(&(base, offset)) = displaced.get(&check.inputs[1])
                     && let Ok(bytes) = i32::try_from(offset * i64::from(element.size())) =>
                 {
                     graph.nodes[node.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
