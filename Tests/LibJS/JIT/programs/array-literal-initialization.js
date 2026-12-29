@@ -18,3 +18,16 @@ gc();
 for (const array of arrays) {
     console.log(array.length, array.join(), array[1] === array[9], array[1].x, Object.is(array[3], -0));
 }
+
+// Keep enough inputs live across the allocation to require reloads
+// between element stores with a small register set.
+function row(a, b, c, d, e, f, g, h) {
+    return [h, g, f, null, e, d, c, b, a, h, "end", d];
+}
+
+jit.prepare(row);
+for (let i = 0; i < 10; ++i) row(1, 2, 3, 4, 5, 6, 7, 8);
+jit.compile(row);
+const values = row(10, 20, 30, 40, 50, 60, 70, 80);
+gc();
+console.log(values.join());

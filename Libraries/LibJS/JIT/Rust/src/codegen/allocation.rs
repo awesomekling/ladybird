@@ -43,6 +43,8 @@ pub(super) enum Initialization {
     /// The store immediately follows allocation and uses a value
     /// already available then. Named properties are still inline.
     Fresh,
+    /// As above, with the elements pointer still in the scratch register.
+    ReuseElements,
 }
 
 /// The runtime call that allocates what an allocation node allocates.
@@ -312,7 +314,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     fn store_initializer(&mut self, node: NodeId, slot: Address, initialization: Option<Initialization>) {
-        if matches!(initialization, Some(Initialization::Fresh)) {
+        if matches!(
+            initialization,
+            Some(Initialization::Fresh | Initialization::ReuseElements)
+        ) {
             debug_assert!(slot.index.is_none());
             let slot = self.masm.new_cell(slot.base).at(slot.displacement);
             match self.input_value(node, 1) {
@@ -544,6 +549,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             // Write constants here and let other initializers store once.
             let mut constants = ZoneVec::new_in(self.work);
             let mut initialized = 0;
+            let mut have_elements = false;
             let rest = &self.graph.block(self.block).body[position + 1..];
             for (index, &id) in (0..count).zip(rest) {
                 let store = self.graph.node(id);
@@ -553,6 +559,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     break;
                 }
                 initialized += 1;
+                // A fresh initializer leaves the elements pointer in scratch.
+                // Absorbed stores emit no code, but moves can use scratch.
+                have_elements &= self.allocation.node(id).moves_before.is_empty();
                 if let Some(bits) = self.graph.constant_value(store.inputs[1]) {
                     fields.push((info.storage_values_offset + 8 * index, 8, Field::Value(bits)));
                     self.initializations.insert(id, Initialization::Absorbed);
@@ -560,7 +569,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 } else {
                     // The slow path also allocates new storage. As with
                     // named initializers, all inputs were live then.
-                    self.initializations.insert(id, Initialization::Fresh);
+                    let kind = if have_elements {
+                        Initialization::ReuseElements
+                    } else {
+                        Initialization::Fresh
+                    };
+                    self.initializations.insert(id, kind);
+                    have_elements = true;
                 }
             }
             self.deferred_allocations
@@ -595,9 +610,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
         let elements = self.pinned.scratch;
         let slot = self.named_property_address(elements, index)?;
-        self.emit_unbox_cell(elements, self.input(node, 0));
-        let elements_field = Address::new(elements, self.runtime.layout.object_indexed_elements as i32);
-        self.masm.load64(elements, &elements_field);
+        if !matches!(initialization, Some(Initialization::ReuseElements)) {
+            self.emit_unbox_cell(elements, self.input(node, 0));
+            let elements_field = Address::new(elements, self.runtime.layout.object_indexed_elements as i32);
+            self.masm.load64(elements, &elements_field);
+        }
         self.store_initializer(node, slot, initialization);
         Ok(())
     }
