@@ -596,6 +596,17 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         } else {
             (if_false, if_true)
         };
+        // Early answers jump directly to their labels. The final test
+        // can fall through to a successor or to materializing true.
+        let (target, other) = match comparison_use {
+            ComparisonUse::Value { .. } => (if_false, None),
+            ComparisonUse::Branch { if_true, if_false } => {
+                let (target, other, _) = self.branch_targets(if_true, if_false);
+                (target, Some(other))
+            }
+        };
+        let invert = target == is_not;
+        let when = |condition: Condition| if invert { condition.invert() } else { condition };
         let tag = match kind {
             TypeofKind::String => Some(value::STRING_TAG),
             TypeofKind::Symbol => Some(value::SYMBOL_TAG),
@@ -605,10 +616,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             _ => None,
         };
         if let Some(tag) = tag {
-            self.branch_on_tag(Condition::Equal, value, tag, scratch, is);
+            self.branch_on_tag(when(Condition::Equal), value, tag, scratch, target);
         } else if kind == TypeofKind::Number {
             self.branch_on_tag(Condition::Equal, value, value::INT32_TAG, scratch, is);
-            self.branch_on_double(value, false, is);
+            self.branch_on_double(value, invert, target);
         } else {
             // Only test the non-object that can match. The object tag
             // check below already rejects every other non-object.
@@ -625,17 +636,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             };
             let function = self.runtime.object_flag_is_function;
             match kind {
-                TypeofKind::Undefined => self.branch_on_object_flags(Condition::NonZero, scratch, htmldda, is),
+                TypeofKind::Undefined => {
+                    self.branch_on_object_flags(when(Condition::NonZero), scratch, htmldda, target);
+                }
                 TypeofKind::Function => {
                     if htmldda != 0 {
                         self.branch_on_object_flags(Condition::NonZero, scratch, htmldda, is_not);
                     }
-                    self.branch_on_object_flags(Condition::NonZero, scratch, function, is);
+                    self.branch_on_object_flags(when(Condition::NonZero), scratch, function, target);
                 }
-                _ => self.branch_on_object_flags(Condition::Zero, scratch, htmldda | function, is),
+                _ => self.branch_on_object_flags(when(Condition::Zero), scratch, htmldda | function, target),
             }
         }
-        self.masm.jump(is_not);
+        if let Some(other) = other {
+            self.jump_to(other);
+        }
         self.emit_comparison_result(comparison_use, output, if_true, if_false);
     }
 }

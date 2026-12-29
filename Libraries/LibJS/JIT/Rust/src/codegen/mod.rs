@@ -2675,8 +2675,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         (ComparisonUse::Value { done }, if_true, if_false)
     }
 
-    /// Once every path has branched to one of the comparison's labels,
-    /// only a comparison used as a value needs code there.
+    /// Only a comparison used as a value needs code at the labels.
+    /// Its true path can fall through to the first label.
     fn emit_comparison_result(&mut self, usage: ComparisonUse, output: Gpr, if_true: Label, if_false: Label) {
         if let ComparisonUse::Value { done } = usage {
             self.masm.bind(if_true);
@@ -3193,20 +3193,24 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm.bind(done);
     }
 
-    /// Branches to `if_true` where `condition` holds, and to `if_false`
-    /// otherwise. Fall through to the next block if possible. If neither
-    /// successor comes next, branch directly to the earlier one so that a
-    /// loop latch before the header needs no extra jump.
-    fn emit_branch(&mut self, node: NodeId, condition: BranchCondition, if_true: BlockId, if_false: BlockId) {
+    /// The conditional jump's target, the other successor and whether
+    /// to invert the condition. Fall through to the next block if possible.
+    /// If neither successor comes next, branch directly to the earlier one
+    /// so that a loop latch before the header needs no extra jump.
+    fn branch_targets(&self, if_true: BlockId, if_false: BlockId) -> (Label, BlockId, bool) {
         let true_landing = self.landing_blocks[if_true.index()];
         let false_landing = self.landing_blocks[if_false.index()];
         let invert = self.next_block() != Some(false_landing)
             && (self.next_block() == Some(true_landing) || false_landing < true_landing);
-        let (target, other) = if invert {
-            (self.label(if_false), if_true)
+        if invert {
+            (self.label(if_false), if_true, true)
         } else {
-            (self.label(if_true), if_false)
-        };
+            (self.label(if_true), if_false, false)
+        }
+    }
+
+    fn emit_branch(&mut self, node: NodeId, condition: BranchCondition, if_true: BlockId, if_false: BlockId) {
+        let (target, other, invert) = self.branch_targets(if_true, if_false);
         if let BranchCondition::Float64(comparison) = condition {
             let condition = float64::double_condition(comparison);
             let condition = if invert { condition.invert() } else { condition };
