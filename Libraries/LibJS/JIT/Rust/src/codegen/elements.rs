@@ -262,7 +262,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// Check both bounds before reading the element. As in `LoadElementsCapacity`,
     /// missing storage has capacity zero, so every index fails there.
-    pub(super) fn emit_load_element_at_checked(&mut self, node: NodeId) {
+    pub(super) fn emit_load_element_at_checked(&mut self, node: NodeId, position: usize) {
         let exit = self.exit_site(node);
         let layout = self.runtime.layout;
         let (object, index, output) = (self.input(node, 0), self.input_value(node, 1), self.output(node));
@@ -281,15 +281,15 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.branch_test64(Condition::Zero, output, u64::MAX, exit);
         check(&mut self.masm, Address::new(output, layout.indexed_elements_capacity));
         let address = self.indexed_address(output, index, Scale::Eight, output);
-        self.masm.load64(output, &address);
+        self.emit_tagged_load(node, position, &address);
     }
 
     /// A `LoadElementAt` node.
-    pub(super) fn emit_load_element_at(&mut self, node: NodeId, kind: ElementsKind) {
+    pub(super) fn emit_load_element_at(&mut self, node: NodeId, position: usize, kind: ElementsKind) {
         let ElementsKind::TypedArray(element) = kind else {
             let output = self.output(node);
             let address = self.element_address(node, output, kind);
-            self.masm.load64(output, &address);
+            self.emit_tagged_load(node, position, &address);
             return;
         };
         let scratch = self.pinned.scratch;

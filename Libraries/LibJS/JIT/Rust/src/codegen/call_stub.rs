@@ -188,6 +188,7 @@ pub(super) fn generate_stub<M: PortableMacroAssembler>(
             spare_frame_values: ZoneVec::new_in(&zone),
             spare_bytes: ZoneVec::new_in(&zone),
             invalidation_points: ZoneVec::new_in(&zone),
+            fused_number_load: false,
             fused_probe_failure: None,
             fused_comparison: None,
             deferred_direct_calls: ZoneVec::new_in(&zone),

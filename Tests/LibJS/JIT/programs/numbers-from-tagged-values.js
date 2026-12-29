@@ -2,6 +2,12 @@
 
 const add = (x, y) => x + y;
 const scale = x => x * 1.5;
+const scaleField = object => object.x * 1.5;
+const scaleElement = array => array[0] * 1.5;
+function scaleAndKeep(array) {
+    const x = array[0];
+    return [x * 1.5, x];
+}
 const describe = value => (Object.is(value, -0) ? "-0" : String(value));
 
 const values = [
@@ -31,13 +37,23 @@ const values = [
     { valueOf: () => 4.5 },
 ];
 
+const object = { x: 0.5 };
+const array = [0.5];
 for (const value of values) {
     for (let i = 0; i < 2_000; ++i) {
         add(i, i + 0.5);
         add(i + 0.5, i);
-        scale(i % 2 ? i : i + 0.25);
+        object.x = array[0] = i % 2 ? i : i + 0.25;
+        scale(object.x);
+        scaleField(object);
+        scaleElement(array);
+        scaleAndKeep(array);
     }
     console.log(describe(value), describe(add(value, 1.5)), describe(add(1.5, value)), describe(scale(value)));
+    // Exiting the number check must recover the tagged value. The last
+    // load also needs it on the hot path, after a successful check.
+    object.x = array[0] = value;
+    console.log(describe(scaleField(object)), describe(scaleElement(array)), ...scaleAndKeep(array).map(describe));
 }
 for (const value of [Symbol("s"), 1n]) {
     for (const operation of [() => add(value, 1.5), () => scale(value)]) {

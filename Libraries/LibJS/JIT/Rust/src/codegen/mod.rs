@@ -439,6 +439,9 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     spare_fields: ZoneVec<'a, call::ConstantField>,
     spare_frame_values: ZoneVec<'a, (u32, ValueLocation)>,
     spare_bytes: ZoneVec<'a, u8>,
+    /// The preceding load put the tagged input of the next CheckNumber
+    /// directly in the check's floating point result register.
+    fused_number_load: bool,
     /// The target of the branch on the result of the cache probe being
     /// emitted, which the probe branches to itself where it finds nothing
     /// (see `fused_probe_branch()`).
@@ -596,6 +599,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         spare_frame_values: ZoneVec::new_in(work),
         spare_bytes: ZoneVec::new_in(work),
         invalidation_points: ZoneVec::new_in(work),
+        fused_number_load: false,
         fused_probe_failure: None,
         fused_comparison: None,
         verify,
@@ -2140,9 +2144,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             }
             Op::CheckBounds => self.emit_check_bounds(node_id),
             Op::CheckBothBounds => self.emit_check_both_bounds(node_id),
-            Op::LoadElementAtChecked => self.emit_load_element_at_checked(node_id),
+            Op::LoadElementAtChecked => self.emit_load_element_at_checked(node_id, index),
             Op::LoadElementAt { kind } | Op::LoadElementAtByteOffset { kind } => {
-                self.emit_load_element_at(node_id, *kind);
+                self.emit_load_element_at(node_id, index, *kind);
             }
             Op::StoreElementAt { kind } | Op::StoreElementAtByteOffset { kind } => {
                 self.emit_store_element_at(node_id, *kind);
@@ -2403,7 +2407,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 if let Some(exit) = exit {
                     self.branch_if_accessor(&slot, exit);
                 }
-                self.masm.load64(output, &slot);
+                self.emit_tagged_load(node_id, index, &slot);
             }
             Op::StoreNamed { offset, holds_data } => {
                 let exit = (!holds_data).then(|| self.exit_site(node_id));
