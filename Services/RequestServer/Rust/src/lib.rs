@@ -316,7 +316,10 @@ mod entry {
         apply_sandbox(ffi_options, &substituted_files, disk_cache_directory.as_deref())?;
 
         #[cfg(windows)]
-        tls::read_certificates_of_system_ahead();
+        {
+            tls::read_certificates_of_system_ahead();
+            crate::dns::prepare_system_resolver();
+        }
 
         if OPENS_DISK_CACHE_WHILE_RUNNING && let Some(mode) = disk_cache_mode {
             let open = move |cache_path: &Path| {
