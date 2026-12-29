@@ -22,7 +22,32 @@ jit.compile(fill);
 // CHECK: CheckBounds ({{v[0-9]+}}, #i32:1024)
 // CHECK: loop:
 // CHECK-NOT: CheckBounds
-// CHECK: StoreElementAt
+// CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(400)
+
+// The index is in bounds, but zero-extending a negative counter before
+// adding the displacement would address an entirely different element.
+function negativeBase() {
+    let sum = 0;
+    let i = -4;
+    do {
+        sum += heap[i + 4];
+        ++i;
+    } while (i < 12);
+    return sum;
+}
+jit.prepare(negativeBase);
+for (let k = 0; k < 10; ++k) negativeBase();
+jit.compile(negativeBase);
+heap[0] = 9;
+heap[15] = 11;
+if (negativeBase() !== 20) throw new Error("wrong element");
+heap.fill(0, 0, 16);
+
+// CHECK-FUNCTION: negativeBase
+// CHECK-PASS: bounds check elimination
+// CHECK: loop:
+// CHECK-NOT: CheckBounds
+// CHECK: LoadElementAt TypedArray(Int32)
 
 // Check the whole span at the first access, even for wrapping additions.
 function inside(i) {

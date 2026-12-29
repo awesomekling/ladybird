@@ -327,6 +327,24 @@ impl Ranges<'_, '_> {
         Some((scaled_node.inputs[0], offset >> amount))
     }
 
+    /// Split an in-bounds index into a zero-extended base and a byte offset.
+    fn element_offset(&mut self, index: NodeId, range: Range, size: u8) -> Option<(NodeId, i32)> {
+        let index = self.graph.unrefined(index);
+        let (base, offset) = match self.graph.node(index).op {
+            Op::Int32Binary {
+                op: BinaryOp::RightShift,
+            } => self.unscaled(index)?,
+            _ => base_and_offset(self.graph, index),
+        };
+        // Even for wrapping arithmetic, index - offset is exactly the
+        // zero-extended base if it fits in u32. It cannot exceed u32::MAX
+        // since index and the encodable offset both fit in i32.
+        if offset == 0 || range.min < offset {
+            return None;
+        }
+        Some((base, i32::try_from(offset * i64::from(size)).ok()?))
+    }
+
     /// Whether `predecessor` reaches `block` over a back edge.
     fn is_back_edge(&self, predecessor: BlockId, block: BlockId) -> bool {
         self.dominators.dominates(block, predecessor)
@@ -854,7 +872,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         }
                     } else {
                         last_check = (count > 0).then_some((node, input, count));
-                        checks.push(node);
+                        checks.push((node, None));
                     }
                 } else if check.op == Op::CheckBounds
                     && matches!(graph.node(limit).op, Op::Uint32Min | Op::LoadTypedArrayLength)
@@ -936,10 +954,19 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 }
                 | Op::StoreElementAt {
                     kind: ElementsKind::TypedArray(element),
-                } if let Some(&(base, offset)) = displaced.get(&check.inputs[1])
-                    && let Ok(bytes) = i32::try_from(offset * i64::from(element.size())) =>
-                {
-                    graph.nodes[node.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
+                } => {
+                    let index = check.inputs[1];
+                    if let Some(&(base, offset)) = displaced.get(&index)
+                        && let Ok(bytes) = i32::try_from(offset * i64::from(element.size()))
+                    {
+                        graph.nodes[node.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
+                    } else if let Some((last, access)) = checks.last_mut()
+                        && *last == index
+                    {
+                        // Most accesses use the preceding check. Remember
+                        // one for when its index range becomes known.
+                        *access = Some((node, element.size()));
+                    }
                 }
                 _ => {}
             }
@@ -973,13 +1000,22 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         known: ZoneMap::new_in(work),
     };
     let implied = passing.len();
-    passing.extend(checks.iter().copied().filter(|check| {
-        let node = graph.node(*check);
-        match (ranges.constant(node.inputs[1]), ranges.of(node.inputs[0])) {
-            (Some(count), Some(index)) => index.min >= 0 && index.max < count,
-            _ => false,
+    let mut offsets = ZoneVec::new_in(work);
+    for &(check, access) in &checks {
+        let node = graph.node(check);
+        let (Some(count), Some(index)) = (ranges.constant(node.inputs[1]), ranges.of(node.inputs[0])) else {
+            continue;
+        };
+        if index.min < 0 || index.max >= count {
+            continue;
         }
-    }));
+        passing.push(check);
+        if let Some((access, size)) = access
+            && let Some((base, bytes)) = ranges.element_offset(node.inputs[0], index, size)
+        {
+            offsets.push((access, base, bytes));
+        }
+    }
     // Reusing an earlier checked index needs no additional OSR guard.
     let from_checks = scaled.len();
     scaled.extend(
@@ -1057,6 +1093,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 .filter(|(value, _)| used.contains(value.index()))
                 .map(|(value, range)| (*value, range.max + 1)),
         );
+    }
+
+    for &(access, base, bytes) in &offsets {
+        graph.nodes[access.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
     }
 
     // Compute the limit next to its count, often outside the loop.
