@@ -708,6 +708,16 @@ void apply_dns_settings(Requests::RequestControlClient& client)
         });
 }
 
+static Optional<Process&> process_of_client(IPC::ConnectionBase const& client)
+{
+    Optional<Process&> result;
+    Application::process_manager().for_each_process([&](Process& process) {
+        if (process.client<IPC::ConnectionBase>() == &client)
+            result = process;
+    });
+    return result;
+}
+
 // The files that a resource map has a RequestServer answer requests from, which its sandbox has to let it read. The
 // RequestServer reports what is wrong with a map it cannot read, so one that names no files here is not an error.
 static Vector<ByteString> files_that_requests_are_answered_from(StringView resource_map_path)
@@ -736,7 +746,7 @@ static Vector<ByteString> files_that_requests_are_answered_from(StringView resou
     return files;
 }
 
-ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, Optional<Utf16String> const& site, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode)
+ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode)
 {
     auto const& request_server_options = Application::request_server_options();
 
@@ -781,26 +791,26 @@ ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_pro
     RefPtr<Requests::RequestControlClient> client;
     TRY(launch_helper_process("ladybird-net"sv, move(arguments), sandbox_policy, is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<Process> {
         auto [process, new_client] = TRY(Process::spawn<Requests::RequestControlClient>(ProcessType::RequestServer, options, capture_output));
-        if (site.has_value())
-            process.set_site_url(URL::Parser::basic_parse(*site));
         client = move(new_client);
         return move(process);
     }));
-
-    if (site.has_value())
-        client->async_set_top_level_site(*site);
-    client->async_set_disk_cache_settings(Application::settings().disk_cache_settings());
-    auto observed_events = ExtensionWebRequests::observed_events(is_private);
-    // NB: This is the first answer that the process gives. One that ends before it has to fail to launch, as it would
-    //     otherwise be replaced over and over.
-    auto response = send_sync_to_helper<Messages::RequestServerControl::SetWebRequestInterception>(*client, observed_events.before_request, observed_events.before_send_headers, observed_events.headers_received, observed_events.finished, observed_events.request_body_url_patterns, observed_events.observed_url_patterns);
-    if (!response)
-        return Error::from_string_literal("The RequestServer ended as it was launched");
-    client->async_set_proxy_configuration(request_server_options.proxy_configuration);
-    if (!Application::settings().dns_settings().has<SystemDNS>())
-        apply_dns_settings(*client);
-
     return client.release_nonnull();
+}
+
+void set_up_request_server(Requests::RequestControlClient& client, Optional<Utf16String> const& site, IsPrivate is_private, Function<void()> on_reply)
+{
+    if (site.has_value()) {
+        if (auto process = process_of_client(client); process.has_value())
+            process->set_site_url(URL::Parser::basic_parse(*site));
+        client.async_set_top_level_site(*site);
+    }
+    client.async_set_disk_cache_settings(Application::settings().disk_cache_settings());
+    // NB: Clients are connected through the same channel as this, so none makes a request before it is in effect.
+    auto observed_events = ExtensionWebRequests::observed_events(is_private);
+    client.async_set_web_request_interception(observed_events.before_request, observed_events.before_send_headers, observed_events.headers_received, observed_events.finished, observed_events.request_body_url_patterns, observed_events.observed_url_patterns, expect_helper_to_reply(client, move(on_reply)));
+    client.async_set_proxy_configuration(Application::request_server_options().proxy_configuration);
+    if (!Application::settings().dns_settings().has<SystemDNS>())
+        apply_dns_settings(client);
 }
 
 ErrorOr<RequestServerClientConnection> connect_new_request_server_client(BrowsingSession& session, RequestServer::SiteBinding site_binding)
@@ -819,19 +829,14 @@ MonotonicTime deadline_for_helper_response()
 
 void end_unresponsive_helper(IPC::ConnectionBase& connection)
 {
-    Optional<u64> child_id;
-    Optional<ProcessType> process_type;
-    Application::process_manager().for_each_process([&](Process& process) {
-        if (process.client<IPC::ConnectionBase>() == &connection) {
-            child_id = process.child_id();
-            process_type = process.type();
-        }
-    });
-    if (child_id.has_value()) {
+    if (auto process = process_of_client(connection); process.has_value()) {
+        // NB: Ending the process may remove its record.
+        auto child_id = process->child_id();
+        auto process_type = process->type();
         warnln("Ending a helper process that did not respond in time");
-        (void)Application::process_manager().terminate_child(*child_id, Core::Process::TerminationMode::Forceful);
+        (void)Application::process_manager().terminate_child(child_id, Core::Process::TerminationMode::Forceful);
         if (process_type == ProcessType::VideoDecoderServer)
-            video_decoder_server_was_lost(*child_id);
+            video_decoder_server_was_lost(child_id);
     }
     connection.shutdown();
 }

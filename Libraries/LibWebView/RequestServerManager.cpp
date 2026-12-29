@@ -41,6 +41,9 @@ static constexpr auto cache_eviction_timeout = AK::Duration::from_seconds(10);
 
 static constexpr size_t site_cache_key_size = 32;
 
+static constexpr u32 maximum_losses_at_launch = 3;
+static constexpr auto loss_at_launch_decay_interval = AK::Duration::from_seconds(10);
+
 RequestServerInstance::RequestServerInstance(BrowsingSession& session, Optional<Utf16String> site, ByteString cache_path)
     : m_session(session.make_weak_ptr())
     , m_site(move(site))
@@ -85,7 +88,8 @@ RequestServerManager& RequestServerManager::the()
 }
 
 RequestServerManager::RequestServerManager()
-    : m_maximum_site_instances(Application::request_server_options().maximum_site_request_servers)
+    : m_losses_at_launch(maximum_losses_at_launch, loss_at_launch_decay_interval, AK::Duration::zero())
+    , m_maximum_site_instances(Application::request_server_options().maximum_site_request_servers)
 {
     if (!uses_site_request_servers())
         return;
@@ -163,14 +167,23 @@ ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(Nonnu
 
 ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instance)
 {
+    if (m_losses_at_launch.is_at_maximum(MonotonicTime::now()))
+        return Error::from_string_literal("The last RequestServers ended as they were launched");
+
     // Private sessions keep nothing on disk. Every RequestServer of a session would open the same cache otherwise.
     // A site's responses only pass through the RequestServer with no site on their way to the site's own.
     auto is_private = instance.session()->is_private();
     auto keeps_disk_cache = is_private == IsPrivate::No && (instance.site().has_value() || !uses_site_request_servers());
     auto disk_cache_mode = keeps_disk_cache ? Application::request_server_options().http_disk_cache_mode : HTTPDiskCacheMode::Disabled;
-    auto control_client = TRY(launch_request_server_process(instance.cache_path(), instance.site(), is_private, disk_cache_mode));
+    auto control_client = TRY(launch_request_server_process(instance.cache_path(), is_private, disk_cache_mode));
 
     auto weak_instance = instance.make_weak_ptr();
+    // NB: This does not wait for the process to run. What it is sent until then is handled in order once it does.
+    instance.m_process_has_answered = false;
+    set_up_request_server(*control_client, instance.site(), is_private, [weak_instance, client = control_client.ptr()] {
+        if (auto instance = weak_instance.strong_ref(); instance && instance->m_control_client == client)
+            instance->m_process_has_answered = true;
+    });
     control_client->on_client_disconnected = [weak_instance](int client_id) {
         if (auto instance = weak_instance.strong_ref())
             the().client_disconnected(*instance, client_id);
@@ -196,7 +209,7 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
     Application::the().configure_request_server_control_client(*control_client, instance);
 
     for (auto const& exception : instance.session()->trusted_certificates)
-        (void)send_sync_to_helper<Messages::RequestServerControl::TrustCertificate>(*control_client, exception.host, exception.port, exception.fingerprint, exception.errors, exception.error_details);
+        control_client->async_trust_certificate(exception.host, exception.port, exception.fingerprint, exception.errors, exception.error_details, expect_helper_to_reply(*control_client));
 
     instance.m_control_client = move(control_client);
     // NB: The client that is replaced may not have heard yet that its process went away. Its host lookups end with it.
@@ -294,6 +307,11 @@ void RequestServerManager::did_lose_process(RequestServerInstance& instance)
     auto session = instance.m_session.strong_ref();
     if (!session)
         return;
+
+    if (!instance.m_process_has_answered) {
+        warnln("A RequestServer ended as it was launched");
+        m_losses_at_launch.record_loss(MonotonicTime::now(), m_losses_at_launch.current_epoch());
+    }
 
     // The process took every client with it; nothing will report their disconnection.
     auto lost_client_ids = move(instance.m_client_ids);

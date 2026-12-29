@@ -48,3 +48,30 @@ TEST_CASE(a_request_server_that_cannot_be_replaced_is_retired)
 
     outln("PASS: a RequestServer that cannot be replaced is retired, and the next one asked for is launched");
 }
+
+// Nothing waits for a RequestServer to run, so whoever needs one that can't would otherwise ask for the next forever.
+TEST_CASE(request_servers_that_end_as_they_are_launched_are_not_launched_over_and_over)
+{
+    Test::HeadlessTestEnvironment environment { "TestRequestServerRelaunchFailure"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    auto& manager = WebView::RequestServerManager::the();
+    auto& session = WebView::Application::default_session();
+    auto site_of = [](size_t index) { return Utf16String::formatted("https://site{}.example", index); };
+
+    static constexpr size_t launch_count = 3;
+    for (size_t i = 0; i < launch_count; ++i) {
+        auto instance = TRY_OR_FAIL(manager.instance_for_site(session, site_of(i)));
+        // The event loop has not run since the launch, so the process has not answered anything yet.
+        WebView::Application::process_manager().for_each_process([](WebView::Process& process) {
+            if (process.type() == WebView::ProcessType::RequestServer && process.site_url().has_value())
+                MUST(Core::System::kill(process.pid(), SIGKILL));
+        });
+        EXPECT(Test::spin_until([&] { return instance->is_retired(); }));
+    }
+
+    EXPECT(manager.instance_for_site(session, site_of(launch_count)).is_error());
+    // The one that ran already is still there.
+    EXPECT(!manager.browser_instance(session).is_error());
+}

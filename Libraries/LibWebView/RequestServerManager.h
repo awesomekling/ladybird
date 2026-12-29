@@ -23,6 +23,7 @@
 #include <LibURL/URL.h>
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Forward.h>
+#include <LibWebView/RecentLossCounter.h>
 #include <RequestServer/SiteBinding.h>
 
 namespace RequestServer {
@@ -107,6 +108,8 @@ private:
     HashMap<int, NavigationClient> m_navigation_clients;
     RefPtr<Core::Timer> m_idle_timer;
     bool m_retired { false };
+    // Whether the process has answered anything yet, which one that can't run never does.
+    bool m_process_has_answered { false };
 
     // As last reported by the RequestServer.
     u64 m_disk_cache_size { 0 };
@@ -195,6 +198,9 @@ private:
     static DormantSiteCache measure_site_cache(ByteString const& path);
 
     Vector<NonnullRefPtr<RequestServerInstance>> m_instances;
+    // Processes that ended before they answered anything. After a few of them in a row, no more are launched for a
+    // while, as something keeps them from running, and those that need one would ask for the next over and over.
+    RecentLossCounter m_losses_at_launch;
     size_t m_maximum_site_instances { 0 };
 
     // Only the UI process has this. It names the cache directories of sites, see cache_path_for_site().

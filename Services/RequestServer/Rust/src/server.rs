@@ -644,7 +644,8 @@ impl request_server_control::Handler for Rc<Server> {
     fn trust_certificate(
         &mut self,
         message: control::TrustCertificate,
-    ) -> Result<control::TrustCertificateResponse, Misbehavior> {
+        reply: Reply<control::TrustCertificateResponse>,
+    ) -> Result<(), Misbehavior> {
         add_certificate_exception(
             &String::from_utf8_lossy(&message.host.0),
             message.port,
@@ -652,7 +653,8 @@ impl request_server_control::Handler for Rc<Server> {
             message.errors,
             String::from_utf8_lossy(&message.error_details.0).into_owned(),
         );
-        Ok(control::TrustCertificateResponse)
+        reply.send(control::TrustCertificateResponse);
+        Ok(())
     }
 
     fn designate_request_adopter(
