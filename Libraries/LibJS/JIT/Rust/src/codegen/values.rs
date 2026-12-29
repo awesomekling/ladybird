@@ -80,11 +80,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
         self.branch_on_tag(Condition::NotEqual, value, value::STRING_TAG, scratch, not_string);
         self.emit_unbox_cell(scratch, value);
-        self.masm.load32(
-            scratch,
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
             &Address::new(scratch, self.runtime.layout.primitive_string_length as i32),
+            0,
+            if_true,
         );
-        self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, if_true);
         self.masm.jump(if_false);
         self.masm.bind(not_string);
         // NB: As unsigned numbers, cells are greater than all other values. The doubles that get here are falsy only as

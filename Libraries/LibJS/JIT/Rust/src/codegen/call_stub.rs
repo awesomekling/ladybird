@@ -260,10 +260,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // sloppy ones, like the runtime binds it then, or none.
         let binds_this = self.masm.new_label();
         let bound = self.masm.new_label();
-        self.masm
-            .load64(scratch, &at(template, layout.call_environment_template_binds_this));
-        self.masm
-            .branch_test64(Condition::NonZero, scratch, u64::MAX, binds_this);
+        self.masm.branch64_memory_imm(
+            Condition::NotEqual,
+            &at(template, layout.call_environment_template_binds_this),
+            0,
+            binds_this,
+        );
         self.masm.store_imm64(&prepared_this, value::EMPTY);
         self.masm.jump(bound);
         self.masm.bind(binds_this);
@@ -344,12 +346,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .store32(&new_cell.at(layout.function_environment_outer as i32), scratch);
         // The rest of a function environment, which only some callees need.
         let no_function_fields = self.masm.new_label();
-        self.masm.load64(
-            scratch,
+        self.masm.branch64_memory_imm(
+            Condition::Equal,
             &at(template, layout.call_environment_template_has_function_fields),
+            0,
+            no_function_fields,
         );
-        self.masm
-            .branch_test64(Condition::Zero, scratch, u64::MAX, no_function_fields);
         for index in layout.declarative_environment_words..layout.function_environment_words {
             self.masm.load64(
                 scratch,
@@ -363,9 +365,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             scratch,
         );
         let no_this = self.masm.new_label();
-        self.masm
-            .load64(scratch, &at(template, layout.call_environment_template_binds_this));
-        self.masm.branch_test64(Condition::Zero, scratch, u64::MAX, no_this);
+        self.masm.branch64_memory_imm(
+            Condition::Equal,
+            &at(template, layout.call_environment_template_binds_this),
+            0,
+            no_this,
+        );
         self.masm.load64(scratch, &prepared_this);
         self.masm
             .store64(&new_cell.at(layout.function_environment_this_value as i32), scratch);
@@ -478,11 +483,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_load_class(temp, function_register);
             self.masm
                 .branch64_imm(Condition::NotEqual, temp, layout.bound_function_class as i64, slow);
-            self.masm.load32(
-                temp,
+            self.masm.branch32_memory_imm(
+                Condition::NotEqual,
                 &Address::new(function_register, layout.bound_function_argument_count as i32),
+                0,
+                slow,
             );
-            self.masm.branch32_imm(Condition::NotEqual, temp, 0, slow);
             self.masm.load64(
                 receiver,
                 &Address::new(function_register, layout.bound_function_this as i32),

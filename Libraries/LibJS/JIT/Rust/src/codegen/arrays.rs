@@ -196,7 +196,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         invert: bool,
     ) {
         let shape = self.temp(node, 0);
-        let scratch = self.pinned.scratch;
         let offsets = self.runtime.offsets;
         let layout = self.runtime.layout;
         let other = self.masm.new_label();
@@ -209,9 +208,12 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.runtime.array_prototype.compressed(),
             fail,
         );
-        self.masm
-            .load32(scratch, &Address::new(shape, layout.shape_property_count as i32));
-        self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, fail);
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
+            &Address::new(shape, layout.shape_property_count as i32),
+            0,
+            fail,
+        );
         if !invert {
             self.masm.jump(target);
         }
@@ -324,13 +326,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// Branches to `fail` if the object at `object` has indexed properties
     /// in its own storage.
     pub(super) fn branch_if_indexed_properties(&mut self, object: Gpr, fail: Label) {
-        let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
-        self.masm.load32(
-            scratch,
+        self.masm.branch32_memory_imm(
+            Condition::NotEqual,
             &Address::new(object, layout.object_indexed_array_like_size as i32),
+            0,
+            fail,
         );
-        self.masm.branch_test32(Condition::NonZero, scratch, u32::MAX, fail);
     }
 
     /// `CallArrayPush`: calls `RuntimeInfo::array_push`, which grows the

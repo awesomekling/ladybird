@@ -899,13 +899,9 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm
             .and64_imm(entry, entry, layout.property_lookup_cache_data_pointer_mask);
-        self.masm.load32(
-            shape,
-            &Address::new(entry, layout.property_lookup_cache_megamorphic_vm_cache_lessons as i32),
-        );
-        self.masm.branch32_imm(
+        self.masm.branch32_memory_imm(
             Condition::AboveOrEqual,
-            shape,
+            &Address::new(entry, layout.property_lookup_cache_megamorphic_vm_cache_lessons as i32),
             layout.property_lookup_cache_megamorphic_max_vm_cache_lessons as i32,
             done,
         );

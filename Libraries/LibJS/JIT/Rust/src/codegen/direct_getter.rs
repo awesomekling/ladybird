@@ -132,9 +132,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let done = self.masm.new_label();
         let current = self.masm.new_label();
         if let Some(fixed) = getter.fixed {
-            self.masm.load8(output, &field(fixed.flags));
             self.masm
-                .branch_test32(Condition::NonZero, output, u32::from(fixed.mask), current);
+                .branch_test8_memory(Condition::NonZero, &field(fixed.flags), fixed.mask, current);
         }
 
         self.masm.move_imm64(output, getter.current_generation);
