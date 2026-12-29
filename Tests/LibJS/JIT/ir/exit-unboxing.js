@@ -139,3 +139,23 @@ if (addTwo(box) !== 2147483648) throw new Error("ambiguous overflow");
 // CHECK: [[ORIGINAL:v[0-9]+]] = LoadNamed
 // CHECK: Int32Add ({{v[0-9]+}}, #i32:2) [[[TWO:fs[0-9]+]]]
 // CHECK: [[TWO]]: pc {{[0-9]+}} at {r5=[[ORIGINAL]]}
+
+// The bounds check needs the result of Math.abs on exit. Keep the
+// integer that indexes the array instead of widening it on every trip.
+function sumAtAbsoluteIndices(array, n) {
+    let sum = 0;
+    for (let i = 1 - n; i < n; ++i) sum += array[Math.abs(i)];
+    return sum;
+}
+jit.prepare(sumAtAbsoluteIndices);
+for (let i = 0; i < 16; ++i) sumAtAbsoluteIndices([1, 2, 3], 3);
+jit.compile(sumAtAbsoluteIndices);
+if (sumAtAbsoluteIndices([1, 2, 3], 3) !== 11) throw new Error("wrong sum");
+if (!Number.isNaN(sumAtAbsoluteIndices([1, 2, 3], 4))) throw new Error("wrong index on exit");
+
+// CHECK-FUNCTION: sumAtAbsoluteIndices
+// CHECK-PASS: frame initialization
+// CHECK: [[INDEX:v[0-9]+]]:int32 = Int32Abs
+// CHECK-NOT: Int32ToFloat64 ([[INDEX]])
+// CHECK: CheckBounds ([[INDEX]], {{v[0-9]+}}) [[[BOUNDS:fs[0-9]+]]]
+// CHECK: [[BOUNDS]]: pc {{[0-9]+}} at {r5=[[INDEX]]

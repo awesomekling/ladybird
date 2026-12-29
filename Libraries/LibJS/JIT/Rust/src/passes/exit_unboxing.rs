@@ -22,8 +22,10 @@ use crate::ir::value;
 use ak::Zone;
 use ak::ZoneVec;
 
-fn is_boxing(op: &Op) -> bool {
-    matches!(op, Op::BoxInt32 | Op::BoxFloat64 | Op::BoxBool)
+fn can_unbox_for_exit(op: &Op) -> bool {
+    // Widening a signed int32 to a double is exact. An exit can box
+    // the integer directly, just as BoxFloat64 would.
+    matches!(op, Op::BoxInt32 | Op::BoxFloat64 | Op::BoxBool | Op::Int32ToFloat64)
 }
 
 /// Only one input can make an increment, decrement or absolute value
@@ -92,7 +94,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     let nodes = &graph.nodes;
     for frame_state in &mut graph.frame_states {
         for (_, value) in &mut frame_state.values {
-            if !used[value.index()] && is_boxing(&nodes[value.index()].op) {
+            if !used[value.index()] && can_unbox_for_exit(&nodes[value.index()].op) {
                 *value = nodes[value.index()].inputs[0];
             }
         }
