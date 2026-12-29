@@ -589,6 +589,7 @@ mod macro_assembler {
             "cmp ebx, eax; setl al; movzx eax, al" => |m| m.compare32_set(Condition::LessThan, RAX, RBX, RAX);
             "test eax, eax; sete al; movzx eax, al" => |m| m.compare32_imm_set(Condition::Equal, RAX, RAX, 0);
             "xor eax, eax; ucomisd xmm1, xmm0; seta al" => |m| m.compare_double_set(DoubleCondition::LessThan, RAX, XMM0, XMM1);
+            "xor eax, eax; ucomisd xmm0, xmm1; setne al" => |m| m.compare_double_set(DoubleCondition::NotEqual, RAX, XMM0, XMM1);
             "cmp edi, esi; mov eax, ecx; cmovl eax, edx" => |m| m.select32(Condition::LessThan, RDI, RSI, RAX, RDX, RCX);
             "cmp edi, esi; cmovge edx, ecx" => |m| m.select32(Condition::LessThan, RDI, RSI, RDX, RDX, RCX);
             "call qword ptr [8]" => |m| m.call_absolute(0x1234_5678_9abc);
