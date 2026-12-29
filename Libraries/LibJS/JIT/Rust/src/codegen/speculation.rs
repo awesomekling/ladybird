@@ -12,8 +12,8 @@ use super::Codegen;
 use super::InputValue;
 use crate::asm::Address;
 use crate::asm::Condition;
-use crate::asm::DoubleOperand;
 use crate::asm::Gpr;
+use crate::asm::Int32Operand;
 use crate::asm::Label;
 use crate::asm::PortableMacroAssembler;
 use crate::code::Repr;
@@ -265,35 +265,13 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// The remainder of int32 values, which exits for a zero divisor and a
     /// zero remainder of a negative dividend (-0).
-    ///
-    /// NB: There is no portable integer division here, so the quotient is
-    ///     the truncated double quotient, which is exact for int32 operands:
-    ///     the double division errs by less than 2^-22 / |rhs|, and a
-    ///     quotient that is not an integer is at least 1 / |rhs| away from
-    ///     one.
-    ///
-    /// OPTIMIZATION: Remainders by powers of two (like the sizes of ring
-    ///     buffers and hash tables) can use a mask instead of division.
     fn emit_int32_remainder(&mut self, node: NodeId) {
         let (lhs, output) = (self.input(node, 0), self.output(node));
         let exit = self.exit_site(node);
-        let rhs = self.input_value(node, 1);
-        let done = self.masm.new_short_label();
-        let lhs_number = Self::lowering_fpr(0);
-        let (rhs_number, mask) = match rhs {
+        let rhs = match self.input_value(node, 1) {
             InputValue::Register(rhs) => {
-                let (divide, mask) = (self.masm.new_short_label(), self.masm.new_short_label());
                 self.masm.branch32_imm(Condition::Equal, rhs, 0, exit);
-                // A single set bit includes INT_MIN, which works too: its mask is INT_MAX.
-                self.masm.sub32_imm(output, rhs, 1);
-                self.masm
-                    .branch_test32_register(Condition::NonZero, output, rhs, divide);
-                self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, mask);
-
-                self.masm.bind(divide);
-                let rhs_number = Self::lowering_fpr(1);
-                self.masm.convert_int32_to_double(rhs_number, rhs);
-                (DoubleOperand::Register(rhs_number), Some(mask))
+                Int32Operand::Register(rhs)
             }
             InputValue::Constant(bits) => {
                 let divisor = (bits as u32).cast_signed();
@@ -303,6 +281,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                 }
                 let magnitude = divisor.unsigned_abs();
                 if magnitude.is_power_of_two() {
+                    let done = self.masm.new_short_label();
                     self.masm.and32_imm(output, lhs, magnitude - 1);
                     self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
                     // The mask rounded the quotient down. For negative dividends
@@ -312,30 +291,11 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                     self.masm.bind(done);
                     return;
                 }
-                (DoubleOperand::Constant(f64::from(divisor)), None)
+                Int32Operand::Constant(divisor)
             }
         };
-        self.masm.convert_int32_to_double(lhs_number, lhs);
-        self.masm.div_double(lhs_number, lhs_number, rhs_number);
-        // The quotient can be 2^31 (INT_MIN / -1), but the remainder always
-        // fits in int32, so only the low 32 bits of the product matter.
-        let quotient = self.pinned.scratch;
-        self.masm.truncate_double_to_int64(quotient, lhs_number);
-        match rhs {
-            InputValue::Register(rhs) => self.masm.mul32(quotient, quotient, rhs),
-            InputValue::Constant(bits) => self.masm.mul32_imm(quotient, quotient, bits as u32),
-        }
-        self.masm.sub32(output, lhs, quotient);
-        self.masm.branch32_imm(Condition::NotEqual, output, 0, done);
-        if let Some(mask) = mask {
-            self.masm.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
-            self.masm.jump(exit);
-            self.masm.bind(mask);
-            self.masm.and32(output, lhs, output);
-        } else {
-            self.masm.branch32_imm(Condition::LessThan, lhs, 0, exit);
-        }
-        self.masm.bind(done);
+        let temps = [Self::lowering_fpr(0), Self::lowering_fpr(1)];
+        self.masm.branch_remainder32(output, lhs, rhs, temps, exit);
     }
 
     pub(super) fn emit_int32_compare(&mut self, node: NodeId, comparison: Comparison) {

@@ -38,6 +38,13 @@ pub enum AtomicOperation {
     Exchange,
 }
 
+/// A divisor held in a register or known at compile time.
+#[derive(Debug, Clone, Copy)]
+pub enum Int32Operand {
+    Register(Gpr),
+    Constant(i32),
+}
+
 /// The right operand of double arithmetic and comparisons. Some targets can read a
 /// constant from the pool directly, without a temporary register.
 #[derive(Debug, Clone, Copy)]
@@ -312,6 +319,10 @@ pub trait PortableMacroAssembler: Sized {
     }
     fn mul32(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn mul32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32);
+    /// Signed remainder by a nonzero divisor. Branch to `negative_zero` if
+    /// the remainder is zero and `lhs` is negative. The destination must be
+    /// distinct from both inputs. May clobber `temps`.
+    fn branch_remainder32(&mut self, dst: Gpr, lhs: Gpr, rhs: Int32Operand, temps: [Fpr; 2], negative_zero: Label);
     fn mul64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr);
     fn neg32(&mut self, dst: Gpr, src: Gpr);
     /// The absolute value of `src`. Branches to `overflow` on i32::MIN,

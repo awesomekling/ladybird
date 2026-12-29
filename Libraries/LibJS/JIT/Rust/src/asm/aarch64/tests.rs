@@ -777,6 +777,7 @@ mod macro_assembler {
     use super::super::super::DoubleCondition;
     use super::super::super::FprSet;
     use super::super::super::GprSet;
+    use super::super::super::Int32Operand;
     use super::super::super::PortableMacroAssembler;
     use super::super::super::Scale;
     use super::super::macro_assembler::HAS_JSCVT;
@@ -928,6 +929,12 @@ mod macro_assembler {
         }
         assert_encodings!(MacroAssembler, disassembler::aarch64, {
             "cbz w0, 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch32_imm(Condition::Equal, X0, 0, l));
+            "sdiv w17, w1, w2; msub w0, w17, w2, w1; cbnz w0, 0x10; tbnz w1, #0x1f, 0x0" => |m| {
+                backward!(m, |m: &mut MacroAssembler, l| m.branch_remainder32(X0, X1, Int32Operand::Register(X2), [D0, D1], l))
+            };
+            "mov w0, #0x7; sdiv w17, w1, w0; msub w0, w17, w0, w1; cbnz w0, 0x14; tbnz w1, #0x1f, 0x0" => |m| {
+                backward!(m, |m: &mut MacroAssembler, l| m.branch_remainder32(X0, X1, Int32Operand::Constant(7), [D0, D1], l))
+            };
             "mov w17, #0xfffa; cmp x17, x0, lsr #0x30; b.ne 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_high16(Condition::NotEqual, X0, 0xfffa, X0, l));
             "mov w17, #0x7ffa0000; cmp x17, x0, lsr #0x20; b.eq 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch_high32(Condition::Equal, X0, 0x7ffa_0000, X0, l));
             "cmn x0, #0x1; b.lt 0x0" => |m| backward!(m, |m: &mut MacroAssembler, l| m.branch64_imm(Condition::LessThan, X0, -1, l));

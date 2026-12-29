@@ -17,6 +17,7 @@ use super::super::Fpr;
 use super::super::FprSet;
 use super::super::Gpr;
 use super::super::GprSet;
+use super::super::Int32Operand;
 use super::super::JumpPatch;
 use super::super::Label;
 use super::super::MachineFrame;
@@ -918,6 +919,47 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
 
     fn mul32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32) {
         self.assembler.imul_rri(W32, dst, lhs, imm as i32);
+    }
+
+    fn branch_remainder32(&mut self, dst: Gpr, lhs: Gpr, rhs: Int32Operand, temps: [Fpr; 2], negative_zero: Label) {
+        let [lhs_number, rhs_number] = temps;
+        let done = self.new_short_label();
+        let (rhs_number, mask) = match rhs {
+            Int32Operand::Register(rhs) => {
+                let (divide, mask) = (self.new_short_label(), self.new_short_label());
+                // For a power of two and a nonnegative dividend, avoid division.
+                // A single set bit includes INT_MIN, whose mask is INT_MAX.
+                self.sub32_imm(dst, rhs, 1);
+                self.branch_test32_register(Condition::NonZero, dst, rhs, divide);
+                self.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, mask);
+                self.bind(divide);
+                self.convert_int32_to_double(rhs_number, rhs);
+                (DoubleOperand::Register(rhs_number), Some(mask))
+            }
+            Int32Operand::Constant(divisor) => (DoubleOperand::Constant(f64::from(divisor)), None),
+        };
+        // Truncating the double quotient is exact for int32 operands: division errs by less
+        // than 2^-22 / |rhs|, and a non-integer quotient is at least 1 / |rhs| from an integer.
+        self.convert_int32_to_double(lhs_number, lhs);
+        self.div_double(lhs_number, lhs_number, rhs_number);
+        // The quotient can be 2^31 (INT_MIN / -1), but only the low 32 bits of the product matter.
+        self.assembler.cvttsd2si(W64, SCRATCH, lhs_number);
+        match rhs {
+            Int32Operand::Register(rhs) => self.assembler.imul_rr(W32, SCRATCH, rhs),
+            Int32Operand::Constant(divisor) => self.assembler.imul_rri(W32, SCRATCH, SCRATCH, divisor),
+        }
+        self.assembler.mov_rr(W32, dst, lhs);
+        self.assembler.sub_rr(W32, dst, SCRATCH);
+        self.assembler.jcc(Cond::NotEqual, done);
+        if let Some(mask) = mask {
+            self.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
+            self.jump(negative_zero);
+            self.bind(mask);
+            self.and32(dst, lhs, dst);
+        } else {
+            self.branch32_imm(Condition::LessThan, lhs, 0, negative_zero);
+        }
+        self.bind(done);
     }
 
     fn mul64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr) {

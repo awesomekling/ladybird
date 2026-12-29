@@ -19,6 +19,7 @@ use super::super::Gpr;
 use super::super::GprSet;
 use super::super::Index;
 use super::super::IndexWidth;
+use super::super::Int32Operand;
 use super::super::JumpPatch;
 use super::super::Label;
 use super::super::MachineFrame;
@@ -1030,6 +1031,24 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             self.mov_imm(W32, VALUE_SCRATCH, u64::from(imm));
             self.assembler.mul(W32, dst, lhs, VALUE_SCRATCH);
         }
+    }
+
+    fn branch_remainder32(&mut self, dst: Gpr, lhs: Gpr, rhs: Int32Operand, _temps: [Fpr; 2], negative_zero: Label) {
+        let rhs = match rhs {
+            Int32Operand::Register(rhs) => rhs,
+            Int32Operand::Constant(divisor) => {
+                self.move_imm32(dst, divisor.cast_unsigned());
+                dst
+            }
+        };
+        // SDIV wraps INT_MIN / -1. The low 32 bits of the product still
+        // give a zero remainder, which the check below treats as -0.
+        self.assembler.sdiv(W32, VALUE_SCRATCH, lhs, rhs);
+        self.assembler.msub(W32, dst, VALUE_SCRATCH, rhs, lhs);
+        let done = self.new_short_label();
+        self.branch32_imm(Condition::NotEqual, dst, 0, done);
+        self.branch32_imm(Condition::LessThan, lhs, 0, negative_zero);
+        self.bind(done);
     }
 
     fn mul64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr) {
