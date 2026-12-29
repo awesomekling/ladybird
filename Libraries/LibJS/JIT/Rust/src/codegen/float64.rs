@@ -39,19 +39,16 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// `CheckNumber`: the double of a tagged number, which exits for other
     /// values.
     pub(in crate::codegen) fn emit_check_number(&mut self, node: NodeId) {
-        let exit = self.exit_site(node);
-        let (input, output, scratch) = (self.input(node, 0), self.float_output(node), self.pinned.scratch);
-        let (not_int32, done) = (self.masm.new_label(), self.masm.new_label());
-        // NB: Every value but the doubles is a NaN as a double, and only one NaN is a value itself. Doubles come first,
-        //     with a single taken branch, since most numbers that are not known to be int32 are doubles.
+        let (input, output) = (self.input(node, 0), self.float_output(node));
+        let (other, done) = (self.masm.new_label(), self.masm.new_label());
+        // Every non-double is a NaN as a double. Ordered doubles skip the int32 conversion,
+        // int32 values fall through it, and only the other NaNs need the deferred check.
         self.masm.move_gpr_to_double(output, input);
         self.masm.branch_double(DoubleCondition::Ordered, output, output, done);
-        self.branch_on_tag(Condition::NotEqual, input, value::INT32_TAG, scratch, not_int32);
+        self.branch_on_tag(Condition::NotEqual, input, value::INT32_TAG, self.pinned.scratch, other);
         self.masm.convert_int32_to_double(output, input);
-        self.masm.jump(done);
-        self.masm.bind(not_int32);
-        self.branch_on_tag(Condition::NotEqual, input, value::BASE_TAG, scratch, exit);
         self.masm.bind(done);
+        self.deferred_number_conversions.push((node, other, done));
     }
 
     /// Jumps to `yes` if the tagged `value` is a double, falling through
@@ -255,28 +252,43 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
         let large = self.masm.new_label();
         if self.masm.branch_double_to_int32_modular(output, input, large) {
-            self.deferred_large_conversions.push((node, large, done));
+            self.deferred_number_conversions.push((node, large, done));
         }
         self.masm.bind(done);
     }
 
-    /// The conversions of doubles out of the int64 range, for which x - floor(x
-    /// / 2^32) * 2^32 is exact (they are integers, and every step is), and in
-    /// [0, 2^32). NaN and infinities truncate to a number whose low half is 0.
-    pub(in crate::codegen) fn emit_deferred_large_conversions(&mut self) {
-        for (node, large, done) in self.deferred_large_conversions.take() {
+    pub(in crate::codegen) fn emit_deferred_number_conversions(&mut self) {
+        for (node, slow, done) in self.deferred_number_conversions.take() {
             self.annotate(CodeAnnotation::Deferred(node));
-            self.masm.bind(large);
-            let (input, output) = (self.number_to_int32_input(node), self.output(node));
-            let multiple = Self::lowering_fpr(0);
-            self.masm.mul_double(multiple, input, 2f64.powi(-32));
-            self.masm.floor_double(multiple, multiple);
-            self.masm.mul_double(multiple, multiple, 2f64.powi(32));
-            self.masm.sub_double(multiple, input, multiple);
-            self.masm.truncate_double_to_int64(output, multiple);
-            self.masm.move32(output, output);
+            self.masm.bind(slow);
+            if self.graph.node(node).op == Op::CheckNumber {
+                // The only NaN that is a number is already in the output.
+                let exit = self.exit_site(node);
+                self.masm.branch64_imm(
+                    Condition::NotEqual,
+                    self.input(node, 0),
+                    value::CANONICAL_NAN as i64,
+                    exit,
+                );
+            } else {
+                self.emit_large_conversion(node);
+            }
             self.masm.jump(done);
         }
+    }
+
+    /// Converts a double out of the int64 range, for which x - floor(x / 2^32) * 2^32
+    /// is exact (it is an integer, and every step is), and in [0, 2^32). NaN and
+    /// infinities truncate to a number whose low half is 0.
+    fn emit_large_conversion(&mut self, node: NodeId) {
+        let (input, output) = (self.number_to_int32_input(node), self.output(node));
+        let multiple = Self::lowering_fpr(0);
+        self.masm.mul_double(multiple, input, 2f64.powi(-32));
+        self.masm.floor_double(multiple, multiple);
+        self.masm.mul_double(multiple, multiple, 2f64.powi(32));
+        self.masm.sub_double(multiple, input, multiple);
+        self.masm.truncate_double_to_int64(output, multiple);
+        self.masm.move32(output, output);
     }
 
     /// ToUint8Clamp ( argument ), https://tc39.es/ecma262/#sec-touint8clamp

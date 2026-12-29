@@ -397,7 +397,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_storage_growths: ZoneVec<'a, named_storage::DeferredStorageGrowth>,
     deferred_equality_calls: ZoneVec<'a, (NodeId, Label, ComparisonUse)>,
     deferred_hole_checks: ZoneVec<'a, (NodeId, NodeId, Label)>,
-    deferred_large_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
+    deferred_number_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
     /// `InitializeNamed` nodes whose constant the allocation of their object
     /// stored already.
     absorbed_initializations: ZoneVec<'a, NodeId>,
@@ -580,7 +580,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_storage_growths: ZoneVec::new_in(work),
         deferred_equality_calls: ZoneVec::new_in(work),
         deferred_hole_checks: ZoneVec::new_in(work),
-        deferred_large_conversions: ZoneVec::new_in(work),
+        deferred_number_conversions: ZoneVec::new_in(work),
         absorbed_initializations: ZoneVec::new_in(work),
         inline_initializations: ZoneSet::new_in(work),
         leave_arguments: ZoneVec::new_in(work),
