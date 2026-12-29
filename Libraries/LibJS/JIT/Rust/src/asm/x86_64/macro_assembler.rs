@@ -409,8 +409,8 @@ impl MacroAssembler<'_> {
         // UCOMISD sets ZF for unordered operands too. A single JNE takes
         // the common path where MINSD and MAXSD already have JS semantics.
         self.assembler.ucomisd(lhs, rhs);
-        self.assembler.jcc(Cond::NotEqual, differ);
-        self.assembler.jcc(Cond::Parity, unordered);
+        self.assembler.jcc_short(Cond::NotEqual, differ);
+        self.assembler.jcc_short(Cond::Parity, unordered);
         // Keep the other operand intact if the destination aliases the right input.
         let (first, second) = if dst == rhs { (rhs, lhs) } else { (lhs, rhs) };
         self.move_double(dst, first);
@@ -418,11 +418,11 @@ impl MacroAssembler<'_> {
             Extreme::Min => self.assembler.orpd(dst, second),
             Extreme::Max => self.assembler.andpd(dst, second),
         }
-        self.assembler.jmp(done);
+        self.assembler.jmp_short(done);
         self.assembler.bind(unordered);
         self.assembler
             .vfloat_rrr(FloatOp::Add, Precision::Double, dst, first, second);
-        self.assembler.jmp(done);
+        self.assembler.jmp_short(done);
         self.assembler.bind(differ);
         let op = match extreme {
             Extreme::Min => FloatOp::Min,
@@ -1506,7 +1506,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         let done = self.assembler.new_label();
         self.branch_group(|m| {
             m.assembler.test_rr(W32, dst, dst);
-            m.assembler.jcc(Cond::NotEqual, done);
+            m.assembler.jcc_short(Cond::NotEqual, done);
         });
         self.assembler.movmskpd(SCRATCH, src);
         self.branch_group(|m| {
@@ -1538,7 +1538,7 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
             DoubleFlags::Both(first, second) => {
                 let skip = self.assembler.new_label();
                 self.compare_doubles(false, lhs, rhs);
-                self.assembler.jcc(second.invert(), skip);
+                self.assembler.jcc_short(second.invert(), skip);
                 self.assembler.jcc(first, target);
                 self.assembler.bind(skip);
             }

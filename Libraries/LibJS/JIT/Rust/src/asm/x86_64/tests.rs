@@ -330,13 +330,33 @@ fn layout(code: &[u8]) -> Vec<(usize, String)> {
 fn branches_stay_within_32_byte_windows() {
     // A branch that would cross the end of a 32-byte window, or end at it, starts the next one.
     type Emit = fn(&mut Assembler);
-    let cases: [(usize, Emit, &str, usize); 6] = [
+    let cases: [(usize, Emit, &str, usize); 8] = [
         (29, |a| a.jmp_r(RAX), "jmp rax", 29),
         (30, |a| a.jmp_r(RAX), "jmp rax", 32),
         (30, |a| a.ret(), "ret", 30),
         (31, |a| a.ret(), "ret", 32),
         (26, |a| a.call_m(&base(RAX, 8)), "call qword ptr [rax+8]", 26),
         (30, |a| a.call_m(&base(RAX, 8)), "call qword ptr [rax+8]", 32),
+        (
+            30,
+            |a| {
+                let label = a.new_label();
+                a.bind(label);
+                a.jmp_short(label);
+            },
+            "jmp short 0x1e",
+            32,
+        ),
+        (
+            31,
+            |a| {
+                let label = a.new_label();
+                a.bind(label);
+                a.jcc_short(Cond::Equal, label);
+            },
+            "je short 0x1f",
+            32,
+        ),
     ];
     for (offset, emit, text, start) in cases {
         let code = bytes(|a| {
@@ -644,7 +664,7 @@ mod macro_assembler {
                 m.bind(label);
                 m.branch64_imm(Condition::Equal, RAX, 0, label);
             };
-            "ucomisd xmm0, xmm1; jp 0xc; je short 0" => |m| {
+            "ucomisd xmm0, xmm1; jp short 8; je short 0" => |m| {
                 let label = m.new_label();
                 m.bind(label);
                 m.branch_double(DoubleCondition::Equal, XMM0, XMM1, label);

@@ -1036,7 +1036,7 @@ impl<'a> Assembler<'a> {
 
     /// `jcc rel8 label`. Fails at bind or finish time if out of range.
     pub fn jcc_short(&mut self, cond: Cond, label: Label) {
-        self.emit_rel8(label, 0x70 | cond as u8);
+        self.branch_group(|a| a.emit_rel8(label, 0x70 | cond as u8));
     }
 
     /// `jmp label`, rel8 when the label is bound and in range, rel32 otherwise.
@@ -1059,7 +1059,7 @@ impl<'a> Assembler<'a> {
 
     /// `jmp rel8 label`. Fails at bind or finish time if out of range.
     pub fn jmp_short(&mut self, label: Label) {
-        self.emit_rel8(label, 0xeb);
+        self.branch_group(|a| a.emit_rel8(label, 0xeb));
     }
 
     /// `call label` (rel32).
