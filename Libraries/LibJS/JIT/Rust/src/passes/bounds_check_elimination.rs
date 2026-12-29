@@ -129,6 +129,16 @@ fn fixed_range(op: &Op) -> Option<Range> {
     })
 }
 
+/// A loop accessing a fixed number of elements from a variable byte offset.
+struct LoopAccess {
+    header: BlockId,
+    check: NodeId,
+    base: NodeId,
+    shift: NodeId,
+    counter: NodeId,
+    limit: i32,
+}
+
 struct Counter {
     step: i64,
     exits_on_overflow: bool,
@@ -276,6 +286,20 @@ impl Ranges<'_, '_> {
         }
     }
 
+    /// The input to a left shift by the given effective amount.
+    fn shifted_input(&self, scaled: NodeId, amount: i64) -> Option<NodeId> {
+        let node = self.graph.node(scaled);
+        match node.op {
+            Op::Int32Binary {
+                op: BinaryOp::LeftShift,
+            }
+            | Op::Int32WrappingBinary {
+                op: BinaryOp::LeftShift,
+            } if self.constant(node.inputs[1])? & 31 == amount => Some(node.inputs[0]),
+            _ => None,
+        }
+    }
+
     /// For `((x << k) + c) >> k` and `(x << k) >> k` where nothing can
     /// overflow and `c` is a multiple of 2^k: `x` and `c >> k`, which it is.
     fn unscaled(&mut self, shift: NodeId) -> Option<(NodeId, i64)> {
@@ -291,23 +315,12 @@ impl Ranges<'_, '_> {
         if offset % (1 << amount) != 0 {
             return None;
         }
-        let scaled_node = self.graph.node(scaled);
-        let is_left_shift = matches!(
-            scaled_node.op,
-            Op::Int32Binary {
-                op: BinaryOp::LeftShift
-            } | Op::Int32WrappingBinary {
-                op: BinaryOp::LeftShift
-            }
-        );
-        if !is_left_shift || self.constant(scaled_node.inputs[1])? & 31 != amount {
-            return None;
-        }
+        let input = self.shifted_input(scaled, amount)?;
         // NB: Known ranges of the shifted value and the sum mean neither
         //     overflowed.
         self.of(scaled)?;
         self.of(node.inputs[0])?;
-        Some((scaled_node.inputs[0], offset >> amount))
+        Some((input, offset >> amount))
     }
 
     /// Split an in-bounds index into a zero-extended base and a byte offset.
@@ -326,6 +339,53 @@ impl Ranges<'_, '_> {
             return None;
         }
         Some((base, i32::try_from(offset * i64::from(size)).ok()?))
+    }
+
+    /// For `(base + (i << k)) >> k`, checking that `base >> k` is
+    /// unsigned below `count - max(i)` covers every iteration. Even
+    /// for unaligned bases the byte sum is then in `[0, count * 2^k)`,
+    /// so neither the shift nor the addition can overflow int32.
+    fn loop_access(&mut self, header: BlockId, check: NodeId, count: i64) -> Option<LoopAccess> {
+        let graph = self.graph;
+        let index = graph.node(graph.node(check).inputs[0]);
+        if !matches!(
+            index.op,
+            Op::Int32Binary {
+                op: BinaryOp::RightShift
+            }
+        ) {
+            return None;
+        }
+        let shift = graph.unrefined(index.inputs[1]);
+        let amount = self.constant(shift)? & 31;
+        let sum = graph.node(index.inputs[0]);
+        if count <= 0 || count << amount > 1 << 31 || !matches!(sum.op, Op::Int32WrappingBinary { op: BinaryOp::Add }) {
+            return None;
+        }
+        let base = sum.inputs[0];
+        let counter = self.shifted_input(sum.inputs[1], amount)?;
+        if self.phi_blocks.get(&counter) != Some(&header) {
+            return None;
+        }
+        self.counter(counter)?;
+        let range = self.of(counter)?;
+        if range.min < 0 || range.max >= count {
+            return None;
+        }
+        let entry = graph.block(header).predecessors[0];
+        if *graph.successors(entry) != [header]
+            || !(self.phi_blocks.get(&base) == Some(&entry) || graph.block(entry).body.contains(&base))
+        {
+            return None;
+        }
+        Some(LoopAccess {
+            header,
+            check,
+            base,
+            shift,
+            counter,
+            limit: (count - range.max) as i32,
+        })
     }
 
     /// Whether `predecessor` reaches `block` over a back edge.
@@ -443,22 +503,27 @@ impl Ranges<'_, '_> {
         }
         None
     }
+}
 
-    /// Walk back from all simplified operations to the entering counters
-    /// whose ranges we assumed. These are the only counters that need guards.
-    fn dependencies<'w>(&self, pending: &mut ZoneVec<NodeId>, work: &'w Zone) -> ZoneBitSet<'w> {
-        let mut visited = ZoneBitSet::new_in(self.graph.nodes.len(), work);
-        while let Some(value) = pending.pop() {
-            if visited.contains(value.index()) {
-                continue;
-            }
-            visited.insert(value.index());
-            if !self.assumed.contains_key(&value) {
-                pending.extend(self.graph.node(value).inputs.iter().copied());
-            }
+/// Walk back from all simplified operations to the entering counters
+/// whose ranges we assumed. These are the only counters that need guards.
+fn dependencies<'w>(
+    graph: &Graph,
+    assumed: &ZoneMap<NodeId, Range>,
+    pending: &mut ZoneVec<NodeId>,
+    work: &'w Zone,
+) -> ZoneBitSet<'w> {
+    let mut visited = ZoneBitSet::new_in(graph.nodes.len(), work);
+    while let Some(value) = pending.pop() {
+        if visited.contains(value.index()) {
+            continue;
         }
-        visited
+        visited.insert(value.index());
+        if !assumed.contains_key(&value) {
+            pending.extend(graph.node(value).inputs.iter().copied());
+        }
     }
+    visited
 }
 
 /// Split an index of the form x + k or x - k into the base and the
@@ -795,6 +860,49 @@ fn reduce_arithmetic(
     None
 }
 
+/// Checks arrive in block order. Share one exit state per preheader.
+fn hoist_loop_checks(graph: &mut Graph, loops: &[LoopAccess], guard_roots: &mut ZoneVec<NodeId>, work: &Zone) {
+    for group in loops.chunk_by(|a, b| a.header == b.header) {
+        let header = group[0].header;
+        let entry = graph.block(header).predecessors[0];
+        let Some(frame) = super::edit::frame_state_entering(graph, header, entry, work) else {
+            continue;
+        };
+        if graph
+            .exit_sites
+            .contains(&(frame.executable, frame.pc, ExitKind::Hoisted))
+        {
+            continue;
+        }
+        let state = graph.add_frame_state(frame);
+        for access in group {
+            let shifted = graph.add(
+                Op::Int32Binary {
+                    op: BinaryOp::RightShift,
+                },
+                &[access.base, access.shift],
+                Some(Repr::Int32),
+            );
+            let bound = graph.typed_constant(access.limit as u64, Repr::Int32);
+            let guard = graph.add_node(Node {
+                op: Op::CheckBounds,
+                inputs: graph.list(&[shifted, bound]),
+                repr: Some(Repr::Int32),
+                frame_state: Some(state),
+            });
+            graph.speculatively_hoisted.push(guard);
+            graph.blocks[entry.index()].body.extend_from_slice(&[shifted, guard]);
+
+            // The checked index is (base >> k) + i on every iteration.
+            guard_roots.push(access.counter);
+            let sum = &mut graph.nodes[access.check.index()];
+            sum.op = Op::Int32WrappingBinary { op: BinaryOp::Add };
+            sum.inputs.assign(&[guard, access.counter]);
+            sum.frame_state = None;
+        }
+    }
+}
+
 pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut phi_blocks = ZoneMap::new_in(work);
     let mut checks = ZoneVec::new_in(work);
@@ -864,7 +972,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         }
                     } else {
                         last_check = (count > 0).then_some((node, input, count));
-                        checks.push((node, None));
+                        checks.push((node, block_id, None));
                     }
                 } else if check.op == Op::CheckBounds
                     && matches!(graph.node(limit).op, Op::Uint32Min | Op::LoadTypedArrayLength)
@@ -952,7 +1060,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         && let Ok(bytes) = i32::try_from(offset * i64::from(element.size()))
                     {
                         graph.nodes[node.index()].fold_element_offset(base, ElementOffset::IndexPlusBytes(bytes));
-                    } else if let Some((last, access)) = checks.last_mut()
+                    } else if let Some((last, _, access)) = checks.last_mut()
                         && *last == index
                     {
                         // Most accesses use the preceding check. Remember
@@ -993,12 +1101,18 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     };
     let implied = passing.len();
     let mut offsets = ZoneVec::new_in(work);
-    for &(check, access) in &checks {
+    let mut loops = ZoneVec::new_in(work);
+    for &(check, block, access) in &checks {
         let node = graph.node(check);
         let (Some(count), Some(index)) = (ranges.constant(node.inputs[1]), ranges.of(node.inputs[0])) else {
             continue;
         };
         if index.min < 0 || index.max >= count {
+            if graph.block(block).is_loop_header
+                && let Some(access) = ranges.loop_access(block, check, count)
+            {
+                loops.push(access);
+            }
             continue;
         }
         passing.push(check);
@@ -1070,15 +1184,16 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             guard_roots.truncate(start);
         }
     }
-    if passing.is_empty() && scaled.is_empty() && reduced.is_empty() {
+    if passing.is_empty() && scaled.is_empty() && reduced.is_empty() && loops.is_empty() {
         return;
     }
+    hoist_loop_checks(graph, &loops, &mut guard_roots, work);
     let mut guards = ZoneVec::new_in(work);
     if !entering.is_empty() {
         guard_roots.extend(passing[implied..].iter().map(|check| graph.node(*check).inputs[0]));
         guard_roots.extend(scaled[from_checks..].iter().map(|(shift, ..)| *shift));
         guard_roots.extend(reduced.iter().map(|(node, _)| *node));
-        let used = ranges.dependencies(&mut guard_roots, work);
+        let used = dependencies(graph, &entering, &mut guard_roots, work);
         guards.extend(
             entering
                 .iter()

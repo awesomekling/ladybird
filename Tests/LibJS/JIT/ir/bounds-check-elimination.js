@@ -256,3 +256,54 @@ if (lastCounter(0) !== 0 || data[16] !== 8 || lastCounter(1) !== undefined || da
 // CHECK: LoadElementAt TypedArray(Int32)
 // CHECK-NOT: CheckBounds
 // CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(32)
+
+// An unaligned base can still reach the last word. On a failed entry
+// check the interpreter must run the whole loop, including partial stores.
+const words = new Int32Array(64);
+function storeWords(base) {
+    let i = 0;
+    do {
+        words[(base + (i << 2)) >> 2] = i + 1;
+        i = (i + 1) | 0;
+    } while (i !== 8);
+}
+
+jit.prepare(storeWords);
+for (let i = 0; i < 10; ++i) storeWords(i);
+jit.compile(storeWords);
+storeWords(227);
+if (words[56] !== 1 || words[63] !== 8) throw new Error("unaligned base");
+storeWords(228);
+if (words[57] !== 1 || words[63] !== 7) throw new Error("partial store at end");
+storeWords(-1);
+if (words[0] !== 2 || words[6] !== 8) throw new Error("partial store at start");
+
+// CHECK-FUNCTION: storeWords
+// CHECK-PASS: bounds check elimination
+// CHECK: [[BASE:v[0-9]+]]:int32 = Int32RightShift ({{v[0-9]+}}, #i32:2)
+// CHECK: [[CHECKED:v[0-9]+]]:int32 = CheckBounds ([[BASE]], #i32:57)
+// CHECK: loop:
+// CHECK-NOT: CheckBounds
+// CHECK: [[INDEX:v[0-9]+]]:int32 = Int32WrappingAdd ([[CHECKED]],
+// CHECK: StoreElementAt TypedArray(Int32) ({{v[0-9]+}}, [[INDEX]],
+
+// The base and the shifted counter can each fit but their sum can wrap.
+function wrappingIndex(base) {
+    let i = 0;
+    do {
+        words[(base + (i << 26)) >> 26] = i + 1;
+        i = (i + 1) | 0;
+    } while (i !== 8);
+}
+
+jit.prepare(wrappingIndex);
+for (let i = 0; i < 10; ++i) wrappingIndex(i);
+jit.compile(wrappingIndex);
+wrappingIndex(30 << 26);
+if (words[31] !== 2 || words[32] !== 0) throw new Error("wrapped byte index");
+
+// CHECK-FUNCTION: wrappingIndex
+// CHECK-PASS: bounds check elimination
+// CHECK: loop:
+// CHECK: [[WRAPPED:v[0-9]+]]:int32 = Int32RightShift ({{v[0-9]+}}, #i32:26)
+// CHECK: CheckBounds ([[WRAPPED]], #i32:64)
