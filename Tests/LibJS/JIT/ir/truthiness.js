@@ -58,3 +58,20 @@ for (let i = 0; i < doubles.length; ++i) {
 // CHECK: [[DOUBLE:v\d+]]:float64 = LoadElementAt TypedArray(Float64)
 // CHECK-NOT: BoxFloat64
 // CHECK: BranchFloat64Truthy ([[DOUBLE]])
+
+// The first branch decides the last one on the same value.
+function repeated(x, y) {
+    if (!x) return 7;
+    if (y) return x ? 13 : 17;
+    return 42;
+}
+jit.prepare(repeated);
+for (let i = 0; i < 20; ++i) repeated(mixed[i % mixed.length], i & 1);
+jit.compile(repeated);
+if (repeated(0n, 1) !== 7 || repeated(Symbol(), 1) !== 13 || repeated("x", 0) !== 42) throw new Error("wrong branch");
+
+// CHECK-FUNCTION: repeated
+// CHECK-PASS: check elimination
+// CHECK: BranchTruthy ([[X:v\d+]])
+// CHECK: BranchTruthy
+// CHECK-NOT: BranchTruthy ([[X]])
