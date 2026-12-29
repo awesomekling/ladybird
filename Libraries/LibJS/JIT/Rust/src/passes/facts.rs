@@ -447,11 +447,12 @@ impl Kinds {
     const DOUBLE: Self = Self(1 << 1);
     const STRING: Self = Self(1 << 2);
     const OBJECT: Self = Self(1 << 3);
-    /// Every other kind of value: `undefined`, `null`, symbols and big
-    /// integers.
+    /// Symbols, BigInts and the empty value.
     const OTHER: Self = Self(1 << 4);
     const BOOLEAN: Self = Self(1 << 5);
-    const ALL: Self = Self((1 << 6) - 1);
+    const UNDEFINED: Self = Self(1 << 6);
+    const NULL: Self = Self(1 << 7);
+    const ALL: Self = Self(u8::MAX);
     const NUMBER: Self = Self(Self::INT32.0 | Self::DOUBLE.0);
 
     fn of(kind: ValueKind) -> Self {
@@ -486,12 +487,13 @@ impl Kinds {
             BranchCondition::Int32Value => exactly(Self::INT32),
             BranchCondition::Int32OrBoolean => exactly(Self(Self::INT32.0 | Self::BOOLEAN.0)),
             BranchCondition::Double => exactly(Self::DOUBLE),
+            // These test the actual tags. Loose equality handles document.all separately.
+            BranchCondition::Nullish => exactly(Self(Self::NULL.0 | Self::UNDEFINED.0)),
+            BranchCondition::Undefined => exactly(Self::UNDEFINED),
             // NB: These also depend on more than the kind: values of the
             //     kind may fail them.
             BranchCondition::NonNegativeInt32 => Some((Self::INT32, Self::ALL)),
             BranchCondition::ElementsKind(_) => Some((Self::OBJECT, Self::ALL)),
-            // These test the actual tags. Loose equality handles document.all separately.
-            BranchCondition::Nullish | BranchCondition::Undefined => Some((Self::OTHER, Self::ALL)),
             _ => None,
         }
     }
@@ -782,7 +784,7 @@ impl<'w> Facts<'w> {
         self.kinds.get(&value)?.kind()
     }
 
-    /// The empty value, like undefined, belongs to `Kinds::OTHER`.
+    /// The empty value belongs to `Kinds::OTHER`.
     pub fn is_non_empty(&self, value: NodeId) -> bool {
         self.kinds(value).intersect(Kinds::OTHER) == Kinds(0)
     }
@@ -1476,6 +1478,15 @@ mod tests {
         facts.set_failed(other, BranchCondition::String);
         assert_eq!(facts.decides(&graph, other, BranchCondition::String), Some(false));
         assert_eq!(facts.value_kind(other), None);
+        facts.set_failed(other, BranchCondition::Nullish);
+        assert_eq!(facts.decides(&graph, other, BranchCondition::Undefined), Some(false));
+        assert!(!facts.is_non_empty(other));
+        let nullish = NodeId(0);
+        facts.set_passed(nullish, BranchCondition::Nullish);
+        assert!(facts.is_non_empty(nullish));
+        assert_eq!(facts.decides(&graph, nullish, BranchCondition::Undefined), None);
+        facts.set_failed(nullish, BranchCondition::Undefined);
+        assert_eq!(facts.decides(&graph, nullish, BranchCondition::Nullish), Some(true));
         // Values whose condition depends on more than their kind are not
         // known to pass it.
         facts.set_passed(other, BranchCondition::NonNegativeInt32);
