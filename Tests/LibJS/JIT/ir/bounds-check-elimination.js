@@ -234,3 +234,25 @@ if (
 // CHECK-FUNCTION: nextGroup
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32Add
+
+// The counter can reach 13 on the final, failed test. The loop's store
+// is in bounds, but the load after the loop still needs its check.
+const data = new Int32Array(64);
+function lastCounter(start) {
+    let i = start & 1;
+    for (; i < 10; i += 4) data[i + 8] = i;
+    return data[i + 51];
+}
+jit.prepare(lastCounter);
+for (let k = 0; k < 10; ++k) lastCounter(0);
+jit.compile(lastCounter);
+if (lastCounter(0) !== 0 || data[16] !== 8 || lastCounter(1) !== undefined || data[17] !== 9)
+    throw new Error("wrong final counter");
+
+// CHECK-FUNCTION: lastCounter
+// CHECK-PASS: bounds check elimination
+// CHECK: loop:
+// CHECK: CheckBounds ({{v[0-9]+}}, #i32:64)
+// CHECK: LoadElementAt TypedArray(Int32)
+// CHECK-NOT: CheckBounds
+// CHECK: StoreElementAtOffset TypedArray(Int32) IndexPlusBytes(32)

@@ -372,7 +372,7 @@ impl Ranges<'_, '_> {
         }
         let (step, exits_on_overflow) = self.graph.int32_step(phi, inputs[1])?;
         let bound = if step > 0 {
-            self.back_edge_condition(predecessors[1], self.graph.unrefined(inputs[1]))
+            self.back_edge_condition(predecessors[1], phi, self.graph.unrefined(inputs[1]), step)
         } else {
             None
         };
@@ -423,8 +423,8 @@ impl Ranges<'_, '_> {
 
     /// The comparison and constant bound of the grown value `next` under
     /// which the back edge from `source` is taken: `source` only jumps to
-    /// the header, after a branch on comparing `next` with a constant.
-    fn back_edge_condition(&self, source: BlockId, next: NodeId) -> Option<(Comparison, i64)> {
+    /// the header, after a branch on the counter before or after its step.
+    fn back_edge_condition(&self, source: BlockId, phi: NodeId, next: NodeId, step: i64) -> Option<(Comparison, i64)> {
         if !matches!(self.graph.control(source).op, Op::Jump { .. }) {
             return None;
         }
@@ -432,9 +432,6 @@ impl Ranges<'_, '_> {
             return None;
         };
         let branch = self.graph.int32_branch(branch_block)?;
-        if branch.lhs != next {
-            return None;
-        }
         let bound = self.constant(branch.rhs)?;
         let comparison = if branch.if_true == source {
             branch.comparison
@@ -449,7 +446,19 @@ impl Ranges<'_, '_> {
         } else {
             return None;
         };
-        Some((comparison, bound))
+        if branch.lhs == next {
+            return Some((comparison, bound));
+        }
+        // A loop testing i < limit at its head takes the back edge with
+        // i + step < limit + step. Include the final, failing iteration
+        // in the range of the phi. The update must not wrap.
+        if branch.lhs == phi
+            && matches!(comparison, Comparison::LessThan | Comparison::LessThanEquals)
+            && bound + step <= Range::INT32.max
+        {
+            return Some((comparison, bound + step));
+        }
+        None
     }
 
     /// Walk back from all simplified operations to the entering counters
