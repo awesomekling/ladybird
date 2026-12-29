@@ -315,9 +315,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// integer.
     pub(in crate::codegen) fn emit_uint32_to_float64(&mut self, node: NodeId) {
         let (input, output) = (self.input(node, 0), self.float_output(node));
-        let scratch = self.pinned.scratch;
-        self.masm.move32(scratch, input);
-        self.masm.convert_int64_to_double(output, scratch);
+        // Every Repr::Int32 is already zero-extended, so this is a signed 64-bit conversion.
+        self.masm.convert_int64_to_double(output, input);
     }
 }
 

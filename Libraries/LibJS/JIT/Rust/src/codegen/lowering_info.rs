@@ -681,10 +681,13 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::CheckFloat64Int32
             | Op::CheckInt32
             | Op::Float64ToInt32
+            | Op::Int32Abs
             | Op::Int32Binary { .. }
+            | Op::Int32CountLeadingZeros
             | Op::Int32Max
             | Op::Int32Min
             | Op::Int32WrappingBinary { .. }
+            | Op::LoadDataViewValue { .. }
             | Op::LoadElementAt { .. }
             | Op::LoadElementsCapacity
             | Op::LoadElementsLength
