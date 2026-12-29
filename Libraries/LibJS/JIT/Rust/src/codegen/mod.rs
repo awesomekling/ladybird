@@ -2778,32 +2778,43 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         //               shape is the shape's compressed pointer, so shapes
         //               are compared without decoding, against 32-bit
         //               immediates.
-        match shapes {
-            [shape] if shape.dictionary_generation.is_none() => {
-                let field = self.shape_field_of(node_id, self.pinned.scratch, 1);
-                self.masm
-                    .branch32_memory_cell(Condition::NotEqual, &field, shape.shape.compressed(), exit);
+        let Some((last, others)) = shapes.split_last() else {
+            self.masm.jump(exit);
+            return;
+        };
+        let scratch = self.pinned.scratch;
+        let matched = if others.is_empty() {
+            let field = self.shape_field_of(node_id, scratch, 1);
+            self.masm
+                .branch32_memory_cell(Condition::NotEqual, &field, last.shape.compressed(), exit);
+            None
+        } else {
+            self.emit_load_compressed_shape_of(node_id, scratch, 1);
+            let matched = self.masm.new_label();
+            for shape in others {
+                self.emit_branch_on_shape(*shape, matched, exit);
             }
-            _ => {
-                self.emit_load_compressed_shape_of(node_id, self.pinned.scratch, 1);
-                let Some((last, others)) = shapes.split_last() else {
-                    self.masm.jump(exit);
-                    return;
-                };
-                let matched = self.masm.new_label();
-                for shape in others {
-                    self.emit_branch_on_shape(*shape, matched, exit);
-                }
-                if last.dictionary_generation.is_none() {
-                    self.masm
-                        .branch32_cell(Condition::NotEqual, self.pinned.scratch, last.shape.compressed(), exit);
-                } else {
-                    self.emit_branch_on_shape(*last, matched, exit);
-                    self.masm.jump(exit);
-                }
-                self.masm.bind(matched);
-            }
+            self.masm
+                .branch32_cell(Condition::NotEqual, scratch, last.shape.compressed(), exit);
+            Some(matched)
+        };
+        // The last shape falls through on a match, including for dictionaries.
+        if let Some(generation) = last.dictionary_generation {
+            let field = self.dictionary_generation_field(last.shape);
+            self.masm
+                .branch32_memory_imm(Condition::NotEqual, &field, generation as i32, exit);
         }
+        if let Some(matched) = matched {
+            self.masm.bind(matched);
+        }
+    }
+
+    /// The shape is known after a successful comparison. Load its address
+    /// directly instead of decompressing the pointer from the object.
+    fn dictionary_generation_field(&mut self, shape: CellId) -> Address {
+        let scratch = self.pinned.scratch;
+        self.move_cell(scratch, shape);
+        Address::new(scratch, self.runtime.offsets.shape_dictionary_generation as i32)
     }
 
     /// `AddNamed`: gives the object `shape` and stores input 1 into its new
@@ -2825,8 +2836,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
 
     /// Branches to `matched` if the compressed shape in the scratch register
     /// is that of `shape`, or to `exit` if it is `shape` but its dictionary
-    /// generation changed. Clobbers the scratch register only in the latter
-    /// case.
+    /// generation changed. Preserves the scratch register on fallthrough.
     fn emit_branch_on_shape(&mut self, shape: ShapeCheck, matched: Label, exit: Label) {
         let scratch = self.pinned.scratch;
         let compressed = shape.shape.compressed();
@@ -2837,11 +2847,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let other_shape = self.masm.new_label();
         self.masm
             .branch32_cell(Condition::NotEqual, scratch, compressed, other_shape);
-        self.emit_decompress_cell(scratch);
-        let generation_address = Address::new(scratch, self.runtime.offsets.shape_dictionary_generation as i32);
-        self.masm.load32(scratch, &generation_address);
+        let field = self.dictionary_generation_field(shape.shape);
         self.masm
-            .branch32_imm(Condition::Equal, scratch, generation as i32, matched);
+            .branch32_memory_imm(Condition::Equal, &field, generation as i32, matched);
         self.masm.jump(exit);
         self.masm.bind(other_shape);
     }
