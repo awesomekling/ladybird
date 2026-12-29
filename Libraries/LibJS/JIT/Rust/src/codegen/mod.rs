@@ -2704,12 +2704,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             0,
             exit,
         );
-        self.emit_load_compressed_cell(object, &Address::new(object, offsets.object_shape as i32));
+        // Use the compressed shape as an index, then reuse the heap base
+        // to decompress its prototype if we need another iteration.
+        const { assert!(Scale::Eight.log2() == COMPRESSED_POINTER_SHIFT) };
         self.masm
-            .load32(object, &Address::new(object, layout.shape_prototype as i32));
+            .load32(object, &Address::new(object, offsets.object_shape as i32));
+        self.masm.move_imm64(scratch, self.runtime.heap_region_base);
+        let prototype = Address::indexed(scratch, object, Scale::Eight, layout.shape_prototype as i32);
+        self.masm.load32(object, &prototype);
         self.masm.branch32_imm(Condition::Equal, object, 0, not_found);
         self.masm.branch32(Condition::Equal, object, output, found);
-        self.emit_decompress_cell(object);
+        self.masm
+            .load_effective_address(object, &Address::indexed(scratch, object, Scale::Eight, 0));
         self.masm.jump(walk);
         if let ComparisonUse::Value { done } = comparison_use {
             self.masm.bind(found);
