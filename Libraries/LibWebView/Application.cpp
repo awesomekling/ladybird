@@ -3337,6 +3337,9 @@ ErrorOr<void> Application::launch_services()
     });
     when_compositor_gpu_device_is_known([this](auto const&) {
         m_video_decoder_capabilities_startup_timer->start();
+        // Scripts that tell browsers from bots ask about codecs on the first page already, and would wait for a
+        // MediaServer each time. This one keeps a processor busy, but not the main thread.
+        (void)learn_media_server_decoder_capabilities_if_needed();
     });
 
     if (m_browser_options.devtools_port.has_value()) {
