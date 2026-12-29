@@ -146,3 +146,48 @@ jit.compile(changingLimit);
 // CHECK-COUNT-0: CheckLoopLimit
 
 if (changingLimit(numbers, 3) !== 0) throw new Error("changing limit");
+
+// A checked increment either advances or exits. A wrapping increment by
+// two could make the next index negative if the limit is INT32_MAX.
+function everyOther(a, n) {
+    let result = 0;
+    for (let i = 0; i < n; i += 2) result = (result + a[i]) | 0;
+    return result;
+}
+
+function everyOtherWrap(a, n) {
+    let result = 0;
+    for (let i = 0; i < n; i = (i + 2) | 0) result = (result + a[i]) | 0;
+    return result;
+}
+
+function everyOtherFixed(a) {
+    let result = 0;
+    for (let i = 0; i < 4; i = (i + 2) | 0) result = (result + a[i]) | 0;
+    return result;
+}
+
+for (const f of [everyOther, everyOtherWrap, everyOtherFixed]) {
+    jit.prepare(f);
+    for (let i = 0; i < 16; ++i) f(values, 4);
+    jit.compile(f);
+    if (f(values, 4) !== 4 || f([1, 2], 4) !== 0) throw new Error("strided access");
+}
+
+// CHECK-FUNCTION: everyOther
+// CHECK-PASS: refinement removal
+// CHECK: CheckLoopLimit
+// CHECK: loop:
+// CHECK-COUNT-0: CheckBounds
+
+// CHECK-FUNCTION: everyOtherWrap
+// CHECK-PASS: refinement removal
+// CHECK: loop:
+// CHECK: CheckBounds
+// CHECK-COUNT-0: CheckLoopLimit
+
+// CHECK-FUNCTION: everyOtherFixed
+// CHECK-PASS: refinement removal
+// CHECK: CheckLoopLimit (#i32:4,
+// CHECK: loop:
+// CHECK-COUNT-0: CheckBounds

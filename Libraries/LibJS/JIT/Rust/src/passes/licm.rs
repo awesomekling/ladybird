@@ -308,9 +308,17 @@ fn guard_loop_limit(
     }
     let phi = graph.node(index);
     let start = phi.inputs[0];
-    // Even a wrapping increment cannot overflow when i < limit as signed int32s.
-    if graph.int32_constant(start).is_some_and(|start| start < 0)
-        || !matches!(graph.int32_step(index, phi.inputs[1]), Some((1, _)))
+    let Some((step, exits_on_overflow)) = graph.int32_step(index, phi.inputs[1]) else {
+        return;
+    };
+    if step < 0 || graph.int32_constant(start).is_some_and(|start| start < 0) {
+        return;
+    }
+    // The last increment starts at most at limit - 1. A wrapping
+    // increment must not turn a nonnegative index into a negative one.
+    if !exits_on_overflow
+        && step > 1
+        && i64::from(graph.int32_constant(limit).unwrap_or(i32::MAX)) - 1 + step > i64::from(i32::MAX)
     {
         return;
     }
