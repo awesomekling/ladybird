@@ -274,8 +274,8 @@ fn combine_bounds(graph: &mut Graph, check: NodeId, bounds: &mut ZoneMap<NodeId,
     Some(limit)
 }
 
-/// In `for (let i = 0; i < a.length; ++i) ... a[i] ...`, the loop test
-/// covers the length. Ordinary arrays also need a capacity check.
+/// In `for (let i = 0; i < n; ++i) ... a[i] ...`, check once on entry
+/// that the array covers the loop limit.
 fn guard_loop_limit(
     graph: &mut Graph,
     dominators: &Dominators,
@@ -327,24 +327,38 @@ fn guard_loop_limit(
         }
         let count = data.inputs[1];
         if count != limit {
-            let bound = graph.node(count);
-            if block_of[count.index()] != Some(preheader.index())
-                || bound.op != Op::Uint32Min
-                || bound.inputs[0] != limit
-            {
+            let available = |id: NodeId| {
+                block_of[id.index()].is_none_or(|block| dominators.dominates(BlockId::from_index(block), preheader))
+            };
+            if !available(limit) || !available(count) {
                 continue;
             }
+            // When iterating to a.length, only the capacity needs checking.
+            let bound = graph.node(count);
+            let count = if bound.op == Op::Uint32Min && bound.inputs[0] == limit {
+                bound.inputs[1]
+            } else {
+                count
+            };
             let guard = graph.add_node(Node {
                 op: Op::CheckLoopLimit,
-                inputs: graph.list(&[limit, bound.inputs[1]]),
+                inputs: graph.list(&[limit, count]),
                 repr: None,
                 frame_state: Some(state),
             });
             block_of.push(Some(preheader.index()));
             graph.blocks[preheader.index()].body.push(guard);
         }
-        graph.blocks[body.index()].body.retain(|node| *node != check);
-        replacements.replace(check, index);
+        // combine_bounds can give two checks the same count.
+        let nodes = &graph.nodes;
+        graph.blocks[body.index()].body.retain(|node| {
+            let data = &nodes[node.index()];
+            if data.op == Op::CheckBounds && data.inputs[..] == [index, count] {
+                replacements.replace(*node, index);
+                return false;
+            }
+            true
+        });
         break;
     }
 }

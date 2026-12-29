@@ -119,3 +119,25 @@ jit.compile(sometimesRead);
 // CHECK-COUNT-0: CheckLoopLimit
 
 if (sometimesRead(numbers, 10) !== 6) throw new Error("counter past the end");
+
+// The initial value of n cannot guard accesses after n has changed.
+function changingLimit(a, n) {
+    let result = 0;
+    for (let i = 0; i < n; ++i) {
+        result = (result + a[i]) | 0;
+        if (result === 3) ++n;
+    }
+    return result;
+}
+
+jit.prepare(changingLimit);
+for (let i = 0; i < 10; ++i) changingLimit(numbers, 2);
+jit.compile(changingLimit);
+
+// CHECK-FUNCTION: changingLimit
+// CHECK-PASS: refinement removal
+// CHECK: loop:
+// CHECK: CheckBounds
+// CHECK-COUNT-0: CheckLoopLimit
+
+if (changingLimit(numbers, 3) !== 0) throw new Error("changing limit");

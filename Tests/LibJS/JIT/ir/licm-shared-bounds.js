@@ -1,4 +1,4 @@
-// The two array limits are loop invariant. Check the index against
+// The two array limits are loop invariant. Check the loop limit against
 // their unsigned minimum so that either short array takes the exit.
 function dot(a, b, n) {
     let result = 0;
@@ -20,12 +20,12 @@ if (!Number.isNaN(dot(left, [1.25, 2.25], 4))) throw new Error("short second arr
 // CHECK: [[LEFT:v[0-9]+]]:int32 = Uint32Min
 // CHECK: [[RIGHT:v[0-9]+]]:int32 = Uint32Min
 // CHECK: [[LIMIT:v[0-9]+]]:int32 = Uint32Min ([[LEFT]], [[RIGHT]])
+// CHECK: CheckLoopLimit ([[N:v[0-9]+]], [[LIMIT]])
 // CHECK: loop:
-// CHECK: CheckBounds ([[I:v[0-9]+]], [[LIMIT]])
+// CHECK: BranchInt32LessThan ([[I:v[0-9]+]], [[N]])
 // CHECK: LoadElementAt Packed ({{v[0-9]+}}, [[I]],
-// CHECK-NOT: CheckBounds
 // CHECK: LoadElementAt Packed ({{v[0-9]+}}, [[I]],
-// CHECK-COUNT-1: CheckBounds
+// CHECK-COUNT-0: CheckBounds
 
 // Different paths can visit different indices of each array.
 function alternate(a, b, n) {
