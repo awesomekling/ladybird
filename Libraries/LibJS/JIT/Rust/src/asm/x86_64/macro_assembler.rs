@@ -40,6 +40,10 @@ const SCRATCH: Gpr = R11;
 /// Second scratch register, only used where `SCRATCH` is already taken.
 const SCRATCH2: Gpr = R10;
 const FP_SCRATCH: Fpr = XMM15;
+/// Source of the unused high lanes of scalar AVX conversions. Use a register
+/// reserved for lowering that is rarely written in loops. FP_SCRATCH, for
+/// example, would make a conversion wait for the previous iteration's boxing.
+const UNUSED_LANES: Fpr = XMM2;
 
 /// Which of two doubles `min_or_max_double()` takes.
 #[derive(Clone, Copy)]
@@ -253,6 +257,17 @@ impl MacroAssembler<'_> {
         self.zero_extend(size, old, RAX);
         if old != RAX {
             self.assembler.mov_rr(W64, RAX, SCRATCH2);
+        }
+    }
+
+    fn convert_integer_to_double(&mut self, width: Width, dst: Fpr, src: Gpr) {
+        // Break the dependency on the previous value of dst.
+        if self.assembler.cpu_features().avx {
+            self.assembler
+                .vcvtsi2s(Precision::Double, width, dst, UNUSED_LANES, src);
+        } else {
+            self.assembler.xorpd(dst, dst);
+            self.assembler.cvtsi2sd(width, dst, src);
         }
     }
 
@@ -689,10 +704,9 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn load_float_as_double(&mut self, dst: Fpr, address: &Address) {
-        // Take the unused high bits from a scratch register to avoid depending on the previous
-        // value of dst. With SSE the separate load breaks that dependency.
+        // With SSE the separate load breaks the dependency on the previous value of dst.
         if self.assembler.cpu_features().avx {
-            self.assembler.vcvtss2sd_from(dst, FP_SCRATCH, Rm::Mem(*address));
+            self.assembler.vcvtss2sd_from(dst, UNUSED_LANES, Rm::Mem(*address));
         } else {
             self.assembler.movss_rm(dst, address);
             self.assembler.cvtss2sd(dst, dst);
@@ -1426,14 +1440,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn convert_int32_to_double(&mut self, dst: Fpr, src: Gpr) {
-        // Break the dependency on the old value of dst.
-        self.assembler.xorpd(dst, dst);
-        self.assembler.cvtsi2sd(W32, dst, src);
+        self.convert_integer_to_double(W32, dst, src);
     }
 
     fn convert_int64_to_double(&mut self, dst: Fpr, src: Gpr) {
-        self.assembler.xorpd(dst, dst);
-        self.assembler.cvtsi2sd(W64, dst, src);
+        self.convert_integer_to_double(W64, dst, src);
     }
 
     fn branch_convert_double_to_int32_or_nan(&mut self, dst: Gpr, src: Fpr, fail: Label, nan: Label) {

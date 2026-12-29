@@ -238,8 +238,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     fn number_to_int32_input(&self, node: NodeId) -> Fpr {
         if self.graph.node(node).op == Op::CheckNumberToInt32 {
-            // The deferred conversion needs the double and uses lowering registers 0 and 1.
-            Self::lowering_fpr(2)
+            // The deferred conversion needs the double and uses lowering register 0.
+            Self::lowering_fpr(1)
         } else {
             self.float_input(node, 0)
         }

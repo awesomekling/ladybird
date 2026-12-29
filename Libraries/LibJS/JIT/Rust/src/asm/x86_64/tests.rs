@@ -573,9 +573,18 @@ mod macro_assembler {
                 m.assembler.cpu_features = Some(CpuFeatures::X86_64_V2);
                 m.load_float_as_double(XMM0, &base(RAX, 4));
             };
-            "vcvtss2sd xmm9, xmm15, dword ptr [r12+r13*4]" => |m| {
+            "vcvtss2sd xmm9, xmm2, dword ptr [r12+r13*4]" => |m| {
                 m.assembler.cpu_features = Some(CpuFeatures::X86_64_V3);
                 m.load_float_as_double(XMM9, &indexed(R12, R13, Scale::Four, 0));
+            };
+            "xorpd xmm3, xmm3; cvtsi2sd xmm3, ecx" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V2);
+                m.convert_int32_to_double(XMM3, RCX);
+            };
+            "vcvtsi2sd xmm3, xmm2, ecx; vcvtsi2sd xmm4, xmm2, r8" => |m| {
+                m.assembler.cpu_features = Some(CpuFeatures::X86_64_V3);
+                m.convert_int32_to_double(XMM3, RCX);
+                m.convert_int64_to_double(XMM4, R8);
             };
             "cvtsd2ss xmm0, xmm1; cvtss2sd xmm0, xmm0" => |m| m.round_double_to_float(XMM0, XMM1);
             "mov eax, ebx; bswap eax" => |m| m.byte_swap32(RAX, RBX);
