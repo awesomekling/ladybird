@@ -390,6 +390,7 @@ fn nops_and_alignment() {
         let code = bytes(|a| a.nops(size));
         assert_eq!(code.len(), size);
         let lines = disassembler::x86_64(&code);
+        assert_eq!(lines.len(), size.div_ceil(15));
         // The recommended two-byte NOP is `66 90`, which decodes as xchg.
         assert!(
             lines
