@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! Fuse adjacent instructions where the first is used only by the second.
+//! Fuse instructions with their only user, including uses in frame states.
 //! Do this after refinement removal, since refinements are uses too.
 //!
 //! A check of an index against the smaller of two bounds compares the index
@@ -21,6 +21,8 @@
 //!
 //! A wrapping add of a value shifted left by 1, 2 or 3 bits is one
 //! instruction on both targets. A checked add must still detect overflow.
+//!
+//! Complementary shifts joined by bitwise OR or XOR form a rotation.
 //!
 //! ToInt32 of a tagged number takes the low bits of an int32 directly.
 
@@ -121,6 +123,14 @@ fn fuse_bit_test(graph: &mut Graph, and: NodeId, branch: NodeId) -> bool {
     true
 }
 
+fn other_input(graph: &Graph, user: NodeId, input: NodeId) -> Option<NodeId> {
+    match graph.node(user).inputs[..] {
+        [lhs, rhs] if lhs == input => Some(rhs),
+        [lhs, rhs] if rhs == input => Some(lhs),
+        _ => None,
+    }
+}
+
 fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
     let inputs = &graph.node(scaled).inputs;
     let Some(amount) = graph.int32_constant(inputs[1]) else {
@@ -131,14 +141,80 @@ fn fuse_scaled_add(graph: &mut Graph, scaled: NodeId, add: NodeId) -> bool {
         return false;
     }
     let index = inputs[0];
-    let data = &mut graph.nodes[add.index()];
-    let base = match data.inputs[..] {
-        [lhs, rhs] if lhs == scaled => rhs,
-        [lhs, rhs] if rhs == scaled => lhs,
-        _ => return false,
+    let Some(base) = other_input(graph, add, scaled) else {
+        return false;
     };
+    let data = &mut graph.nodes[add.index()];
     data.op = Op::Int32ScaledAdd { shift };
     data.inputs.assign(&[index, base]);
+    true
+}
+
+/// Complementary shifts have disjoint bits, so both OR and XOR of the
+/// two are rotations. Look through a few terms of the same operation,
+/// as in (x >>> a) ^ (x >>> b) ^ (x << (32 - a)).
+fn fuse_rotation(graph: &mut Graph, shift: NodeId, user: NodeId, uses: &[u32], removed: &mut ZoneBitSet) -> bool {
+    let left = Op::Int32Binary {
+        op: BinaryOp::LeftShift,
+    };
+    let right = Op::Int32WrappingBinary {
+        op: BinaryOp::UnsignedRightShift,
+    };
+    let data = graph.node(shift);
+    let Some(count) = graph.int32_constant(data.inputs[1]) else {
+        return false;
+    };
+    let word = data.inputs[0];
+    let complement = 32 - (count & 31);
+    let (other, amount) = if data.op == left {
+        (right, complement)
+    } else {
+        (left, count & 31)
+    };
+    let matches = |id: NodeId| {
+        let term = graph.node(id);
+        term.op == other
+            && uses[id.index()] == 1
+            && term.inputs[0] == word
+            && graph
+                .int32_constant(term.inputs[1])
+                .is_some_and(|c| c & 31 == complement)
+    };
+    let Some(root) = other_input(graph, user, shift) else {
+        return false;
+    };
+    // Bound the work on long chains. Each intermediate result must be
+    // private to the chain, including at exits.
+    const MAX_DEPTH: usize = 4;
+    let mut term = root;
+    for _ in 0..MAX_DEPTH {
+        let node = graph.node(term);
+        if node.op != graph.node(user).op || uses[term.index()] != 1 {
+            break;
+        }
+        if matches(node.inputs[1]) {
+            term = node.inputs[1];
+            break;
+        }
+        term = node.inputs[0];
+    }
+    if !matches(term) {
+        return false;
+    }
+    // For two shifts, replace the OR or XOR itself. In a chain, replace
+    // the earlier shift and let the last OR or XOR take the previous one's inputs.
+    let rotate = if root == term {
+        user
+    } else {
+        let inputs = &graph.node(root).inputs;
+        let inputs = [inputs[0], inputs[1]];
+        graph.nodes[user.index()].inputs.assign(&inputs);
+        term
+    };
+    removed.insert(root.index());
+    let data = &mut graph.nodes[rotate.index()];
+    data.op = Op::Int32RotateRight { amount: amount as u8 };
+    data.inputs.assign(&[word]);
     true
 }
 
@@ -160,7 +236,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
     // Count uses (including frame states) only for graphs with a candidate.
     let mut tables = None;
     for index in 0..graph.blocks.len() {
-        // Only fuse adjacent instructions so that no value lives longer than before.
+        // Start from adjacent instructions. A rotation can also fold a shift earlier in a chain.
         for position in 0..graph.blocks[index].body.len() {
             let block = &graph.blocks[index];
             let input = block.body[position];
@@ -168,6 +244,24 @@ pub fn run(graph: &mut Graph, work: &Zone) {
                 continue;
             };
             let fuse = match (&graph.node(input).op, &graph.node(user).op) {
+                (
+                    Op::Int32Binary {
+                        op: BinaryOp::LeftShift,
+                    }
+                    | Op::Int32WrappingBinary {
+                        op: BinaryOp::UnsignedRightShift,
+                    },
+                    Op::Int32Binary {
+                        op: BinaryOp::BitwiseOr | BinaryOp::BitwiseXor,
+                    },
+                ) => {
+                    let (uses, removed) = tables
+                        .get_or_insert_with(|| (count_uses(graph, work), ZoneBitSet::new_in(graph.nodes.len(), work)));
+                    if uses[input.index()] == 1 && fuse_rotation(graph, input, user, uses, removed) {
+                        removed.insert(input.index());
+                    }
+                    continue;
+                }
                 (Op::Uint32Min, _) => fuse_bounds,
                 (Op::CheckNumber, Op::Float64ToInt32) => fuse_number_conversion,
                 (

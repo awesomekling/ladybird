@@ -842,6 +842,10 @@ define_ops! {
         Int32ScaledAdd {
             shift: u8,
         },
+        /// The bits of the int32 input rotated right by 1 through 31.
+        Int32RotateRight {
+            amount: u8,
+        },
         /// `input 0 comparison input 1` of two `Repr::Int32` inputs, as a
         /// `Repr::Bool`. Equalities and inequalities are strict and loose alike.
         Int32Compare {

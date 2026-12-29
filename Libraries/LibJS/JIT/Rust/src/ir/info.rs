@@ -655,7 +655,9 @@ impl Op<'_> {
                 })
             },
             Op::UnboxInt32 | Op::UnboxDouble => OpInfo::pure(I::TAGGED),
-            Op::Int32Abs | Op::Int32CountLeadingZeros | Op::Int32ToFloat64 => OpInfo::pure(I::INT32),
+            Op::Int32Abs | Op::Int32CountLeadingZeros | Op::Int32RotateRight { .. } | Op::Int32ToFloat64 => {
+                OpInfo::pure(I::INT32)
+            }
             Op::Int32Min | Op::Int32Max | Op::Uint32Min => OpInfo::pure(I::INT32_2),
             Op::BoolToInt32 => OpInfo::pure(I::BOOL),
             Op::BoxFloat64 => OpInfo::pure(I::FLOAT64).never_empty(),

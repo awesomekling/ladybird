@@ -1049,6 +1049,10 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         self.shift_imm(Shift::Lsr, W32, dst, src, amount);
     }
 
+    fn ror32_imm(&mut self, dst: Gpr, src: Gpr, amount: u8) {
+        self.assembler.ror_imm(W32, dst, src, amount);
+    }
+
     fn shr64_imm(&mut self, dst: Gpr, src: Gpr, amount: u8) {
         self.shift_imm(Shift::Lsr, W64, dst, src, amount);
     }

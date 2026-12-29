@@ -596,7 +596,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         | Op::Int32Max
         | Op::Uint32Min
         | Op::Int32ToFloat64 => plain,
-        Op::BoolToInt32 => LoweringInfo {
+        Op::BoolToInt32 | Op::Int32RotateRight { .. } => LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },
@@ -690,6 +690,7 @@ pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
             | Op::Int32CountLeadingZeros
             | Op::Int32Max
             | Op::Int32Min
+            | Op::Int32RotateRight { .. }
             | Op::Int32ScaledAdd { .. }
             | Op::Int32WrappingBinary { .. }
             | Op::LoadDataViewValue { .. }
