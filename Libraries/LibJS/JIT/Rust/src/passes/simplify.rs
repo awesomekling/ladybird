@@ -178,17 +178,16 @@ enum Int32Term<'w> {
 const MAX_INT32_TERM_DEPTH: u32 = 8;
 
 /// `value`, a `Repr::Float64`, as double arithmetic of int32 values, if it
-/// is that: conversions of int32 or uint32 values, int32 constants, and additions and
+/// is that: conversions or constants of int32 or uint32 values, additions and
 /// subtractions of such, or a single exact product. The terms it is made of are in `work`.
 fn int32_term<'w>(graph: &Graph, value: NodeId, depth: u32, work: &'w Zone) -> Option<Int32Term<'w>> {
     let node = graph.node(graph.unrefined(value));
     match node.op {
         Op::Int32ToFloat64 | Op::Uint32ToFloat64 => Some(Int32Term::Value(node.inputs[0])),
         Op::Constant(bits) if node.repr == Some(Repr::Float64) => {
-            let number = f64::from_bits(bits);
-            let integer = number as i32;
-            (f64::from(integer) == number && !(number == 0.0 && number.is_sign_negative()))
-                .then_some(Int32Term::Constant(integer))
+            let integer = f64::from_bits(bits) as i64;
+            ((integer as f64).to_bits() == bits && (i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&integer))
+                .then_some(Int32Term::Constant(integer as i32))
         }
         Op::Float64Binary {
             op: op @ (BinaryOp::Add | BinaryOp::Sub),
@@ -513,11 +512,6 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 [lhs, rhs] => &mut [replacements.resolve(*lhs), replacements.resolve(*rhs)],
                 _ => unreachable!("a simplifiable operation is unary or binary"),
             };
-            // NB: A number check of a boxed int32 value converts the value.
-            let converted = (graph.node(node).op == Op::CheckNumber)
-                .then(|| graph.node(graph.unrefined(inputs[0])))
-                .filter(|unrefined| unrefined.op == Op::BoxInt32)
-                .map(|unrefined| replacements.resolve(unrefined.inputs[0]));
             // NB: ToInt32 of double arithmetic of int32 values is wrapping
             //     int32 arithmetic.
             let wrapping = (graph.node(node).op == Op::Float64ToInt32)
@@ -547,6 +541,19 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 // NB: Numeric constants are numbers.
                 Op::CheckNumber if let Some(number) = constant_number(graph, inputs[0]) => {
                     Some(graph.typed_constant(number.to_bits(), Repr::Float64))
+                }
+                // Convert a boxed int32 in place so int32_term() can see the conversion in this pass.
+                Op::CheckNumber if let Some(integer) = boxed(Op::BoxInt32, inputs[0]) => {
+                    let integer = replacements.resolve(integer);
+                    if let Some(double) = dissolved_double(graph, integer) {
+                        Some(double)
+                    } else {
+                        let data = &mut graph.nodes[node.index()];
+                        data.op = Op::Int32ToFloat64;
+                        data.inputs[0] = integer;
+                        data.frame_state = None;
+                        None
+                    }
                 }
                 // NB: Unboxing a boxed value is the value (where a branch
                 //     established the box holds the kind it unboxes).
@@ -716,16 +723,6 @@ fn simplify(graph: &mut Graph, dissolve_checks: bool, work: &Zone) {
                 let (result, position) = build_int32_term(graph, &term, block, index - 1);
                 index = position + 1;
                 Some(result)
-            });
-            let folded = folded.or_else(|| {
-                let integer = converted?;
-                if let Some(double) = dissolved_double(graph, integer) {
-                    return Some(double);
-                }
-                let conversion = graph.add(Op::Int32ToFloat64, &[integer], Some(Repr::Float64));
-                graph.blocks[block.index()].body.insert(index - 1, conversion);
-                index += 1;
-                Some(conversion)
             });
             if let Some(constant) = folded {
                 replacements.replace(node, constant);

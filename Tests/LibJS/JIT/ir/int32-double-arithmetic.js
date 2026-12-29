@@ -45,6 +45,37 @@ jit.compile(storeUnsignedSum);
 storeUnsignedSum(-1, -1, 0x7fffffff);
 if (heap[1] !== 0x7fffffff) throw new Error("Wrong low word of unsigned sum");
 
+// The load of the captured variable becomes a boxed int32 during check elimination.
+function makeAdder() {
+    let captured;
+    return function addUnsignedConstant(x) {
+        captured = x | 0;
+        return (captured + 0xfffffffe) | 0;
+    };
+}
+const addUnsignedConstant = makeAdder();
+function addRoundedConstant(x) {
+    return ((x | 0) + 0x20000000000000) | 0;
+}
+for (const f of [addUnsignedConstant, addRoundedConstant]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: addUnsignedConstant
+// CHECK-PASS: dead code elimination
+// CHECK: Int32WrappingAdd ({{v[0-9]+}}, #i32:-2)
+// CHECK-NOT: Float64ToInt32
+
+// CHECK-FUNCTION: addRoundedConstant
+// CHECK-PASS: dead code elimination
+// CHECK: Float64Add
+// CHECK: Float64ToInt32
+
+if (addUnsignedConstant(-0x80000000) !== 0x7ffffffe || addRoundedConstant(1) !== 0)
+    throw new Error("Wrong low word after adding a constant");
+
 // 0x01010100 has just 17 significant bits. Multiplying even a uint32 by it is exact.
 function exactProduct(x) {
     return ((x >>> 0) * 0x01010100) | 0;
