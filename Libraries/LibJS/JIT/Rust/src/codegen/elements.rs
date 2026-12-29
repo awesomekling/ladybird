@@ -19,6 +19,7 @@ use crate::asm::StoreAddress;
 use crate::code::Repr;
 use crate::ir::ElementsKind;
 use crate::ir::NodeId;
+use crate::ir::Op;
 use crate::ir::TypedArrayElement;
 use crate::ir::value;
 
@@ -201,11 +202,38 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     }
 
     /// A `CheckNotHole` node.
-    pub(super) fn emit_check_not_hole(&mut self, node: NodeId) {
+    pub(super) fn emit_check_not_hole(&mut self, node: NodeId, index: usize) {
+        // An int32 or object is never a hole. If the next node checks for one of these tags,
+        // distinguish holes from other failures only on the way out. The tag check clobbers
+        // only scratch before branching, so both exits still have their inputs if no moves
+        // intervene. Keep the two stress exit sites in their original order.
+        if self.stress.exit_countdown == 0
+            && let Some(&next) = self.graph.block(self.block).body.get(index + 1)
+            && matches!(self.graph.node(next).op, Op::CheckInt32 | Op::CheckObject)
+            && self.graph.node(next).inputs[0] == self.graph.node(node).inputs[0]
+            && self.allocation.node(next).moves_before.is_empty()
+        {
+            self.deferred_hole_checks.push((node, next, self.masm.new_label()));
+            return;
+        }
+        self.branch_if_hole(node);
+    }
+
+    fn branch_if_hole(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
         let value = self.input(node, 0);
         self.masm
             .branch64_imm(Condition::Equal, value, value::EMPTY as i64, exit);
+    }
+
+    pub(super) fn emit_deferred_hole_checks(&mut self) {
+        for (hole, check, label) in self.deferred_hole_checks.take() {
+            self.annotate(super::CodeAnnotation::Deferred(hole));
+            self.masm.bind(label);
+            self.branch_if_hole(hole);
+            let exit = self.exit_site(check);
+            self.masm.jump(exit);
+        }
     }
 
     /// The address of the element, folding constant indices into offsets.

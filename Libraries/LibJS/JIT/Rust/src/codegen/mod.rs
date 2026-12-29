@@ -396,6 +396,7 @@ struct Codegen<'a, 'c, M: PortableMacroAssembler> {
     deferred_allocations: ZoneVec<'a, allocation::DeferredAllocation<'a>>,
     deferred_storage_growths: ZoneVec<'a, named_storage::DeferredStorageGrowth>,
     deferred_equality_calls: ZoneVec<'a, (NodeId, Label, ComparisonUse)>,
+    deferred_hole_checks: ZoneVec<'a, (NodeId, NodeId, Label)>,
     deferred_large_conversions: ZoneVec<'a, (NodeId, Label, Label)>,
     /// `InitializeNamed` nodes whose constant the allocation of their object
     /// stored already.
@@ -578,6 +579,7 @@ pub fn generate<'a, M: PortableMacroAssembler>(
         deferred_allocations: ZoneVec::new_in(work),
         deferred_storage_growths: ZoneVec::new_in(work),
         deferred_equality_calls: ZoneVec::new_in(work),
+        deferred_hole_checks: ZoneVec::new_in(work),
         deferred_large_conversions: ZoneVec::new_in(work),
         absorbed_initializations: ZoneVec::new_in(work),
         inline_initializations: ZoneSet::new_in(work),
@@ -1741,7 +1743,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
         let fused = fused_probe_branch(self.graph, self.allocation, block);
         let fused_comparison = fused_comparison_branch(self.graph, self.allocation, block);
-        for node in &block_data.body {
+        for (index, node) in block_data.body.iter().enumerate() {
             if let Some((_, failure, _)) = fused
                 && Some(node) == block_data.body.last()
             {
@@ -1750,7 +1752,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             if Some(node) == block_data.body.last() {
                 self.fused_comparison = fused_comparison;
             }
-            self.emit_node(*node)?;
+            self.emit_node(*node, index)?;
         }
         if let Some((control, _, success)) = fused {
             self.annotate(CodeAnnotation::Node(control));
@@ -1767,7 +1769,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         for m in end_moves {
             self.emit_move(m);
         }
-        self.emit_node(self.graph.control_id(block))
+        self.emit_node(self.graph.control_id(block), block_data.body.len())
     }
 
     fn emit_move(&mut self, m: &Move) {
@@ -1880,7 +1882,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
     }
 
-    fn emit_node(&mut self, node_id: NodeId) -> Result<(), CompileFailure> {
+    fn emit_node(&mut self, node_id: NodeId, index: usize) -> Result<(), CompileFailure> {
         self.annotate(CodeAnnotation::Node(node_id));
         let allocation = self.allocation.node(node_id);
         for m in allocation.moves_before {
@@ -2022,7 +2024,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 self.emit_unbox_cell(output, input);
             }
-            Op::CheckInt32 => self.emit_check_int32(node_id),
+            Op::CheckInt32 => {
+                self.emit_tag_check(node_id, value::INT32_TAG);
+                self.masm.move32(self.output(node_id), self.input(node_id, 0));
+            }
             Op::CheckFloat64Int32 => self.emit_check_float64_int32(node_id),
             Op::CheckNumber => self.emit_check_number(node_id),
             Op::CheckNoAlias => {
@@ -2134,7 +2139,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::AtomicsAccess { op, element } => self.emit_atomics_access(node_id, *op, *element),
             Op::SpinLoopHint => self.masm.spin_loop_hint(),
             Op::StoreDataViewValue { element } => self.emit_store_data_view_value(node_id, *element),
-            Op::CheckNotHole => self.emit_check_not_hole(node_id),
+            Op::CheckNotHole => self.emit_check_not_hole(node_id, index),
             Op::SameValue => self.emit_same_value(node_id),
             Op::StrictlyEquals { equal } => self.emit_comparison_call(node_id, self.runtime.strictly_equals, !equal),
             Op::StringOrder => self.emit_comparison_call(node_id, self.runtime.string_order, false),
@@ -2302,17 +2307,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.masm.move_imm64(output, value::UNDEFINED);
                 self.masm.bind(done);
             }
-            Op::CheckObject => {
-                let exit = self.exit_site(node_id);
-                let scratch = self.pinned.scratch;
-                self.branch_on_tag(
-                    Condition::NotEqual,
-                    self.input(node_id, 0),
-                    value::OBJECT_TAG,
-                    scratch,
-                    exit,
-                );
-            }
+            Op::CheckObject => self.emit_tag_check(node_id, value::OBJECT_TAG),
             Op::CheckObjectOrNull => {
                 let exit = self.exit_site(node_id);
                 let scratch = self.pinned.scratch;

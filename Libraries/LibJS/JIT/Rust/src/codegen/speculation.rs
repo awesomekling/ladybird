@@ -39,11 +39,12 @@ pub(super) fn int32_condition(comparison: Comparison) -> Condition {
 }
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
-    pub(super) fn emit_check_int32(&mut self, node: NodeId) {
-        let exit = self.exit_site(node);
-        let (input, output, scratch) = (self.input(node, 0), self.output(node), self.pinned.scratch);
-        self.branch_on_tag(Condition::NotEqual, input, value::INT32_TAG, scratch, exit);
-        self.masm.move32(output, input);
+    pub(super) fn emit_tag_check(&mut self, node: NodeId, tag: u16) {
+        let exit = match self.deferred_hole_checks.last() {
+            Some(&(_, check, label)) if check == node => label,
+            _ => self.exit_site(node),
+        };
+        self.branch_on_tag(Condition::NotEqual, self.input(node, 0), tag, self.pinned.scratch, exit);
     }
 
     pub(super) fn emit_check_float64_int32(&mut self, node: NodeId) {

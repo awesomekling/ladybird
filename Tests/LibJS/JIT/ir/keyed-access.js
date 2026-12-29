@@ -174,6 +174,43 @@ jit.compile(holey);
 
 if (holey(holes, 2) !== 3 || holey(holes, 1) !== undefined) throw new Error("hole after bounds check");
 
+// A hole must resume at the load. A present value of the wrong type must
+// resume at its use, with the loaded value in the frame.
+function addOne(a, i) {
+    return a[i] + 1;
+}
+function readField(a, i) {
+    return a[i].n;
+}
+const objects = [{ n: 1 }, , { n: 3 }];
+jit.prepare(addOne);
+jit.prepare(readField);
+for (let i = 0; i < 10; ++i) {
+    addOne(holes, i & 2);
+    readField(objects, i & 2);
+}
+jit.compile(addOne);
+jit.compile(readField);
+
+// CHECK-FUNCTION: addOne
+// CHECK-PASS: frame initialization
+// CHECK: [[INTEGER:v[0-9]+]] = LoadElementAtChecked
+// CHECK-NEXT: CheckNotHole ([[INTEGER]])
+// CHECK-NEXT: CheckInt32 ([[INTEGER]])
+
+// CHECK-FUNCTION: readField
+// CHECK-PASS: frame initialization
+// CHECK: [[OBJECT:v[0-9]+]] = LoadElementAtChecked
+// CHECK-NEXT: CheckNotHole ([[OBJECT]])
+// CHECK-NEXT: CheckObject ([[OBJECT]])
+
+if (addOne(holes, 2) !== 4 || readField(objects, 2) !== 3) throw new Error("unexpected element value");
+if (!Number.isNaN(addOne(holes, 1)) || !jit.exitSites(addOne)[0].startsWith("OutOfBounds@"))
+    throw new Error("wrong exit for a hole");
+objects[2] = "present";
+if (readField(objects, 2) !== undefined || !jit.exitSites(readField)[0].startsWith("NotObject@"))
+    throw new Error("wrong exit for a present element");
+
 // Two accesses of the same array share its kind check and element counts, which move out of the loop with the bound
 // of indices, the smaller of the two, and every load stays below the check it relies on.
 

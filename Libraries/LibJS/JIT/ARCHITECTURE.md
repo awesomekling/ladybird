@@ -214,7 +214,7 @@ names every op.
 | CheckBounds | Exits unless the index (input 0) is below the count (input 1), unsigned. The value is the index, refined. |
 | CheckBothBounds | Like `CheckBounds`, with two counts (inputs 1 and 2), which the index must both be below. |
 | CheckTypedArrayStorage | Exits unless the storage offset of a typed array (input 0) is valid. Typed arrays whose length the snapshot knows to be fixed use it as a constant past this check, so accesses with a constant index rely on it alone. The value is the offset, refined. |
-| CheckNotHole | Exits at holes (the empty value). The value is input 0, refined. |
+| CheckNotHole | Exits at holes (the empty value). The value is input 0, refined. Where an int32 or object tag check of the same value follows without intervening moves, code checks for a hole only on tag failure, preserving both exits. |
 | CheckInitialized | Exits unless the binding or local variable (input 0) is initialized (not the empty value). The value is input 0, refined. |
 | AssumeValid | Exits if the code was invalidated; a patchable no-op (section 5). |
 | CheckInterrupt | Exits if another thread interrupted the VM (section 9, "Interrupts"). At every loop back edge; never moved. |
