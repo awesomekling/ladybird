@@ -1271,16 +1271,22 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
                 }
                 continue;
             }
-            // OPTIMIZATION: Each label gets a move of its position in the table and a short jump back.
+            // Each label gets a byte move and a short jump back. Put the
+            // full index in the byte if every index in this table fits.
             let find_index = self.new_label();
             self.bind(find_index);
             self.assembler.movzx8_rr(SCRATCH, SCRATCH);
-            self.add32_imm(SCRATCH, SCRATCH, first as i32);
+            let base = if first <= 256 - table.len() as u32 {
+                first as u8
+            } else {
+                self.add32_imm(SCRATCH, SCRATCH, first as i32);
+                0
+            };
             self.assembler.jmp(target);
             for (index, label) in (0..).zip(table) {
                 self.bind(*label);
                 bound(self, position);
-                self.assembler.mov8_ri(SCRATCH, index);
+                self.assembler.mov8_ri(SCRATCH, base + index);
                 self.assembler.jmp(find_index);
                 position += 1;
             }

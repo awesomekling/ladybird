@@ -1818,9 +1818,17 @@ fn atomic_accesses() {
 
 #[test]
 fn jumps_pass_their_indices() {
-    const FIRST_INDEX: u32 = 1000;
-    // NB: Tables have up to 21 jumps, and the last ones here are too few for one.
-    for count in [1, 3, 4, 21, 22, 44, 60] {
+    // Tables have up to 21 jumps. Also cover tables ending at and just past index 255.
+    for (first, count) in [
+        (0, 1),
+        (0, 3),
+        (0, 4),
+        (235, 21),
+        (236, 21),
+        (0, 22),
+        (250, 44),
+        (1000, 60),
+    ] {
         let code = assemble(|masm| {
             let labels: Vec<_> = (0..count).map(|_| masm.new_label()).collect();
             for (index, label) in labels.iter().enumerate() {
@@ -1829,7 +1837,7 @@ fn jumps_pass_their_indices() {
             masm.unreachable();
             let target = masm.new_label();
             let mut bound = Vec::new();
-            masm.jumps_passing_indices(&labels, FIRST_INDEX, target, &mut |_, position| bound.push(position));
+            masm.jumps_passing_indices(&labels, first, target, &mut |_, position| bound.push(position));
             assert!(bound.iter().copied().eq(0..count));
             masm.bind(target);
             masm.store_passed_index(&StoreAddress::outside_heap(Address::new(RSI, 0)));
@@ -1838,9 +1846,9 @@ fn jumps_pass_their_indices() {
         // SAFETY: The code implements `Binary`, with a pointer to a `u32` as the second argument.
         let function: Binary = unsafe { code.function() };
         for index in 0..count {
-            let mut passed = 0u32;
+            let mut passed = u32::MAX;
             function(index as u64, &raw mut passed as u64);
-            assert_eq!(passed, FIRST_INDEX + index as u32, "{index} of {count}");
+            assert_eq!(passed, first + index as u32, "{index} of {count}");
         }
     }
 }
