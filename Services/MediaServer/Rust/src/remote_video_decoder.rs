@@ -18,7 +18,7 @@ use libmedia_rust::codec_parameters::ParsedCodec;
 use libmedia_rust::codecs::vp9;
 use libmedia_rust::coded_frame::CodedFrame;
 use libmedia_rust::color::color_metadata::ColorMetadata;
-use libmedia_rust::decoder_capabilities::{DecoderCapabilities, VideoDecoderCapabilitiesTable};
+use libmedia_rust::decoder_capabilities::{DecoderCapabilities, DecoderCapabilitiesTable};
 use libmedia_rust::decoder_error::{
     DecoderError, DecoderErrorCategory, DecoderErrorOr, is_stream_control_flow, try_copy_bytes,
 };
@@ -236,7 +236,7 @@ impl SharedState {
 pub type TransportRequester = Box<dyn Fn(TransportCallback) + Send + Sync>;
 // Called on the same event loop as the requester, so the report comes before the request for a replacement.
 pub type UnresponsiveServerReporter = Box<dyn Fn() + Send + Sync>;
-// Gets the bytes of a VideoDecoderCapabilitiesTable, or nothing if no server could say what it can decode.
+// Gets the bytes of a DecoderCapabilitiesTable, or nothing if no server could say what it can decode.
 pub type CapabilitiesCallback = Box<dyn FnOnce(Option<Vec<u8>>) + Send>;
 // Called on that event loop as well, and answers through the callback, or drops it if there is nobody to ask.
 pub type CapabilitiesRequester = Box<dyn Fn(CapabilitiesCallback) + Send + Sync>;
@@ -273,10 +273,10 @@ static TRANSPORT_REQUEST_CONDITION: Condvar = Condvar::new();
 
 // What the Browser last said that the decoders of a server can decode. While there is no table, that is not known, which
 // is not to say that they can decode nothing.
-static CAPABILITIES: Mutex<Option<VideoDecoderCapabilitiesTable>> = Mutex::new(None);
+static CAPABILITIES: Mutex<Option<DecoderCapabilitiesTable>> = Mutex::new(None);
 
-fn read_capabilities(table: &[u8]) -> Option<VideoDecoderCapabilitiesTable> {
-    VideoDecoderCapabilitiesTable::from_bytes(table)
+fn read_capabilities(table: &[u8]) -> Option<DecoderCapabilitiesTable> {
+    DecoderCapabilitiesTable::from_bytes(table)
         .inspect_err(|error| ak::dbgln!("Could not read what the video decoder server can decode: {:?}", error))
         .ok()
 }

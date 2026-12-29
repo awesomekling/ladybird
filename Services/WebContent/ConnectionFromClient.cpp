@@ -83,6 +83,7 @@
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/Loader/SourceHighlighter.h>
+#include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/Namespace.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/RenderingStats.h>
@@ -728,6 +729,11 @@ void ConnectionFromClient::set_site_compatibility_data(JsonValue data)
     }
     Web::set_site_compatibility_data(parsed_data.release_value());
     m_page_host->invalidate_user_style();
+}
+
+void ConnectionFromClient::set_decoder_capabilities(Optional<ByteBuffer> of_media_servers, Optional<ByteBuffer> of_video_decoder_servers)
+{
+    MediaClient::Client::set_decoder_capabilities(of_media_servers, of_video_decoder_servers);
 }
 
 void ConnectionFromClient::set_permission_snapshot(Web::Permissions::PermissionSnapshot snapshot)

@@ -24,6 +24,7 @@ use libcore_rust::test_support::ManuallyPumpedEventLoop;
 use libipc_rust::Reply;
 use libipc_rust::{Arrival, DispatchStatus};
 use libmedia_rust::codec_id::CodecID;
+use libmedia_rust::codec_parameters::all_video_support_keys;
 use libmedia_rust::decoder_capabilities::CodecQuery;
 use libmedia_rust::decoder_selection::VideoDecoderSelection;
 use libmedia_rust::frame_flags::FrameFlags;
@@ -1903,7 +1904,7 @@ fn wait_for_capabilities_request() -> CapabilitiesCallback {
 }
 
 fn capabilities_of_raw_decoder() -> Vec<u8> {
-    VideoDecoderCapabilitiesTable::create(RawYUVVideoDecoder::capabilities)
+    DecoderCapabilitiesTable::create(all_video_support_keys(), RawYUVVideoDecoder::capabilities)
         .to_bytes()
         .unwrap()
 }
@@ -1921,7 +1922,7 @@ fn capabilities_are_those_the_browser_last_gave() {
     );
     assert!(RemoteVideoDecoder::capabilities(&ParsedCodec::new(CodecID::VP8)).is_none());
 
-    let table_of_no_decoders = VideoDecoderCapabilitiesTable::create(|_| None);
+    let table_of_no_decoders = DecoderCapabilitiesTable::create(all_video_support_keys(), |_| None);
     RemoteVideoDecoder::set_capabilities(Some(&table_of_no_decoders.to_bytes().unwrap()));
     assert!(RemoteVideoDecoder::capabilities(&raw).is_none());
     assert!(CAPABILITIES_REQUESTS.lock().unwrap().is_empty());

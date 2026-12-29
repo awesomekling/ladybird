@@ -707,6 +707,10 @@ private:
 
     ErrorOr<void> launch_services();
     void launch_next_spare_process();
+    // Returns whether this launched a server.
+    bool learn_media_server_decoder_capabilities_if_needed();
+    void send_decoder_capabilities(WebContentClient&) const;
+    void decoder_capabilities_changed();
     void launch_spare_web_content_process();
     enum class CompositorLaunch {
         Now,
@@ -1032,12 +1036,17 @@ private:
         VideoDecoderEnvironment environment;
         ByteBuffer capabilities;
     };
-    // Every MediaServer is told of each change.
+    // Every MediaServer and renderer is told of each change.
     void set_video_decoder_capabilities(Optional<VideoDecoderCapabilities>);
     Optional<VideoDecoderCapabilities> m_video_decoder_capabilities;
     Vector<IPC::Reply<Optional<ByteBuffer>>> m_video_decoder_capabilities_requests;
     bool m_is_querying_video_decoder_capabilities { false };
     RefPtr<Core::Timer> m_video_decoder_capabilities_startup_timer;
+
+    // What the decoders that every MediaServer hosts by itself can decode, as one gave it. Those are the same for as long
+    // as the Browser runs, so it asks once.
+    Optional<ByteBuffer> m_media_server_decoder_capabilities;
+    bool m_has_asked_for_media_server_decoder_capabilities { false };
 
     size_t m_compositor_restart_count { 0 };
     MonotonicTime m_compositor_launch_time { MonotonicTime::now() };

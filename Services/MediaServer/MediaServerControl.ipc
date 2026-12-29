@@ -6,5 +6,8 @@ endpoint MediaServerControl
     // comes before the first client, and whenever it changes.
     set_video_decoder_capabilities(Optional<ByteBuffer> capabilities) =|
     connect_new_client(IPC::ChannelEnd<MediaServerEndpoint> client) => async ()
+    // What the decoders that every MediaServer hosts by itself can decode, as the bytes of a DecoderCapabilitiesTable. A
+    // server that is launched for this has no client.
+    decoder_capabilities() => async (ByteBuffer capabilities)
     connect_video_presentation_channel(IPC::ChannelEnd<VideoPresentationServerEndpoint> client) =|
 }

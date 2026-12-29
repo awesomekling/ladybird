@@ -31,6 +31,14 @@ bool RustFFI::media_client_connect_to_server(LadybirdIPCTransportHandle client)
     return true;
 }
 
+void Client::set_decoder_capabilities(Optional<ByteBuffer> const& of_media_servers, Optional<ByteBuffer> const& of_video_decoder_servers)
+{
+    auto bytes_of = [](Optional<ByteBuffer> const& capabilities) {
+        return capabilities.has_value() ? capabilities->bytes() : ReadonlyBytes {};
+    };
+    RustFFI::media_client_set_decoder_capabilities(bytes_of(of_media_servers), bytes_of(of_video_decoder_servers));
+}
+
 ErrorOr<NonnullRefPtr<Client>, ByteString> Client::acquire()
 {
     ByteString error;

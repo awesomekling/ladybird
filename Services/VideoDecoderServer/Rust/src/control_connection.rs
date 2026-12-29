@@ -11,7 +11,8 @@ use libcore_rust::event_loop_handle::{EventLoopHandle, LoopBoundWeak};
 use libipc_rust::transport::Transport;
 use libipc_rust::wire::Misbehavior;
 use libipc_rust::{DispatcherSlot, Reply};
-use libmedia_rust::decoder_capabilities::{CodecQuery, VideoDecoderCapabilitiesTable};
+use libmedia_rust::codec_parameters::all_video_support_keys;
+use libmedia_rust::decoder_capabilities::{CodecQuery, DecoderCapabilitiesTable};
 use libmedia_rust::video_decoder_registry::{VideoDecoderRegistration, video_decoder_set_capabilities};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -107,7 +108,7 @@ impl video_decoder_server_control::Handler for Rc<ControlConnection> {
         _: messages::DecoderCapabilities,
         reply: Reply<messages::DecoderCapabilitiesResponse>,
     ) -> Result<(), Misbehavior> {
-        let table = VideoDecoderCapabilitiesTable::create(|codec| {
+        let table = DecoderCapabilitiesTable::create(all_video_support_keys(), |codec| {
             video_decoder_set_capabilities(self.hosted_decoders, &CodecQuery::new(codec))
         });
         match table.to_bytes() {

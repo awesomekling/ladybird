@@ -130,6 +130,7 @@ private:
     virtual void disconnect_from_image_decoder() override;
     virtual void connect_to_compositor_process(IPC::ChannelEnd<CompositorWebContentClientEndpoint> end, IPC::ChannelEnd<RenderClockClientEndpoint> render_clock_end, u64 last_keyboard_dispatch_id) override;
     virtual void set_site_compatibility_data(JsonValue data) override;
+    virtual void set_decoder_capabilities(Optional<ByteBuffer> of_media_servers, Optional<ByteBuffer> of_video_decoder_servers) override;
     virtual void set_permission_snapshot(Web::Permissions::PermissionSnapshot snapshot) override;
     virtual void compositor_process_reconnected() override;
     virtual void compositor_was_lost() override;

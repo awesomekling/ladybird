@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::codec_parameters::{ParsedCodec, all_video_support_keys, normalize_parsed_codec_for_support_keying};
+use crate::codec_parameters::{
+    ParsedCodec, all_audio_support_keys, all_video_support_keys, normalize_parsed_codec_for_support_keying,
+};
 use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
 use std::cell::OnceCell;
 
@@ -30,17 +32,21 @@ struct SupportedFormat {
     capabilities: DecoderCapabilities,
 }
 
-// What the video decoders that a process hosts can decode, for another process to know without asking. The Browser
+// What the decoders that a process hosts can decode, for another process to know without asking. The Browser
 // carries it from one to the other as bytes.
 #[derive(Debug, PartialEq, Eq)]
-pub struct VideoDecoderCapabilitiesTable {
+pub struct DecoderCapabilitiesTable {
     supported_formats: Vec<SupportedFormat>,
 }
 
-impl VideoDecoderCapabilitiesTable {
-    pub fn create(capabilities: impl Fn(&ParsedCodec) -> Option<DecoderCapabilities>) -> Self {
+impl DecoderCapabilitiesTable {
+    // The table has no answer for formats whose keys are not given here.
+    pub fn create(
+        support_keys: impl IntoIterator<Item = ParsedCodec>,
+        capabilities: impl Fn(&ParsedCodec) -> Option<DecoderCapabilities>,
+    ) -> Self {
         Self {
-            supported_formats: all_video_support_keys()
+            supported_formats: support_keys
                 .into_iter()
                 .filter_map(|support_key| {
                     Some(SupportedFormat {
@@ -73,6 +79,12 @@ impl VideoDecoderCapabilitiesTable {
     }
 }
 
+// The keys of every format, for a table that covers audio and video. A codec whose key is not among them is one that such
+// a table says nothing about.
+pub fn all_support_keys() -> impl Iterator<Item = ParsedCodec> {
+    all_video_support_keys().into_iter().chain(all_audio_support_keys())
+}
+
 // A codec that decoder registrations are asked about. It is encoded once for all those that take it encoded.
 pub struct CodecQuery<'a> {
     codec: &'a ParsedCodec,
@@ -100,6 +112,7 @@ impl<'a> CodecQuery<'a> {
 mod tests {
     use super::*;
     use crate::codec_id::{ALL_CODEC_IDS, CodecID};
+    use crate::codec_parameters::parse_codec_parameters_string;
     use std::cell::Cell;
 
     #[test]
@@ -119,21 +132,36 @@ mod tests {
     #[test]
     fn a_table_answers_as_the_decoders_it_was_made_of() {
         let capabilities = |codec: &ParsedCodec| {
-            [CodecID::VP9, CodecID::H265]
+            [CodecID::VP9, CodecID::H265, CodecID::Opus]
                 .contains(&codec.codec_id())
                 .then_some(DecoderCapabilities {
                     smooth: true,
                     power_efficient: codec.codec_id() == CodecID::H265,
                 })
         };
-        let table = VideoDecoderCapabilitiesTable::create(capabilities);
-        let table = VideoDecoderCapabilitiesTable::from_bytes(&table.to_bytes().unwrap()).unwrap();
+        let table = DecoderCapabilitiesTable::create(all_support_keys(), capabilities);
+        let table = DecoderCapabilitiesTable::from_bytes(&table.to_bytes().unwrap()).unwrap();
         for codec_id in ALL_CODEC_IDS {
             let codec = ParsedCodec::new(codec_id);
             assert_eq!(table.capabilities(&codec), capabilities(&codec));
         }
 
-        assert!(VideoDecoderCapabilitiesTable::from_bytes(&[]).is_err());
+        assert!(DecoderCapabilitiesTable::from_bytes(&[]).is_err());
+    }
+
+    #[test]
+    fn a_table_tells_the_kinds_of_aac_apart() {
+        let codec = |codec_string: &str| parse_codec_parameters_string(codec_string).unwrap();
+        let low_complexity = codec("mp4a.40.2");
+        let table = DecoderCapabilitiesTable::create(all_support_keys(), |codec| {
+            (*codec == low_complexity).then(DecoderCapabilities::default)
+        });
+        assert!(table.capabilities(&low_complexity).is_some());
+        for codec_string in ["mp4a.40", "mp4a.40.5", "mp4a.40.95", "mp4a.67"] {
+            assert!(table.capabilities(&codec(codec_string)).is_none());
+            assert!(all_support_keys().any(|support_key| support_key == codec(codec_string)));
+        }
+        assert!(all_support_keys().all(|support_key| support_key != codec("mp4a.40.96")));
     }
 
     #[test]

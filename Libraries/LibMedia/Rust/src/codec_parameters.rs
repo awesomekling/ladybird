@@ -660,6 +660,34 @@ fn av1_formats() -> Vec<ParsedCodec> {
     formats
 }
 
+// The keys of every audio format. AAC could name any number as its audio object type, but none past the largest that an
+// AudioSpecificConfig can hold means anything, so a codec that names one has a key that is not among these.
+pub fn all_audio_support_keys() -> Vec<ParsedCodec> {
+    let mut keys: Vec<ParsedCodec> = ALL_CODEC_IDS
+        .into_iter()
+        .filter(|codec_id| track_type_from_codec_id(*codec_id) == TrackType::Audio)
+        .map(ParsedCodec::new)
+        .collect();
+    for object_type_indication in [
+        aac::MPEG4_AUDIO_OBJECT_TYPE_INDICATION,
+        aac::MPEG2_MAIN_OBJECT_TYPE_INDICATION,
+        aac::MPEG2_LOW_COMPLEXITY_OBJECT_TYPE_INDICATION,
+        aac::MPEG2_SCALEABLE_SAMPLING_RATE_OBJECT_TYPE_INDICATION,
+    ] {
+        keys.push(ParsedCodec::from_aac(aac::Parameters {
+            object_type_indication,
+            audio_object_type: None,
+        }));
+    }
+    for audio_object_type in 0..=aac::MAXIMUM_AUDIO_OBJECT_TYPE {
+        keys.push(ParsedCodec::from_aac(aac::Parameters {
+            object_type_indication: aac::MPEG4_AUDIO_OBJECT_TYPE_INDICATION,
+            audio_object_type: Some(audio_object_type),
+        }));
+    }
+    keys
+}
+
 // Every key that normalize_parsed_codec_for_support_keying() gives for a video format.
 pub fn all_video_support_keys() -> Vec<ParsedCodec> {
     ALL_CODEC_IDS

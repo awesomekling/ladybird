@@ -2154,6 +2154,8 @@ ErrorOr<Application::StartedWebContentProcess> Application::start_web_content_pr
 
     auto client = TRY(WebView::launch_web_content_process(session));
     client->set_initialization_state({}, cross_process_id_allocator.namespace_id, renderer_seed);
+    if (m_media_server_decoder_capabilities.has_value() || m_video_decoder_capabilities.has_value())
+        send_decoder_capabilities(*client);
     // A process launched while there is no Compositor is connected to it along with every other process once it is up.
     // That goes for a Compositor that died too, whether we know of its death yet or learn of it from this connection.
     if (m_compositor_client && m_compositor_client->is_open()) {
@@ -3007,6 +3009,10 @@ void Application::launch_next_spare_process()
         launch_spare_processes_once_idle();
         return;
     }
+    if (learn_media_server_decoder_capabilities_if_needed()) {
+        launch_spare_processes_once_idle();
+        return;
+    }
     launch_spare_web_content_process();
 }
 
@@ -3698,6 +3704,41 @@ void Application::set_video_decoder_capabilities(Optional<VideoDecoderCapabiliti
             return;
         if (auto media_server = process.client<MediaClient::MediaServerControllerClient>())
             media_server->async_set_video_decoder_capabilities(video_decoder_capabilities());
+    });
+    decoder_capabilities_changed();
+}
+
+bool Application::learn_media_server_decoder_capabilities_if_needed()
+{
+    // NB: If this fails, renderers go on asking their own MediaServers.
+    if (exchange(m_has_asked_for_media_server_decoder_capabilities, true))
+        return false;
+
+    when_platform_features_are_current([this] {
+        if (Core::EventLoop::current().was_exit_requested())
+            return;
+        auto result = query_media_server_decoder_capabilities([this](IPC::ReplyOr<ByteBuffer> reply) {
+            if (reply.is_error())
+                return;
+            m_media_server_decoder_capabilities = reply.release_value();
+            decoder_capabilities_changed();
+        });
+        if (result.is_error())
+            warnln("Unable to ask a MediaServer what it can decode: {}", result.error());
+    });
+    return true;
+}
+
+void Application::send_decoder_capabilities(WebContentClient& client) const
+{
+    client.async_set_decoder_capabilities(m_media_server_decoder_capabilities, video_decoder_capabilities());
+}
+
+void Application::decoder_capabilities_changed()
+{
+    WebContentClient::for_each_client([&](WebContentClient& client) {
+        send_decoder_capabilities(client);
+        return IterationDecision::Continue;
     });
 }
 

@@ -73,6 +73,9 @@ OwnPtr<typename RequestType::ResponseType> send_sync_to_helper(ClientType& clien
 WEBVIEW_API ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(BrowsingSession&);
 
 WEBVIEW_API ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_media_server_process(u64 owner_child_id, IsPrivate);
+// Launches a MediaServer only to ask what the decoders that it hosts by itself can decode. If this fails, no server could
+// be launched, and there is no reply.
+WEBVIEW_API ErrorOr<void> query_media_server_decoder_capabilities(Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply);
 WEBVIEW_API ErrorOr<NonnullRefPtr<AudioServerControlClient>> launch_audio_server_process(u64 owner_child_id, IsPrivate);
 enum class VideoDecoderServerPurpose : u8 {
     Decoding,

@@ -11,6 +11,7 @@
 
 use crate::client::Client;
 use crate::live_audio_feed::LiveAudioFeed;
+use crate::media_support::set_decoder_capabilities;
 use crate::remote_audio_encoder::RemoteAudioEncoder;
 use crate::remote_live_audio_source::RemoteLiveAudioSource;
 use crate::remote_live_picture_source::RemoteLivePictureSource;
@@ -90,6 +91,20 @@ unsafe fn borrow_rc<T>(pointer: *const T) -> Rc<T> {
         Rc::increment_strong_count(pointer);
         Rc::from_raw(pointer)
     }
+}
+
+// What the decoders of MediaServers and of VideoDecoderServers can decode, for every thread of the process. An empty span
+// says that it is not known.
+#[unsafe(no_mangle)]
+pub extern "C" fn media_client_set_decoder_capabilities(
+    of_media_servers: ak::Span<'_, u8>,
+    of_video_decoder_servers: ak::Span<'_, u8>,
+) {
+    let known = |table: &[u8]| !table.is_empty();
+    set_decoder_capabilities(
+        Some(of_media_servers.as_slice()).filter(|table| known(table)),
+        Some(of_video_decoder_servers.as_slice()).filter(|table| known(table)),
+    );
 }
 
 // One reference to the client of this thread, or null with the reason given to write_error.

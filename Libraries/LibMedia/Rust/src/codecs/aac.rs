@@ -22,6 +22,8 @@ pub const SPECTRAL_BAND_REPLICATION_AUDIO_OBJECT_TYPE: u32 = 5;
 pub const LOW_DELAY_AUDIO_OBJECT_TYPE: u32 = 23;
 pub const PARAMETRIC_STEREO_AUDIO_OBJECT_TYPE: u32 = 29;
 pub const ENHANCED_LOW_DELAY_AUDIO_OBJECT_TYPE: u32 = 39;
+// The escape value, and the six bits that follow it.
+pub const MAXIMUM_AUDIO_OBJECT_TYPE: u32 = 32 + 63;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Parameters {

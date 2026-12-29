@@ -5,8 +5,10 @@
  */
 
 use crate::connection_from_client::{ConnectionFromClient, ProcessHooks, newest_connection};
+use crate::decoders::registry::capabilities_of_hosted_decoders;
 use crate::ipc_types::media_server_control::{self, messages};
 use crate::ipc_types::media_server_control_client::{self, messages as client_messages};
+use crate::query_workers::query_workers;
 use crate::remote_video_decoder::{CapabilitiesCallback, RemoteVideoDecoder};
 use ak::error::Error;
 use libaudio_rust::client_connection::AudioServerEnd;
@@ -14,6 +16,7 @@ use libcore_rust::event_loop_handle::{EventLoopHandle, LoopBoundWeak};
 use libipc_rust::transport::{Transport, TransportCallback};
 use libipc_rust::wire::{EndpointMessage, Misbehavior};
 use libipc_rust::{ChannelEnd, Connection, DispatcherSlot, Reply};
+use libmedia_rust::decoder_capabilities::{DecoderCapabilitiesTable, all_support_keys};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -148,6 +151,26 @@ impl media_server_control::Handler for Rc<ConnectionFromController> {
             return Ok(());
         };
         renderer.install_video_presentation_channel(message.client);
+        Ok(())
+    }
+
+    fn decoder_capabilities(
+        &mut self,
+        _: messages::DecoderCapabilities,
+        reply: Reply<messages::DecoderCapabilitiesResponse>,
+    ) -> Result<(), Misbehavior> {
+        let connection = self.connection.clone();
+        let event_loop = self.event_loop.clone();
+        let _ = query_workers().submit(
+            Box::new(move || connection.is_open()),
+            Box::new(move || {
+                let table = DecoderCapabilitiesTable::create(all_support_keys(), capabilities_of_hosted_decoders);
+                event_loop.deferred_invoke(move || match table.to_bytes() {
+                    Ok(capabilities) => reply.send(messages::DecoderCapabilitiesResponse { capabilities }),
+                    Err(error) => ak::dbgln!("Failed to encode the decoders' capabilities: {:?}", error),
+                });
+            }),
+        );
         Ok(())
     }
 

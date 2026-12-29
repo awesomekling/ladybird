@@ -21,6 +21,7 @@ use libipc_rust::wire::{Endpoint, EndpointMessage, SyncMessage, Utf8String};
 use libipc_rust::{ConnectionClosed, Dispatcher};
 use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::codec_parameters::ParsedCodec;
+use libmedia_rust::decoder_capabilities::DecoderCapabilitiesTable;
 use libmedia_rust::media_source_extensions::MAXIMUM_SOURCE_BUFFERS_PER_PLAYBACK_SESSION;
 use libmedia_rust::media_support::MediaSupport;
 use libmedia_rust::playback_mode::PlaybackMode;
@@ -991,6 +992,20 @@ fn capabilities_and_media_support_are_reported_by_request_id() {
     assert!(renderer.answer(&server, unknown).capabilities.is_none());
     assert_eq!(renderer.answer(&server, ogg).info.support, MediaSupport::Probably);
     assert_eq!(renderer.answer(&server, other).info.support, MediaSupport::NotSupported);
+}
+
+#[test]
+fn the_browser_learns_what_the_hosted_decoders_can_decode_without_a_client() {
+    let _decoders = install_decoders();
+    let server = Server::create();
+    let (_, controller_peer) = server.connect_controller();
+
+    let response = controller_peer.request(&server.event_loop, control_messages::DecoderCapabilities);
+    let table = DecoderCapabilitiesTable::from_bytes(&response.capabilities).unwrap();
+    for codec_id in [CodecID::VP9, CodecID::Opus, CodecID::FLAC] {
+        assert!(table.capabilities(&ParsedCodec::new(codec_id)).is_some());
+    }
+    assert!(newest_connection().is_none());
 }
 
 #[test]

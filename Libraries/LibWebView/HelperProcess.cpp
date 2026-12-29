@@ -543,11 +543,55 @@ ErrorOr<NonnullRefPtr<ScreenCaptureServerControlClient>> launch_screen_capture_s
     return launch_server_process_for<ScreenCaptureServerControlClient>(owner_child_id, is_private, "ladybird-screen"sv, arguments, ScreenCaptureServer::sandbox_policy());
 }
 
-ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_media_server_process(u64 owner_child_id, IsPrivate is_private)
+static ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_media_server_process(Optional<u64> owner_child_id, IsPrivate is_private, MayBeInspected may_be_inspected)
 {
     Vector<ByteString> arguments;
     arguments.append(ByteString::formatted("--platform-features={}", WebView::Application::the().platform_features_for(PlatformFeatures::FeatureProcess::MediaServer).to_byte_string()));
-    return launch_server_process_for<MediaClient::MediaServerControllerClient>(owner_child_id, is_private, "ladybird-media"sv, arguments, MediaServer::sandbox_policy());
+    return launch_server_process_for<MediaClient::MediaServerControllerClient>(owner_child_id, is_private, "ladybird-media"sv, arguments, MediaServer::sandbox_policy(), {}, may_be_inspected);
+}
+
+ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_media_server_process(u64 owner_child_id, IsPrivate is_private)
+{
+    return launch_media_server_process(owner_child_id, is_private, MayBeInspected::Yes);
+}
+
+static Optional<Process&> process_of_client(IPC::ConnectionBase const& client)
+{
+    Optional<Process&> result;
+    Application::process_manager().for_each_process([&](Process& process) {
+        if (process.client<IPC::ConnectionBase>() == &client)
+            result = process;
+    });
+    return result;
+}
+
+// Asks a server that was launched only for this what its decoders can decode, and ends it once it has answered.
+template<typename ServerType>
+static void query_decoder_capabilities_and_end_server(NonnullRefPtr<ServerType> server, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
+{
+    IPC::RequestTerms terms;
+    terms.time_limit = helper_response_timeout;
+    auto end_server_on_reply = [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
+        if (reply.is_error() && reply.error() == IPC::ReplyError::TimedOut) {
+            end_unresponsive_helper(*server);
+        } else {
+            // The server exits with this connection, unless it is stuck, as a VideoDecoderServer can be in the driver. It
+            // can be if it has not answered yet, as when shut_down_video_decoder_servers() ended the connection, and also
+            // in letting go of the GPU.
+            if (auto process = process_of_client(*server); process.has_value())
+                Application::process_manager().force_exit_after_timeout(process->child_id(), helper_response_timeout.to_milliseconds());
+            server->shutdown();
+        }
+        on_reply(move(reply));
+    };
+    server->async_decoder_capabilities({ move(end_server_on_reply), move(terms) });
+}
+
+ErrorOr<void> query_media_server_decoder_capabilities(Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
+{
+    auto server = TRY(launch_media_server_process({}, IsPrivate::No, MayBeInspected::No));
+    query_decoder_capabilities_and_end_server(move(server), move(on_reply));
+    return {};
 }
 
 static NeverDestroyed<Vector<WeakPtr<VideoDecoderServerControlClient>>> s_video_decoder_servers;
@@ -616,20 +660,7 @@ ErrorOr<NonnullRefPtr<VideoDecoderServerControlClient>> launch_video_decoder_ser
 ErrorOr<void> query_video_decoder_capabilities(Optional<Gfx::GpuDeviceIdentity> const& gpu_device_identity, Optional<Gfx::DrmRenderNode> gpu_render_node, Function<void(IPC::ReplyOr<ByteBuffer>)> on_reply)
 {
     auto server = TRY(launch_video_decoder_server_process({}, IsPrivate::No, gpu_device_identity, gpu_render_node, VideoDecoderServerPurpose::CapabilitiesQuery));
-    IPC::RequestTerms terms;
-    terms.time_limit = helper_response_timeout;
-    auto end_server_on_reply = [server, on_reply = move(on_reply)](IPC::ReplyOr<ByteBuffer> reply) {
-        if (reply.is_error() && reply.error() == IPC::ReplyError::TimedOut) {
-            end_unresponsive_helper(*server);
-        } else {
-            // The server exits with this connection, unless it is stuck in the driver. It can be if it has not answered
-            // yet, as when shut_down_video_decoder_servers() ended the connection, and also in letting go of the GPU.
-            Application::process_manager().force_exit_after_timeout(server->child_id(), helper_response_timeout.to_milliseconds());
-            server->shutdown();
-        }
-        on_reply(move(reply));
-    };
-    server->async_decoder_capabilities({ move(end_server_on_reply), move(terms) });
+    query_decoder_capabilities_and_end_server(move(server), move(on_reply));
     return {};
 }
 
@@ -706,16 +737,6 @@ void apply_dns_settings(Requests::RequestControlClient& client)
             dbgln("Setting DNS server to https://{}:{}{} ({} local dnssec)", dns_over_https.server_address, dns_over_https.port, dns_over_https.path, dns_over_https.validate_dnssec_locally ? "with" : "without");
             client.async_set_dns_over_https_server(dns_over_https.server_address, dns_over_https.port, dns_over_https.path, dns_over_https.validate_dnssec_locally);
         });
-}
-
-static Optional<Process&> process_of_client(IPC::ConnectionBase const& client)
-{
-    Optional<Process&> result;
-    Application::process_manager().for_each_process([&](Process& process) {
-        if (process.client<IPC::ConnectionBase>() == &client)
-            result = process;
-    });
-    return result;
 }
 
 // The files that a resource map has a RequestServer answer requests from, which its sandbox has to let it read. The

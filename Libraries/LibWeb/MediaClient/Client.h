@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/ByteBuffer.h>
 #include <AK/ByteString.h>
 #include <AK/Error.h>
 #include <AK/FixedArray.h>
@@ -39,6 +40,11 @@ public:
     // Installed by the process that reaches the Browser, which spawns a MediaServer for each client that it is handed. If
     // it cannot, the client is dropped, and the connection dies.
     static void set_server_connector(ServerConnector);
+
+    // What the decoders of MediaServers and of VideoDecoderServers can decode, as the servers gave it to the Browser, or
+    // nothing for those of which it is not known. This holds for every thread of the process, and replaces what was set
+    // before. A page's questions about codecs need no MediaServer once this is known.
+    static void set_decoder_capabilities(Optional<ByteBuffer> const& of_media_servers, Optional<ByteBuffer> const& of_video_decoder_servers);
 
     // The process's connection to its MediaServer, established on first use and dropped once it has had no
     // sessions for a while. Each connection is a fresh server process, so a holder of state tied to one keeps
