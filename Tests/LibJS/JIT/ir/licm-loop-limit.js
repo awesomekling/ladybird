@@ -47,3 +47,27 @@ jit.compile(sumFrom);
 
 values[-1] = 7;
 if (sumFrom(values, -1) !== 17) throw new Error("negative start");
+
+// For typed arrays, the limit is the exact bound on the access.
+function sumTyped(a) {
+    let result = 0;
+    for (let i = 0; i < a.length; i = (i + 1) | 0) result = (result + a[i]) | 0;
+    return result;
+}
+
+const view = new Int32Array(values);
+jit.prepare(sumTyped);
+for (let i = 0; i < 10; ++i) sumTyped(view);
+jit.compile(sumTyped);
+
+// CHECK-FUNCTION: sumTyped
+// CHECK-PASS: refinement removal
+// CHECK: [[LENGTH:v[0-9]+]]:int32 = LoadTypedArrayLength
+// CHECK: CheckTypedArrayLength ([[LENGTH]])
+// CHECK: loop:
+// CHECK: BranchInt32LessThan ([[I:v[0-9]+]], [[LENGTH]])
+// CHECK: LoadElementAt TypedArray(Int32) ({{v[0-9]+}}, [[I]],
+// CHECK-COUNT-0: CheckBounds
+// CHECK-COUNT-0: CheckLoopLimit
+
+if (sumTyped(view) !== 10 || sumTyped(new Int32Array(0)) !== 0) throw new Error("typed array bounds");

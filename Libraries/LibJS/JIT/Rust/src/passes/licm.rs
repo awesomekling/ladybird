@@ -275,7 +275,7 @@ fn combine_bounds(graph: &mut Graph, check: NodeId, bounds: &mut ZoneMap<NodeId,
 }
 
 /// In `for (let i = 0; i < a.length; ++i) ... a[i] ...`, the loop test
-/// covers the length. Check once that the capacity covers it too.
+/// covers the length. Ordinary arrays also need a capacity check.
 fn guard_loop_limit(
     graph: &mut Graph,
     header: BlockId,
@@ -323,18 +323,23 @@ fn guard_loop_limit(
             continue;
         }
         let count = data.inputs[1];
-        let bound = graph.node(count);
-        if block_of[count.index()] != Some(preheader.index()) || bound.op != Op::Uint32Min || bound.inputs[0] != limit {
-            continue;
+        if count != limit {
+            let bound = graph.node(count);
+            if block_of[count.index()] != Some(preheader.index())
+                || bound.op != Op::Uint32Min
+                || bound.inputs[0] != limit
+            {
+                continue;
+            }
+            let guard = graph.add_node(Node {
+                op: Op::CheckLoopLimit,
+                inputs: graph.list(&[limit, bound.inputs[1]]),
+                repr: None,
+                frame_state: Some(state),
+            });
+            block_of.push(Some(preheader.index()));
+            graph.blocks[preheader.index()].body.push(guard);
         }
-        let guard = graph.add_node(Node {
-            op: Op::CheckLoopLimit,
-            inputs: graph.list(&[limit, bound.inputs[1]]),
-            repr: None,
-            frame_state: Some(state),
-        });
-        block_of.push(Some(preheader.index()));
-        graph.blocks[preheader.index()].body.push(guard);
         graph.blocks[body.index()].body.retain(|node| *node != check);
         replacements.replace(check, index);
         break;
