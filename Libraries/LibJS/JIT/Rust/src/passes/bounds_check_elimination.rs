@@ -435,28 +435,20 @@ impl Ranges<'_, '_> {
         Some((comparison, bound))
     }
 
-    /// The entering counters of `assumed` that the range of `value` relies
-    /// on, added to `used`. `pending` is for its own use.
-    fn assumptions_of(
-        &self,
-        value: NodeId,
-        used: &mut ZoneBitSet,
-        visited: &mut ZoneBitSet,
-        pending: &mut ZoneVec<NodeId>,
-    ) {
-        pending.clear();
-        pending.push(value);
+    /// Walk back from all simplified operations to the entering counters
+    /// whose ranges we assumed. These are the only counters that need guards.
+    fn dependencies<'w>(&self, pending: &mut ZoneVec<NodeId>, work: &'w Zone) -> ZoneBitSet<'w> {
+        let mut visited = ZoneBitSet::new_in(self.graph.nodes.len(), work);
         while let Some(value) = pending.pop() {
             if visited.contains(value.index()) {
                 continue;
             }
             visited.insert(value.index());
-            if self.assumed.contains_key(&value) {
-                used.insert(value.index());
-                continue;
+            if !self.assumed.contains_key(&value) {
+                pending.extend(self.graph.node(value).inputs.iter().copied());
             }
-            pending.extend(self.graph.node(value).inputs.iter().copied());
         }
+        visited
     }
 }
 
@@ -795,13 +787,11 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             .filter_map(|shift| ranges.unscaled(shift).map(|(value, offset)| (shift, value, offset))),
     );
 
-    // NB: With the counts of the bounds checks that their operands' ranges
-    //     rely on: those of `exact[i]` are `exact_counts[exact[i].1..exact[i].2]`.
     let mut exact = ZoneVec::new_in(work);
-    let mut exact_counts = ZoneVec::new_in(work);
+    let mut guard_roots = ZoneVec::new_in(work);
     for (node, block, position) in arithmetic.iter().copied() {
         let node_data = graph.node(node);
-        let start = exact_counts.len();
+        let start = guard_roots.len();
         // NB: Every dominating bounds check narrows the range of an
         //     operand further.
         let mut operand = |input: NodeId| {
@@ -818,7 +808,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             for (_, _, count) in dominating {
                 let narrowed = ranges.below_count(range, *count);
                 if narrowed.is_some() && narrowed != range {
-                    exact_counts.push(*count);
+                    // The simplification also relies on the range of this count.
+                    if !entering.is_empty() {
+                        guard_roots.push(*count);
+                    }
                     range = narrowed;
                 }
             }
@@ -840,34 +833,20 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             _ => unreachable!("only int32 arithmetic is collected"),
         };
         if is_exact {
-            exact.push((node, start, exact_counts.len()));
+            exact.push(node);
         } else {
-            exact_counts.truncate(start);
+            guard_roots.truncate(start);
         }
     }
     if passing.is_empty() && scaled.is_empty() && exact.is_empty() {
         return;
     }
-    // NB: Only the entering counters that the removed checks, the
-    //     rewritten shifts and the operations that stop checking for overflow
-    //     relied on get checked where they enter.
     let mut guards = ZoneVec::new_in(work);
     if !entering.is_empty() {
-        let mut used = ZoneBitSet::new_in(graph.nodes.len(), work);
-        let mut visited = ZoneBitSet::new_in(graph.nodes.len(), work);
-        let mut pending = ZoneVec::new_in(work);
-        for check in &passing[implied..] {
-            ranges.assumptions_of(graph.node(*check).inputs[0], &mut used, &mut visited, &mut pending);
-        }
-        for (shift, ..) in &scaled[from_checks..] {
-            ranges.assumptions_of(*shift, &mut used, &mut visited, &mut pending);
-        }
-        for (node, start, end) in &exact {
-            ranges.assumptions_of(*node, &mut used, &mut visited, &mut pending);
-            for count in &exact_counts[*start..*end] {
-                ranges.assumptions_of(*count, &mut used, &mut visited, &mut pending);
-            }
-        }
+        guard_roots.extend(passing[implied..].iter().map(|check| graph.node(*check).inputs[0]));
+        guard_roots.extend(scaled[from_checks..].iter().map(|(shift, ..)| *shift));
+        guard_roots.extend(exact.iter().copied());
+        let used = ranges.dependencies(&mut guard_roots, work);
         guards.extend(
             entering
                 .iter()
@@ -917,7 +896,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             sum.inputs.assign(&[value, offset]);
         }
     }
-    for (node, ..) in exact.iter().copied() {
+    for node in exact.iter().copied() {
         if graph.node(node).op == Op::Int32AbsChecked {
             graph.nodes[node.index()].op = Op::Int32Abs;
             graph.nodes[node.index()].frame_state = None;
