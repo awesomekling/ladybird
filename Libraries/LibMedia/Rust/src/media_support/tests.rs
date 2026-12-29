@@ -117,3 +117,72 @@ fn only_aac_and_flac_files_imply_their_codec() {
         assert_eq!(codec_implied_by_file_container(mime_type(container_id)), None);
     }
 }
+
+#[test]
+fn a_file_that_no_decoder_could_help_with_is_not_supported() {
+    for (r#type, subtype, codecs_parameter) in [
+        ("video", "unknown", None),
+        ("application", "octet-stream", None),
+        ("video", "unknown", Some("vp9")),
+        // The container does not hold the codec.
+        ("video", "webm", Some("avc1.640028")),
+        ("audio", "mp4", Some("avc1.640028")),
+        // One codec that does not parse or fit is enough.
+        ("video", "mp4", Some("avc1.640028, unknown")),
+        ("video", "webm", Some("vp9, mp4a.40.2")),
+        ("video", "webm", Some("")),
+        ("video", "webm", Some("vp9,")),
+        // The type names the only codec, so it takes no parameter.
+        ("audio", "flac", Some("flac")),
+        ("audio", "aac", Some("mp4a.40.2")),
+        ("audio", "wav", Some("")),
+        ("audio", "wav", Some("2")),
+        ("audio", "wav", Some("1,3")),
+    ] {
+        assert_eq!(requirements_of_file(r#type, subtype, codecs_parameter), None);
+    }
+}
+
+#[test]
+fn a_file_of_a_known_container_needs_the_codecs_that_it_names() {
+    let codec = |codec_string: &str| parse_codec_parameters_string(codec_string).unwrap();
+    for (r#type, subtype, codecs_parameter, support, codecs) in [
+        ("video", "webm", None, MediaSupport::Maybe, vec![]),
+        ("audio", "wav", None, MediaSupport::Maybe, vec![]),
+        (
+            "audio",
+            "flac",
+            None,
+            MediaSupport::Probably,
+            vec![ParsedCodec::new(CodecID::FLAC)],
+        ),
+        ("audio", "aac", None, MediaSupport::Probably, vec![codec("mp4a.40.29")]),
+        (
+            "audio",
+            "wav",
+            Some(" 1 "),
+            MediaSupport::Probably,
+            vec![ParsedCodec::new(CodecID::S16LE)],
+        ),
+        (
+            "video",
+            "mp4",
+            Some("avc1.640028, mp4a.40.2"),
+            MediaSupport::Probably,
+            vec![codec("avc1.640028"), codec("mp4a.40.2")],
+        ),
+        // A codec that is only named by its family keeps the answer from being certain.
+        (
+            "video",
+            "mp4",
+            Some("avc1, mp4a.40.2"),
+            MediaSupport::Maybe,
+            vec![codec("avc1"), codec("mp4a.40.2")],
+        ),
+    ] {
+        assert_eq!(
+            requirements_of_file(r#type, subtype, codecs_parameter),
+            Some(MediaTypeRequirements { support, codecs })
+        );
+    }
+}

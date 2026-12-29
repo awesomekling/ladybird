@@ -6,14 +6,13 @@
 
 use crate::audio_encoder::AudioEncoder;
 use crate::decode_audio_stream::decode_entire_audio_stream;
-use crate::decoders::registry::decoder_capabilities;
 use crate::ipc_types::media_client::messages as client_messages;
 use crate::ipc_types::media_server::{self, messages};
 use crate::ipc_types::{media_client, media_server as media_server_endpoint, video_presentation_server};
 use crate::live_audio_source::LiveAudioSource;
 use crate::live_picture_source::LivePictureSource;
 use crate::media_source_extensions::source_buffer_processor::{Command, commands};
-use crate::media_support::{file_media_support, trim_whitespace};
+use crate::media_support::{combined_decoder_capabilities, file_media_support};
 use crate::playback_manager::{PlaybackManager, PlaybackManagerVideoEdgeRegistry};
 use crate::playback_session::PlaybackSession;
 use crate::query_workers::query_workers;
@@ -31,8 +30,6 @@ use libipc_rust::transport::Transport;
 use libipc_rust::wire::Misbehavior;
 use libipc_rust::{ChannelEnd, Connection, DispatcherSlot, Reply};
 use libmedia_rust::codec_id::{ALL_CODEC_IDS, CodecID, track_type_from_codec_id};
-use libmedia_rust::codec_parameters::parse_codec_parameters_string;
-use libmedia_rust::decoder_capabilities::DecoderCapabilities;
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
 use libmedia_rust::demuxer_registry::create_demuxer;
 use libmedia_rust::incrementally_populated_stream::IncrementallyPopulatedStream;
@@ -40,7 +37,7 @@ use libmedia_rust::limits::{
     MAX_DECODED_AUDIO_BYTE_COUNT, MAX_DEMUXED_VIDEO_FRAME_COUNT, MAXIMUM_MEDIA_DATA_BYTES, video_frame_exceeds_limits,
 };
 use libmedia_rust::media_stream::MediaStream;
-use libmedia_rust::media_support::{MediaSupportInfo, MimeTypeView};
+use libmedia_rust::media_support::parse_codecs_parameter;
 use libmedia_rust::track_type::TrackType;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -278,33 +275,6 @@ impl Drop for ConnectionFromClient {
     }
 }
 
-fn file_media_support_for(r#type: String, subtype: String, codecs_parameter: Option<String>) -> MediaSupportInfo {
-    let mut parameters = HashMap::new();
-    if let Some(codecs_parameter) = codecs_parameter {
-        parameters.insert("codecs".to_owned(), codecs_parameter);
-    }
-    file_media_support(&MimeTypeView {
-        r#type: &r#type,
-        subtype: &subtype,
-        parameters: &parameters,
-    })
-}
-
-// The type is decodable only if every codec it lists is, and it plays as well as its weakest codec does.
-fn decoder_capabilities_for_codecs(codecs_parameter: &str) -> Option<DecoderCapabilities> {
-    let mut combined_capabilities: Option<DecoderCapabilities> = None;
-    for codec_string in codecs_parameter.split(',') {
-        let codec = parse_codec_parameters_string(trim_whitespace(codec_string))?;
-        let codec_capabilities = decoder_capabilities(&codec)?;
-        let Some(combined_capabilities) = &mut combined_capabilities else {
-            combined_capabilities = Some(codec_capabilities);
-            continue;
-        };
-        combined_capabilities.intersect_with(codec_capabilities);
-    }
-    combined_capabilities
-}
-
 fn decode_audio_data_to_shared_buffer(
     data: &SharedMemoryMapping,
     output_sample_rate: u32,
@@ -507,7 +477,7 @@ impl media_server::Handler for Rc<ConnectionFromClient> {
         let _ = query_workers().submit(
             Box::new(move || connection.is_open()),
             Box::new(move || {
-                let info = file_media_support_for(r#type, subtype, codecs_parameter);
+                let info = file_media_support(&r#type, &subtype, codecs_parameter.as_deref());
                 main_thread_event_loop
                     .deferred_invoke(move || reply.send(messages::RequestFileMediaSupportResponse { info }));
             }),
@@ -526,7 +496,8 @@ impl media_server::Handler for Rc<ConnectionFromClient> {
         let _ = query_workers().submit(
             Box::new(move || connection.is_open()),
             Box::new(move || {
-                let capabilities = decoder_capabilities_for_codecs(&codecs_parameter);
+                let capabilities =
+                    parse_codecs_parameter(&codecs_parameter).and_then(|codecs| combined_decoder_capabilities(&codecs));
                 main_thread_event_loop
                     .deferred_invoke(move || reply.send(messages::RequestDecoderCapabilitiesResponse { capabilities }));
             }),
