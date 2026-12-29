@@ -440,14 +440,37 @@ impl Ranges<'_, '_> {
     }
 }
 
-/// Account for a bounds check and return whether previous checks in
-/// this block already imply it. Keep just the most recent base: checks
-/// of i and i+3 cover the i+1 and i+2 often accessed after them.
+/// Keep the most recent base. Dominating checks of i and i+3 cover
+/// the i+1 and i+2 often accessed after them.
 ///
 /// An in-bounds `x + k` puts x in [-k, count - 1 - k]. This holds even
 /// for a wrapping addition if the whole interval fits in an int32:
 /// subtracting k from the checked index then cannot wrap.
-fn already_checked(graph: &Graph, previous: &mut Option<(NodeId, Range)>, index: NodeId, count: i32) -> bool {
+fn already_checked(
+    graph: &Graph,
+    dominators: &mut Dominators,
+    previous: &mut Option<(BlockId, NodeId, Range)>,
+    block: BlockId,
+    index: NodeId,
+    count: i32,
+) -> bool {
+    let node = graph.node(index);
+    // For heap[(x + k) >> s], express the bound in bytes. While the
+    // byte interval fits in a nonnegative int32, both kinds of right
+    // shift pass exactly for 0 <= x + k < count * 2^s.
+    let (index, count) = match node.op {
+        Op::Int32Binary { op } | Op::Int32WrappingBinary { op }
+            if matches!(op, BinaryOp::RightShift | BinaryOp::UnsignedRightShift)
+                && let Some(shift) = graph.int32_constant(node.inputs[1]) =>
+        {
+            let bytes = i64::from(count) << (shift & 31);
+            if bytes > Range::INT32.max + 1 {
+                return false;
+            }
+            (graph.unrefined(node.inputs[0]), bytes)
+        }
+        _ => (index, i64::from(count)),
+    };
     let node = graph.node(index);
     let (base, offset) = match node.op {
         Op::Int32Binary { op } | Op::Int32WrappingBinary { op }
@@ -462,19 +485,22 @@ fn already_checked(graph: &Graph, previous: &mut Option<(NodeId, Range)>, index:
         }
         _ => (index, 0),
     };
-    let Some(mut range) = Range::new(-offset, i64::from(count) - 1 - offset) else {
+    let Some(mut range) = Range::new(-offset, count - 1 - offset) else {
         return false;
     };
-    if let Some((last_base, known)) = *previous
+    if let Some((last, last_base, known)) = *previous
         && last_base == base
         && let Some(narrower) = known.intersection(range)
     {
-        if narrower == known {
-            return true;
+        dominators.ensure_numbered(graph);
+        if last == block || dominators.dominates(last, block) {
+            if narrower == known {
+                return true;
+            }
+            range = narrower;
         }
-        range = narrower;
     }
-    *previous = Some((base, range));
+    *previous = Some((block, base, range));
     false
 }
 
@@ -596,24 +622,25 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     // NB: For every index that bounds checks and branches check, where
     //     those checks are and the counts.
     let mut bounded: ZoneMap<NodeId, ZoneVec<(BlockId, usize, NodeId)>> = ZoneMap::new_in(work);
+    let mut previous = None;
     for (index, block) in graph.blocks.iter().enumerate() {
+        let block_id = BlockId::from_index(index);
         for phi in &block.phis {
-            phi_blocks.insert(*phi, BlockId::from_index(index));
+            phi_blocks.insert(*phi, block_id);
         }
-        let mut previous = None;
         for (position, node) in block.body.iter().enumerate() {
             let check = graph.node(*node);
             if bounds_index(&check.op) {
                 let input = graph.unrefined(check.inputs[0]);
                 bounded.entry(input).or_insert_with(|| ZoneVec::new_in(work)).push((
-                    BlockId::from_index(index),
+                    block_id,
                     position,
                     check.inputs[1],
                 ));
                 if check.op == Op::CheckBounds
                     && let Some(count) = graph.int32_constant(check.inputs[1])
                 {
-                    if already_checked(graph, &mut previous, input, count) {
+                    if already_checked(graph, dominators, &mut previous, block_id, input, count) {
                         passing.push(*node);
                     } else {
                         checks.push(*node);
@@ -623,10 +650,10 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
             match check.op {
                 Op::Int32Binary {
                     op: BinaryOp::RightShift,
-                } => shifts.push((*node, BlockId::from_index(index))),
+                } => shifts.push((*node, block_id)),
                 Op::Int32Binary {
                     op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
-                } => arithmetic.push((*node, BlockId::from_index(index), position)),
+                } => arithmetic.push((*node, block_id, position)),
                 // A byte store to a clamped array only needs to clamp once.
                 Op::StoreElementAt {
                     kind: ElementsKind::TypedArray(TypedArrayElement::Uint8Clamped),
