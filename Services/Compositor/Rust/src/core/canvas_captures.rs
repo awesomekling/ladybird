@@ -7,6 +7,7 @@
 //! Captures the canvases that WebContent streams, each at its own rate.
 
 use super::CompositorCore;
+use crate::canvas_2d_contexts::PixelUse;
 use crate::canvas_capture::{CanvasFrame, CapturedContent, DueFrame};
 use crate::host::{Timer, WebContentClientId};
 use crate::webgl::host::MappedMemory;
@@ -73,7 +74,7 @@ impl CompositorCore {
                 return;
             }
         };
-        if let Some(surface) = raster.surface_drawn_by_canvas_2d(client, canvas_id) {
+        if let Some(surface) = raster.surface_drawn_by_canvas_2d(client, canvas_id, PixelUse::Drawing) {
             let size = surface.size();
             capture(size, &|pixels| {
                 raster.read_back_surface(

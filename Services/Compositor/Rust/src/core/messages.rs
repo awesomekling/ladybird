@@ -10,7 +10,7 @@
 use super::presenting::PresentationCapabilities;
 use super::{CompositorCore, ContextOwnerCheckResult};
 use crate::async_scroll_update_outbox::FIRST_OPERATION_ID_THE_MAIN_THREAD_REQUESTS;
-use crate::canvas_2d_contexts::ContextCreation;
+use crate::canvas_2d_contexts::{ContextCreation, PixelUse};
 use crate::canvas_capture::CapturedContent;
 use crate::client_work_queues::Completed;
 use crate::context_arrivals::AwaitedTicks;
@@ -1062,7 +1062,7 @@ impl compositor_web_content_server::Handler for MessagesFromWebContent<'_> {
     ) -> Result<ReadBackCanvas2dPixelsResponse, Misbehavior> {
         let pixels = self.map_shared_memory(message.pixels)?;
         let raster = self.core.raster();
-        let surface = raster.surface_drawn_by_canvas_2d(self.client_id, message.canvas_id);
+        let surface = raster.surface_drawn_by_canvas_2d(self.client_id, message.canvas_id, PixelUse::Readback);
         let size = surface.zip(pixels).and_then(|(surface, pixels)| {
             raster.read_back_surface(&surface, message.rect, message.alpha_type, message.color_space, &pixels)
         });

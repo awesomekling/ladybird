@@ -9,7 +9,7 @@
 //! submission, and the display ticks. None of these calls comes back into the core before it returns.
 
 use crate::backing_stores::{FfiNewStore, NewStore, StoreKind};
-use crate::canvas_2d_contexts::Canvas2DContexts;
+use crate::canvas_2d_contexts::{Canvas2DContexts, PixelUse};
 use crate::canvas_surfaces::CanvasSurfaces;
 use crate::core::video_sinks::VideoSinks;
 use crate::cpp_object::{CppObject, FfiCppObject};
@@ -599,8 +599,10 @@ impl RasterHost {
         &self,
         client: WebContentClientId,
         canvas_id: CanvasId,
+        pixel_use: PixelUse,
     ) -> Option<Rc<PaintingSurface>> {
-        self.canvas_2d_contexts().draw_surface(client, self, canvas_id)
+        self.canvas_2d_contexts()
+            .draw_surface(client, self, canvas_id, pixel_use)
     }
 
     fn generation_of_shown_canvas_content(&self, client: WebContentClientId, canvas_id: CanvasId) -> Option<u64> {
@@ -1239,7 +1241,7 @@ impl WebGLHost for RasterHost {
     }
 
     fn canvas_2d_image(&self, client: WebContentClientId, canvas_id: CanvasId) -> Option<(CppObject, IntSize)> {
-        let surface = self.surface_drawn_by_canvas_2d(client, canvas_id)?;
+        let surface = self.surface_drawn_by_canvas_2d(client, canvas_id, PixelUse::Drawing)?;
         let mut image = FfiCppObject::default();
         // SAFETY: The surface is live, and the host writes an image or null.
         unsafe { (self.0.surface_image)(Rc::as_ptr(&surface), &raw mut image) };
@@ -1292,7 +1294,7 @@ impl WebGLHost for RasterHost {
                 }
             }
             ImageSource::Canvas2D(canvas_id) => {
-                canvas_2d_surface = self.surface_drawn_by_canvas_2d(client, canvas_id);
+                canvas_2d_surface = self.surface_drawn_by_canvas_2d(client, canvas_id, PixelUse::Drawing);
                 let Some(surface) = &canvas_2d_surface else {
                     return ImageConversionOutcome::Failed;
                 };

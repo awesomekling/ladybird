@@ -69,6 +69,17 @@ const LARGEST_TAPES_OF_CLIENT: usize = 8 * 1024 * 1024;
 const MOST_IMAGE_FRAMES_OF_CLIENT: usize = 1024;
 const LARGEST_IMAGE_FRAMES_OF_CLIENT: usize = 64 * 1024 * 1024;
 
+/// The most pixels of a canvas that draws in memory because it is read back before anything else needs its pixels. A
+/// larger canvas that goes on drawing would hold up the compositor for longer than its readbacks take on the GPU.
+const LARGEST_AREA_OF_CANVAS_TO_READ_BACK_FROM_MEMORY: i64 = 2000 * 200;
+
+/// What something needs the pixels of a canvas for.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum PixelUse {
+    Readback,
+    Drawing,
+}
+
 struct RecordedCommands {
     tape: Vec<u8>,
     summary: Canvas2DTapeSummary,
@@ -156,6 +167,11 @@ impl ClientContexts {
         let mut canvases_that_read_gpu_pixels_that_change_outside_skia = BTreeSet::new();
         while let Some(segment) = self.recordings.take_next_segment_to_draw(&mut goals) {
             let commands = &segment.commands;
+            for &id in &commands.summary.canvas_ids {
+                if let Some(context) = self.contexts.get_mut(&CanvasId(id)) {
+                    context.creation_of_unused_surface = None;
+                }
+            }
             let draw_surfaces_of_canvases_read: HashMap<CanvasId, Rc<PaintingSurface>> = commands
                 .summary
                 .canvas_ids
@@ -195,6 +211,7 @@ impl ClientContexts {
         let position = self.contexts.get(&canvas_id)?.presented.position;
         self.draw_up_to(vec![Goal { canvas_id, position }], drawing);
         let context = self.contexts.get_mut(&canvas_id)?;
+        context.creation_of_unused_surface = None;
         context.presented.presents_since_pixels_were_asked_for = Some(0);
         Some(context)
     }
@@ -239,6 +256,8 @@ impl ClientContexts {
 }
 
 struct Context {
+    /// None once something drew into the draw surface or got hold of it.
+    creation_of_unused_surface: Option<ContextCreation>,
     draw_surface: Rc<PaintingSurface>,
     painter: Canvas2DPainter,
     state: Canvas2DState,
@@ -288,10 +307,29 @@ impl PresentedContent {
 }
 
 impl Context {
-    fn new(client: WebContentClientId, raster: &RasterHost, creation: &ContextCreation) -> Option<Self> {
+    fn new(client: WebContentClientId, raster: &RasterHost, creation: ContextCreation) -> Option<Self> {
         if !is_valid_canvas_2d_size(creation.size) {
             return None;
         }
+        let (draw_surface, painter) = Self::create_surface(client, raster, &creation)?;
+        let mut presented = PresentedContent::default();
+        presented.replace_with_content_of_draw_surface(raster, StreamPosition::default());
+        Some(Self {
+            creation_of_unused_surface: Some(creation),
+            painter,
+            draw_surface,
+            state: Canvas2DState::default(),
+            presented,
+            drew_since_presenting: false,
+            drawing_count: 0,
+        })
+    }
+
+    fn create_surface(
+        client: WebContentClientId,
+        raster: &RasterHost,
+        creation: &ContextCreation,
+    ) -> Option<(Rc<PaintingSurface>, Canvas2DPainter)> {
         // https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-will-read-frequently
         // "When a CanvasSettings object's will read frequently is true, the user agent may optimize the canvas for
         //  readback operations."
@@ -308,16 +346,28 @@ impl Context {
         if !creation.alpha {
             raster.clear(&draw_surface, Color::from_rgb(0, 0, 0));
         }
-        let mut presented = PresentedContent::default();
-        presented.replace_with_content_of_draw_surface(raster, StreamPosition::default());
-        Some(Self {
-            painter: raster.begin_canvas_2d_painting(client, &draw_surface),
-            draw_surface,
-            state: Canvas2DState::default(),
-            presented,
-            drew_since_presenting: false,
-            drawing_count: 0,
-        })
+        let painter = raster.begin_canvas_2d_painting(client, &draw_surface);
+        Some((draw_surface, painter))
+    }
+
+    /// Has the canvas draw in memory from the start if nothing needed its pixels yet. Scripts that draw a small canvas
+    /// only to read it back are common, and each kind of drawing that the GPU has not done before makes them wait until
+    /// its shaders are compiled.
+    fn draw_in_memory_if_unused(&mut self, client: WebContentClientId, raster: &RasterHost) {
+        let Some(mut creation) = self.creation_of_unused_surface.take() else {
+            return;
+        };
+        if creation.will_read_frequently
+            || i64::from(creation.size.width) * i64::from(creation.size.height)
+                > LARGEST_AREA_OF_CANVAS_TO_READ_BACK_FROM_MEMORY
+        {
+            return;
+        }
+        creation.will_read_frequently = true;
+        if let Some((draw_surface, painter)) = Self::create_surface(client, raster, &creation) {
+            self.painter = painter;
+            self.draw_surface = draw_surface;
+        }
     }
 
     fn draws_in_memory_beside_gpu(&self, raster: &RasterHost) -> bool {
@@ -336,8 +386,10 @@ impl Context {
             draw_surface,
             painter,
             state,
+            creation_of_unused_surface,
             ..
         } = self;
+        *creation_of_unused_surface = None;
         let draws_on_gpu = !draw_surface.gpu_backend_context().is_null();
         let read_webgl_canvas_on_gpu = Cell::new(false);
         let held_video_frame = |sink_handle, generation| -> Option<OpaqueVideoFrame> {
@@ -432,10 +484,11 @@ impl Canvas2DContexts {
         creation: ContextCreation,
     ) -> Result<(), &'static str> {
         let contexts = self.clients.entry(client).or_default();
-        contexts.take_id(creation.canvas_id)?;
+        let canvas_id = creation.canvas_id;
+        contexts.take_id(canvas_id)?;
         // NB: A context that cannot be created is not a protocol violation: commands recorded for it are dropped.
-        if let Some(context) = Context::new(client, raster, &creation) {
-            contexts.contexts.insert(creation.canvas_id, context);
+        if let Some(context) = Context::new(client, raster, creation) {
+            contexts.contexts.insert(canvas_id, context);
         }
         Ok(())
     }
@@ -491,11 +544,19 @@ impl Canvas2DContexts {
         client: WebContentClientId,
         raster: &RasterHost,
         canvas_id: CanvasId,
+        pixel_use: PixelUse,
     ) -> Option<Rc<PaintingSurface>> {
         let (contexts, mut drawing) = self.contexts_to_draw_with(client, raster)?;
+        if pixel_use == PixelUse::Readback
+            && let Some(context) = contexts.contexts.get_mut(&canvas_id)
+        {
+            context.draw_in_memory_if_unused(client, raster);
+        }
         let position = contexts.recordings.latest_position();
         contexts.draw_up_to(vec![Goal { canvas_id, position }], &mut drawing);
-        Some(contexts.contexts.get(&canvas_id)?.draw_surface.clone())
+        let context = contexts.contexts.get_mut(&canvas_id)?;
+        context.creation_of_unused_surface = None;
+        Some(context.draw_surface.clone())
     }
 
     /// Lets go of the surfaces that a canvas which stopped changing does not need.
