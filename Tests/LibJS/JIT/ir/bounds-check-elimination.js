@@ -154,6 +154,8 @@ if (pixel(pixels, 0) !== 15 || !Number.isNaN(pixel(pixels, 1)) || conditionalPix
 // CHECK-COUNT-1: CheckBounds
 // CHECK-PASS: frame initialization
 // CHECK: LoadElementAtOffset Packed IndexPlusBytes(8)
+// CHECK: LoadElementAtOffset Packed IndexPlusBytes(16)
+// CHECK: LoadElementAtOffset Packed IndexPlusBytes(24)
 
 // CHECK-FUNCTION: conditionalPixel
 // CHECK-PASS: bounds check elimination
@@ -178,3 +180,32 @@ if (pixels[0] !== null || pixels[1] !== null || pixels[2] !== 4) throw new Error
 // CHECK: StoreElementAt Packed ({{v[0-9]+}}, [[BASE]],
 // CHECK-NOT: Int32WrappingAdd
 // CHECK: StoreElementAtOffset Packed IndexPlusBytes(8) ({{v[0-9]+}}, [[BASE]],
+
+// Even if the shift wraps, the last element of a group still fits in
+// int32. The first element of the next group may not.
+function lastInGroup(i) {
+    return (i << 2) + 3;
+}
+function nextGroup(i) {
+    return (i << 2) + 4;
+}
+
+for (const f of [lastInGroup, nextGroup]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i);
+    jit.compile(f);
+}
+if (
+    lastInGroup(0x1fffffff) !== 2147483647 ||
+    lastInGroup(0x20000000) !== -2147483645 ||
+    nextGroup(0x1fffffff) !== 2147483648
+)
+    throw new Error("wrong group boundary");
+
+// CHECK-FUNCTION: lastInGroup
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32WrappingAdd
+
+// CHECK-FUNCTION: nextGroup
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Add

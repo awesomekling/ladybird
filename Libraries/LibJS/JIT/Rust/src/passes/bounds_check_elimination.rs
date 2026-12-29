@@ -981,6 +981,13 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         // Each dominating check or comparison can narrow the range further.
         let reduction = reduce_arithmetic(graph, node_data, |input| {
             let mut range = ranges.of(input);
+            // The low bits are zero even if a left shift wrapped, so
+            // e.g. (i << 2) is at most INT32_MAX - 3. Use this at the
+            // operation only. Ranges::unscaled needs a non-wrapping shift.
+            if let Some(size) = group_size(graph, input) {
+                let current = range.unwrap_or(Range::INT32);
+                range = Range::new(current.min, current.max & -i64::from(size));
+            }
             let dominating = bounded.get(&graph.unrefined(input)).into_iter().flatten().filter(
                 |(check_block, check_position, _)| {
                     if *check_block == block {
