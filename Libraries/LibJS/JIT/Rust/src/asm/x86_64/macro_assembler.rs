@@ -945,11 +945,17 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
         // The quotient can be 2^31 (INT_MIN / -1), but only the low 32 bits of the product matter.
         self.assembler.cvttsd2si(W64, SCRATCH, lhs_number);
         match rhs {
-            Int32Operand::Register(rhs) => self.assembler.imul_rr(W32, SCRATCH, rhs),
-            Int32Operand::Constant(divisor) => self.assembler.imul_rri(W32, SCRATCH, SCRATCH, divisor),
+            Int32Operand::Register(rhs) => {
+                self.assembler.imul_rr(W32, SCRATCH, rhs);
+                self.assembler.mov_rr(W32, dst, lhs);
+                self.assembler.sub_rr(W32, dst, SCRATCH);
+            }
+            Int32Operand::Constant(divisor) => {
+                // IMUL can put the negated product in the destination, saving a copy of the dividend.
+                self.assembler.imul_rri(W32, dst, SCRATCH, divisor.wrapping_neg());
+                self.assembler.add_rr(W32, dst, lhs);
+            }
         }
-        self.assembler.mov_rr(W32, dst, lhs);
-        self.assembler.sub_rr(W32, dst, SCRATCH);
         self.assembler.jcc(Cond::NotEqual, done);
         if let Some(mask) = mask {
             self.branch32_imm(Condition::GreaterThanOrEqual, lhs, 0, done);
