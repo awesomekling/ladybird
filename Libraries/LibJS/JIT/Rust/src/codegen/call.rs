@@ -2674,14 +2674,18 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     }
 
     /// Stores the constant `fields` of `memory`, merging adjacent ones
-    /// into wide stores. Clobbers `temp`.
+    /// into wide stores. Clobbers `temp` and, for cells, lowering FPR 0.
     pub(super) fn emit_constant_fields(
         &mut self,
         memory: NewMemory,
         temp: Gpr,
         fields: &mut [ConstantField],
     ) -> Result<(), CompileFailure> {
-        self.emit_constant_fields_with_vector(memory, temp, fields, None, &[])
+        let vector = match memory {
+            NewMemory::Cell(_) => Some(Self::lowering_fpr(0)),
+            NewMemory::Frame(_) => None,
+        };
+        self.emit_constant_fields_with_vector(memory, temp, fields, vector, &[])
     }
 
     /// Like `emit_constant_fields()`, also storing 16 bytes at a time from
