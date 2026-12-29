@@ -140,7 +140,8 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
     let mut threaded = ZoneBitSet::new_in(block_count, work);
     let mut predecessors = ZoneVec::new_in(work);
     let mut inputs = ZoneVec::new_in(work);
-    for block in 0..block_count {
+    // Work backwards: threading a branch across a jump can expose a branch on a boolean phi.
+    for block in (0..block_count).rev() {
         let data = &graph.blocks[block];
         let Some(control) = data.control else {
             continue;
@@ -184,6 +185,15 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
                 add_predecessor(graph, target, predecessor, block_id);
                 continue;
             }
+            // A single predecessor can take over the branch and both of its edges.
+            if predecessors.len() == 1 {
+                graph.blocks[predecessor.index()].control = Some(control);
+                graph.nodes[control.index()].inputs.assign(&[input]);
+                for target in [if_true, if_false] {
+                    add_predecessor(graph, target, predecessor, block_id);
+                }
+                continue;
+            }
             let is_cold = graph.block(predecessor).is_cold;
             let edges = [if_true, if_false].map(|target| {
                 let edge = graph.add_block(Block {
@@ -218,15 +228,17 @@ fn thread_boolean_branches(graph: &mut Graph, uses: &[u32], work: &Zone) -> bool
     if threaded.is_empty() {
         return false;
     }
-    // NB: The new blocks follow their predecessor, before their targets.
-    let order = ZoneVec::from_iter_in(
-        (0..block_count)
-            .filter(|block| !threaded.contains(*block))
-            .flat_map(|block| {
-                core::iter::once(BlockId::from_index(block)).chain(new_blocks[block].into_iter().flatten())
-            }),
-        work,
-    );
+    // NB: The new blocks follow their predecessor, before their targets. Keep the edges of a predecessor that
+    //     was itself threaded, since its predecessors now go to those edges.
+    let mut order = ZoneVec::with_capacity_in(graph.blocks.len(), work);
+    for (block, edges) in new_blocks.into_iter().enumerate() {
+        if !threaded.contains(block) {
+            order.push(BlockId::from_index(block));
+        }
+        if let Some(edges) = edges {
+            order.extend(edges);
+        }
+    }
     graph.reorder_blocks(&order, work);
     // NB: Where every predecessor jumps to the same target, nothing reaches
     //     the other target anymore.
