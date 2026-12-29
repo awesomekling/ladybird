@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! Encoders of the instructions the WebAssembly JIT uses beyond what LibJS needs: VEX three-operand
+//! Additional instructions used by the JavaScript and WebAssembly JITs: VEX three-operand
 //! scalar float arithmetic for f32 and f64, rounding and conversions, bitwise operations on xmm registers, BMI1 and
 //! BMI2 (`andn`, `shlx`, `sarx`, `shrx`, `rorx`), bit counting (`lzcnt`, `tzcnt`, `popcnt`) and unsigned division,
 //! and `vex()`, which encodes any VEX instruction from its opcode, for the vector instructions.

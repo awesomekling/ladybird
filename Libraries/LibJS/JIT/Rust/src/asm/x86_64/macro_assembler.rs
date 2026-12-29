@@ -144,7 +144,7 @@ impl<'a> BranchGroups<'a> for MacroAssembler<'a> {
     }
 }
 
-impl<'a> MacroAssembler<'a> {
+impl MacroAssembler<'_> {
     fn store_target(&mut self, address: &StoreAddress) -> Address {
         self.pool.store_target(address)
     }
@@ -403,29 +403,18 @@ impl<'a> MacroAssembler<'a> {
         self.assembler.movapd_rr(dst, FP_SCRATCH);
     }
 
-    /// `dst = lhs op rhs` for an SSE operation where `dst` must be the left operand.
-    fn double_operation(
-        &mut self,
-        operation: fn(&mut Assembler<'a>, Fpr, Fpr),
-        commutative: bool,
-        dst: Fpr,
-        lhs: Fpr,
-        rhs: Fpr,
-    ) {
-        if dst == lhs {
-            operation(&mut self.assembler, dst, rhs);
-        } else if dst == rhs {
-            if commutative {
-                operation(&mut self.assembler, dst, lhs);
+    fn double_operation(&mut self, op: FloatOp, dst: Fpr, mut lhs: Fpr, mut rhs: Fpr) {
+        // SSE overwrites its left operand. If that would clobber the right operand, we can
+        // swap the inputs of add and multiply, or save the right operand in our scratch register.
+        if dst == rhs && dst != lhs && !self.assembler.cpu_features().avx {
+            if matches!(op, FloatOp::Add | FloatOp::Mul) {
+                core::mem::swap(&mut lhs, &mut rhs);
             } else {
-                self.assembler.movapd_rr(FP_SCRATCH, lhs);
-                operation(&mut self.assembler, FP_SCRATCH, rhs);
-                self.assembler.movapd_rr(dst, FP_SCRATCH);
+                self.assembler.movapd_rr(FP_SCRATCH, rhs);
+                rhs = FP_SCRATCH;
             }
-        } else {
-            self.assembler.movapd_rr(dst, lhs);
-            operation(&mut self.assembler, dst, rhs);
         }
+        self.assembler.vfloat_rrr(op, Precision::Double, dst, lhs, rhs);
     }
 }
 
@@ -1265,19 +1254,19 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn add_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(Assembler::addsd, true, dst, lhs, rhs);
+        self.double_operation(FloatOp::Add, dst, lhs, rhs);
     }
 
     fn sub_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(Assembler::subsd, false, dst, lhs, rhs);
+        self.double_operation(FloatOp::Sub, dst, lhs, rhs);
     }
 
     fn mul_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(Assembler::mulsd, true, dst, lhs, rhs);
+        self.double_operation(FloatOp::Mul, dst, lhs, rhs);
     }
 
     fn div_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
-        self.double_operation(Assembler::divsd, false, dst, lhs, rhs);
+        self.double_operation(FloatOp::Div, dst, lhs, rhs);
     }
 
     fn min_double(&mut self, dst: Fpr, lhs: Fpr, rhs: Fpr) {
