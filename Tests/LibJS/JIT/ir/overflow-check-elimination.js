@@ -242,12 +242,12 @@ for (const f of [countUp, countDown, countWrapped]) {
 // CHECK-FUNCTION: countUp
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32WrappingSub
-// CHECK: Int32Add
+// CHECK: Int32WrappingAdd
 
 // CHECK-FUNCTION: countDown
 // CHECK-PASS: bounds check elimination
 // CHECK: Int32WrappingAdd
-// CHECK: Int32Sub
+// CHECK: Int32WrappingSub
 
 // CHECK-FUNCTION: countWrapped
 // CHECK-PASS: bounds check elimination
@@ -256,3 +256,39 @@ for (const f of [countUp, countDown, countWrapped]) {
 
 if (countUp(3) !== 1 || countDown(-3) !== -1 || countWrapped(3) !== -2147483649)
     throw new Error("Wrong arithmetic on loop counters");
+
+// Both comparisons bound x before the product. A non-strict comparison
+// against an unknown limit, or one arm of a merge, cannot rule out INT32_MAX.
+function scaleIndex(x) {
+    if (x < 0 || x >= 400) return -1;
+    return x * 1024;
+}
+function inclusive(x, n) {
+    if (x <= n) return x + 1;
+    return 0;
+}
+function separate(x, n, force) {
+    if (x < n || force) return x + 1;
+    return 0;
+}
+for (const f of [scaleIndex, inclusive, separate]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(i, 5, i % 2 === 0);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: scaleIndex
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32WrappingMul
+
+// CHECK-FUNCTION: inclusive
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Add
+
+// CHECK-FUNCTION: separate
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Add
+
+if (scaleIndex(399) !== 408576 || scaleIndex(400) !== -1) throw new Error("Wrong scaled index");
+if (inclusive(2147483647, 2147483647) !== 2147483648 || separate(2147483647, 42, true) !== 2147483648)
+    throw new Error("Lost an overflow check after a comparison");

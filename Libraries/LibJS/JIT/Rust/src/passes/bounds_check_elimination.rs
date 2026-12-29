@@ -45,6 +45,8 @@
 //! typed arrays, and from the bounds checks of
 //! accesses (and the branches on an index being in bounds) that dominate
 //! the operation: an index is below the elements' count there.
+//! Signed comparisons also bound their inputs. For example, on the true
+//! arm of i < n, i cannot be INT32_MAX.
 //! Even when a product might overflow, ranges can still rule out -0.
 
 use ak::Zone;
@@ -679,6 +681,66 @@ fn entering_counters<'w>(
     entering
 }
 
+#[derive(Clone, Copy)]
+enum Bound {
+    Below(NodeId),
+    AtMost(i32),
+    AtLeast(i32),
+}
+
+/// For each value, the bounds on it and the first position in each
+/// block where they hold. A branch establishes its bound on entry.
+type Bounds<'w> = ZoneMap<'w, NodeId, ZoneVec<'w, (BlockId, usize, Bound)>>;
+
+/// A signed comparison narrows its left operand on each branch. Even if
+/// the right operand is unknown, i < n implies that i + 1 fits in int32.
+fn record_comparison<'w>(graph: &Graph, block: BlockId, bounded: &mut Bounds<'w>, work: &'w Zone) {
+    let branch = graph.control(block);
+    let Op::Branch {
+        condition: BranchCondition::Bool,
+        if_true,
+        if_false,
+    } = branch.op
+    else {
+        return;
+    };
+    let compare = graph.node(graph.unrefined(branch.inputs[0]));
+    let Op::Int32Compare { comparison } = compare.op else {
+        return;
+    };
+    // Split into lhs < rhs and lhs >= rhs (or <= and >).
+    let (low, high, strict) = match comparison {
+        Comparison::LessThan => (if_true, if_false, true),
+        Comparison::GreaterThanEquals => (if_false, if_true, true),
+        Comparison::LessThanEquals => (if_true, if_false, false),
+        Comparison::GreaterThan => (if_false, if_true, false),
+        _ => return,
+    };
+    if low == high {
+        return;
+    }
+    let input = graph.unrefined(compare.inputs[0]);
+    let mut record = |arm: BlockId, limit| {
+        if graph.block(arm).predecessors.len() == 1 {
+            bounded
+                .entry(input)
+                .or_insert_with(|| ZoneVec::new_in(work))
+                .push((arm, 0, limit));
+        }
+    };
+    let rhs = graph.int32_constant(compare.inputs[1]);
+    if let Some(max) = rhs.unwrap_or(i32::MAX).checked_sub(i32::from(strict))
+        && max < i32::MAX
+    {
+        record(low, Bound::AtMost(max));
+    }
+    if let Some(min) = rhs.unwrap_or(i32::MIN).checked_add(i32::from(!strict))
+        && min > i32::MIN
+    {
+        record(high, Bound::AtLeast(min));
+    }
+}
+
 enum ArithmeticReduction {
     Wrapping,
     UncheckedAbs,
@@ -719,12 +781,11 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut shifts = ZoneVec::new_in(work);
     let mut scaled = ZoneVec::new_in(work);
     let mut arithmetic = ZoneVec::new_in(work);
-    // NB: For every index that bounds checks and branches check, where
-    //     those checks are and the counts.
-    let mut bounded: ZoneMap<NodeId, ZoneVec<(BlockId, usize, NodeId)>> = ZoneMap::new_in(work);
+    let mut bounded: Bounds = ZoneMap::new_in(work);
     let mut previous = None;
     for (index, block) in graph.blocks.iter().enumerate() {
         let block_id = BlockId::from_index(index);
+        record_comparison(graph, block_id, &mut bounded, work);
         for phi in &block.phis {
             phi_blocks.insert(*phi, block_id);
         }
@@ -734,8 +795,8 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 let input = graph.unrefined(check.inputs[0]);
                 bounded.entry(input).or_insert_with(|| ZoneVec::new_in(work)).push((
                     block_id,
-                    position,
-                    check.inputs[1],
+                    position + 1,
+                    Bound::Below(check.inputs[1]),
                 ));
                 if check.op == Op::CheckBounds
                     && let Some(count) = graph.int32_constant(check.inputs[1])
@@ -826,25 +887,31 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     for (node, block, position) in arithmetic.iter().copied() {
         let node_data = graph.node(node);
         let start = guard_roots.len();
-        // NB: Every dominating bounds check narrows the range of an
-        //     operand further.
+        // Each dominating check or comparison can narrow the range further.
         let reduction = reduce_arithmetic(graph, node_data, |input| {
             let mut range = ranges.of(input);
             let dominating = bounded.get(&graph.unrefined(input)).into_iter().flatten().filter(
                 |(check_block, check_position, _)| {
                     if *check_block == block {
-                        *check_position < position
+                        *check_position <= position
                     } else {
                         dominators.dominates(*check_block, block)
                     }
                 },
             );
-            for (_, _, count) in dominating {
-                let narrowed = ranges.below_count(range, *count);
+            for (_, _, bound) in dominating {
+                let current = range.unwrap_or(Range::INT32);
+                let narrowed = match *bound {
+                    Bound::Below(count) => ranges.below_count(range, count),
+                    Bound::AtMost(max) => Range::new(current.min, current.max.min(i64::from(max))),
+                    Bound::AtLeast(min) => Range::new(current.min.max(i64::from(min)), current.max),
+                };
                 if narrowed.is_some() && narrowed != range {
                     // The simplification also relies on the range of this count.
-                    if !entering.is_empty() {
-                        guard_roots.push(*count);
+                    if !entering.is_empty()
+                        && let Bound::Below(count) = *bound
+                    {
+                        guard_roots.push(count);
                     }
                     range = narrowed;
                 }

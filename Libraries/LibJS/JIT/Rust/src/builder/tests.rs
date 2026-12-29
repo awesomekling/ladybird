@@ -694,8 +694,9 @@ fn int32_feedback_builds_int32_operations_on_unboxed_phis() {
     let text = counting_loop(1, Vec::new());
     assert!(text.contains(":int32 = Phi (#i32:0, "), "{text}");
     assert!(text.contains("BranchInt32LessThan ("), "{text}");
-    assert!(text.contains(":int32 = Int32Add ("), "{text}");
-    // The argument is checked once per iteration, the counter never.
+    // Incrementing the counter while it is below an int32 cannot overflow.
+    assert!(text.contains(":int32 = Int32WrappingAdd ("), "{text}");
+    // Only the argument needs an int32 check.
     assert_eq!(text.matches("CheckInt32").count(), 1, "{text}");
 }
 
