@@ -339,6 +339,7 @@ pub trait PortableMacroAssembler: Sized {
     fn shr32(&mut self, dst: Gpr, src: Gpr, amount: Gpr);
     fn shr32_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
     fn ror32_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
+    fn ror64_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
     fn shr64_imm(&mut self, dst: Gpr, src: Gpr, amount: u8);
     /// Arithmetic (signed) right shift.
     fn sar32(&mut self, dst: Gpr, src: Gpr, amount: Gpr);

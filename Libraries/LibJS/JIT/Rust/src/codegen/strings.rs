@@ -607,11 +607,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         if let Some(tag) = tag {
             self.branch_on_tag(Condition::Equal, value, tag, scratch, is);
         } else if kind == TypeofKind::Number {
-            self.extract_tag(scratch, value);
-            self.branch_on_extracted_tag(Condition::Equal, scratch, value::INT32_TAG, is);
-            // NB: Canonical NaN has the tag bits other values have set.
-            self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, is);
-            self.branch_on_base_tag_bits(Condition::NotEqual, scratch, is);
+            self.branch_on_tag(Condition::Equal, value, value::INT32_TAG, scratch, is);
+            self.branch_on_double(value, false, is);
         } else {
             // Only test the non-object that can match. The object tag
             // check below already rejects every other non-object.

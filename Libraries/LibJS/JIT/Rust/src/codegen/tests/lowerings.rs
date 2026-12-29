@@ -5307,10 +5307,21 @@ fn typeof_of_every_kind_of_value() {
             Instruction::Return { value: c(0) },
         ]
     });
-    for kind in [strings.undefined, strings.object, strings.function] {
+    let callable = object_value(&callable);
+    for (input, kind, matches) in [
+        (callable, strings.undefined, true),
+        (callable, strings.object, false),
+        (callable, strings.function, false),
+        (value::CANONICAL_NAN, strings.number, true),
+        (f64::NEG_INFINITY.to_bits(), strings.number, true),
+        ((-0.0f64).to_bits(), strings.number, true),
+        (value::int32(i32::MIN), strings.number, true),
+        (value::FALSE, strings.number, false),
+        (callable, strings.number, false),
+    ] {
         let (result, _) = run_program_with_snapshot(
             &program,
-            &[object_value(&callable)],
+            &[input],
             |snapshot| {
                 snapshot.runtime.layout.typeof_strings = strings;
                 let constants = snapshot.executables[0].constants;
@@ -5319,14 +5330,7 @@ fn typeof_of_every_kind_of_value() {
             |_| {},
         );
         assert_eq!(result.status, RETURNED);
-        assert_eq!(
-            result.value,
-            if kind == strings.undefined {
-                kind
-            } else {
-                value::int32(0)
-            }
-        );
+        assert_eq!(result.value, if matches { kind } else { value::int32(0) });
     }
 }
 

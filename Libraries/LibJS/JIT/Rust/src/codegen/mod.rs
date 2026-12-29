@@ -3368,13 +3368,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             BranchCondition::String => {
                 self.branch_on_tag(when(Condition::Equal), input, value::STRING_TAG, scratch, target);
             }
+            BranchCondition::Double => self.branch_on_double(input, invert, target),
             // For multi-part conditions, branch directly to either successor on
             // early exits. Let jump_to omit the final jump when its block is next.
-            BranchCondition::Double => {
-                self.emit_double_test(input, self.label(if_true));
-                self.jump_to(if_false);
-                return;
-            }
             BranchCondition::Builtin(builtin) => {
                 self.emit_builtin_test(node, input, builtin, self.label(if_true), self.label(if_false));
                 self.jump_to(if_false);

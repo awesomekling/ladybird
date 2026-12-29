@@ -86,14 +86,19 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.deferred_number_conversions.push((node, other, done));
     }
 
-    /// Jumps to `yes` if the tagged `value` is a double, falling through
-    /// otherwise.
-    pub(in crate::codegen) fn emit_double_test(&mut self, value: Gpr, yes: Label) {
+    /// Rotating the sign bit to the bottom puts all doubles up to and
+    /// including the canonical NaN before every non-double tag. Even
+    /// the cell tag with the same magnitude bits sorts after the NaN.
+    pub(in crate::codegen) fn branch_on_double(&mut self, value: Gpr, invert: bool, target: Label) {
         let scratch = self.pinned.scratch;
-        self.extract_tag(scratch, value);
-        // NB: Canonical NaN has the tag bits other values have set.
-        self.branch_on_extracted_tag(Condition::Equal, scratch, value::BASE_TAG, yes);
-        self.branch_on_base_tag_bits(Condition::NotEqual, scratch, yes);
+        let condition = if invert {
+            Condition::Above
+        } else {
+            Condition::BelowOrEqual
+        };
+        self.masm.ror64_imm(scratch, value, 63);
+        self.masm
+            .branch64_imm(condition, scratch, value::CANONICAL_NAN.rotate_left(1) as i64, target);
     }
 
     pub(super) fn input_has_no_fraction(&self, node: NodeId, index: usize) -> bool {
