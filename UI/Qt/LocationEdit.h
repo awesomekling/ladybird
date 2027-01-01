@@ -35,6 +35,7 @@ namespace Ladybird {
 
 class Autocomplete;
 class InUseChip;
+class LocationPill;
 
 class LocationEdit final
     : public NativeTextEditingLineEdit
@@ -64,6 +65,11 @@ public:
     // The translate button stands in the field, before the bookmark star, while the page can be translated.
     void set_translate_action(QAction*);
     QWidget& translate_button() const;
+    // The proxy that the tab goes through, if any. The button for it is the last item in the field. It shows if the
+    // tab has a proxy, or if there are proxies to choose from.
+    // A pending one applies to the next page, and not to the one that is shown.
+    void set_proxy(Optional<String> address, bool is_pending);
+    void show_proxy_menu(QMenu&);
     // Shows, while the page uses something of the user's, such as their location or microphone, a chip that says so.
     void set_in_use(WebView::TabIndicator, bool);
     // Changes what the chip says, for what the page uses that can be one thing or another, such as a screen or a window.
@@ -96,6 +102,8 @@ public:
     Function<void()> on_zoom_requested;
     // Asks for the page's translation menu, shown when the translate button is clicked.
     Function<void()> on_translate_requested;
+    // Asks for the menu that chooses the proxy of the tab, shown when the proxy button is clicked.
+    Function<void()> on_proxy_menu_requested;
     // Asks for the menu that stops what the page shares, shown when the chip that says so is clicked.
     Function<void()> on_display_sharing_menu_requested;
     QWidget& trailing_action_button() const;
@@ -125,11 +133,12 @@ private:
     virtual QSize minimumSizeHint() const override;
 
     virtual void search_engine_settings_changed() override;
+    virtual void proxies_changed() override;
 
     void show_full_url_preserving_display_selection();
     int editing_url_position_for_display_position(int) const;
     void update_text_margins();
-    void fit_in_use_chips();
+    void fit_pills();
     InUseChip& in_use_chip_for(WebView::TabIndicator) const;
     int in_use_chips_width_beyond_icons() const;
     int trailing_text_margin() const;
@@ -139,6 +148,8 @@ private:
     void update_editing_icon();
     void update_zoom_indicator();
     void update_translate_button();
+    void update_proxy_button();
+    int proxy_button_room() const;
     void update_in_use_chip_icons();
     void update_focus_ring(qreal opacity);
     void set_field_hovered(bool);
@@ -172,6 +183,9 @@ private:
     QToolButton* m_trailing_action_button { nullptr };
     QToolButton* m_translate_button { nullptr };
     QAction* m_translate_action { nullptr };
+    LocationPill* m_proxy_button { nullptr };
+    Optional<String> m_proxy;
+    bool m_proxy_is_pending { false };
     QGraphicsOpacityEffect* m_translate_opacity { nullptr };
     QVariantAnimation* m_translate_pulse { nullptr };
     QToolButton* m_zoom_indicator_button { nullptr };

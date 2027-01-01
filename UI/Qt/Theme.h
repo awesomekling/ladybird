@@ -42,6 +42,8 @@ struct ChromeColors {
     QColor warning;       // Crashed tab, lookalike URL
     QColor warning_fill;  // Not secure pill
     QColor warning_ink;   // Text and icon on the warning fill
+    QColor proxy_fill;    // Pill with the tab's proxy, a quiet blue, so that the "Not secure" pill draws the eye first
+    QColor proxy_ink;     // Text and icon on the proxy fill
     QColor frame;         // Window outline
 
     // With increased contrast, the address field and the active tab are outlined. Otherwise these are transparent.

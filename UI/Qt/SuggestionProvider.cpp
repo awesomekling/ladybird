@@ -129,6 +129,8 @@ void SuggestionProvider::query(WebView::AutocompleteQueryID query_id, String que
     }
     end_extension_input();
     auto bookmarks = Application::bookmarks().suggestions_for(query, max_suggestions);
+    // NB: The Hub fetches these for all tabs alike, which would take them past the proxy of the tab.
+    m_autocomplete.set_fetches_remote_suggestions(!m_tab.proxy().has_value());
     m_autocomplete.query_autocomplete_engine(query_id, move(query), max_suggestions, move(bookmarks));
 }
 

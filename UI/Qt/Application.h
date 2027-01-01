@@ -155,6 +155,7 @@ public:
     SessionLaunchPolicy launch_restore_policy() const;
 
     void open_new_tab();
+    void activate_or_open_tab_with_url(URL::URL const&);
     BrowserWindow& open_new_window(WebView::IsPrivate);
     enum class ReopenClosedWindow {
         InNewWindow,
@@ -356,7 +357,6 @@ private:
 
     Vector<WebView::BookmarkItem::Bookmark> bookmarks_for_all_tabs_in_active_window() const;
     Tab* activate_tab_with_url(URL::URL const&, URL::ExcludeFragment) const;
-    void activate_or_open_tab_with_url(URL::URL const&);
 
     struct NewTabTarget {
         BrowserWindow* window;

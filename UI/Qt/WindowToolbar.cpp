@@ -44,6 +44,7 @@
 #include <UI/Qt/WindowControlButton.h>
 #include <UI/Qt/WindowToolbar.h>
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QCursor>
 #include <QDynamicPropertyChangeEvent>
@@ -1355,6 +1356,9 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
         show_extensions_menu();
     });
 
+    m_proxy_menu = new QMenu(this);
+    QObject::connect(m_proxy_menu, &QMenu::aboutToShow, this, &WindowToolbar::populate_proxy_menu);
+
     m_extension_buttons_bar = new QWidget(m_toolbar);
     auto* extension_buttons_layout = new QHBoxLayout(m_extension_buttons_bar);
     extension_buttons_layout->setContentsMargins(0, 0, 0, 0);
@@ -2624,6 +2628,41 @@ void WindowToolbar::show_extensions_menu()
         position.ry() -= m_extensions_menu->sizeHint().height();
     position.rx() += menu_offset_toward_page(*m_extensions_menu, m_extensions_button->width());
     m_extensions_menu->popup(position);
+}
+
+void WindowToolbar::populate_proxy_menu()
+{
+    m_proxy_menu->clear();
+    if (!m_tab || !m_tab->is_loaded())
+        return;
+
+    auto const& current = m_tab->view().proxy();
+    auto proxies = Application::settings().proxies();
+    if (current.has_value() && !any_of(proxies, [&](auto const& proxy) { return proxy.address == *current; }))
+        proxies.append({ .name = *current, .address = *current });
+
+    auto* choices = new QActionGroup(m_proxy_menu);
+    QObject::connect(m_proxy_menu, &QMenu::aboutToHide, choices, &QObject::deleteLater);
+    auto add_choice = [&](QString const& text, Optional<String> address) {
+        auto* action = m_proxy_menu->addAction(escape_ampersands(text));
+        action->setCheckable(true);
+        action->setChecked(address == current);
+        choices->addAction(action);
+        QObject::connect(action, &QAction::triggered, this, [tab = m_tab, address = AK::move(address)] {
+            if (tab && tab->is_loaded())
+                tab->view().set_proxy(address);
+        });
+    };
+    add_choice("No Proxy", {});
+    for (auto const& proxy : proxies)
+        add_choice(qstring_from_ak_string(proxy.name), proxy.address);
+
+    m_proxy_menu->addSeparator();
+    QObject::connect(m_proxy_menu->addAction("Manage Proxies"), &QAction::triggered, this, [] {
+        auto url = URL::about_settings();
+        url.set_fragment("advanced"sv);
+        Application::the().activate_or_open_tab_with_url(url);
+    });
 }
 
 // The popup hangs from the button of its extension, or from the extensions button for one that is not in the toolbar.

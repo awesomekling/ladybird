@@ -119,6 +119,7 @@ public:
     void update_feedback_button();
     void update_home_button();
     void update_extensions_button();
+    QMenu& proxy_menu() { return *m_proxy_menu; }
     void open_extension_popup(RemoteView const& owner_view, u64 view_id, String const& extension_id, WebView::ExtensionButton button, QString const& extension_name, Gfx::IntSize page_size);
 
     void set_update_button(Optional<QString> const& label, bool is_enabled);
@@ -129,6 +130,7 @@ private:
     void click_extension_action(String const& extension_id, Qt::MouseButton, WebView::ExtensionButton);
     void show_extension_button_menu(String const& extension_id, WebView::ExtensionButton);
     void show_extensions_menu();
+    void populate_proxy_menu();
     void update_extensions_menu_rows(Optional<u64> tab_id);
     QToolButton& extension_popup_anchor() const;
 
@@ -236,6 +238,8 @@ private:
     // The extension whose popup is open, which hangs from its button, or from the extensions button if it has none.
     Optional<String> m_extension_popover_extension_id;
     WebView::ExtensionButton m_extension_popover_button { WebView::ExtensionButton::Action };
+
+    QMenu* m_proxy_menu { nullptr };
 
     QPushButton* m_update_button { nullptr };
     QMargins m_update_button_margins;

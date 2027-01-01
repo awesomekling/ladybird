@@ -262,6 +262,8 @@ void Tab::initialize(Optional<u64> hub_view_id, InitialTabState state)
     // The translate button shows the page's translation menu, rather than translating the page at once.
     m_location_edit->set_translate_action(&view().translate_action());
 
+    m_location_edit->set_proxy(view().proxy(), view().is_proxy_pending());
+
     view().on_performance_stats = [this](WebView::TabPerformanceStats const& stats) {
         m_performance_stats = stats;
         emit performance_stats_changed();
@@ -281,6 +283,9 @@ void Tab::initialize(Optional<u64> hub_view_id, InitialTabState state)
     };
     m_location_edit->on_translate_requested = [this] {
         show_translation_menu();
+    };
+    m_location_edit->on_proxy_menu_requested = [this] {
+        m_location_edit->show_proxy_menu(m_window->toolbar().proxy_menu());
     };
     m_location_edit->on_display_sharing_menu_requested = [this] {
         show_display_sharing_menu();
@@ -450,6 +455,8 @@ void Tab::initialize(Optional<u64> hub_view_id, InitialTabState state)
             emit url_changed();
         if (previous_state.page_mute_state != view().page_mute_state())
             emit audio_state_changed(tab_index());
+        if (previous_state.proxy != view().proxy() || previous_state.is_proxy_pending != view().is_proxy_pending())
+            m_location_edit->set_proxy(view().proxy(), view().is_proxy_pending());
         describe_display_sharing();
     };
 

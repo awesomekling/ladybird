@@ -265,45 +265,111 @@ static constexpr int LOCATION_SITE_SETTINGS_BUTTON_WIDTH = 26;
 static constexpr int LOCATION_TRAILING_ACTION_HEIGHT = 22;
 static constexpr int LOCATION_PILL_HEIGHT = 22;
 static constexpr int LOCATION_PILL_HORIZONTAL_PADDING = 16;
+static constexpr int LOCATION_PILL_ICON_ONLY_WIDTH = 30;
+static constexpr int LOCATION_PILL_ICON_TEXT_GAP = 4;
+static constexpr int LOCATION_PROXY_ICON_SIZE = 14;
+static constexpr int LOCATION_PROXY_NAME_MAX_WIDTH = 160;
+// The name of the proxy gives way before the address has less room than this.
+static constexpr int LOCATION_TEXT_WIDTH_BESIDE_PROXY_NAME = 140;
 static constexpr int LOCATION_ZOOM_CHIP_MIN_WIDTH = 46;
 static constexpr int LOCATION_ZOOM_CHIP_GAP = 3;
 // The translate button's pulse while a download runs: one breath, and how far it fades.
 static constexpr int TRANSLATE_PULSE_DURATION_MS = 1600;
 static constexpr qreal TRANSLATE_PULSE_MINIMUM_OPACITY = 0.3;
 static constexpr int IN_USE_CHIP_COLLAPSE_DELAY_MS = 4000;
-static constexpr int IN_USE_CHIP_ICON_ONLY_WIDTH = 30;
 static constexpr int IN_USE_CHIP_ICON_SIZE = 16;
-static constexpr int IN_USE_CHIP_ICON_TEXT_GAP = 4;
+
+// A button in the field that says something in words next to its icon. While the field has no room for the words, it
+// shows only its icon, and its text stays its accessible name.
+class LocationPill : public QToolButton {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    LocationPill(QWidget* parent, int icon_size)
+        : QToolButton(parent)
+    {
+        setIconSize({ icon_size, icon_size });
+        setAutoRaise(true);
+        setFocusPolicy(Qt::NoFocus);
+        setCursor(Qt::ArrowCursor);
+        hide();
+    }
+
+    void set_words(QString const& words)
+    {
+        setText(words);
+        update_form();
+    }
+
+    void set_has_words(bool has_words, int width_without_words = LOCATION_PILL_ICON_ONLY_WIDTH)
+    {
+        m_has_words = has_words;
+        m_width_without_words = width_without_words;
+        update_form();
+    }
+
+    void set_words_fit(bool words_fit)
+    {
+        m_words_fit = words_fit;
+        update_form();
+    }
+
+    // How much wider the pill would be, were it to say what it means in words where it now shows only its icon.
+    int width_missing_for_words() const
+    {
+        if (isHidden() || !m_has_words)
+            return 0;
+        return width_in_words() - width();
+    }
+
+    // How much wider the pill is than its icon alone.
+    int width_beyond_icon() const
+    {
+        if (isHidden())
+            return 0;
+        return width() - m_width_without_words;
+    }
+
+private:
+    int width_in_words() const
+    {
+        ensurePolished();
+        return fontMetrics().horizontalAdvance(text()) + iconSize().width() + LOCATION_PILL_ICON_TEXT_GAP + LOCATION_PILL_HORIZONTAL_PADDING;
+    }
+
+    void update_form()
+    {
+        auto shows_words = m_has_words && m_words_fit;
+        setToolButtonStyle(shows_words ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+        // NB: A button that takes on another style loses its fixed height, so this sets that again too.
+        setFixedSize(shows_words ? width_in_words() : m_width_without_words, LOCATION_PILL_HEIGHT);
+    }
+
+    int m_width_without_words { LOCATION_PILL_ICON_ONLY_WIDTH };
+    bool m_has_words { false };
+    bool m_words_fit { true };
+};
 
 // A chip that says the page is using something of the user's, such as their location. It says so in words at first,
-// then shrinks to its icon. While the field has no room for its words, it shows only its icon, and its text stays its
-// accessible name.
-class InUseChip final : public QToolButton {
+// then shrinks to its icon.
+class InUseChip final : public LocationPill {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
     InUseChip(QWidget* parent, WebView::TabIndicator indicator, ChromeIcon icon, QString const& text, QString const& tool_tip)
-        : QToolButton(parent)
+        : LocationPill(parent, IN_USE_CHIP_ICON_SIZE)
         , m_indicator(indicator)
         , m_icon(icon)
         , m_collapse_timer(new QTimer(this))
     {
         setObjectName("LadybirdInUseChip");
-        setIconSize({ IN_USE_CHIP_ICON_SIZE, IN_USE_CHIP_ICON_SIZE });
-        setText(text);
         setToolTip(tool_tip);
-        setFixedHeight(LOCATION_PILL_HEIGHT);
-        setAutoRaise(true);
-        setFocusPolicy(Qt::NoFocus);
-        setCursor(Qt::ArrowCursor);
-        update_form();
-        hide();
+        set_words(text);
 
         m_collapse_timer->setSingleShot(true);
         m_collapse_timer->setInterval(IN_USE_CHIP_COLLAPSE_DELAY_MS);
         QObject::connect(m_collapse_timer, &QTimer::timeout, this, [this] {
-            m_says_in_words = false;
-            update_form();
+            set_has_words(false);
             if (on_size_change)
                 on_size_change();
         });
@@ -316,8 +382,7 @@ public:
         setToolTip(tool_tip);
         if (text == this->text())
             return;
-        setText(text);
-        update_form();
+        set_words(text);
         if (on_size_change)
             on_size_change();
     }
@@ -327,8 +392,7 @@ public:
         if (in_use == !isHidden())
             return;
 
-        m_says_in_words = in_use;
-        update_form();
+        set_has_words(in_use);
         setVisible(in_use);
         if (in_use)
             m_collapse_timer->start();
@@ -337,28 +401,6 @@ public:
 
         if (on_size_change)
             on_size_change();
-    }
-
-    void set_words_fit(bool words_fit)
-    {
-        m_words_fit = words_fit;
-        update_form();
-    }
-
-    // How much wider the chip would be, were it to say what it means in words where it now shows only its icon.
-    int width_missing_for_words() const
-    {
-        if (isHidden() || !m_says_in_words)
-            return 0;
-        return width_in_words() - width();
-    }
-
-    // How much wider the chip is than its icon alone.
-    int width_beyond_icon() const
-    {
-        if (isHidden())
-            return 0;
-        return width() - IN_USE_CHIP_ICON_ONLY_WIDTH;
     }
 
     void update_icon(QPalette const& palette)
@@ -371,28 +413,9 @@ public:
     Function<void()> on_size_change;
 
 private:
-    int width_in_words() const
-    {
-        ensurePolished();
-        return fontMetrics().horizontalAdvance(text()) + IN_USE_CHIP_ICON_SIZE + IN_USE_CHIP_ICON_TEXT_GAP + LOCATION_PILL_HORIZONTAL_PADDING;
-    }
-
-    void update_form()
-    {
-        if (m_says_in_words && m_words_fit) {
-            setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            setFixedWidth(width_in_words());
-        } else {
-            setToolButtonStyle(Qt::ToolButtonIconOnly);
-            setFixedWidth(IN_USE_CHIP_ICON_ONLY_WIDTH);
-        }
-    }
-
     WebView::TabIndicator m_indicator;
     ChromeIcon m_icon;
     QTimer* m_collapse_timer { nullptr };
-    bool m_says_in_words { false };
-    bool m_words_fit { true };
 };
 
 // The chips stand in this order before the zoom chip, the first one nearest to it.
@@ -491,6 +514,14 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
             on_translate_requested();
     });
 
+    m_proxy_button = new LocationPill(this, LOCATION_PROXY_ICON_SIZE);
+    m_proxy_button->setObjectName("LadybirdLocationProxy");
+    m_proxy_button->setAccessibleName("Proxy");
+    connect(m_proxy_button, &QToolButton::clicked, this, [this] {
+        if (on_proxy_menu_requested)
+            on_proxy_menu_requested();
+    });
+
     // While the text is inline completed to a page, the page's title stands where the bookmark star does.
     m_completion_title = new QLabel(this);
     m_completion_title->setObjectName("LadybirdLocationCompletionTitle");
@@ -550,8 +581,9 @@ LocationEdit::LocationEdit(QWidget* parent, WebView::Settings& settings, Nonnull
         });
     }
     update_in_use_chip_icons();
+    update_proxy_button();
 
-    for (auto* button : { m_leading_icon_button, m_trailing_action_button, m_translate_button, m_zoom_indicator_button })
+    for (auto* button : { m_leading_icon_button, m_trailing_action_button, m_translate_button, static_cast<QToolButton*>(m_proxy_button), m_zoom_indicator_button })
         button->installEventFilter(this);
     for (auto* chip : m_in_use_chips)
         chip->installEventFilter(this);
@@ -813,6 +845,76 @@ void LocationEdit::update_translate_button()
     update_trailing_item_positions();
 }
 
+void LocationEdit::set_proxy(Optional<String> address, bool is_pending)
+{
+    m_proxy = AK::move(address);
+    m_proxy_is_pending = is_pending;
+    update_proxy_button();
+}
+
+void LocationEdit::proxies_changed()
+{
+    update_proxy_button();
+}
+
+void LocationEdit::show_proxy_menu(QMenu& menu)
+{
+    // NB: The tabs of a window share the menu, and the window's own menu has it too, so the button follows it only for
+    //     as long as it is open here.
+    set_panel_open(*m_proxy_button, true);
+    connect(&menu, &QMenu::aboutToHide, m_proxy_button, [button = m_proxy_button] { set_panel_open(*button, false); }, Qt::SingleShotConnection);
+    menu.popup(m_proxy_button->mapToGlobal(QPoint { 0, m_proxy_button->height() }));
+}
+
+// The proxy is about the tab rather than its page, so unlike the bookmark star, the button stays while the text is being
+// edited, and for a new tab.
+void LocationEdit::update_proxy_button()
+{
+    if (!m_proxy_button)
+        return;
+
+    auto proxied = m_proxy.has_value();
+    if (m_proxy_button->property("proxied").toBool() != proxied || m_proxy_button->property("pending").toBool() != m_proxy_is_pending) {
+        m_proxy_button->setProperty("proxied", proxied);
+        m_proxy_button->setProperty("pending", m_proxy_is_pending);
+        m_proxy_button->style()->unpolish(m_proxy_button);
+        m_proxy_button->style()->polish(m_proxy_button);
+    }
+
+    auto palette = Theme::chrome_palette(*this);
+    if (proxied) {
+        m_proxy_button->setIcon(create_chrome_icon(ChromeIcon::Globe, m_proxy_is_pending ? Theme::chrome(palette).muted : Theme::chrome(palette).proxy_ink));
+        m_proxy_button->setIconSize({ LOCATION_PROXY_ICON_SIZE, LOCATION_PROXY_ICON_SIZE });
+        auto tooltip = QString("This tab goes through %1").arg(qstring_from_ak_string(*m_proxy));
+        if (m_proxy_is_pending)
+            tooltip += ", starting with the next page";
+        m_proxy_button->setToolTip(tooltip);
+        auto name = qstring_from_ak_string(m_settings.proxy_name(*m_proxy));
+        m_proxy_button->setAccessibleDescription(name);
+        m_proxy_button->ensurePolished();
+        m_proxy_button->set_words(escape_ampersands(m_proxy_button->fontMetrics().elidedText(name, Qt::ElideRight, LOCATION_PROXY_NAME_MAX_WIDTH)));
+        m_proxy_button->set_has_words(true);
+    } else {
+        m_proxy_button->setIcon(create_chrome_icon(ChromeIcon::Globe, palette, ChromeStyle::window_activity(*this)));
+        m_proxy_button->setIconSize({ 16, 16 });
+        m_proxy_button->setToolTip("Choose a proxy for this tab");
+        m_proxy_button->setAccessibleDescription({});
+        m_proxy_button->set_has_words(false, LOCATION_TRAILING_ACTION_WIDTH);
+    }
+    m_proxy_button->setVisible(proxied || !m_settings.proxies().is_empty());
+
+    update_text_margins();
+    update_trailing_item_positions();
+}
+
+// How far the proxy button moves the other items in from the field's trailing edge.
+int LocationEdit::proxy_button_room() const
+{
+    if (!m_proxy_button || m_proxy_button->isHidden())
+        return 0;
+    return m_proxy_button->width() + (m_proxy.has_value() ? LOCATION_ZOOM_CHIP_GAP : 0);
+}
+
 void LocationEdit::set_zoom_action(QAction* action)
 {
     if (m_zoom_action == action)
@@ -852,10 +954,13 @@ void LocationEdit::show_autocomplete()
 void LocationEdit::changeEvent(QEvent* event)
 {
     QLineEdit::changeEvent(event);
-    if (event->type() == QEvent::FontChange)
+    if (event->type() == QEvent::FontChange) {
         update_text_margins();
+        update_trailing_item_positions();
+    }
     if (event->type() == QEvent::ActivationChange) {
         highlight_location();
+        update_proxy_button();
         // The focus ring only shows in the active window, though the field keeps its focus and its editing session.
         if (m_focus_ring_animation)
             m_focus_ring_animation->stop();
@@ -1347,19 +1452,19 @@ void LocationEdit::resizeEvent(QResizeEvent* event)
     update_trailing_item_positions();
 }
 
-// The field asks only for room for the chips' icons, as the chips fall back to them when their words don't fit, so a
-// page using something of the user's never widens the window to fit those words.
+// The field asks only for room for the icons of the chips and the proxy, as they fall back to them when their words
+// don't fit, so a page using something of the user's never widens the window to fit those words.
 QSize LocationEdit::sizeHint() const
 {
     auto hint = NativeTextEditingLineEdit::sizeHint();
-    hint.rwidth() -= in_use_chips_width_beyond_icons();
+    hint.rwidth() -= in_use_chips_width_beyond_icons() + m_proxy_button->width_beyond_icon();
     return hint;
 }
 
 QSize LocationEdit::minimumSizeHint() const
 {
     auto hint = NativeTextEditingLineEdit::minimumSizeHint();
-    hint.rwidth() -= in_use_chips_width_beyond_icons();
+    hint.rwidth() -= in_use_chips_width_beyond_icons() + m_proxy_button->width_beyond_icon();
     return hint;
 }
 
@@ -1373,8 +1478,11 @@ int LocationEdit::in_use_chips_width_beyond_icons() const
 
 // The chips say what they mean in words while the field is as wide as its minimum would be with those words in it.
 // NB: Resizing the field never restarts a chip's timer, so its words only ever show within its first few seconds.
-void LocationEdit::fit_in_use_chips()
+void LocationEdit::fit_pills()
 {
+    auto width_with_proxy_name = m_text_leading_margin + trailing_text_margin() - in_use_chips_width_beyond_icons() + m_proxy_button->width_missing_for_words();
+    m_proxy_button->set_words_fit(width() >= width_with_proxy_name + LOCATION_TEXT_WIDTH_BESIDE_PROXY_NAME);
+
     auto margins = textMargins();
     auto width_for_words = NativeTextEditingLineEdit::minimumSizeHint().width() - margins.left() - margins.right() + m_text_leading_margin + trailing_text_margin();
     for (auto* chip : m_in_use_chips)
@@ -1395,11 +1503,20 @@ static int leading_indicator_inset(QWidget const& field, QToolButton const& indi
 
 void LocationEdit::update_trailing_item_positions()
 {
+    // NB: On Windows, the constructor sets the font before it makes the items.
+    if (!m_zoom_indicator_button)
+        return;
+
     auto button_size = m_leading_icon_button->size();
     m_leading_icon_button->move(leading_indicator_inset(*this, *m_leading_icon_button), (height() - button_size.height()) / 2);
 
+    // The proxy button is always the last item, so it stays in place as the items before it come and go.
+    auto proxy_x = width() - LOCATION_TRAILING_EDGE_MARGIN - m_proxy_button->width();
+    m_proxy_button->move(proxy_x, (height() - m_proxy_button->height()) / 2);
+    m_proxy_button->raise();
+
     auto trailing_button_size = m_trailing_action_button->size();
-    auto trailing_x = width() - trailing_button_size.width() - LOCATION_TRAILING_EDGE_MARGIN;
+    auto trailing_x = width() - trailing_button_size.width() - LOCATION_TRAILING_EDGE_MARGIN - proxy_button_room();
     auto trailing_y = (height() - trailing_button_size.height()) / 2;
     m_trailing_action_button->move(trailing_x, trailing_y);
 
@@ -1413,7 +1530,8 @@ void LocationEdit::update_trailing_item_positions()
         items_x -= translate_button_size.width();
 
     auto completion_title_size = m_completion_title->size();
-    m_completion_title->move(width() - LOCATION_TRAILING_EDGE_MARGIN - LOCATION_TEXT_PADDING - completion_title_size.width(), (height() - completion_title_size.height()) / 2);
+    auto completion_title_end = m_proxy_button->isHidden() ? width() - LOCATION_TRAILING_EDGE_MARGIN - LOCATION_TEXT_PADDING : proxy_x - LOCATION_TRAILING_ITEM_GAP;
+    m_completion_title->move(completion_title_end - completion_title_size.width(), (height() - completion_title_size.height()) / 2);
 
     m_zoom_indicator_button->setFixedHeight(height());
     auto zoom_button_size = m_zoom_indicator_button->size();
@@ -1444,7 +1562,7 @@ void LocationEdit::search_engine_settings_changed()
 void LocationEdit::update_text_margins()
 {
     if (!m_in_use_chips.is_empty())
-        fit_in_use_chips();
+        fit_pills();
     // QLineEdit centers the line of the font, which in fonts like Segoe UI has more room above the letters than below, so
     // the text looks low. A margin below it moves the text up by half as much, to center its capital letters.
     QFontMetricsF const metrics(font(), this);
@@ -1459,6 +1577,7 @@ int LocationEdit::trailing_text_margin() const
     if (m_completion_title && !m_completion_title->isHidden())
         margin = max(margin, LOCATION_TRAILING_EDGE_MARGIN + m_completion_title->width() + LOCATION_TRAILING_ITEM_GAP);
 
+    margin += proxy_button_room();
     if (m_translate_button && !m_translate_button->isHidden())
         margin += m_translate_button->width();
     if (m_zoom_indicator_button && !m_zoom_indicator_button->isHidden())
@@ -1484,6 +1603,7 @@ void LocationEdit::update_chrome_style()
     m_is_updating_chrome_style = false;
     update_zoom_indicator();
     update_in_use_chip_icons();
+    update_proxy_button();
 }
 
 void LocationEdit::schedule_chrome_style_update()
@@ -1561,6 +1681,7 @@ void LocationEdit::update_location_icon()
         m_leading_icon_button->move(inset, (height() - m_leading_icon_button->height()) / 2);
         m_text_leading_margin = text_leading_margin;
         update_text_margins();
+        update_trailing_item_positions();
     };
 
     m_shows_site_settings_button = false;

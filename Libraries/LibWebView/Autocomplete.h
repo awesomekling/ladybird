@@ -160,6 +160,8 @@ public:
     Autocomplete(AutocompleteHost&, IsPrivate);
     virtual ~Autocomplete() override;
 
+    void set_fetches_remote_suggestions(bool fetches) { m_fetches_remote_suggestions = fetches; }
+
     Function<void(AutocompleteQueryID, Vector<AutocompleteSuggestion>, AutocompleteResultKind)> on_autocomplete_query_complete;
 
     // What the application adds is ranked with the rest, as it does not come from anything known here.
@@ -181,6 +183,7 @@ private:
 
     AutocompleteHost& m_host;
     IsPrivate m_is_private { IsPrivate::No };
+    bool m_fetches_remote_suggestions { true };
     u64 m_service_client_id { 0 };
     Optional<AutocompleteQueryID> m_query_id;
     String m_query;

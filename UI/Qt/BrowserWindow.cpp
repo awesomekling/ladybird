@@ -1202,11 +1202,11 @@ Tab& BrowserWindow::create_new_tab(Web::HTML::ActivateTab activate_tab, TabLocat
     return insert_new_tab(*new Tab(this, {}, AK::move(state)), activate_tab, location, AK::move(reopened));
 }
 
-Tab& BrowserWindow::create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation location)
+Tab& BrowserWindow::create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load, TabLocation location, Optional<String> proxy)
 {
     // NB: The first tab of a window becomes its current tab, which loads at once.
     if (!m_current_tab) {
-        auto& tab = create_new_tab(Web::HTML::ActivateTab::Yes, location);
+        auto& tab = create_new_tab(Web::HTML::ActivateTab::Yes, location, { .proxy = AK::move(proxy) });
         first_load.visit(
             [&](URL::URL const& url) { tab.navigate(url); },
             [&](Web::HTML::PreparedNavigationDescriptor& navigation) { tab.view().load(AK::move(navigation)); });
@@ -1229,6 +1229,7 @@ Tab& BrowserWindow::create_deferred_tab(Variant<URL::URL, Web::HTML::PreparedNav
         .history = {},
         .discarded_tab_state_id = {},
         .first_load = AK::move(first_load),
+        .proxy = AK::move(proxy),
     };
     auto& tab = insert_new_tab(*new Tab(this, AK::move(deferred_tab)), Web::HTML::ActivateTab::No, location, {});
     tab_title_changed(m_tabs_container->index_of(&tab), tab.title());

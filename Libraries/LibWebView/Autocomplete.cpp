@@ -526,7 +526,7 @@ void Autocomplete::start_remote_query(AutocompleteQueryID query_id, SearchEngine
     dbgln_if(WEBVIEW_HISTORY_DEBUG, "[History] Fetching remote autocomplete suggestions from {} for '{}'", engine.name, query);
 
     m_last_remote_query_time = MonotonicTime::now();
-    if (!engine.suggestions_url_for_query(query).has_value()) {
+    if (!m_fetches_remote_suggestions || !engine.suggestions_url_for_query(query).has_value()) {
         m_remote_query_complete = true;
         drop_remote_suggestions_for_other_text();
         deliver_current_result();

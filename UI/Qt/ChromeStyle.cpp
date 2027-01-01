@@ -671,30 +671,36 @@ QLineEdit#LadybirdLocationEdit:disabled {{
     border-color: {2};
 }}
 
-QToolButton#LadybirdLocationIcon {{
+QToolButton#LadybirdLocationIcon,
+QToolButton#LadybirdLocationProxy {{
     background: transparent;
     border: 0;
     border-radius: 5px;
     padding: 0;
 }}
 
-QToolButton#LadybirdLocationIcon:hover {{
+QToolButton#LadybirdLocationIcon:hover,
+QToolButton#LadybirdLocationProxy:hover {{
     background: {17};
 }}
 
 QToolButton#LadybirdLocationIcon:pressed,
-QToolButton#LadybirdLocationIcon[panelOpen="true"] {{
+QToolButton#LadybirdLocationIcon[panelOpen="true"],
+QToolButton#LadybirdLocationProxy:pressed,
+QToolButton#LadybirdLocationProxy[panelOpen="true"] {{
     background: {18};
+}}
+
+QToolButton#LadybirdLocationIcon[notSecure="true"],
+QToolButton#LadybirdLocationProxy[proxied="true"] {{
+    padding: 0 8px;
+    font-size: 12px;
+    font-weight: 500;
 }}
 
 QToolButton#LadybirdLocationIcon[notSecure="true"] {{
     color: {7};
     background: {8};
-    border: 0;
-    border-radius: 5px;
-    padding: 0 8px;
-    font-size: 12px;
-    font-weight: 500;
 }}
 
 QToolButton#LadybirdLocationIcon[notSecure="true"]:hover {{
@@ -724,6 +730,24 @@ QToolButton#LadybirdInUseChip[panelOpen="true"] {{
     background: {14};
 }}
 
+QToolButton#LadybirdLocationProxy[proxied="true"] {{
+    color: {19};
+    background: {20};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="true"][pending="true"] {{
+    color: {5};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="true"]:hover {{
+    background: {21};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="true"]:pressed,
+QToolButton#LadybirdLocationProxy[proxied="true"][panelOpen="true"] {{
+    background: {22};
+}}
+
 QToolButton#LadybirdLocationAction,
 QToolButton#LadybirdLocationTranslate {{
     background: transparent;
@@ -740,7 +764,8 @@ QLineEdit#LadybirdLocationEdit QToolButton {{
 )",
                surface, hover, border, focus_border, text, placeholder, hover_border,
                not_secure_text, not_secure_background, not_secure_hover, not_secure_pressed, chip_text, chip_background, chip_hover, chip_pressed, focus, LOCATION_EDIT_CORNER_RADIUS,
-               style_sheet_color(chrome.hover), style_sheet_color(panel.pressed))
+               style_sheet_color(chrome.hover), style_sheet_color(panel.pressed),
+               style_sheet_color(chrome.proxy_ink), style_sheet_color(chrome.proxy_fill), style_sheet_color(mix(chrome.proxy_fill, chrome.proxy_ink, 0.08)), style_sheet_color(mix(chrome.proxy_fill, chrome.proxy_ink, 0.16)))
         + text_selection_style_sheet({ "QLineEdit#LadybirdLocationEdit" }, Theme::address_field_text_selection(palette, QPalette::Active),
             Theme::address_field_text_selection(palette, QPalette::Inactive));
 }
