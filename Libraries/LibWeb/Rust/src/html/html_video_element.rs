@@ -868,6 +868,24 @@ pub extern "C" fn rust_html_video_element_height(video: EntryNode<'_>) -> u32 {
     video_height(video)
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_html_video_element_represents_its_poster_frame(video: EntryNode<'_>) -> bool {
+    let (_, video) = video.enter();
+    video_core(&video).represented_poster_frame.get().is_some()
+}
+
+/// Whether an element that shows what `video` represents, in place of its own video, has a box, such as the player of a
+/// Picture-in-Picture window.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_html_video_element_visual_clone_has_box(video: EntryNode<'_>) -> bool {
+    let (_, video) = video.enter();
+    let clones = video_core(&video).visual_clones.borrow();
+    clones
+        .iter()
+        .filter_map(WeakNode::get)
+        .any(|clone| clone.cpp_flags().has_layout_box())
+}
+
 /// What the media playback quality of a video element is made of.
 pub struct VideoPlaybackQualityValues {
     /// The current high resolution time of the relevant global object of the element.

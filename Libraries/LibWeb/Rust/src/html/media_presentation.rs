@@ -425,7 +425,12 @@ pub(crate) fn queue_video_paint_facts(main_thread: &mut MainThread<'_>, video: N
                     },
                 ))
             }
-            VideoRepresentation::PosterFrame => VideoPaintFacts::PosterFrame(poster_frame_paint_facts(source)),
+            VideoRepresentation::PosterFrame => {
+                if let Some(image_data) = html_video_element::poster_frame(source) {
+                    image_data.continue_vector_image_animations();
+                }
+                VideoPaintFacts::PosterFrame(poster_frame_paint_facts(source))
+            }
             VideoRepresentation::TransparentBlack => VideoPaintFacts::TransparentBlack,
         };
     if let Some(host) = host_if_made(video.document()) {

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script>
+    // The documents of a removed iframe are unloaded one after another. While a handler of a nested one in another
+    // process runs, the iframe's own document waits for its turn, but shows nothing anymore.
+    promiseTest(async () => {
+        const url = new URL(
+            await httpTestServer().createEcho("GET", "/animated-svg-image-slow-pagehide", {
+                status: 200,
+                headers: { "Content-Type": "text/html" },
+                body: `<!DOCTYPE html><script>
+                    addEventListener("pagehide", () => {
+                        const end = performance.now() + 1000;
+                        while (performance.now() < end) { }
+                    });
+                    top.postMessage("loaded", "*");
+                <\/script>`,
+            })
+        );
+        url.hostname = uniqueLocalhostHostname("animated-svg-image");
+
+        let loaded = false;
+        addEventListener("message", ({ data }) => (loaded ||= data === "loaded"));
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const nested = frame.contentDocument.createElement("iframe");
+        nested.src = url;
+        frame.contentDocument.body.append(nested);
+        if (!(await waitForCondition(() => loaded && remoteFrameCount() === 1))) {
+            println("the nested iframe did not load out of process");
+            return;
+        }
+
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">
+            <style>@keyframes move { to { transform: translateX(90px); } } rect { animation: move 1s linear infinite alternate; }</style>
+            <rect width="10" height="20" fill="green"/></svg>`;
+        const image = frame.contentDocument.createElement("img");
+        image.src = `data:image/svg+xml;base64,${btoa(svg)}`;
+        await image.decode();
+        frame.contentDocument.body.append(image);
+
+        const context = document.createElement("canvas").getContext("2d");
+        function position() {
+            context.clearRect(0, 0, 100, 20);
+            context.drawImage(image, 0, 0);
+            const { data } = context.getImageData(0, 10, 100, 1);
+            return Array.from({ length: 100 }, (_, x) => data[x * 4 + 3]).join();
+        }
+
+        let before = position();
+        println(`runs in the iframe: ${await waitForCondition(() => position() !== before)}`);
+
+        frame.remove();
+        // A frame that was on its way may still move the image once.
+        await animationFrame();
+        await animationFrame();
+        before = position();
+        let moved = false;
+        for (let i = 0; i < 20; ++i) {
+            await timeout(16);
+            await animationFrame();
+            moved ||= position() !== before;
+        }
+        println(`runs after the removal: ${moved}`);
+    });
+</script>

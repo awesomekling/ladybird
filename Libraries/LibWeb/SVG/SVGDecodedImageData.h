@@ -71,7 +71,9 @@ public:
 
     void register_svg_image_data(HTML::DecodedImageData&);
     void record_style_environment_change(DOM::StyleEnvironmentChange);
+    void continue_animations_of(DOM::Document&);
     HTML::Window& window() const;
+    GC::Ptr<HTML::DecodedImageData> image_data_of(DOM::Document const&) const;
 
     GC::Ptr<HTML::DecodedImageData> current_svg_image_data() const { return m_current_svg_image_data.ptr(); }
     void set_current_svg_image_data(GC::Ptr<HTML::DecodedImageData>);
@@ -100,6 +102,8 @@ private:
 
 // Has the SVG images of the page draw themselves again, as their style reads what changed of the page's environment.
 WEB_API void redraw_svg_images_for_environment_change(Page&, DOM::StyleEnvironmentChange);
+
+bool svg_image_may_be_painted(DOM::Document const&);
 
 class WEB_API ScopedSVGImageDocument {
     AK_MAKE_NONCOPYABLE(ScopedSVGImageDocument);

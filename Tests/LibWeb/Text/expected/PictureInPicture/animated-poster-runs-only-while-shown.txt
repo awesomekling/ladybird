@@ -1,0 +1,10 @@
+in the page: runs
+without a box: pauses
+in Picture-in-Picture, without a box: runs
+in Picture-in-Picture, with a box: runs
+in Picture-in-Picture, without a box again: runs
+in Picture-in-Picture, while the video plays: pauses
+loaded again, without a box: pauses
+loaded again, with a box: runs
+in the page, while the video plays: pauses
+loaded again, with its box kept: runs

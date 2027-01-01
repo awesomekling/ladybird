@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<video muted src="../../../Assets/test-webm.webm"></video>
+<script>
+    promiseTest(async () => {
+        const poster = `data:image/svg+xml,${encodeURIComponent(`
+            <svg xmlns="http://www.w3.org/2000/svg" width="100" height="20">
+                <style>
+                    @keyframes move { to { transform: translateX(90px); } }
+                    rect { animation: move 1s linear infinite alternate; }
+                </style>
+                <rect width="10" height="20" fill="green" />
+            </svg>`)}`;
+        // An img that's never inserted shares the image with the video, and tells where the animation is.
+        const probe = new Image();
+        probe.src = poster;
+        await probe.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = 100;
+        canvas.height = 20;
+        const context = canvas.getContext("2d");
+        function position() {
+            context.clearRect(0, 0, 100, 20);
+            context.drawImage(probe, 0, 0);
+            return context.getImageData(0, 10, 100, 1).data.join();
+        }
+        async function report(title, expected) {
+            for (let i = 0; i < 4; ++i) await animationFrame();
+            const before = position();
+            let runs = false;
+            for (let i = 0; i < (expected === "runs" ? 100 : 5) && !runs; ++i) {
+                await timeout(16);
+                await animationFrame();
+                runs = position() !== before;
+            }
+            println(`${title}: ${runs ? "runs" : "pauses"}`);
+        }
+
+        const video = document.querySelector("video");
+        video.poster = poster;
+        if (video.readyState === HTMLMediaElement.HAVE_NOTHING)
+            await new Promise(resolve => video.addEventListener("loadedmetadata", resolve, { once: true }));
+        await report("in the page", "runs");
+        video.style.display = "none";
+        await report("without a box", "pauses");
+        internals.grantTransientActivation();
+        await video.requestPictureInPicture();
+        await report("in Picture-in-Picture, without a box", "runs");
+        video.style.display = "";
+        await report("in Picture-in-Picture, with a box", "runs");
+        video.style.display = "none";
+        await report("in Picture-in-Picture, without a box again", "runs");
+        await video.play();
+        await report("in Picture-in-Picture, while the video plays", "pauses");
+        await document.exitPictureInPicture();
+
+        async function loadAgain() {
+            const loaded = new Promise(resolve => video.addEventListener("loadedmetadata", resolve, { once: true }));
+            video.load();
+            await loaded;
+        }
+        await loadAgain();
+        await report("loaded again, without a box", "pauses");
+        video.style.display = "";
+        await report("loaded again, with a box", "runs");
+        await video.play();
+        await report("in the page, while the video plays", "pauses");
+        await loadAgain();
+        await report("loaded again, with its box kept", "runs");
+    });
+</script>
