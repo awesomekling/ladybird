@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <AK/StringView.h>
 #include <AK/TemporaryChange.h>
 #include <AK/kmalloc.h>
@@ -914,6 +915,16 @@ void LocationEdit::update_proxy_button()
 
     update_text_margins();
     update_trailing_item_positions();
+    highlight_location();
+}
+
+// Whether the page that the tab shows would get this URL from the other side of the proxy, though it names this computer.
+bool LocationEdit::is_localhost_of_proxy(URL::URL const& url) const
+{
+    if (m_proxy_is_pending || !url.host().has_value() || !url.host()->is_loopback_or_localhost())
+        return false;
+    auto const& address = m_proxy.has_value() ? m_proxy : m_settings.default_proxy();
+    return any_of(m_settings.proxies(), [&](auto const& proxy) { return proxy.address == address && proxy.includes_localhost; });
 }
 
 // How far the proxy button moves the other items in from the field's trailing edge.
@@ -1873,6 +1884,12 @@ void LocationEdit::highlight_location()
     QTextCharFormat highlight_attributes;
     highlight_attributes.setForeground(text_color);
 
+    // The localhost of the proxy has the color of the pill, so that it is not mistaken for that of this computer.
+    auto mark_localhost_of_proxy = [&](Optional<URL::URL> const& url) {
+        if (!is_inactive && url.has_value() && is_localhost_of_proxy(*url))
+            highlight_attributes.setForeground(Theme::chrome(*this).proxy_ink);
+    };
+
     auto append_attributes = [&](StringView scheme_and_subdomain, StringView effective_tld_plus_one, StringView remainder) {
         auto scheme_and_subdomain_length = static_cast<int>(qstring_from_ak_string(scheme_and_subdomain).length());
         auto effective_tld_plus_one_length = static_cast<int>(qstring_from_ak_string(effective_tld_plus_one).length());
@@ -1903,10 +1920,12 @@ void LocationEdit::highlight_location()
     if (m_url.has_value() && text() == display_url() && !editing_url().startsWith(text())) {
         auto url_with_scheme = MUST(String::formatted("{}://{}", m_url->scheme(), url));
         if (auto url_parts = WebView::break_url_into_parts(url_with_scheme); url_parts.has_value()) {
+            mark_localhost_of_proxy(m_url);
             auto subdomain = url_parts->scheme_and_subdomain.substring_view(m_url->scheme().length() + "://"sv.length());
             append_attributes(subdomain, url_parts->effective_tld_plus_one, url_parts->remainder);
         }
     } else if (auto url_parts = WebView::break_url_into_parts(url); url_parts.has_value()) {
+        mark_localhost_of_proxy(URL::Parser::basic_parse(url));
         append_attributes(url_parts->scheme_and_subdomain, url_parts->effective_tld_plus_one, url_parts->remainder);
     }
 

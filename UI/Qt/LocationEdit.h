@@ -151,6 +151,7 @@ private:
     void update_proxy_button();
     Optional<String> proxy_to_name() const;
     int proxy_button_room() const;
+    bool is_localhost_of_proxy(URL::URL const&) const;
     void update_in_use_chip_icons();
     void update_focus_ring(qreal opacity);
     void set_field_hovered(bool);
