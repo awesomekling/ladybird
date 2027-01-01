@@ -859,11 +859,18 @@ void LocationEdit::proxies_changed()
 
 void LocationEdit::show_proxy_menu(QMenu& menu)
 {
-    // NB: The tabs of a window share the menu, and the window's own menu has it too, so the button follows it only for
-    //     as long as it is open here.
+    // NB: The tabs of a window share the menu, so the button follows it only for as long as it is open here.
     set_panel_open(*m_proxy_button, true);
     connect(&menu, &QMenu::aboutToHide, m_proxy_button, [button = m_proxy_button] { set_panel_open(*button, false); }, Qt::SingleShotConnection);
     menu.popup(m_proxy_button->mapToGlobal(QPoint { 0, m_proxy_button->height() }));
+}
+
+// The proxy of the tab, or else the default one that the user chose, unless that is none.
+Optional<String> LocationEdit::proxy_to_name() const
+{
+    if (m_proxy.has_value() || m_settings.default_proxy() == WebView::DIRECT_PROXY_ADDRESS)
+        return m_proxy;
+    return m_settings.default_proxy();
 }
 
 // The proxy is about the tab rather than its page, so unlike the bookmark star, the button stays while the text is being
@@ -873,8 +880,10 @@ void LocationEdit::update_proxy_button()
     if (!m_proxy_button)
         return;
 
-    auto proxied = m_proxy.has_value();
-    if (m_proxy_button->property("proxied").toBool() != proxied || m_proxy_button->property("pending").toBool() != m_proxy_is_pending) {
+    auto proxy = proxy_to_name();
+    auto proxied = m_proxy.has_value() ? QString("tab") : proxy.has_value() ? QString("default")
+                                                                            : QString {};
+    if (m_proxy_button->property("proxied").toString() != proxied || m_proxy_button->property("pending").toBool() != m_proxy_is_pending) {
         m_proxy_button->setProperty("proxied", proxied);
         m_proxy_button->setProperty("pending", m_proxy_is_pending);
         m_proxy_button->style()->unpolish(m_proxy_button);
@@ -882,14 +891,14 @@ void LocationEdit::update_proxy_button()
     }
 
     auto palette = Theme::chrome_palette(*this);
-    if (proxied) {
-        m_proxy_button->setIcon(create_chrome_icon(ChromeIcon::Globe, m_proxy_is_pending ? Theme::chrome(palette).muted : Theme::chrome(palette).proxy_ink));
+    if (proxy.has_value()) {
+        m_proxy_button->setIcon(create_chrome_icon(ChromeIcon::Globe, m_proxy_is_pending || !m_proxy.has_value() ? Theme::chrome(palette).muted : Theme::chrome(palette).proxy_ink));
         m_proxy_button->setIconSize({ LOCATION_PROXY_ICON_SIZE, LOCATION_PROXY_ICON_SIZE });
-        auto tooltip = QString("This tab goes through %1").arg(qstring_from_ak_string(*m_proxy));
+        auto tooltip = *proxy == WebView::DIRECT_PROXY_ADDRESS ? QString("No proxy for this tab") : QString("This tab goes through %1").arg(qstring_from_ak_string(*proxy));
         if (m_proxy_is_pending)
             tooltip += ", starting with the next page";
         m_proxy_button->setToolTip(tooltip);
-        auto name = qstring_from_ak_string(m_settings.proxy_name(*m_proxy));
+        auto name = qstring_from_ak_string(m_settings.proxy_name(*proxy));
         m_proxy_button->setAccessibleDescription(name);
         m_proxy_button->ensurePolished();
         m_proxy_button->set_words(escape_ampersands(m_proxy_button->fontMetrics().elidedText(name, Qt::ElideRight, LOCATION_PROXY_NAME_MAX_WIDTH)));
@@ -901,7 +910,7 @@ void LocationEdit::update_proxy_button()
         m_proxy_button->setAccessibleDescription({});
         m_proxy_button->set_has_words(false, LOCATION_TRAILING_ACTION_WIDTH);
     }
-    m_proxy_button->setVisible(proxied || !m_settings.proxies().is_empty());
+    m_proxy_button->setVisible(proxy.has_value() || !m_settings.proxies().is_empty());
 
     update_text_margins();
     update_trailing_item_positions();
@@ -912,7 +921,7 @@ int LocationEdit::proxy_button_room() const
 {
     if (!m_proxy_button || m_proxy_button->isHidden())
         return 0;
-    return m_proxy_button->width() + (m_proxy.has_value() ? LOCATION_ZOOM_CHIP_GAP : 0);
+    return m_proxy_button->width() + (proxy_to_name().has_value() ? LOCATION_ZOOM_CHIP_GAP : 0);
 }
 
 void LocationEdit::set_zoom_action(QAction* action)

@@ -149,6 +149,7 @@ private:
     void update_zoom_indicator();
     void update_translate_button();
     void update_proxy_button();
+    Optional<String> proxy_to_name() const;
     int proxy_button_room() const;
     void update_in_use_chip_icons();
     void update_focus_ring(qreal opacity);

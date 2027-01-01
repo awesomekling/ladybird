@@ -7,6 +7,8 @@
 #include <AK/HashMap.h>
 #include <AK/NeverDestroyed.h>
 #include <LibCore/Timer.h>
+#include <LibWebView/Application.h>
+#include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RustFFI.h>
 #include <LibWebView/TabProxy.h>
 #include <LibWebView/ViewImplementation.h>
@@ -59,6 +61,11 @@ TabProxy::TabProxy(String name)
 {
     tab_proxies().set(m_name, this);
 
+    if (m_name == DIRECT_PROXY_ADDRESS) {
+        m_proxy = HTTP::Proxy::direct();
+        return;
+    }
+
     if (is_url(m_name)) {
         if (auto proxy = HTTP::Proxy::parse(m_name); proxy.has_value()) {
             m_proxy = proxy.release_value();
@@ -67,6 +74,7 @@ TabProxy::TabProxy(String name)
                 m_proxy.type = HTTP::Proxy::Type::SOCKS5Hostname;
             else if (m_proxy.type == HTTP::Proxy::Type::SOCKS4)
                 m_proxy.type = HTTP::Proxy::Type::SOCKS4A;
+            follow_settings();
             return;
         }
         // NB: This is no valid host for ssh either, so the requests of the tab fail.
@@ -82,25 +90,40 @@ TabProxy::TabProxy(String name)
         .port = 0,
         .userinfo = {},
     };
+    follow_settings();
     m_timer = Core::Timer::create_repeating(CHECK_INTERVAL_WHILE_CONNECTING, [this] { check_tunnel(); });
     m_timer->start();
 }
 
-HTTP::ProxyConfiguration TabProxy::configuration() const
+HTTP::ProxyConfiguration TabProxy::configuration(bool includes_loopback) const
 {
     auto proxy = m_proxy;
+    proxy.includes_loopback = includes_loopback;
     if (m_tunnel) {
         // NB: Nothing can listen on port 0. The port of a tunnel that ended could be that of another program by now.
         proxy.host = "127.0.0.1"sv;
         proxy.port = m_is_connected ? FFI::webview_ssh_tunnel_port(m_tunnel) : 0;
     }
-    return configuration_for(proxy);
+    return HTTP::ProxyConfiguration::from_proxy(proxy);
 }
 
-HTTP::ProxyConfiguration TabProxy::configuration_for(HTTP::Proxy const& proxy)
+bool TabProxy::follow_settings()
 {
-    // NB: No host is left out, as localhost is that of the proxy to such a tab.
-    return { proxy, proxy, { "<-loopback>"sv } };
+    auto includes_localhost = any_of(Application::settings().proxies(), [&](auto const& saved) { return saved.address == m_name && saved.includes_localhost; });
+    return exchange(m_proxy.includes_loopback, includes_localhost) != includes_localhost;
+}
+
+void TabProxy::saved_proxies_changed()
+{
+    for (auto& [_, proxy] : tab_proxies()) {
+        if (!proxy->follow_settings())
+            continue;
+        ViewImplementation::for_each_view([&](ViewImplementation& view) {
+            if (view.tab_proxy() == proxy)
+                view.tab_proxy_did_change({});
+            return IterationDecision::Continue;
+        });
+    }
 }
 
 TabProxy::~TabProxy()
@@ -130,9 +153,10 @@ void TabProxy::check_tunnel()
         *static_cast<String*>(context) = String::from_utf8_with_replacement_character({ bytes.data, bytes.length });
     });
 
+    auto const* default_proxy = Application::request_server_manager().default_proxy();
     Vector<u64> view_ids;
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
-        if (view.tab_proxy() == this)
+        if ((view.tab_proxy() ? view.tab_proxy() : default_proxy) == this)
             view_ids.append(view.view_id());
         return IterationDecision::Continue;
     });

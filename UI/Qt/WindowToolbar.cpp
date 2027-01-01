@@ -2638,22 +2638,33 @@ void WindowToolbar::populate_proxy_menu()
 
     auto const& current = m_tab->view().proxy();
     auto proxies = Application::settings().proxies();
-    if (current.has_value() && !any_of(proxies, [&](auto const& proxy) { return proxy.address == *current; }))
+    if (current.has_value() && *current != WebView::DIRECT_PROXY_ADDRESS && !any_of(proxies, [&](auto const& proxy) { return proxy.address == *current; }))
         proxies.append({ .name = *current, .address = *current });
+
+    // NB: Without an address, the default proxies are those of the environment.
+    auto default_address = Application::settings().default_proxy();
+    if (!default_address.has_value() && HTTP::ProxyConfiguration::from_environment().is_empty())
+        default_address = MUST(String::from_utf8(WebView::DIRECT_PROXY_ADDRESS));
+    auto const& address_in_use = current.has_value() ? current : default_address;
 
     auto* choices = new QActionGroup(m_proxy_menu);
     QObject::connect(m_proxy_menu, &QMenu::aboutToHide, choices, &QObject::deleteLater);
     auto add_choice = [&](QString const& text, Optional<String> address) {
         auto* action = m_proxy_menu->addAction(escape_ampersands(text));
         action->setCheckable(true);
-        action->setChecked(address == current);
+        action->setChecked(address == address_in_use);
         choices->addAction(action);
+        // NB: A tab that goes back to the default proxy follows it from then on.
+        if (address == default_address)
+            address = {};
         QObject::connect(action, &QAction::triggered, this, [tab = m_tab, address = AK::move(address)] {
             if (tab && tab->is_loaded())
                 tab->view().set_proxy(address);
         });
     };
-    add_choice("No Proxy", {});
+    if (!default_address.has_value())
+        add_choice("Environment", {});
+    add_choice("No Proxy", MUST(String::from_utf8(WebView::DIRECT_PROXY_ADDRESS)));
     for (auto const& proxy : proxies)
         add_choice(qstring_from_ak_string(proxy.name), proxy.address);
 

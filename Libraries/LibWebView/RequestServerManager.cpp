@@ -65,7 +65,7 @@ HTTP::ProxyConfiguration RequestServerInstance::proxy_configuration() const
 {
     if (!m_proxy.has_value())
         return Application::proxy_configuration();
-    return m_tab_proxy ? m_tab_proxy->configuration() : TabProxy::configuration_for(*m_proxy);
+    return m_tab_proxy ? m_tab_proxy->configuration(m_proxy->includes_loopback) : HTTP::ProxyConfiguration::from_proxy(*m_proxy);
 }
 
 ExtensionWebRequests::ObservedEvents RequestServerInstance::observed_events() const
@@ -129,6 +129,8 @@ RequestServerManager& RequestServerManager::the()
 RequestServerManager::RequestServerManager()
     : m_maximum_site_instances(Application::request_server_options().maximum_site_request_servers)
 {
+    update_default_proxy();
+
 #ifdef AK_OS_WINDOWS
     m_system_certificates = make<SystemCertificates>(read_certificate_stores_of_windows, [this](auto changed) { did_read_system_certificates(changed); });
 #endif
@@ -563,14 +565,51 @@ void RequestServerManager::web_request_interception_changed()
 
 void RequestServerManager::proxy_configuration_changed()
 {
-    for (auto& instance : Vector { m_instances })
-        apply_proxy_configuration(*instance);
+    for (auto& instance : Vector { m_instances }) {
+        if (!instance->proxy().has_value())
+            apply_proxy_configuration(*instance);
+    }
+}
+
+HTTP::ProxyConfiguration RequestServerManager::default_proxy_configuration() const
+{
+    if (!m_default_proxy)
+        return Application::request_server_options().proxy_configuration;
+    return m_default_proxy->configuration(m_default_proxy->proxy().includes_loopback);
+}
+
+void RequestServerManager::update_default_proxy()
+{
+    auto const& name = Application::settings().default_proxy();
+    auto proxy = name.has_value() ? RefPtr { TabProxy::obtain(*name) } : nullptr;
+    auto is_another = m_default_proxy != proxy;
+    m_default_proxy = move(proxy);
+    auto includes_loopback = m_default_proxy && m_default_proxy->proxy().includes_loopback;
+    auto includes_other_loopback = exchange(m_default_proxy_includes_loopback, includes_loopback) != includes_loopback;
+
+    // NB: The same proxy may have come to include localhost, or not to.
+    proxy_configuration_changed();
+
+    if (!is_another && !includes_other_loopback)
+        return;
+
+    // NB: The same URL for localhost can name something on another computer now.
+    WebContentClient::for_each_client([&](WebContentClient& client) {
+        if (!client.proxy().has_value() && client.is_open())
+            client.async_clear_http_memory_cache(false, [](auto) { });
+        return IterationDecision::Continue;
+    });
+
+    if (!is_another)
+        return;
+
+    Application::the().update_webrtc_network_access();
 }
 
 void RequestServerManager::proxy_connection_changed(Badge<TabProxy>, TabProxy const& proxy)
 {
     for (auto& instance : Vector { m_instances }) {
-        if (instance->m_tab_proxy == &proxy)
+        if ((instance->proxy().has_value() ? instance->m_tab_proxy : m_default_proxy) == &proxy)
             apply_proxy_configuration(*instance);
     }
 }

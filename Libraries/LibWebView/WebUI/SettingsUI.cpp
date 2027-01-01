@@ -113,6 +113,7 @@ void SettingsUI::receive_event(FFI::SettingsPageEvent const& event)
         .supports_client_side_window_decorations = application.supports_client_side_window_decorations(),
         .supports_geolocation = Core::GeolocationProvider::is_available(),
         .autoplay_is_forcibly_enabled = Application::web_content_options().enable_autoplay == EnableAutoplay::Yes,
+        .environment_has_proxy = !Application::request_server_options().proxy_configuration.is_empty(),
         .content_blocker_lists_are_updating = application.content_blocker_list_update_in_progress(),
         .default_browser = static_cast<FFI::DefaultBrowserStatus>(application.default_browser().status()),
     };
@@ -238,11 +239,15 @@ void SettingsUI::perform_action(FFI::SettingsPageAction const& action)
         SavedProxy proxy {
             .name = MUST(String::from_utf8(string_view(action.add_proxy.name))),
             .address = MUST(String::from_utf8(string_view(action.add_proxy.address))),
+            .includes_localhost = action.add_proxy.includes_localhost,
         };
         auto is_valid = TabProxy::is_valid_name(proxy.address);
         if (is_valid)
             Application::settings().add_proxy(proxy);
-        async_send_message("addProxyResult"sv, is_valid);
+        JsonObject result;
+        result.set("address"sv, proxy.address);
+        result.set("isValid"sv, is_valid);
+        async_send_message("addProxyResult"sv, move(result));
         break;
     }
     case Tag::LoadPasskeys:

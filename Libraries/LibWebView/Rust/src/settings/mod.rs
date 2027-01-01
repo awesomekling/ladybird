@@ -221,11 +221,16 @@ pub enum AutoplayPolicy {
     BlockAudioAndVideo,
 }
 
+/// What goes by this address goes through no proxy. As in WebView::DIRECT_PROXY_ADDRESS.
+pub const DIRECT_PROXY_ADDRESS: &str = "direct://";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedProxy {
     /// What the user calls the proxy.
     pub name: String,
     pub address: String,
+    /// Whether localhost is that of the proxy, and not this computer.
+    pub includes_localhost: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -310,8 +315,11 @@ pub struct Values {
     pub new_tab_page_url: String,
     pub restore_previous_session: bool,
     pub languages: Vec<String>,
-    /// The proxies that the user can choose for a tab.
+    /// The proxies that the user can choose from.
     pub proxies: Vec<SavedProxy>,
+    /// The address of the one for everything but the tabs with their own, or `DIRECT_PROXY_ADDRESS`. Without it, that is
+    /// up to the environment.
+    pub default_proxy: Option<String>,
     pub translation_prefers_higher_quality: bool,
     pub appearance: Appearance,
     pub default_zoom_level_factor: f64,
@@ -366,6 +374,7 @@ impl Values {
             restore_previous_session: false,
             languages: default_languages(),
             proxies: Vec::new(),
+            default_proxy: None,
             translation_prefers_higher_quality: false,
             appearance: Appearance::default(),
             default_zoom_level_factor: 1.0,
@@ -423,6 +432,19 @@ impl Values {
     pub fn add_search_engine(&mut self, engine: SearchEngine) {
         if self.search_engine_name(&engine.name).is_none() {
             self.search_engines.push(engine);
+        }
+    }
+
+    /// Anything but the address of a proxy in the list or the one for none leaves it up to the environment.
+    pub fn set_default_proxy(&mut self, address: &str) {
+        let is_known = address == DIRECT_PROXY_ADDRESS || self.proxies.iter().any(|proxy| proxy.address == address);
+        self.default_proxy = is_known.then(|| address.to_owned());
+    }
+
+    pub fn remove_proxy(&mut self, address: &str) {
+        self.proxies.retain(|proxy| proxy.address != address);
+        if self.default_proxy.as_deref() == Some(address) {
+            self.default_proxy = None;
         }
     }
 
@@ -820,7 +842,7 @@ impl SettingsChanges {
             new_tab_page_url: changed("newTabPageURL"),
             restore_previous_session: changed("restorePreviousSession"),
             languages: changed("languages"),
-            proxies: changed("proxies"),
+            proxies: changed("proxies") || changed("defaultProxy"),
             appearance: changed("appearance"),
             content: changed("content"),
             tabs: changed("tabs"),

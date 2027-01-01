@@ -1617,14 +1617,19 @@
                 <h3 class="card-title">Proxies</h3>
                 <div class="card">
                     <div class="card-body">
+                        <div class="card-group inline-container control-row">
+                            <label for="default-proxy">
+                                Default proxy
+                                <p class="description">Used by every tab that has no proxy of its own.</p>
+                            </label>
+                            <select id="default-proxy"></select>
+                        </div>
                         <div class="card-group list-section">
                             <div class="list-heading">
                                 <span>Your proxies</span>
                                 <button id="add-proxy" class="link-button">Add proxy…</button>
                             </div>
-                            <p id="proxies-description" class="description">
-                                Browse through another computer with SSH, or through a proxy server.
-                            </p>
+                            <p id="proxies-description" class="description"></p>
                             <div id="proxies" class="boxed-list"></div>
                         </div>
                     </div>
@@ -1703,6 +1708,13 @@
                             aria-describedby="proxy-server-description"
                         />
                         <p id="proxy-server-description" class="description" role="status"></p>
+                    </div>
+                    <div class="card-group inline-container control-row">
+                        <label for="proxy-includes-localhost">
+                            Use for localhost
+                            <p class="description">Opens addresses like localhost:3000 on the other computer.</p>
+                        </label>
+                        <input id="proxy-includes-localhost" type="checkbox" switch />
                     </div>
                 </div>
                 <div class="dialog-footer">

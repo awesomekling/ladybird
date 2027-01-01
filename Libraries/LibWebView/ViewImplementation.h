@@ -206,6 +206,7 @@ public:
     TabProxy const* tab_proxy() const { return m_tab_proxy; }
     // Loads the page again through the proxy with the name, or without one, once the proxy is connected.
     void set_proxy(Optional<String> name);
+    void tab_proxy_did_change(Badge<TabProxy>);
     void tab_proxy_did_connect(Badge<TabProxy>);
     void tab_proxy_did_fail(Badge<TabProxy>, String const& message);
     // Whether the page that the tab shows does not go through its proxy yet.

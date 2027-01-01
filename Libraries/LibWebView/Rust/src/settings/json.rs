@@ -12,10 +12,10 @@ pub use libwebcommon_rust::json::{Members, Named, integer};
 use serde_json::{Map, Value, json};
 
 use super::{
-    Appearance, AutoplayPolicy, BrowsingBehavior, CONFIG_VARIABLES, ColorTheme, ContentBlockerList, DevToolsSide,
-    DnsServer, DnsTransport, DraggedSize, HorizontalTabMinWidthPreset, SavedProxy, SearchEngine, ShowBookmarksBar,
-    TabProcesses, TabSettings, ThemePreference, Values, VerticalTabsPosition, WindowSettings,
-    canonical_content_blocking_host, default_languages, is_locale_available, parse_http_url, parse_url,
+    Appearance, AutoplayPolicy, BrowsingBehavior, CONFIG_VARIABLES, ColorTheme, ContentBlockerList,
+    DIRECT_PROXY_ADDRESS, DevToolsSide, DnsServer, DnsTransport, DraggedSize, HorizontalTabMinWidthPreset, SavedProxy,
+    SearchEngine, ShowBookmarksBar, TabProcesses, TabSettings, ThemePreference, Values, VerticalTabsPosition,
+    WindowSettings, canonical_content_blocking_host, default_languages, is_locale_available, parse_http_url, parse_url,
 };
 use crate::permissions::PermissionName;
 
@@ -273,13 +273,14 @@ impl DnsServer {
 impl SavedProxy {
     fn from_json(json: &Value) -> Option<Self> {
         Some(Self {
-            name: json.string("name")?.to_owned(),
+            name: json.string("name").or_else(|| json.string("address"))?.to_owned(),
             address: json.string("address")?.to_owned(),
+            includes_localhost: json.bool("includesLocalhost").unwrap_or(false),
         })
     }
 
     fn to_json(&self) -> Value {
-        json!({ "name": self.name, "address": self.address })
+        json!({ "name": self.name, "address": self.address, "includesLocalhost": self.includes_localhost })
     }
 }
 
@@ -367,6 +368,18 @@ impl Values {
         set(&mut self.restore_previous_session, json.bool("restorePreviousSession"));
         set(&mut self.languages, json.get("languages").map(languages_from_json));
         set(&mut self.proxies, json.get("proxies").map(proxies_from_json));
+        if let Some(address) = json.string("defaultProxy") {
+            // NB: Without the proxy, everything would go out directly at once.
+            let is_listed = self.proxies.iter().any(|proxy| proxy.address == address);
+            if !is_listed && !address.is_empty() && address != DIRECT_PROXY_ADDRESS {
+                self.proxies.push(SavedProxy {
+                    name: address.to_owned(),
+                    address: address.to_owned(),
+                    includes_localhost: false,
+                });
+            }
+            self.set_default_proxy(address);
+        }
         set(
             &mut self.translation_prefers_higher_quality,
             json.bool("translationPrefersHigherQuality"),
@@ -518,6 +531,9 @@ impl Values {
         }
         insert("languages", json!(self.languages));
         insert("proxies", self.proxies.iter().map(SavedProxy::to_json).collect());
+        if let Some(address) = &self.default_proxy {
+            insert("defaultProxy", address.as_str().into());
+        }
         insert(
             "translationPrefersHigherQuality",
             self.translation_prefers_higher_quality.into(),
@@ -616,7 +632,7 @@ impl Values {
     }
 
     // dnsSettings :: ({ mode: "system" } | { mode: "custom", server: string, port: u16, type: "udp" | "tls" | "https", path?: string, auto: bool, forciblyEnabled: bool, dnssec: bool })
-    //                & { exceptions: [string], proxy?: { server: string, resolvesAllHostnames: bool } }
+    //                & { exceptions: [string] }
     // The path is where a server of type "https" takes queries.
     fn dns_settings_to_json(&self) -> Value {
         let mut json = match &self.dns_server {
@@ -638,13 +654,20 @@ impl Values {
             }
         };
         json["exceptions"] = json!(self.dns_exceptions);
-        if let Some(proxy) = &self.environment.proxy {
-            json["proxy"] = json!({
-                "server": proxy.server,
-                "resolvesAllHostnames": proxy.resolves_all_hostnames,
-            });
-        }
         json
+    }
+
+    /// The proxy that bypasses the DNS settings, if any: { server: string, resolvesAllHostnames: bool }
+    pub fn resolving_proxy_to_json(&self) -> Option<Value> {
+        let (server, resolves_all_hostnames) = match self.default_proxy.as_deref() {
+            None => {
+                let proxy = self.environment.proxy.as_ref()?;
+                (proxy.server.as_str(), proxy.resolves_all_hostnames)
+            }
+            Some(DIRECT_PROXY_ADDRESS) => return None,
+            Some(address) => (address, true),
+        };
+        Some(json!({ "server": server, "resolvesAllHostnames": resolves_all_hostnames }))
     }
 }
 

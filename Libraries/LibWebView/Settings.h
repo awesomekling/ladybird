@@ -144,10 +144,15 @@ struct TabSettings {
     bool keep_spare_web_content_process { false };
 };
 
-// A proxy that the user can choose for a tab. See TabProxy for what the address can be.
+// What goes by this address goes through no proxy, whatever the default one is.
+constexpr inline auto DIRECT_PROXY_ADDRESS = "direct://"sv;
+
+// A proxy that the user can choose. See TabProxy for what the address can be.
 struct SavedProxy {
     String name;
     String address;
+    // Whether localhost is that of the proxy, and not this computer.
+    bool includes_localhost { false };
 };
 
 struct SearchEngineSettings {
@@ -303,9 +308,11 @@ public:
     Vector<String> const& languages() const { return m_languages; }
 
     Vector<SavedProxy> const& proxies() const { return m_proxies; }
+    // The address of the proxy for everything but the tabs with their own. Without it, that is up to the environment.
+    Optional<String> const& default_proxy() const { return m_default_proxy; }
     // What the user calls the proxy, or its address if it is not in the list.
-    String const& proxy_name(String const& address LIFETIME_BOUND) const;
-    // Renames the proxy if there is one with the address.
+    String proxy_name(String const& address) const;
+    // Replaces the proxy with the address, if there is one.
     void add_proxy(SavedProxy const&);
 
     // Whether pages are translated with the platform's higher-quality models, rather than its faster ones.
@@ -409,6 +416,7 @@ private:
     bool m_restore_previous_session { false };
     Vector<String> m_languages;
     Vector<SavedProxy> m_proxies;
+    Optional<String> m_default_proxy;
     bool m_translation_prefers_higher_quality { false };
     Appearance m_appearance;
     ContentSettings m_content_settings;

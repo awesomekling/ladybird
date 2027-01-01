@@ -1688,6 +1688,12 @@ bool ViewImplementation::is_proxy_pending() const
     return traversable().is_proxy_pending();
 }
 
+void ViewImplementation::tab_proxy_did_change(Badge<TabProxy>)
+{
+    // NB: This takes effect with the next page, as the one that is shown may have unsaved input.
+    traversable().set_proxy(m_tab_proxy->proxy());
+}
+
 void ViewImplementation::reload_for_proxy_change()
 {
     // NB: Nobody asked to send a form again, which the server may have got the first time. The proxy takes effect with

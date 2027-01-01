@@ -26,6 +26,10 @@ struct Proxy {
 
     static Optional<Proxy> parse(StringView);
 
+    // Stands for no proxy, where having none means to use the default one.
+    static Proxy direct() { return {}; }
+    bool is_direct() const { return host.is_empty(); }
+
     bool resolves_hostnames() const;
 
     // Whether both are the same proxy, whichever hosts go through it.
@@ -40,6 +44,8 @@ struct Proxy {
     ByteString host;
     u16 port { 0 };
     ByteString userinfo;
+    // Whether the hosts that are this computer go through the proxy as well. Only ProxyConfiguration heeds this.
+    bool includes_loopback { false };
 };
 
 // Proxy environment variables with libcurl precedence.
@@ -47,6 +53,8 @@ class ProxyConfiguration {
 public:
     using EnvironmentLookup = Function<Optional<StringView>(StringView)>;
 
+    // Everything goes through the proxy, or through none if it is the one that stands for that.
+    static ProxyConfiguration from_proxy(Proxy const&);
     static ProxyConfiguration from_environment();
     static ProxyConfiguration from_environment(EnvironmentLookup const&);
 

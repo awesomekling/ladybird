@@ -103,7 +103,7 @@ WEBVIEW_API ErrorOr<NonnullRefPtr<ImageDecoderControlClient>> launch_image_decod
 
 // Whether WebRTC may use the network. None of its traffic can go through a proxy, so it may not while there is one, or
 // while an extension limits it to proxies.
-bool webrtc_may_use_network();
+bool webrtc_may_use_network(Optional<HTTP::Proxy> const& tab_proxy);
 // Ends the WebRTCClients. A renderer that needs one launches another.
 void terminate_webrtc_client_processes();
 

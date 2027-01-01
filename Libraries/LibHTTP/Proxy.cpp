@@ -181,6 +181,16 @@ ProxyConfiguration ProxyConfiguration::from_environment(EnvironmentLookup const&
     };
 }
 
+ProxyConfiguration ProxyConfiguration::from_proxy(Proxy const& proxy)
+{
+    if (proxy.is_direct())
+        return {};
+    Vector<ByteString> no_proxy;
+    if (proxy.includes_loopback)
+        no_proxy.append("<-loopback>"sv);
+    return { proxy, proxy, move(no_proxy) };
+}
+
 Optional<Proxy const&> ProxyConfiguration::proxy_for(URL::URL const& url) const
 {
     Optional<Proxy> const* proxy = nullptr;

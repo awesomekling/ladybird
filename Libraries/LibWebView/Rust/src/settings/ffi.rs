@@ -58,6 +58,7 @@ pub struct SiteAutoplayPolicy {
 pub struct FfiSavedProxy {
     pub name: FfiBytes,
     pub address: FfiBytes,
+    pub includes_localhost: bool,
 }
 
 #[repr(C)]
@@ -140,6 +141,8 @@ pub struct SettingsValues {
     pub language_count: usize,
     pub proxies: *const FfiSavedProxy,
     pub proxy_count: usize,
+    /// Empty if there is none.
+    pub default_proxy: FfiBytes,
     pub zoom_per_host: *const HostZoom,
     pub zoom_per_host_count: usize,
     pub force_dark_per_host: *const HostForceDark,
@@ -217,10 +220,11 @@ pub enum SettingsChange {
     RemoveAutoplaySite {
         site: FfiBytes,
     },
-    /// Renames the proxy if there is one with the address.
+    /// Replaces the proxy with the address, if there is one.
     AddProxy {
         name: FfiBytes,
         address: FfiBytes,
+        includes_localhost: bool,
     },
     ConfigVariable {
         id: ConfigVariableId,
@@ -311,6 +315,7 @@ pub unsafe extern "C" fn webview_settings_read(
             .map(|proxy| FfiSavedProxy {
                 name: lend_text(&proxy.name),
                 address: lend_text(&proxy.address),
+                includes_localhost: proxy.includes_localhost,
             })
             .collect();
         let disabled_sites = lend_texts(&values.content_blocker_disabled_sites);
@@ -402,6 +407,7 @@ pub unsafe extern "C" fn webview_settings_read(
             language_count: languages.len(),
             proxies: proxies.as_ptr(),
             proxy_count: proxies.len(),
+            default_proxy: lend_text(values.default_proxy.as_deref().unwrap_or_default()),
             zoom_per_host: zoom_per_host.as_ptr(),
             zoom_per_host_count: zoom_per_host.len(),
             force_dark_per_host: force_dark_per_host.as_ptr(),
@@ -487,10 +493,15 @@ pub unsafe extern "C" fn webview_settings_change(settings: &mut Settings, change
         SettingsChange::RemoveAutoplaySite { site } => {
             settings.change(|values| values.set_autoplay_policy_of_site(&text(site), None))
         }
-        SettingsChange::AddProxy { name, address } => {
+        SettingsChange::AddProxy {
+            name,
+            address,
+            includes_localhost,
+        } => {
             let added = SavedProxy {
                 name: text(name),
                 address: text(address),
+                includes_localhost,
             };
             settings.change(
                 |values| match values.proxies.iter_mut().find(|proxy| proxy.address == added.address) {

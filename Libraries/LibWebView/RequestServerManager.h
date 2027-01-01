@@ -179,6 +179,12 @@ public:
 
     void disk_cache_settings_changed();
     void dns_settings_changed();
+
+    // What the requests go through that are not of a tab with a proxy of its own.
+    HTTP::ProxyConfiguration default_proxy_configuration() const;
+    // Null if the user chose none.
+    TabProxy const* default_proxy() const { return m_default_proxy; }
+    void update_default_proxy();
     void proxy_connection_changed(Badge<TabProxy>, TabProxy const&);
 
     // Tells each RequestServer whether to ask the Hub about requests that extensions may see.
@@ -233,6 +239,8 @@ private:
 
     Vector<NonnullRefPtr<RequestServerInstance>> m_instances;
     size_t m_maximum_site_instances { 0 };
+    RefPtr<TabProxy> m_default_proxy;
+    bool m_default_proxy_includes_loopback { false };
 
     // Only on Windows, where every RequestServer gets them from here.
     OwnPtr<SystemCertificates> m_system_certificates;

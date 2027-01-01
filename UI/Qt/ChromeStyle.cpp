@@ -692,7 +692,8 @@ QToolButton#LadybirdLocationProxy[panelOpen="true"] {{
 }}
 
 QToolButton#LadybirdLocationIcon[notSecure="true"],
-QToolButton#LadybirdLocationProxy[proxied="true"] {{
+QToolButton#LadybirdLocationProxy[proxied="default"],
+QToolButton#LadybirdLocationProxy[proxied="tab"] {{
     padding: 0 8px;
     font-size: 12px;
     font-weight: 500;
@@ -730,21 +731,35 @@ QToolButton#LadybirdInUseChip[panelOpen="true"] {{
     background: {14};
 }}
 
-QToolButton#LadybirdLocationProxy[proxied="true"] {{
+QToolButton#LadybirdLocationProxy[proxied="default"] {{
+    color: {11};
+    background: {12};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="default"]:hover {{
+    background: {13};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="default"]:pressed,
+QToolButton#LadybirdLocationProxy[proxied="default"][panelOpen="true"] {{
+    background: {14};
+}}
+
+QToolButton#LadybirdLocationProxy[proxied="tab"] {{
     color: {19};
     background: {20};
 }}
 
-QToolButton#LadybirdLocationProxy[proxied="true"][pending="true"] {{
+QToolButton#LadybirdLocationProxy[proxied="tab"][pending="true"] {{
     color: {5};
 }}
 
-QToolButton#LadybirdLocationProxy[proxied="true"]:hover {{
+QToolButton#LadybirdLocationProxy[proxied="tab"]:hover {{
     background: {21};
 }}
 
-QToolButton#LadybirdLocationProxy[proxied="true"]:pressed,
-QToolButton#LadybirdLocationProxy[proxied="true"][panelOpen="true"] {{
+QToolButton#LadybirdLocationProxy[proxied="tab"]:pressed,
+QToolButton#LadybirdLocationProxy[proxied="tab"][panelOpen="true"] {{
     background: {22};
 }}
 

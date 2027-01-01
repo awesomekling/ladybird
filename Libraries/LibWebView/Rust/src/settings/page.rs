@@ -59,6 +59,7 @@ pub struct BrowserFacts {
     pub supports_client_side_window_decorations: bool,
     pub supports_geolocation: bool,
     pub autoplay_is_forcibly_enabled: bool,
+    pub environment_has_proxy: bool,
     pub content_blocker_lists_are_updating: bool,
     pub default_browser: DefaultBrowserStatus,
 }
@@ -156,6 +157,7 @@ pub enum SettingsPageAction {
     AddProxy {
         name: FfiBytes,
         address: FfiBytes,
+        includes_localhost: bool,
     },
     LoadPasskeys,
     RemovePasskey(FfiBytes),
@@ -557,13 +559,19 @@ impl SettingsPage {
                     let action = SettingsPageAction::AddProxy {
                         name: self.lend(name),
                         address: self.lend(address),
+                        includes_localhost: data.bool("includesLocalhost") == Some(true),
                     };
                     self.actions.push_back(action);
                 }
             }
+            "setDefaultProxy" => {
+                if let Some(address) = data.as_str() {
+                    self.did_change(settings.change(|values| values.set_default_proxy(address)));
+                }
+            }
             "removeProxy" => {
                 if let Some(address) = data.as_str() {
-                    self.did_change(settings.change(|values| values.proxies.retain(|proxy| proxy.address != address)));
+                    self.did_change(settings.change(|values| values.remove_proxy(address)));
                 }
             }
             "estimateBrowsingDataSizes" | "clearBrowsingData" | "detectDNSServer" => {}
@@ -786,10 +794,14 @@ fn settings_shown_on_page(settings: &Settings, browser: &Browser) -> Map<String,
     json.shift_remove("lastOpenDirectory");
     json.shift_remove("devtoolsPageState");
     json.shift_remove("devtoolsWindow");
+    if let Some(proxy) = values.resolving_proxy_to_json() {
+        json["dnsSettings"]["proxy"] = proxy;
+    }
     let mut insert = |key: &str, value: Value| drop(json.insert(key.to_owned(), value));
 
     insert("defaultNewTabPageURL", DEFAULT_NEW_TAB_PAGE_URL.into());
     insert("saveFailed", settings.last_save_failed().into());
+    insert("environmentHasProxy", browser.facts.environment_has_proxy.into());
     match browser.facts.default_browser {
         DefaultBrowserStatus::Unknown => {}
         DefaultBrowserStatus::Unavailable => insert("defaultBrowser", "unavailable".into()),

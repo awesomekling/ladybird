@@ -475,9 +475,10 @@ ErrorOr<NonnullRefPtr<ImageDecoderControlClient>> launch_image_decoder_process(u
     return launch_server_process_for<ImageDecoderControlClient>(owner_child_id, is_private, "ladybird-image"sv, {}, ImageDecoder::sandbox_policy(), site);
 }
 
-bool webrtc_may_use_network()
+bool webrtc_may_use_network(Optional<HTTP::Proxy> const& tab_proxy)
 {
-    return Application::proxy_configuration().is_empty()
+    auto goes_through_proxy = tab_proxy.has_value() ? !tab_proxy->is_direct() : !Application::proxy_configuration().is_empty();
+    return !goes_through_proxy
         && !Application::web_content_options().proxy_autoconfig_url.has_value()
         && ExtensionRegistry::webrtc_may_bypass_proxies();
 }
@@ -507,7 +508,7 @@ ErrorOr<void> launch_webrtc_client_process(WebContentClient& client, IPC::Channe
     Vector<ByteString> arguments;
     // Without the network, the helper cannot reveal the user's address.
     auto network_access = WebRTCClient::NetworkAccess::Allowed;
-    if (client.proxy().has_value() || !webrtc_may_use_network()) {
+    if (!webrtc_may_use_network(client.proxy())) {
         arguments.append("--disable-network"sv);
         network_access = WebRTCClient::NetworkAccess::Denied;
     }

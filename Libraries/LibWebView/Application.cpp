@@ -207,6 +207,12 @@ struct ApplicationSettingsObserver final : public SettingsObserver {
         Application::the().extension_settings_may_have_changed();
     }
 
+    virtual void proxies_changed() override
+    {
+        TabProxy::saved_proxies_changed();
+        Application::request_server_manager().update_default_proxy();
+    }
+
     virtual void dns_settings_changed() override
     {
         Application::request_server_manager().dns_settings_changed();
@@ -969,7 +975,7 @@ void Application::initialize_extensions(ProfileOwnership ownership)
     auto ui_locale = m_settings->languages().is_empty() ? "en-US"_string : m_settings->languages().first();
     auto uuids_path = LexicalPath::join(profile().paths().data, "Extensions"sv, "ExtensionUUIDs.json"sv).string();
     m_extension_registry = make<ExtensionRegistry>(move(uuids_path), ui_locale);
-    m_webrtc_may_use_network = webrtc_may_use_network();
+    m_webrtc_may_use_network = webrtc_may_use_network({});
     m_extension_registry->reserve_browser_shortcuts(browser_shortcuts());
     m_extension_registry->set_allow_unsigned(settings().config_variable_as_bool(ConfigVariableID::AllowUnsignedExtensions));
 
@@ -5026,8 +5032,23 @@ void Application::update_proxy_configuration_set_by_extension()
         m_proxy_configuration_set_by_extension = Extension::proxy_configuration_set_by_extension();
         request_server_manager().proxy_configuration_changed();
     }
+    update_webrtc_network_access();
+}
+
+HTTP::ProxyConfiguration Application::proxy_configuration()
+{
+    if (auto const& set_by_extension = the().m_proxy_configuration_set_by_extension; set_by_extension.has_value())
+        return *set_by_extension;
+    return request_server_manager().default_proxy_configuration();
+}
+
+void Application::update_webrtc_network_access()
+{
+    // NB: The default proxy is there before the extensions are, and no helper runs until then.
+    if (!m_extension_registry)
+        return;
     // NB: A WebRTCClient keeps the network access that it was launched with, so the next one gets what holds now.
-    if (auto may_use_network = webrtc_may_use_network(); may_use_network != m_webrtc_may_use_network) {
+    if (auto may_use_network = webrtc_may_use_network({}); may_use_network != m_webrtc_may_use_network) {
         m_webrtc_may_use_network = may_use_network;
         terminate_webrtc_client_processes();
     }

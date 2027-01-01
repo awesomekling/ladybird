@@ -199,7 +199,8 @@ void Settings::take_values(FFI::SettingsValues const& values, FFI::SettingsChang
     if (changes.proxies) {
         m_proxies.clear();
         for (auto const& proxy : ReadonlySpan<FFI::FfiSavedProxy> { values.proxies, values.proxy_count })
-            m_proxies.append({ .name = to_string(proxy.name), .address = to_string(proxy.address) });
+            m_proxies.append({ .name = to_string(proxy.name), .address = to_string(proxy.address), .includes_localhost = proxy.includes_localhost });
+        m_default_proxy = values.default_proxy.length == 0 ? Optional<String> {} : to_string(values.default_proxy);
     }
     if (changes.content) {
         m_content_settings = {};
@@ -491,8 +492,10 @@ void Settings::remove_autoplay_site_filter(String const& site)
     change({ .tag = Tag::RemoveAutoplaySite, .remove_autoplay_site = { .site = ffi_bytes(site) } });
 }
 
-String const& Settings::proxy_name(String const& address) const
+String Settings::proxy_name(String const& address) const
 {
+    if (address == DIRECT_PROXY_ADDRESS)
+        return "No Proxy"_string;
     for (auto const& proxy : m_proxies) {
         if (proxy.address == address)
             return proxy.name;
@@ -502,7 +505,7 @@ String const& Settings::proxy_name(String const& address) const
 
 void Settings::add_proxy(SavedProxy const& proxy)
 {
-    change({ .tag = Tag::AddProxy, .add_proxy = { .name = ffi_bytes(proxy.name), .address = ffi_bytes(proxy.address) } });
+    change({ .tag = Tag::AddProxy, .add_proxy = { .name = ffi_bytes(proxy.name), .address = ffi_bytes(proxy.address), .includes_localhost = proxy.includes_localhost } });
 }
 
 HTTP::DiskCacheSettings Settings::disk_cache_settings() const

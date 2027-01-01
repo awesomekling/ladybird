@@ -135,12 +135,10 @@ public:
 
     static BrowserOptions const& browser_options() { return the().m_browser_options; }
     static RequestServerOptions const& request_server_options() { return the().m_request_server_options; }
-    // The proxies that requests go through: those that an extension set, or else those of the environment.
-    static HTTP::ProxyConfiguration const& proxy_configuration()
-    {
-        auto const& set_by_extension = the().m_proxy_configuration_set_by_extension;
-        return set_by_extension.has_value() ? *set_by_extension : request_server_options().proxy_configuration;
-    }
+    // The proxies of the tabs that have none of their own: those that an extension set, or else the default one that the
+    // user chose, or else those of the environment.
+    static HTTP::ProxyConfiguration proxy_configuration();
+    void update_webrtc_network_access();
     static WebContentOptions& web_content_options() { return the().m_web_content_options; }
 
     struct HelperProcessPaths {
