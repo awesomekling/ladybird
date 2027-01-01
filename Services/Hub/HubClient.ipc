@@ -506,7 +506,6 @@ endpoint HubClient
     extension_popup_close(u64 view_id) =|
     extension_install_prompt(Hub::ExtensionInstallPrompt prompt) => async (bool accepted)
     extension_permission_prompt(Hub::ExtensionPermissionPrompt prompt) => async (bool accepted)
-    extension_notice(String title, String text) =|
     choose_extension_to_install() =|
     notification_show(u64 id, u64 page_id, Optional<u64> replaces, Web::NotificationsAPI::NotificationData data, String attribution, Optional<Gfx::ShareableBitmap> icon) =|
     notification_close(u64 id) =|
@@ -573,6 +572,7 @@ endpoint HubClient
     extension_forget_closed_session(Optional<u64> source_window_key, u64 closed_session_id, bool is_window) => async (bool forgotten)
     extension_restore_closed_session(Optional<u64> closed_session_id) => async (Optional<String> error, u64 tab_id, Optional<u64> window_key)
     app_display_error_dialog(String message) =|
+    app_show_notice(String title, String text) =|
     app_display_openssl_mismatch(String curl_openssl_version, String linked_openssl_version) =|
     app_display_update_check_result(WebView::UpdateCheckResult::Kind kind, Optional<String> version, Optional<URL::URL> release_notes, WebView::InstallMethod install_method, bool has_artifact, WebView::UpdateCheckTrigger trigger) =|
     app_finish_update_download(String version, WebView::UpdateDownloadResult result, ByteString path) =|

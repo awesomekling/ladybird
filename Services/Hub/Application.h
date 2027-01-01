@@ -112,7 +112,7 @@ private:
     virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const&) override;
     virtual void show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const&) override;
     virtual void close_extension_permission_prompt(u64 request_id) override;
-    virtual void show_extension_notice(String const& title, String const& text) override;
+    virtual void show_notice(String const& title, String const& text) override;
     virtual void choose_extension_to_install() override;
     virtual void resolve_external_url_handler(URL::URL const& url, WebView::ExternalURLHandlerCallback callback) const override;
     virtual bool supports_clipboard_type(WebView::Application::ClipboardType type) const override;

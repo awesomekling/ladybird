@@ -19,6 +19,7 @@
 #include <LibWebView/NotificationBackend.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
+#include <UI/Qt/CardDialog.h>
 #include <UI/Qt/DevToolsPane.h>
 #include <UI/Qt/ExtensionInstall.h>
 #include <UI/Qt/ExtensionPopover.h>
@@ -548,6 +549,12 @@ void HubConnection::app_display_error_dialog(String message)
     Application::the().display_error_dialog(message);
 }
 
+void HubConnection::app_show_notice(String title, String text)
+{
+    auto qt_title = qstring_from_ak_string(title);
+    show_notice_dialog(Application::the().active_window_if_any(), qt_title, qt_title, qstring_from_ak_string(text));
+}
+
 void HubConnection::app_display_openssl_mismatch(String curl_openssl_version, String linked_openssl_version)
 {
     Application::the().display_openssl_mismatch(curl_openssl_version, linked_openssl_version);
@@ -777,11 +784,6 @@ void HubConnection::extension_install_prompt(Hub::ExtensionInstallPrompt prompt,
 void HubConnection::extension_permission_prompt(Hub::ExtensionPermissionPrompt prompt, IPC::Reply<bool> reply)
 {
     show_extension_permission_prompt(prompt, move(reply));
-}
-
-void HubConnection::extension_notice(String title, String text)
-{
-    show_extension_notice(title, text);
 }
 
 void HubConnection::choose_extension_to_install()

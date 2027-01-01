@@ -340,8 +340,8 @@ public:
     virtual void show_extension_permission_prompt(ExtensionPermissionPrompt const&);
     // Takes away the prompt that the request ID names, whose answer is no longer wanted.
     virtual void close_extension_permission_prompt(u64) { }
-    // Tells the user what became of an install or another change to the installed extensions, or why it failed.
-    virtual void show_extension_notice(String const& title, String const& text);
+    // Tells the user something that needs no answer, such as what became of an install, or why something failed.
+    virtual void show_notice(String const& title, String const& text);
     // Has the UI ask the user for a packed extension to install.
     virtual void choose_extension_to_install() { }
 

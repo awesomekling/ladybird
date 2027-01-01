@@ -262,12 +262,12 @@ void Application::close_extension_permission_prompt(u64)
     m_extension_permission_prompt.cancel_all();
 }
 
-void Application::show_extension_notice(String const& title, String const& text)
+void Application::show_notice(String const& title, String const& text)
 {
     if (auto* ui = ConnectionFromUI::the())
-        ui->send<Messages::HubClient::ExtensionNotice>(title, text);
+        ui->send<Messages::HubClient::AppShowNotice>(title, text);
     else
-        WebView::Application::show_extension_notice(title, text);
+        WebView::Application::show_notice(title, text);
 }
 
 void Application::choose_extension_to_install()

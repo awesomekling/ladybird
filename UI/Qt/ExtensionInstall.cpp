@@ -245,9 +245,4 @@ void show_extension_permission_prompt(Hub::ExtensionPermissionPrompt const& prom
     dialog->present();
 }
 
-void show_extension_notice(String const& title, String const& text)
-{
-    show_notice_dialog(dialog_parent(), "Extensions", qstring_from_ak_string(title), qstring_from_ak_string(text));
-}
-
 }

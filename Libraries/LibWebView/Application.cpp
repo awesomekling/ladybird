@@ -1319,7 +1319,7 @@ void Application::did_load_extension(NonnullRefPtr<Extension> const& extension, 
 static void show_extension_error(Application& application, String const& title, ExtensionError const& error)
 {
     warnln("{}: {}", title, error.detail);
-    application.show_extension_notice(title, error.message);
+    application.show_notice(title, error.message);
 }
 
 void Application::begin_extension_install(StringView source, ExtensionInstallSource type)
@@ -1339,7 +1339,7 @@ void Application::show_extension_install_prompt(ExtensionInstallPrompt const& pr
     answer_extension_install(prompt.request_id, false);
 }
 
-void Application::show_extension_notice(String const& title, String const& text)
+void Application::show_notice(String const& title, String const& text)
 {
     warnln("{}: {}", title, text);
 }
@@ -1556,15 +1556,15 @@ void Application::answer_extension_install(u64 request_id, bool accepted)
     case InstalledExtensionChange::Done:
         // NB: A new install is always enabled, so this is an update of an extension that the user disabled.
         fire_management_event("management.onInstalled"_string, management_info(answer.value().id));
-        show_extension_notice("Extension updated"_string, "It’s still disabled. You can enable it in about:extensions."_string);
+        show_notice("Extension updated"_string, "It’s still disabled. You can enable it in about:extensions."_string);
         return;
     case InstalledExtensionChange::UnloadNow:
         VERIFY_NOT_REACHED();
     case InstalledExtensionChange::ReplacementBlocked:
-        show_extension_notice("Extension installed"_string, "The folder copy couldn’t be replaced. The extension may run after a restart. To retry now, open about:extensions."_string);
+        show_notice("Extension installed"_string, "The folder copy couldn’t be replaced. The extension may run after a restart. To retry now, open about:extensions."_string);
         return;
     case InstalledExtensionChange::AtNextStart:
-        show_extension_notice("Extension updated"_string, "The new version starts when Ladybird restarts."_string);
+        show_notice("Extension updated"_string, "The new version starts when Ladybird restarts."_string);
         return;
     case InstalledExtensionChange::ReloadNow:
         (void)unload_extension(answer.value().id);
