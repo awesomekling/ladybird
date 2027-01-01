@@ -423,8 +423,8 @@ public:
     void stop_watching_geolocation_position(Core::GeolocationProvider::WatchId);
 
     bool tabs_may_share_processes() const;
-    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(IsPrivate);
-    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_navigable_in_new_process(CanonicalNavigable&, Web::HTML::SessionHistoryEntryDescriptor current_entry, IsPrivate);
+    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(BrowsingSession&);
+    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_navigable_in_new_process(CanonicalNavigable&, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession&);
     Optional<CanonicalTraversable&> create_traversable_for_extension_popup(ViewImplementation const& owner_view, StringView extension_id);
     // Returns an empty value if the process could not be launched.
     Optional<CanonicalTraversable&> create_traversable_for_web_ui(String host, IsPrivate);

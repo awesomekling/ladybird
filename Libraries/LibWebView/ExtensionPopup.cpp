@@ -252,7 +252,7 @@ public:
 
 private:
     HeadlessExtensionPopupView(Core::AnonymousBuffer theme, ViewImplementation& owner_view)
-        : HeadlessWebView(move(theme), ExtensionPopup::minimum_size.to_type<Web::DevicePixels>(), owner_view.is_private())
+        : HeadlessWebView(move(theme), ExtensionPopup::minimum_size.to_type<Web::DevicePixels>(), owner_view.is_private(), owner_view.session())
     {
         m_is_extension_popup = true;
         // A popup can change its URL without loading a new document or resizing.

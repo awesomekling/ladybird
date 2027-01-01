@@ -49,6 +49,8 @@ public:
     void abandon(WebContentPage&, u64 page_notification_id);
     void click_handled(WebContentPage&, u64 page_notification_id, bool into_focus);
     void page_did_close(WebContentPage&);
+    // A later click must not open the site in another private session.
+    void private_session_did_end(u64 session_id);
     // Drops everything a page's tests left behind: its live notifications and the clicks it owes an answer for.
     void reset_page_for_testing(WebContentPage&);
 
@@ -80,6 +82,7 @@ private:
         // Tag replacement and the per-origin cap never reach across sessions, so a private window's notification
         // can't close a normal window's and the other way around.
         IsPrivate is_private { IsPrivate::No };
+        u64 session_id { 0 };
     };
 
     // An extension notification belongs to the loaded extension, independent of the page that created it.
