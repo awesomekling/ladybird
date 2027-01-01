@@ -20,7 +20,7 @@
 #include <AK/WeakPtr.h>
 #include <LibAudio/Audibility.h>
 #include <LibAudio/PlaybackGroupId.h>
-#include <LibCamera/DeviceInfo.h>
+#include <LibCamera/CameraTypes.h>
 #include <LibCompositing/ConnectionLosses.h>
 #include <LibCompositing/Types.h>
 #include <LibCore/Forward.h>

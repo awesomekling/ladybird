@@ -9,7 +9,7 @@
 #include <AK/Function.h>
 #include <CameraServer/CameraServerControlClientEndpoint.h>
 #include <CameraServer/CameraServerControlEndpoint.h>
-#include <LibCamera/DeviceInfo.h>
+#include <LibCamera/CameraTypes.h>
 #include <LibIPC/ConnectionToServer.h>
 #include <LibWebView/Export.h>
 

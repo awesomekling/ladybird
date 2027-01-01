@@ -13,7 +13,7 @@ use libmedia_rust::picture_feed::frame_storage::{FrameBuffer, FrameBufferSet, Fr
 use libmedia_rust::picture_feed::picture_format::PictureFormat;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-// As Camera::CaptureFailure of Libraries/LibCamera/CaptureFailure.h.
+// As Camera::CaptureFailure of Libraries/LibCamera/CameraTypes.ipc.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureFailure {

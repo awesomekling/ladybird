@@ -13,6 +13,7 @@
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 
+class CameraServerEndpoint;
 class ScreenCaptureServerEndpoint;
 
 namespace Web::MediaCapture {
@@ -29,6 +30,10 @@ public:
     // getUserMedia() waits while the page lacks system focus, and the Window sees no event when that changes.
     void system_focus_changed();
 };
+
+// Installed by the process that reaches the Browser, which passes the client on to the CameraServer, and drops the client
+// if there is no server to be had.
+WEB_API void set_camera_server_connector(Function<void(IPC::ChannelEnd<CameraServerEndpoint>)>);
 
 // Installed by the process that reaches Hub, which passes one client on to each ScreenCaptureServer of the process, and
 // drops the client if there is no server.

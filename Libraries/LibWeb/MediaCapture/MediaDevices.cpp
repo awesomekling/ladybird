@@ -10,9 +10,6 @@
 #include <LibAudio/AudioDevices.h>
 #include <LibAudio/RecordStream.h>
 #include <LibAudio/SampleSpecification.h>
-#include <LibCamera/CaptureStream.h>
-#include <LibCamera/Devices.h>
-#include <LibCamera/StreamRequest.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Root.h>
 #include <LibGC/Weak.h>
@@ -46,12 +43,10 @@ struct MicrophoneCaptureStart;
 
 using OnDevice = void (*)(void* devices, DeviceABI);
 using OnMicrophoneOpened = void (*)(MicrophoneCaptureStart*, DeviceAccess, Audio::RecordStream*);
-using OnCameraOpened = void (*)(GC::Cell* opening, DeviceAccess, Camera::CaptureStream*, Camera::StreamRequest settings);
 
 extern "C" {
 // Defined in Bindings/Rust/src/media_capture/media_devices.rs.
 void web_rust_media_devices_audio_device_list_changed(MediaDevices*);
-void web_rust_media_devices_camera_list_changed(MediaDevices*);
 void web_rust_media_devices_end_tracks_without_permission(MediaDevices*);
 void web_rust_media_devices_system_focus_changed(MediaDevices*);
 
@@ -64,23 +59,15 @@ u64 web_media_devices_add_audio_device_list_listener(MediaDevices*);
 void web_media_devices_remove_audio_device_list_listener(u64 listener_id);
 bool web_media_devices_has_audio_device_list();
 bool web_media_devices_request_fresh_audio_device_list();
-u64 web_media_devices_add_camera_list_listener(MediaDevices*);
-void web_media_devices_remove_camera_list_listener(u64 listener_id);
-void web_media_devices_ensure_watching_cameras();
-bool web_media_devices_has_camera_list();
-bool web_media_devices_request_fresh_camera_list();
-void web_media_devices_for_each_device(Bindings::MediaDeviceKind, void* devices, OnDevice);
+void web_media_devices_for_each_audio_device(Bindings::MediaDeviceKind, void* devices, OnDevice);
 void web_media_devices_open_microphone(HTML::Window*, FlatPtr platform_device_id, AudioFrameFanout const*, MicrophoneCaptureStart*, OnMicrophoneOpened);
-void web_media_devices_open_camera(HTML::Window*, FlatPtr platform_device_id, Camera::StreamRequest const*, GC::Cell* opening, OnCameraOpened);
 
 // Called by Bindings/Rust/src/media_capture/track_audio.rs.
 void web_microphone_stream_set_on_gone(Audio::RecordStream*, void const* track, void (*on_lost)(void const* track), void (*on_revoked)(void const* track));
 void web_microphone_stream_release(Audio::RecordStream*);
 
-// Called by Bindings/Rust/src/media_capture/camera_source.rs.
-void web_camera_stream_set_on_gone(Camera::CaptureStream*, void const* source, void (*on_gone)(void const* source));
-void web_camera_stream_attach_reader(Camera::CaptureStream*, LadybirdIPCTransportHandle reader);
-void web_camera_stream_release(Camera::CaptureStream*);
+// Called by Bindings/Rust/src/media_capture/camera_server.rs.
+bool web_camera_server_connect(LadybirdIPCTransportHandle client);
 
 // Called by Libraries/LibScreenCapture/Rust/src/connection.rs.
 bool screen_capture_client_connect_to_server(LadybirdIPCTransportHandle client);
@@ -119,72 +106,20 @@ bool web_media_devices_request_fresh_audio_device_list()
     return Audio::AudioDevices::the().request_fresh_device_list();
 }
 
-u64 web_media_devices_add_camera_list_listener(MediaDevices* media_devices)
+void web_media_devices_for_each_audio_device(Bindings::MediaDeviceKind kind, void* devices, OnDevice on_device)
 {
-    return Camera::Devices::the().add_devices_changed_listener([weak_media_devices = GC::Weak { *media_devices }] {
-        if (auto media_devices = weak_media_devices.ptr())
-            web_rust_media_devices_camera_list_changed(media_devices.ptr());
-    });
-}
-
-void web_media_devices_remove_camera_list_listener(u64 listener_id)
-{
-    Camera::Devices::the().remove_devices_changed_listener(listener_id);
-}
-
-void web_media_devices_ensure_watching_cameras()
-{
-    Camera::Devices::the().ensure_watching();
-}
-
-bool web_media_devices_has_camera_list()
-{
-    return Camera::Devices::the().has_device_list();
-}
-
-bool web_media_devices_request_fresh_camera_list()
-{
-    return Camera::Devices::the().request_fresh_device_list();
-}
-
-template<typename Device>
-static DeviceABI device_to_abi(Device const& device)
-{
-    return {
-        .dom_device_id = Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view()).into_raw(),
-        .label = Utf16String::from_utf8_with_replacement_character(device.label.view()).into_raw(),
-        .group_id = Utf16String::from_utf8_with_replacement_character(device.group_id.view()).into_raw(),
-        .is_default = device.is_default,
-        .sample_rate_hz = 0,
-        .channel_count = 0,
-    };
-}
-
-static void for_each_audio_device(Vector<Audio::AudioDeviceInfo> const& audio_devices, void* devices, OnDevice on_device)
-{
-    for (auto const& audio_device : audio_devices) {
-        auto device = device_to_abi(audio_device);
-        device.sample_rate_hz = audio_device.sample_rate_hz;
-        device.channel_count = audio_device.channel_count;
-        on_device(devices, device);
+    auto const& audio_devices = Audio::AudioDevices::the();
+    for (auto const& device : kind == Bindings::MediaDeviceKind::Audioinput ? audio_devices.input_devices() : audio_devices.output_devices()) {
+        on_device(devices,
+            {
+                .dom_device_id = Utf16String::from_utf8_with_replacement_character(device.dom_device_id.view()).into_raw(),
+                .label = Utf16String::from_utf8_with_replacement_character(device.label.view()).into_raw(),
+                .group_id = Utf16String::from_utf8_with_replacement_character(device.group_id.view()).into_raw(),
+                .is_default = device.is_default,
+                .sample_rate_hz = device.sample_rate_hz,
+                .channel_count = device.channel_count,
+            });
     }
-}
-
-void web_media_devices_for_each_device(Bindings::MediaDeviceKind kind, void* devices, OnDevice on_device)
-{
-    switch (kind) {
-    case Bindings::MediaDeviceKind::Audioinput:
-        for_each_audio_device(Audio::AudioDevices::the().input_devices(), devices, on_device);
-        return;
-    case Bindings::MediaDeviceKind::Audiooutput:
-        for_each_audio_device(Audio::AudioDevices::the().output_devices(), devices, on_device);
-        return;
-    case Bindings::MediaDeviceKind::Videoinput:
-        for (auto const& camera : Camera::Devices::the().devices())
-            on_device(devices, device_to_abi(camera));
-        return;
-    }
-    VERIFY_NOT_REACHED();
 }
 
 static DeviceAccess device_access(Error const& error)
@@ -241,64 +176,39 @@ void web_microphone_stream_release(Audio::RecordStream* stream)
     stream->unref();
 }
 
-void web_media_devices_open_camera(HTML::Window* window, FlatPtr platform_device_id, Camera::StreamRequest const* request, GC::Cell* opening, OnCameraOpened on_opened)
-{
-    auto device_id = Utf16String::from_raw(platform_device_id).to_byte_string();
-    Camera::StreamRequest stream_request {
-        .width = min(request->width, Camera::MAXIMUM_PICTURE_DIMENSION),
-        .height = min(request->height, Camera::MAXIMUM_PICTURE_DIMENSION),
-        .frame_rate = request->frame_rate,
-    };
-    auto promise = window->page().client().create_camera_capture_stream(device_id, stream_request);
-    promise->when_resolved([opening = GC::Root<GC::Cell>(*opening), on_opened](NonnullRefPtr<Camera::CaptureStream>& stream) {
-        Camera::StreamRequest settings {
-            .width = stream->width(),
-            .height = stream->height(),
-            .frame_rate = stream->frame_rate(),
-        };
-        on_opened(opening.ptr(), DeviceAccess::Granted, &NonnullRefPtr { stream }.leak_ref(), settings);
-    });
-    promise->when_rejected([opening = GC::Root<GC::Cell>(*opening), on_opened](Error& error) {
-        on_opened(opening.ptr(), device_access(error), nullptr, {});
-    });
-}
-
-void web_camera_stream_set_on_gone(Camera::CaptureStream* stream, void const* source, void (*on_gone)(void const* source))
-{
-    stream->on_capture_lost = [source, on_gone] { on_gone(source); };
-    stream->on_capture_ended = [source, on_gone] { on_gone(source); };
-}
-
-void web_camera_stream_attach_reader(Camera::CaptureStream* stream, LadybirdIPCTransportHandle reader)
-{
-    stream->attach_reader(IPC::ChannelEnd<PictureFeedServerEndpoint> { IPC::transport_handle_from_ffi(reader) });
-}
-
-void web_camera_stream_release(Camera::CaptureStream* stream)
-{
-    stream->on_capture_lost = nullptr;
-    stream->on_capture_ended = nullptr;
-    stream->unref();
-}
-
-using ScreenCaptureServerConnector = Function<void(IPC::ChannelEnd<ScreenCaptureServerEndpoint>)>;
-
-// A connection serves the thread that made it.
-static thread_local NeverDestroyed<ScreenCaptureServerConnector> s_screen_capture_server_connector;
-
-void set_screen_capture_server_connector(ScreenCaptureServerConnector connector)
-{
-    *s_screen_capture_server_connector = move(connector);
-}
+// NB: A connection serves the thread that made it.
+template<typename ServerEndpoint>
+static thread_local NeverDestroyed<Function<void(IPC::ChannelEnd<ServerEndpoint>)>> s_server_connector;
 
 // False if this thread has no connector.
+template<typename ServerEndpoint>
+static bool connect_to_server(LadybirdIPCTransportHandle client)
+{
+    IPC::ChannelEnd<ServerEndpoint> client_end { IPC::transport_handle_from_ffi(client) };
+    if (!*s_server_connector<ServerEndpoint>)
+        return false;
+    (*s_server_connector<ServerEndpoint>)(move(client_end));
+    return true;
+}
+
+void set_camera_server_connector(Function<void(IPC::ChannelEnd<CameraServerEndpoint>)> connector)
+{
+    *s_server_connector<CameraServerEndpoint> = move(connector);
+}
+
+void set_screen_capture_server_connector(Function<void(IPC::ChannelEnd<ScreenCaptureServerEndpoint>)> connector)
+{
+    *s_server_connector<ScreenCaptureServerEndpoint> = move(connector);
+}
+
+bool web_camera_server_connect(LadybirdIPCTransportHandle client)
+{
+    return connect_to_server<CameraServerEndpoint>(client);
+}
+
 bool screen_capture_client_connect_to_server(LadybirdIPCTransportHandle client)
 {
-    IPC::ChannelEnd<ScreenCaptureServerEndpoint> client_end { IPC::transport_handle_from_ffi(client) };
-    if (!*s_screen_capture_server_connector)
-        return false;
-    (*s_screen_capture_server_connector)(move(client_end));
-    return true;
+    return connect_to_server<ScreenCaptureServerEndpoint>(client);
 }
 
 }

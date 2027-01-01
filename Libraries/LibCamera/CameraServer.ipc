@@ -1,5 +1,4 @@
-#include <LibCamera/CaptureFailure.h>
-#include <LibCamera/StreamRequest.h>
+#include <LibCamera/CameraTypes.h>
 
 endpoint CameraServer {
     // The list comes once it is known and again on every change, and once more for every further call.

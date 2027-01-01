@@ -11,8 +11,8 @@
 //! the crate includes it.
 //!
 //! Also generates what the WebGL implementation needs from the rest of the tree: the methods of its recorder, from the
-//! model of the command stream that libcompositing_rust has, and the GL constants; and the messages that the crate sends
-//! to the Browser. Those do not need the bindings, so every build of the crate has them.
+//! model of the command stream that libcompositing_rust has, and the GL constants; and the protocols that the crate
+//! speaks itself. Those do not need the bindings, so every build of the crate has them.
 
 use std::env;
 use std::fs;
@@ -50,6 +50,9 @@ fn generate_webgl_command_recording(libraries: &Path, out_dir: &Path) {
 
 fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
     let definitions = [
+        "Libraries/LibCamera/CameraTypes",
+        "Libraries/LibCamera/CameraClient",
+        "Libraries/LibCamera/CameraServer",
         "Libraries/LibWebCommon/Gamepad/GamepadSnapshot",
         "Libraries/LibWebCommon/NotificationsAPI/NotificationData",
         "Libraries/LibWebCommon/WebAuthentication/AuthenticatorMessages",

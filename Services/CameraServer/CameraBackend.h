@@ -16,11 +16,11 @@
 #include <AK/Time.h>
 #include <AK/Vector.h>
 #include <AK/kmalloc.h>
-#include <LibCamera/CaptureFailure.h>
-#include <LibCamera/DeviceInfo.h>
-#include <LibCamera/StreamRequest.h>
+#include <LibCamera/CameraTypes.h>
 
 namespace CameraServer {
+
+static constexpr u32 MAXIMUM_PICTURE_DIMENSION = 4096;
 
 // How the cameras lay out the pictures they give.
 enum class PixelFormat : u8 {

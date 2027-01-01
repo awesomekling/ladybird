@@ -1,0 +1,23 @@
+// Copyright (c) 2026-present, the Ladybird developers.
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+struct Camera::DeviceInfo {
+    ByteString dom_device_id;
+    ByteString label;
+    ByteString group_id;
+    bool is_default;
+}
+
+// What a stream would like from its camera, which gives the closest it can do. Zero is no preference.
+struct Camera::StreamRequest {
+    u32 width;
+    u32 height;
+    u32 frame_rate;
+}
+
+enum Camera::CaptureFailure : u8 {
+    // The Browser refused it: the tab may not capture.
+    Refused,
+    DeviceUnavailable,
+}

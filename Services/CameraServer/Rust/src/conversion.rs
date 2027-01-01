@@ -10,7 +10,7 @@ use libmedia_rust::gfx::Size;
 use libmedia_rust::picture_feed::i420_planes::{I420Planes, tight_i420_layout};
 use std::ffi::c_int;
 
-// As Camera::MAXIMUM_PICTURE_DIMENSION of Libraries/LibCamera/StreamRequest.h.
+// As CameraServer::MAXIMUM_PICTURE_DIMENSION of Services/CameraServer/CameraBackend.h.
 pub const MAXIMUM_PICTURE_DIMENSION: u32 = 4096;
 
 // As CameraServer::PixelFormat of Services/CameraServer/CameraBackend.h.

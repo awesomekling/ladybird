@@ -15,8 +15,7 @@
 #include <AK/StringView.h>
 #include <AK/Vector.h>
 #include <CameraServer/CameraBackend.h>
-#include <LibCamera/DeviceInfo.h>
-#include <LibCamera/StreamRequest.h>
+#include <LibCamera/CameraTypes.h>
 
 namespace CameraServer {
 

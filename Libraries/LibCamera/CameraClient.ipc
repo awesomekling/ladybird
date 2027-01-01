@@ -1,4 +1,4 @@
-#include <LibCamera/DeviceInfo.h>
+#include <LibCamera/CameraTypes.h>
 
 endpoint CameraClient {
     devices_changed(Vector<Camera::DeviceInfo> devices) =|

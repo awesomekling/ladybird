@@ -11,7 +11,6 @@
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibAudio/ClientConnection.h>
-#include <LibCamera/ClientConnection.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/System.h>
 #include <LibCore/TimeZone.h>
@@ -718,11 +717,6 @@ void web_internals_copy_context_menu_image(HTML::Window& window)
 bool web_internals_audio_capture_is_pending()
 {
     return Audio::ClientConnection::capture_is_pending_for_testing();
-}
-
-u32 web_internals_camera_capture_stream_count()
-{
-    return Camera::ClientConnection::capture_stream_count_for_testing();
 }
 
 u64 web_internals_audio_capture_stream_count()

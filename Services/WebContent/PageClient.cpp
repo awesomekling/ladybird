@@ -13,7 +13,6 @@
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
 #include <LibAudio/RecordStream.h>
-#include <LibCamera/CaptureStream.h>
 #include <LibCore/Process.h>
 #include <LibCore/Timer.h>
 #include <LibFetch/HTML/Scripting/RemoteEnvironmentSettings.h>
@@ -2042,12 +2041,6 @@ void PageClient::page_did_change_input_method_context()
 Audio::PlaybackGroupId PageClient::audio_playback_group()
 {
     return Audio::PlaybackGroupId { m_id.value() };
-}
-
-// The UI process takes the label of a camera stream for the ID of the page it captures for.
-NonnullRefPtr<Camera::CaptureStream::CreatePromise> PageClient::create_camera_capture_stream(StringView device_id, Camera::StreamRequest request)
-{
-    return Camera::CaptureStream::create(device_id, m_id.value(), request);
 }
 
 NonnullRefPtr<Audio::RecordStream::CreatePromise> PageClient::create_audio_record_stream(StringView device_id, Audio::RecordStream::RecordCallback callback)

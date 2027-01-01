@@ -500,7 +500,7 @@ TEST_CASE(a_camera_that_fails_before_it_opens_says_why)
     streams.create_stream(3);
     streams.camera().format_decided(0, HEIGHT, 30);
     streams.create_stream(4);
-    streams.camera().format_decided(Camera::MAXIMUM_PICTURE_DIMENSION + 1, HEIGHT, 30);
+    streams.camera().format_decided(MAXIMUM_PICTURE_DIMENSION + 1, HEIGHT, 30);
     EXPECT(streams.wait_until([&] { return streams.client->failed.size() == 4; }));
 
     EXPECT_EQ(streams.client->failed[0].stream_id, 1u);

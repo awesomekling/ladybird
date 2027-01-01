@@ -20,7 +20,6 @@
 #include <AK/Variant.h>
 #include <LibAudio/Forward.h>
 #include <LibAudio/PlaybackGroupId.h>
-#include <LibCamera/Forward.h>
 #include <LibCompositing/Types.h>
 #include <LibCore/Forward.h>
 #include <LibGC/Function.h>
@@ -872,8 +871,6 @@ public:
     // The group that the sound of this page plays in.
     virtual Audio::PlaybackGroupId audio_playback_group();
     // Every microphone track captures through its own, for this page.
-    // Every camera track captures through a stream of its source's, for this page.
-    virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Camera::CaptureStream>>> create_camera_capture_stream(StringView device_id, Camera::StreamRequest);
     virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Audio::RecordStream>>> create_audio_record_stream(StringView device_id, Function<void(ReadonlyBytes, Audio::SampleSpecification const&, MonotonicTime captured_at)>);
     virtual void page_did_change_screen_wake_lock_state(ScreenWakeLockState) { }
 

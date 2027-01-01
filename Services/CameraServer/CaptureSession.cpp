@@ -7,7 +7,6 @@
 #include <AK/StdLibExtras.h>
 #include <CameraServer/CaptureSession.h>
 #include <CameraServer/RustFFI.h>
-#include <LibCamera/StreamRequest.h>
 
 namespace CameraServer {
 
@@ -17,7 +16,7 @@ static_assert(to_underlying(PixelFormat::YUY2) == to_underlying(RustFFI::PixelFo
 static_assert(to_underlying(PixelFormat::BGRA) == to_underlying(RustFFI::PixelFormat::BGRA));
 static_assert(to_underlying(Camera::CaptureFailure::Refused) == to_underlying(RustFFI::CaptureFailure::Refused));
 static_assert(to_underlying(Camera::CaptureFailure::DeviceUnavailable) == to_underlying(RustFFI::CaptureFailure::DeviceUnavailable));
-static_assert(RustFFI::MAXIMUM_PICTURE_DIMENSION == Camera::MAXIMUM_PICTURE_DIMENSION);
+static_assert(RustFFI::MAXIMUM_PICTURE_DIMENSION == MAXIMUM_PICTURE_DIMENSION);
 
 namespace {
 

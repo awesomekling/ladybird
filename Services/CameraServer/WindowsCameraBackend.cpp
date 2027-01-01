@@ -61,7 +61,7 @@ Optional<CameraMode> select_camera_mode(ReadonlySpan<CameraMode> modes, Camera::
 
     Optional<CameraMode> best;
     for (auto const& mode : modes) {
-        if (mode.width == 0 || mode.height == 0 || mode.width > Camera::MAXIMUM_PICTURE_DIMENSION || mode.height > Camera::MAXIMUM_PICTURE_DIMENSION)
+        if (mode.width == 0 || mode.height == 0 || mode.width > MAXIMUM_PICTURE_DIMENSION || mode.height > MAXIMUM_PICTURE_DIMENSION)
             continue;
         if (!best.has_value() || is_better(mode, *best))
             best = mode;

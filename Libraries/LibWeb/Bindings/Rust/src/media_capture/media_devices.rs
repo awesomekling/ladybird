@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use ak::Utf16String;
 use libcrypto_rust::{ShaHashKind, hmac_sign};
+use libipc_rust::wire::ByteString;
 use libjs_rust::api::{
     CellRoot, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, MarkedVec, NativeClosure,
     NativeFunction, PropertyKey, ThrowCompletionOr, Trace, Value, Vm,
@@ -25,7 +26,11 @@ use libscreencapture_rust::ipc_types::{
 use libscreencapture_rust::stream::{OpenFailure, StreamConfiguration, SurfaceKind};
 use libweb_rust::crypto::crypto::generate_random_uuid;
 
-use super::camera_source::{CameraStream, camera_video_source};
+use super::camera_server::{
+    CameraStream, add_camera_list_listener, cameras, ensure_watching_cameras, has_camera_list,
+    remove_camera_list_listener, request_fresh_camera_list,
+};
+use super::camera_source::camera_video_source;
 use super::display_capture_source::DisplayCaptureSource;
 use super::display_media_stream_options::{DisplayMediaStreamOptions, MonitorTypeSurfacesEnum};
 use super::media_device_info::{MediaDeviceInfo, MediaDeviceKind};
@@ -51,6 +56,7 @@ use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::event::Event;
 use crate::html::visibility_state::VisibilityState;
 use crate::ipc_types::web_content_client::messages::DidRequestMediaDeviceSalt;
+use crate::ipc_types::{Camera_CaptureFailure as CaptureFailure, Camera_StreamRequest as StreamRequest};
 use crate::permissions::permissions::PermissionName;
 use crate::permissions_api::permission_status::PermissionState;
 use crate::permissions_api::permissions::{DeviceIsNamed, permission_state, request_permission_to_use};
@@ -65,15 +71,6 @@ struct DeviceAbi {
     is_default: bool,
     sample_rate_hz: u32,
     channel_count: u32,
-}
-
-/// Camera::StreamRequest.
-#[repr(C)]
-#[derive(Clone, Copy, Trace)]
-pub(super) struct StreamRequest {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    frame_rate: u32,
 }
 
 /// Web::MediaCapture::DeviceAccess.
@@ -93,13 +90,7 @@ unsafe extern "C" {
     safe fn web_media_devices_has_audio_device_list() -> bool;
     safe fn web_media_devices_request_fresh_audio_device_list() -> bool;
 
-    fn web_media_devices_add_camera_list_listener(media_devices: *mut c_void) -> u64;
-    safe fn web_media_devices_remove_camera_list_listener(listener_id: u64);
-    safe fn web_media_devices_ensure_watching_cameras();
-    safe fn web_media_devices_has_camera_list() -> bool;
-    safe fn web_media_devices_request_fresh_camera_list() -> bool;
-
-    fn web_media_devices_for_each_device(
+    fn web_media_devices_for_each_audio_device(
         kind: MediaDeviceKind,
         devices: *mut c_void,
         on_device: unsafe extern "C" fn(*mut c_void, DeviceAbi),
@@ -115,13 +106,6 @@ unsafe extern "C" {
         fanout: *const AudioFrameFanout,
         start: *mut MicrophoneCaptureStart,
         on_opened: unsafe extern "C" fn(*mut MicrophoneCaptureStart, DeviceAccess, Option<NonNull<c_void>>),
-    );
-    fn web_media_devices_open_camera(
-        window: *mut c_void,
-        platform_device_id: usize,
-        request: &StreamRequest,
-        opening: *mut c_void,
-        on_opened: unsafe extern "C" fn(*mut c_void, DeviceAccess, Option<NonNull<c_void>>, StreamRequest),
     );
 }
 
@@ -306,6 +290,7 @@ fn requested_constraints<'a>(
 #[derive(Clone, Trace)]
 struct VideoRequest {
     device_id_constraint: Option<DeviceIdConstraint>,
+    #[gc(untraced)]
     stream_request: StreamRequest,
     // What the constraints require of the track's settings, which the camera is only asked to come close to.
     width: RequiredRange,
@@ -327,7 +312,7 @@ impl VideoRequest {
         }
     }
 
-    fn unsatisfied_required_constraint(&self, settings: StreamRequest) -> Option<&'static str> {
+    fn unsatisfied_required_constraint(&self, settings: &StreamRequest) -> Option<&'static str> {
         if !self.width.contains(f64::from(settings.width)) {
             return Some("width");
         }
@@ -445,7 +430,7 @@ struct Device {
     channel_count: u32,
 }
 
-fn append_devices_of_kind(devices: &mut Vec<Device>, kind: MediaDeviceKind) {
+fn append_audio_devices_of_kind(devices: &mut Vec<Device>, kind: MediaDeviceKind) {
     struct Devices<'a> {
         kind: MediaDeviceKind,
         list: &'a mut Vec<Device>,
@@ -467,22 +452,36 @@ fn append_devices_of_kind(devices: &mut Vec<Device>, kind: MediaDeviceKind) {
     }
     let mut devices = Devices { kind, list: devices };
     // SAFETY: The context outlives the call.
-    unsafe { web_media_devices_for_each_device(kind, (&raw mut devices).cast(), on_device) };
+    unsafe { web_media_devices_for_each_audio_device(kind, (&raw mut devices).cast(), on_device) };
+}
+
+fn append_cameras(devices: &mut Vec<Device>) {
+    let string = |bytes: &ByteString| Utf16String::from_utf8(&String::from_utf8_lossy(&bytes.0));
+    devices.extend(cameras().iter().map(|camera| Device {
+        kind: MediaDeviceKind::Videoinput,
+        dom_device_id: string(&camera.dom_device_id),
+        label: string(&camera.label),
+        group_id: string(&camera.group_id),
+        is_default: camera.is_default,
+        sample_rate_hz: 0,
+        channel_count: 0,
+    }));
 }
 
 fn devices_of_kind(kind: MediaDeviceKind) -> Vec<Device> {
     let mut devices = Vec::new();
-    append_devices_of_kind(&mut devices, kind);
+    match kind {
+        MediaDeviceKind::Videoinput => append_cameras(&mut devices),
+        kind => append_audio_devices_of_kind(&mut devices, kind),
+    }
     devices
 }
 
 fn current_device_snapshot() -> Vec<Device> {
     let mut devices = Vec::new();
-    append_devices_of_kind(&mut devices, MediaDeviceKind::Audioinput);
-    append_devices_of_kind(&mut devices, MediaDeviceKind::Audiooutput);
-
-    // NB: Empty until some page of the process has looked for a camera.
-    append_devices_of_kind(&mut devices, MediaDeviceKind::Videoinput);
+    append_audio_devices_of_kind(&mut devices, MediaDeviceKind::Audioinput);
+    append_audio_devices_of_kind(&mut devices, MediaDeviceKind::Audiooutput);
+    append_cameras(&mut devices);
     devices
 }
 
@@ -653,20 +652,6 @@ unsafe extern "C" fn on_microphone_opened(
     }
 }
 
-unsafe extern "C" fn on_camera_opened(
-    opening: *mut c_void,
-    access: DeviceAccess,
-    stream: Option<NonNull<c_void>>,
-    settings: StreamRequest,
-) {
-    // SAFETY: LibWeb kept the cell alive.
-    let opening = unsafe { embedder_cell_from_abi::<CameraOpening>(opening) };
-    // SAFETY: LibWeb hands over a reference to the stream.
-    let stream = stream.map(|stream| unsafe { CameraStream::from_raw(stream) });
-    let camera = stream.ok_or(access);
-    MediaDevices::finish_opening_camera(Vm::of_this_thread(), &opening, camera, settings);
-}
-
 fn on_display_selected(selection: &DisplaySelection, outcome: DisplayCaptureOutcome) {
     let vm = Vm::of_this_thread();
     match outcome {
@@ -758,7 +743,7 @@ impl Wrappable for MediaDevices {
 
     fn finalize(media_devices: Ref<Self>) {
         web_media_devices_remove_audio_device_list_listener(media_devices.audio_device_list_listener.get());
-        web_media_devices_remove_camera_list_listener(media_devices.camera_list_listener.get());
+        remove_camera_list_listener(media_devices.camera_list_listener.get());
     }
 }
 
@@ -805,17 +790,21 @@ impl MediaDevices {
         });
 
         let cell = cell_into_abi(media_devices);
-        // SAFETY: The MediaDevices is live, and removes the listeners when it is finalized.
+        // SAFETY: The MediaDevices is live, and removes the listener when it is finalized.
         unsafe {
             media_devices
                 .audio_device_list_listener
                 .set(web_media_devices_add_audio_device_list_listener(cell));
-
-            // NB: Listening asks for nothing: the CameraServer is first asked for its cameras when a page looks for one.
-            media_devices
-                .camera_list_listener
-                .set(web_media_devices_add_camera_list_listener(cell));
         }
+        // NB: Listening asks for nothing: the CameraServer is first asked for its cameras when a page looks for one.
+        let weak_media_devices = GcWeak::new(vm.heap(), media_devices);
+        media_devices
+            .camera_list_listener
+            .set(add_camera_list_listener(move || {
+                if let Some(media_devices) = weak_media_devices.get() {
+                    Self::camera_list_changed(media_devices, Vm::of_this_thread());
+                }
+            }));
         Self::audio_device_list_changed(media_devices, vm);
         Self::listen_for_request_state_changes(media_devices, vm);
         media_devices
@@ -1027,8 +1016,8 @@ impl MediaDevices {
         }
 
         // AD-HOC: The cameras are the CameraServer's to list, and it is first asked when a page wants to know.
-        web_media_devices_ensure_watching_cameras();
-        if !web_media_devices_has_audio_device_list() || !web_media_devices_has_camera_list() {
+        ensure_watching_cameras();
+        if !web_media_devices_has_audio_device_list() || !has_camera_list() {
             this.pending_enumerate_devices_requests.borrow_mut(vm).push(promise);
             return Ok(());
         }
@@ -1313,9 +1302,9 @@ impl MediaDevices {
         // A request that waits for the cameras has them asked for now, as one made while it could not proceed hasn't.
         // NB: A server that can't be reached is reported as no cameras at once, to the listener that brings us back here,
         //     so they are asked for only while there is no list, which that report is.
-        if !this.pending_enumerate_devices_requests.borrow().is_empty() && !web_media_devices_has_camera_list() {
-            web_media_devices_ensure_watching_cameras();
-            if !web_media_devices_has_camera_list() {
+        if !this.pending_enumerate_devices_requests.borrow().is_empty() && !has_camera_list() {
+            ensure_watching_cameras();
+            if !has_camera_list() {
                 return;
             }
         }
@@ -1810,7 +1799,7 @@ impl MediaDevices {
         // NB: These are the steps of getUserMedia() for the media type "video", from where the request may proceed.
 
         // AD-HOC: The cameras are the CameraServer's to list, and it is first asked when a page wants one.
-        web_media_devices_ensure_watching_cameras();
+        ensure_watching_cameras();
         let steps = OnceSteps::new(
             vm,
             CameraListReady {
@@ -1889,32 +1878,28 @@ impl MediaDevices {
             label: final_candidate.label.clone(),
             video_request,
         });
-        // SAFETY: The Window and the cell are live, and the ID and the request are lent for the call.
-        unsafe {
-            web_media_devices_open_camera(
-                this.window.as_ptr(),
-                opening.granted_device_id.raw_identity(),
-                &opening.video_request.stream_request,
-                opening.as_ptr().cast(),
-                on_camera_opened,
-            );
-        }
+        let rooted_opening = CellRoot::new(opening);
+        CameraStream::open(
+            &opening.granted_device_id,
+            this.window.page_id(),
+            &opening.video_request.stream_request,
+            move |camera| Self::finish_opening_camera(Vm::of_this_thread(), &rooted_opening.cell(), camera),
+        );
     }
 
     // https://w3c.github.io/mediacapture-main/#dom-mediadevices-getusermedia
     fn finish_opening_camera(
         vm: &Vm,
         opening: &CameraOpening,
-        camera: Result<CameraStream, DeviceAccess>,
-        settings: StreamRequest,
+        camera: Result<(CameraStream, StreamRequest), CaptureFailure>,
     ) {
         let this = opening.media_devices;
         let (promise, stream) = (opening.promise, opening.stream);
 
-        let camera = match camera {
+        let (camera, settings) = match camera {
             Ok(camera) => camera,
-            Err(access) => {
-                let exception = if access == DeviceAccess::NotPermitted {
+            Err(failure) => {
+                let exception = if failure == CaptureFailure::Refused {
                     // AD-HOC: The Browser refuses a capture only once the permission is gone, which is a failure of
                     //         permission rather than of the camera.
                     Exception::dom("NotAllowedError", "Permission denied")
@@ -1978,13 +1963,13 @@ impl MediaDevices {
             CaptureDeviceKind::Camera,
             Some(&opening.granted_device_id),
         );
-        track.set_video_picture_source(camera_video_source(camera, settings));
+        track.set_video_picture_source(camera_video_source(camera, &settings));
 
         // 11.9.6 Add track to stream's track set.
         stream.add_track_steps(vm, AnyMediaStreamTrack::MediaStreamTrack(track));
 
         // NB: The camera gives the closest it does to what was asked for, which a required constraint may still rule out.
-        if let Some(constraint) = opening.video_request.unsatisfied_required_constraint(settings) {
+        if let Some(constraint) = opening.video_request.unsatisfied_required_constraint(&settings) {
             // FIXME: Reject with an OverconstrainedError object, whose constraint attribute names the constraint.
             let message = format!("The camera can't satisfy the {constraint} constraint");
             let exception = Exception::dom("OverconstrainedError", &message);
@@ -2083,8 +2068,8 @@ impl MediaDevices {
 
     fn run_with_camera_list(&self, vm: &Vm, age: DeviceListAge, steps: OnceSteps) {
         let must_wait = match age {
-            DeviceListAge::Any => !web_media_devices_has_camera_list(),
-            DeviceListAge::Fresh => web_media_devices_request_fresh_camera_list(),
+            DeviceListAge::Any => !has_camera_list(),
+            DeviceListAge::Fresh => request_fresh_camera_list(),
         };
         if !must_wait {
             steps.run(vm);
@@ -2530,11 +2515,6 @@ pub(super) fn start_audio_capture(track: AnyMediaStreamTrack, opening: Option<Gc
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_media_devices_audio_device_list_changed(media_devices: &InterfaceCell) {
     MediaDevices::audio_device_list_changed(media_devices.object(), Vm::of_this_thread());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_camera_list_changed(media_devices: &InterfaceCell) {
-    MediaDevices::camera_list_changed(media_devices.object(), Vm::of_this_thread());
 }
 
 #[unsafe(no_mangle)]

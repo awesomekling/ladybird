@@ -142,14 +142,14 @@ void append_modes_of(spa_pod const* format, Vector<Mode>& modes)
         if (!pixel_format.has_value())
             continue;
         auto add = [&](spa_rectangle const& minimum, spa_rectangle const& maximum, spa_rectangle step = { 1, 1 }) {
-            if (minimum.width == 0 || minimum.height == 0 || minimum.width > Camera::MAXIMUM_PICTURE_DIMENSION || minimum.height > Camera::MAXIMUM_PICTURE_DIMENSION)
+            if (minimum.width == 0 || minimum.height == 0 || minimum.width > MAXIMUM_PICTURE_DIMENSION || minimum.height > MAXIMUM_PICTURE_DIMENSION)
                 return;
             modes.append(Mode {
                 .format = *pixel_format,
                 .minimum_width = minimum.width,
                 .minimum_height = minimum.height,
-                .maximum_width = min(max(minimum.width, maximum.width), Camera::MAXIMUM_PICTURE_DIMENSION),
-                .maximum_height = min(max(minimum.height, maximum.height), Camera::MAXIMUM_PICTURE_DIMENSION),
+                .maximum_width = min(max(minimum.width, maximum.width), MAXIMUM_PICTURE_DIMENSION),
+                .maximum_height = min(max(minimum.height, maximum.height), MAXIMUM_PICTURE_DIMENSION),
                 .width_step = max(step.width, 1u),
                 .height_step = max(step.height, 1u),
                 .maximum_frame_rate = maximum_frame_rate,

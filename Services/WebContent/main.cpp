@@ -6,7 +6,6 @@
 
 #include <AK/LexicalPath.h>
 #include <LibAudio/ClientConnection.h>
-#include <LibCamera/ClientConnection.h>
 #include <LibCore/ArgsParser.h>
 #include <LibCore/CrashHandler.h>
 #include <LibCore/Environment.h>
@@ -383,7 +382,7 @@ NEVER_INLINE NO_STACK_PROTECTOR static ErrorOr<ProcessState> initialize_process(
         webcontent_client->async_request_audio_server_connection(client);
     });
     // Likewise for cameras, which the CameraServer opens.
-    Camera::ClientConnection::set_server_connector([webcontent_client](auto client) {
+    Web::MediaCapture::set_camera_server_connector([webcontent_client](auto client) {
         webcontent_client->async_request_camera_server_connection(client);
     });
     // Displays are captured by the ScreenCaptureServer that Hub launches for this process, which Hub connects once.

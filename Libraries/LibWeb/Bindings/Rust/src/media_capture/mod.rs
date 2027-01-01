@@ -6,6 +6,7 @@
 
 //! Media Capture and Streams, https://w3c.github.io/mediacapture-main/
 
+pub(crate) mod camera_server;
 mod camera_source;
 pub(crate) mod canvas_capture_media_stream_track;
 pub(crate) mod canvas_capture_source;
