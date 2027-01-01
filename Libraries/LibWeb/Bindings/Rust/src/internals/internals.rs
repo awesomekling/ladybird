@@ -15,6 +15,7 @@ use core::ptr::NonNull;
 
 use ak::time::Duration;
 use ak::{Utf16FlyString, Utf16String};
+use libaudio_rust::limits::audio_sample_rate_is_outside_limits;
 use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixels};
 use libcompositing_rust::display_list::commands::UniqueNodeId;
 use libcompositing_rust::ipc_types::Web_InputTraceStage as InputTraceStage;
@@ -106,7 +107,7 @@ use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::web_content_test_client::messages::*;
 use crate::ipc_types::{web_content_client, web_content_test_client};
 use crate::loader::source_highlighter::highlight_source;
-use crate::media_capture::media_stream_track::AnyMediaStreamTrack;
+use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
 use crate::media_session::active_media_session::{self, FfiMediaSessionState};
 use crate::media_session::media_session::{MediaSessionAction, MediaSessionActionDetails};
 use crate::notifications_api::notification::Notification;
@@ -483,6 +484,17 @@ unsafe extern "C" {
         media: ak::Span<'_, u8>,
         answers_key_frame_requests: bool,
     ) -> *mut c_void;
+}
+
+/// Whether the samples can be those of the track, which no device feeds.
+fn can_deliver_audio_frames(track: AnyMediaStreamTrack, sample_rate: u32, sample_count: usize, channels: u32) -> bool {
+    let channels = channels as usize;
+    track.kind_value() == MediaStreamTrackKind::Audio
+        && track.capture_device().is_none()
+        && !audio_sample_rate_is_outside_limits(u64::from(sample_rate))
+        && (1..=2).contains(&channels)
+        && sample_count.is_multiple_of(channels)
+        && sample_count / channels <= sample_rate as usize
 }
 
 /// The report that the given C++ function lends, as a script reads it, whose objects have the prototype, with the
@@ -5047,6 +5059,9 @@ impl Internals {
         samples: Vec<f32>,
         channels: u32,
     ) -> WebIdlResult<()> {
+        if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
+            return Ok(());
+        }
         // SAFETY: The track is live, and the samples are lent for the call.
         unsafe {
             web_internals_deliver_audio_frames(track.as_abi(), sample_rate, ak::Span::new(&samples), channels);
@@ -5062,6 +5077,9 @@ impl Internals {
         samples: Vec<f32>,
         channels: u32,
     ) -> WebIdlResult<()> {
+        if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
+            return Ok(());
+        }
         // SAFETY: The track is live, and the samples are lent for the call.
         unsafe {
             web_internals_deliver_audio_frames_while_main_thread_is_blocked(

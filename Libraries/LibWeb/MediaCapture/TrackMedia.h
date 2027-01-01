@@ -101,14 +101,6 @@ struct VideoFrameSink final : public RefCounted<VideoFrameSink> {
     Function<void()> on_output_change;
 };
 
-// What a track that MediaDevices made captures from. Bindings/Rust/src/media_capture/media_devices.rs shares the values.
-enum class CaptureDeviceKind : u8 {
-    Microphone,
-    Camera,
-    // A monitor or a window that the user selected for getDisplayMedia().
-    Display,
-};
-
 // Carries the media of a track from its source to its sinks. The track owns it.
 class TrackMedia final : public GC::Cell {
     GC_CELL(TrackMedia, GC::Cell);
@@ -122,20 +114,8 @@ public:
 
     void set_track(MediaStreamTrack& track) { m_track = track; }
 
-    using EndedCallbackId = u64;
-    EndedCallbackId add_ended_callback(Function<void()>);
-    void remove_ended_callback(EndedCallbackId);
-    void run_ended_callbacks();
-
-    // A device-backed track captures from its device from here until it ends, whether or not anything consumes it.
     // Without on_started, a device that won't open ends the track.
-    void start_audio_capture(GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started = {});
-
-    // Ties a device-backed track to the MediaDevices that made it, which ends the track, and any clone of it, with the
-    // permission. A display that the user selected has no device id.
-    void set_media_devices(MediaDevices&, CaptureDeviceKind, Optional<Utf16String> platform_device_id);
-    Optional<CaptureDeviceKind> capture_device_kind() const { return m_capture_device_kind; }
-    Optional<Utf16String> const& device_id() const { return m_platform_device_id; }
+    void start_audio_capture(Page&, ByteString const& device_id, GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started);
 
     // The size of the source's pictures, if known, even while the track is disabled.
     Optional<Gfx::IntSize> video_picture_size() const;
@@ -175,7 +155,6 @@ private:
     virtual void finalize() override;
 
     void stop_audio_capture();
-    void audio_source_ended();
 
     bool encodes_for(VideoFrameSink const&, Media::CodecID) const;
     void ensure_video_encoders();
@@ -188,14 +167,6 @@ private:
     void remove_detached_video_sinks();
 
     GC::Ptr<MediaStreamTrack> m_track;
-
-    Optional<CaptureDeviceKind> m_capture_device_kind;
-    Optional<Utf16String> m_platform_device_id;
-
-    GC::Weak<MediaDevices> m_media_devices;
-
-    EndedCallbackId m_next_ended_callback_id { 1 };
-    HashMap<EndedCallbackId, Function<void()>> m_ended_callbacks;
 
     Vector<NonnullRefPtr<VideoFrameSink>> m_video_sinks;
 
@@ -214,7 +185,6 @@ private:
     NonnullRefPtr<AudioFrameFanout> m_audio_fanout;
     WeakPtr<AudioTrackSource> m_audio_source;
     RefPtr<Audio::RecordStream> m_audio_capture_stream;
-    bool m_audio_capture_start_pending { false };
     u64 m_audio_capture_request_id { 0 };
 };
 

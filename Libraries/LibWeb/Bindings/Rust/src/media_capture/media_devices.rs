@@ -102,17 +102,11 @@ unsafe extern "C" {
         on_device: unsafe extern "C" fn(*mut c_void, DeviceAbi),
     );
 
-    fn web_media_devices_tie_track(
-        track_media: *mut c_void,
-        media_devices: *mut c_void,
-        kind: CaptureDeviceKind,
-        platform_device_id: usize,
-    );
-    fn web_media_devices_capture_device_kind(track_media: *mut c_void) -> CaptureDeviceKind;
-    fn web_media_devices_platform_device_id(track_media: *mut c_void) -> usize;
-
+    /// The opening is null if nothing waits for it.
     fn web_media_devices_start_audio_capture(
         track_media: *mut c_void,
+        window: *mut c_void,
+        platform_device_id: usize,
         opening: *mut c_void,
         on_opened: unsafe extern "C" fn(*mut c_void, DeviceAccess),
     );
@@ -392,8 +386,6 @@ fn ideal_values(constraint: Option<&ConstrainDOMString>) -> impl Iterator<Item =
     values.iter().filter(|value| !value.is_empty())
 }
 
-/// Web::MediaCapture::CaptureDeviceKind.
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CaptureDeviceKind {
     Microphone,
@@ -418,6 +410,22 @@ impl CaptureDeviceKind {
             Self::Camera => Some(MediaDeviceKind::Videoinput),
             Self::Display => None,
         }
+    }
+}
+
+/// What a track that some MediaDevices made captures from.
+#[derive(Clone)]
+pub(crate) struct CaptureDevice {
+    kind: CaptureDeviceKind,
+    /// None for a display, which the user selected.
+    platform_device_id: Option<Utf16String>,
+    /// The MediaDevices that made the track, which ends it, and any clone of it, with the permission.
+    media_devices: GcWeak<EmbedderCell<Wrapped<MediaDevices>>>,
+}
+
+impl CaptureDevice {
+    pub(super) fn media_devices(&self) -> Option<Ref<MediaDevices>> {
+        self.media_devices.get()
     }
 }
 
@@ -539,7 +547,7 @@ impl EmbedderValue for TracksToEnd {
 }
 
 #[derive(Trace)]
-struct MicrophoneOpening {
+pub(super) struct MicrophoneOpening {
     media_devices: Ref<MediaDevices>,
     promise: StoredPromise,
     stream: Ref<MediaStream>,
@@ -900,7 +908,7 @@ impl MediaDevices {
             .borrow()
             .iter()
             .filter_map(GcWeak::get)
-            .any(|track| track.is_live() && capture_device_kind(&track).media_device_kind() == Some(kind))
+            .any(|track| track.is_live() && capture_device(&track).kind.media_device_kind() == Some(kind))
     }
 
     fn tie_track_source(&self, vm: &Vm, track: Ref<MediaStreamTrack>) {
@@ -1672,7 +1680,7 @@ impl MediaDevices {
             channel_count: Some(final_candidate.channel_count),
             ..Default::default()
         });
-        Self::tie_track(this, track, CaptureDeviceKind::Microphone, Some(&granted_device_id));
+        Self::tie_track(vm, this, track, CaptureDeviceKind::Microphone, Some(&granted_device_id));
 
         let opening = MICROPHONE_OPENING_CLASS.allocate(vm, |_| MicrophoneOpening {
             media_devices: this,
@@ -1682,14 +1690,7 @@ impl MediaDevices {
             granted_device_id,
             video_request,
         });
-        // SAFETY: The track's media and the cell are live.
-        unsafe {
-            web_media_devices_start_audio_capture(
-                track.media().as_ptr(),
-                opening.as_ptr().cast(),
-                on_microphone_opened,
-            );
-        }
+        start_audio_capture(&track, Some(opening));
     }
 
     // https://w3c.github.io/mediacapture-main/#dom-mediadevices-getusermedia
@@ -1938,7 +1939,13 @@ impl MediaDevices {
             aspect_ratio: (height != 0).then(|| f64::from(width) / f64::from(height)),
             ..Default::default()
         });
-        Self::tie_track(this, track, CaptureDeviceKind::Camera, Some(&opening.granted_device_id));
+        Self::tie_track(
+            vm,
+            this,
+            track,
+            CaptureDeviceKind::Camera,
+            Some(&opening.granted_device_id),
+        );
         // SAFETY: The track's media and the source are live.
         unsafe { web_media_devices_set_camera_source(track.media().as_ptr(), source) };
 
@@ -2009,16 +2016,17 @@ impl MediaDevices {
     }
 
     fn tie_track(
+        vm: &Vm,
         this: Ref<Self>,
         track: Ref<MediaStreamTrack>,
         kind: CaptureDeviceKind,
         platform_device_id: Option<&Utf16String>,
     ) {
-        let platform_device_id = platform_device_id.map_or(0, |device_id| device_id.clone().into_raw());
-        // SAFETY: The track's media and the MediaDevices are live, and LibWeb takes over the ID.
-        unsafe {
-            web_media_devices_tie_track(track.media().as_ptr(), cell_into_abi(this), kind, platform_device_id);
-        }
+        track.set_capture_device(CaptureDevice {
+            kind,
+            platform_device_id: platform_device_id.cloned(),
+            media_devices: GcWeak::new(vm.heap(), this),
+        });
     }
 
     fn audio_device_list_changed(this: Ref<Self>, vm: &Vm) {
@@ -2066,15 +2074,13 @@ impl MediaDevices {
     fn end_tracks_of_removed_devices(this: Ref<Self>, vm: &Vm) {
         let present_devices = current_device_snapshot();
         Self::end_tracks_that(this, vm, |track| {
-            let Some(device_id) = platform_device_id(track) else {
-                return false;
-            };
-            let Some(kind) = capture_device_kind(track).media_device_kind() else {
+            let device = capture_device(track);
+            let (Some(device_id), Some(kind)) = (&device.platform_device_id, device.kind.media_device_kind()) else {
                 return false;
             };
             !present_devices
                 .iter()
-                .any(|device| device.kind == kind && device.dom_device_id == device_id)
+                .any(|device| device.kind == kind && device.dom_device_id == *device_id)
         });
     }
 
@@ -2111,14 +2117,15 @@ impl MediaDevices {
     }
 
     fn may_capture_for(&self, track: &MediaStreamTrack) -> bool {
-        capture_device_kind(track)
+        capture_device(track)
+            .kind
             .permission_name()
             .is_none_or(|name| self.permission_is_granted(name))
     }
 
     // NB: A clone of a device's track captures from the device too, so it ends with the permission like its original. A
     //     clone made once the permission is gone (from an ended listener of another track, e.g.) ends at once.
-    fn track_was_cloned(&self, vm: &Vm, clone: Ref<MediaStreamTrack>) {
+    pub(super) fn track_was_cloned(&self, vm: &Vm, clone: Ref<MediaStreamTrack>) {
         if !self.may_capture_for(&clone) {
             self.end_track(vm, clone);
             return;
@@ -2364,7 +2371,7 @@ impl MediaDevices {
             SurfaceKind::Window => "Window",
         };
         let track = MediaStreamTrack::create(vm, MediaStreamTrackKind::Video, Utf16String::from_utf8(label), false);
-        Self::tie_track(this, track, CaptureDeviceKind::Display, None);
+        Self::tie_track(vm, this, track, CaptureDeviceKind::Display, None);
 
         let opening = DISPLAY_OPENING_CLASS.allocate(vm, |_| DisplayOpening {
             media_devices: this,
@@ -2458,22 +2465,36 @@ impl MediaDevices {
     }
 }
 
-fn capture_device_kind(track: &MediaStreamTrack) -> CaptureDeviceKind {
-    // SAFETY: The track's media is live, and MediaDevices tied it to a device.
-    unsafe { web_media_devices_capture_device_kind(track.media().as_ptr()) }
+fn capture_device(track: &MediaStreamTrack) -> &CaptureDevice {
+    track.capture_device().expect("the track was tied to some MediaDevices")
 }
 
-fn platform_device_id(track: &MediaStreamTrack) -> Option<Utf16String> {
-    // SAFETY: The track's media is live, and LibWeb hands over the ID, or 0.
+/// Has the track capture from its microphone from here until it ends, whether or not anything consumes it. Without an
+/// opening, a microphone that won't open ends the track.
+pub(super) fn start_audio_capture(track: &MediaStreamTrack, opening: Option<Gc<EmbedderCell<MicrophoneOpening>>>) {
+    let device = capture_device(track);
+    // A device-backed track is tied to the mediaDevices that made it, and captures for its window's page. Another realm
+    // can keep the track once that window is gone, as after its iframe is removed, and then it has no page to capture for.
+    let Some(media_devices) = device.media_devices() else {
+        track.stop_steps();
+        return;
+    };
+    // SAFETY: The track's media, the Window and the cell are live, and the ID is lent for the call.
     unsafe {
-        let device_id = web_media_devices_platform_device_id(track.media().as_ptr());
-        (device_id != 0).then(|| Utf16String::from_raw_owned(device_id))
+        web_media_devices_start_audio_capture(
+            track.media().as_ptr(),
+            media_devices.window.as_ptr(),
+            device.platform_device_id.as_ref().map_or(0, Utf16String::raw_identity),
+            opening.map_or(core::ptr::null_mut(), |opening| opening.as_ptr().cast()),
+            on_microphone_opened,
+        );
     }
 }
 
+/// Has the track, whose microphone is lost, capture from it again.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_window(media_devices: &InterfaceCell) -> *mut c_void {
-    media_devices.implementation::<MediaDevices>().window.as_ptr()
+pub extern "C" fn web_rust_media_devices_restart_audio_capture(track: &InterfaceCell) {
+    start_audio_capture(&AnyMediaStreamTrack::from_abi(track), None);
 }
 
 #[unsafe(no_mangle)]
@@ -2491,18 +2512,18 @@ pub extern "C" fn web_rust_media_devices_end_tracks_without_permission(media_dev
     MediaDevices::end_tracks_without_permission(media_devices.object(), Vm::of_this_thread());
 }
 
+/// Ends the track, whose source has permanently stopped giving media.
+/// https://w3c.github.io/mediacapture-main/#track-ended
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_track_was_cloned(media_devices: &InterfaceCell, clone: &InterfaceCell) {
-    media_devices
-        .implementation::<MediaDevices>()
-        .track_was_cloned(Vm::of_this_thread(), clone.object());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_track_source_ended(media_devices: &InterfaceCell, track: &InterfaceCell) {
-    media_devices
-        .implementation::<MediaDevices>()
-        .end_track(Vm::of_this_thread(), track.object());
+pub extern "C" fn web_rust_media_devices_track_source_ended(track: &InterfaceCell) {
+    let track = AnyMediaStreamTrack::from_abi(track);
+    // A track that some MediaDevices made ends in a task, with its ended event; any other has nobody to tell.
+    match (track, track.capture_device().and_then(CaptureDevice::media_devices)) {
+        (AnyMediaStreamTrack::MediaStreamTrack(track), Some(media_devices)) => {
+            media_devices.end_track(Vm::of_this_thread(), track);
+        }
+        _ => track.end(),
+    }
 }
 
 #[unsafe(no_mangle)]

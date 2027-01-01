@@ -8,7 +8,7 @@
 //!
 //! NB: C++ carries the media of a track from its source to its sinks, see MediaCapture/TrackMedia.h.
 
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, OnceCell, RefCell};
 use core::ffi::c_void;
 use core::ops::Deref;
 use core::ptr::NonNull;
@@ -18,6 +18,7 @@ use libjs_rust::api::{self as raw, Gc, GcWeak, Realm, RecordedCell, ThrowComplet
 use libweb_rust::crypto::crypto::generate_random_uuid;
 
 use super::canvas_capture_media_stream_track::CanvasCaptureMediaStreamTrack;
+use super::media_devices::{CaptureDevice, start_audio_capture};
 use super::media_stream_constraints::{MediaTrackCapabilities, MediaTrackConstraints, MediaTrackSettings};
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::ToJs;
@@ -34,7 +35,6 @@ unsafe extern "C" {
     fn web_track_media_set_silenced(media: *mut c_void, silenced: bool);
     fn web_track_media_notify_video_sinks_of_output_change(media: *mut c_void);
     fn web_track_media_leave_source(media: *mut c_void);
-    fn web_track_media_run_ended_callbacks(media: *mut c_void);
     fn web_track_media_share_source_with_clone(media: *mut c_void, clone: *mut c_void);
 }
 
@@ -54,6 +54,8 @@ pub(crate) enum MediaStreamTrackKind {
     Video,
 }
 
+type EndedCallback = Box<dyn FnOnce()>;
+
 // https://w3c.github.io/mediacapture-main/#mediastreamtrack
 #[derive(Trace)]
 pub(crate) struct MediaStreamTrack {
@@ -62,6 +64,14 @@ pub(crate) struct MediaStreamTrack {
     media: CppCell,
     // The realm of the MediaDevices that the track's source is tied to, which can end or mute the track.
     realm_of_source: RecordedCell<Option<Gc<Realm>>>,
+    /// What the track captures from, if some MediaDevices made it or a track that it is a clone of.
+    #[gc(untraced)]
+    capture_device: OnceCell<CaptureDevice>,
+
+    /// Called once each, as the track ends.
+    #[gc(untraced)]
+    ended_callbacks: RefCell<Vec<(u64, EndedCallback)>>,
+    next_ended_callback_id: Cell<u64>,
 
     // [[Kind]]
     #[gc(untraced)]
@@ -133,6 +143,9 @@ impl MediaStreamTrack {
             // SAFETY: LibWeb returns a new, live TrackMedia.
             media: unsafe { CppCell::from_raw(web_track_media_create()) },
             realm_of_source: RecordedCell::new(None),
+            capture_device: OnceCell::new(),
+            ended_callbacks: RefCell::default(),
+            next_ended_callback_id: Cell::new(0),
 
             // [[Id]]: See MediaStream.id attribute for guidelines on how to generate such an identifier.
             id: generate_random_uuid(),
@@ -199,6 +212,29 @@ impl MediaStreamTrack {
 
     pub(crate) fn media(&self) -> &CppCell {
         &self.media
+    }
+
+    pub(crate) fn capture_device(&self) -> Option<&CaptureDevice> {
+        self.capture_device.get()
+    }
+
+    /// Notes what the track captures from, which stays the same for as long as it lives.
+    pub(super) fn set_capture_device(&self, device: CaptureDevice) {
+        assert!(self.capture_device.set(device).is_ok());
+    }
+
+    /// Has the callback called once, as the track ends, unless it is removed before then.
+    pub(crate) fn add_ended_callback(&self, callback: impl FnOnce() + 'static) -> u64 {
+        let id = self.next_ended_callback_id.get();
+        self.next_ended_callback_id.set(id + 1);
+        self.ended_callbacks.borrow_mut().push((id, Box::new(callback)));
+        id
+    }
+
+    pub(crate) fn remove_ended_callback(&self, id: u64) {
+        self.ended_callbacks
+            .borrow_mut()
+            .retain(|&(callback_id, _)| callback_id != id);
     }
 
     fn update_audio_silence_state(&self) {
@@ -343,6 +379,19 @@ impl MediaStreamTrack {
         track_clone.update_audio_silence_state();
 
         // 8. Run source MediaStreamTrack source-specific clone steps with track and trackClone as parameters.
+        let clone_is_live = track_clone.is_live();
+        if let (Some(device), AnyMediaStreamTrack::MediaStreamTrack(track_clone)) = (self.capture_device(), track_clone)
+        {
+            track_clone.set_capture_device(device.clone());
+            // NB: The tracks of a microphone or a camera end when the permission is taken away, and those of a display
+            //     when their document unloads; the clone of such a track ends with it.
+            if let Some(media_devices) = device.media_devices() {
+                media_devices.track_was_cloned(vm, track_clone);
+            }
+            if clone_is_live && self.kind == MediaStreamTrackKind::Audio {
+                start_audio_capture(&track_clone, None);
+            }
+        }
         // SAFETY: The media of both tracks is live.
         unsafe { web_track_media_share_source_with_clone(self.media.as_ptr(), track_clone.media.as_ptr()) };
 
@@ -373,8 +422,9 @@ impl MediaStreamTrack {
         self.update_pending_activity();
 
         self.update_audio_silence_state();
-        // SAFETY: The media is live.
-        unsafe { web_track_media_run_ended_callbacks(self.media.as_ptr()) };
+        for (_, callback) in self.ended_callbacks.take() {
+            callback();
+        }
         self.notify_video_sinks_of_output_change();
     }
 

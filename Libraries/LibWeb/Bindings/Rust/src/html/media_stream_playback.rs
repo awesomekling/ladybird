@@ -35,14 +35,6 @@ const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
 const PLAYBACK_CHANNEL_COUNT: u8 = 2;
 
 unsafe extern "C" {
-    /// The callback is called once, as the track ends, unless it is removed before then.
-    fn web_track_media_add_ended_callback(
-        media: *mut c_void,
-        context: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void),
-        destroy: unsafe extern "C" fn(*mut c_void),
-    ) -> u64;
-    fn web_track_media_remove_ended_callback(media: *mut c_void, id: u64);
     fn web_track_media_request_video_key_frame(media: *mut c_void);
 
     /// Returns an AudioTrackSource::Subscription, whose callback is called again when the source is replaced.
@@ -123,7 +115,7 @@ struct Subscription {
     source_has_ended: Cell<bool>,
     audio_subscription: Cell<Option<AudioSubscription>>,
     video_sink: Cell<Option<VideoSink>>,
-    ended_callback_id: Cell<Option<u64>>,
+    ended_callback_id: u64,
 }
 
 /// Feeds srcObject tracks into the element's playback as live sources, keeping them synchronized and subject to the
@@ -389,15 +381,14 @@ impl MediaStreamPlayback {
             audio_subscription: Cell::new(None),
             video_sink: Cell::new(None),
             // An ended track stays in its stream, which is inactive once all of its tracks have ended.
-            // SAFETY: The media is live, and C++ takes the context.
-            ended_callback_id: Cell::new(Some(unsafe {
-                web_track_media_add_ended_callback(
-                    media,
-                    into_context(self.this.clone()),
-                    track_ended,
-                    destroy_context::<Weak<Self>>,
-                )
-            })),
+            ended_callback_id: track.add_ended_callback({
+                let this = self.this.clone();
+                move || {
+                    if let Some(this) = this.upgrade() {
+                        this.update_active_state();
+                    }
+                }
+            }),
         });
 
         if track.kind_value() == MediaStreamTrackKind::Audio {
@@ -445,11 +436,8 @@ impl MediaStreamPlayback {
     }
 
     fn unsubscribe(&self, subscription: &Subscription) {
-        if let Some(track) = subscription.track.get()
-            && let Some(ended_callback_id) = subscription.ended_callback_id.get()
-        {
-            // SAFETY: The media is live.
-            unsafe { web_track_media_remove_ended_callback(track.media().as_ptr(), ended_callback_id) };
+        if let Some(track) = subscription.track.get() {
+            track.remove_ended_callback(subscription.ended_callback_id);
         }
         self.detach_sinks_from_track(subscription);
         self.playback_manager.remove_live_source(&subscription.live_source);
@@ -480,14 +468,6 @@ struct AudioContext {
 struct VideoContext {
     live_source: Rc<RemoteLiveSource>,
     track: WeakMediaStreamTrack,
-}
-
-unsafe extern "C" fn track_ended(context: *mut c_void) {
-    // SAFETY: The context is the one that subscribe() made for this.
-    let playback = unsafe { &*context.cast::<Weak<MediaStreamPlayback>>() }.upgrade();
-    if let Some(playback) = playback {
-        playback.update_active_state();
-    }
 }
 
 unsafe extern "C" fn play_audio_source(context: *mut c_void, source: &RemoteLiveAudioSource) {

@@ -18,13 +18,9 @@ class MediaDevices final : public Bindings::RustInterfaceCell {
     WEB_RUST_INTERFACE(MediaDevices, media_devices)
 
 public:
-    HTML::Window& window() const;
-
     // Ends every live track whose device the document may no longer use: the microphone's, the camera's, or both. A
     // track of a display is held to no permission.
     void end_tracks_without_permission();
-    void track_was_cloned(MediaStreamTrack& clone);
-    void track_source_ended(MediaStreamTrack&);
     // getUserMedia() waits while the page lacks system focus, and the Window sees no event when that changes.
     void system_focus_changed();
 };

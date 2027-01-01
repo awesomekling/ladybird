@@ -42,12 +42,9 @@ using OnCameraOpened = void (*)(GC::Cell* opening, DeviceAccess, CameraVideoSour
 
 extern "C" {
 // Defined in Bindings/Rust/src/media_capture/media_devices.rs.
-HTML::Window* web_rust_media_devices_window(MediaDevices const*);
 void web_rust_media_devices_audio_device_list_changed(MediaDevices*);
 void web_rust_media_devices_camera_list_changed(MediaDevices*);
 void web_rust_media_devices_end_tracks_without_permission(MediaDevices*);
-void web_rust_media_devices_track_was_cloned(MediaDevices*, MediaStreamTrack* clone);
-void web_rust_media_devices_track_source_ended(MediaDevices*, MediaStreamTrack*);
 void web_rust_media_devices_system_focus_changed(MediaDevices*);
 
 // Called by Bindings/Rust/src/media_capture/media_devices.rs.
@@ -61,32 +58,14 @@ void web_media_devices_ensure_watching_cameras();
 bool web_media_devices_has_camera_list();
 bool web_media_devices_request_fresh_camera_list();
 void web_media_devices_for_each_device(Bindings::MediaDeviceKind, void* devices, OnDevice);
-void web_media_devices_tie_track(TrackMedia*, MediaDevices*, CaptureDeviceKind, FlatPtr platform_device_id);
-CaptureDeviceKind web_media_devices_capture_device_kind(TrackMedia const*);
-FlatPtr web_media_devices_platform_device_id(TrackMedia const*);
-void web_media_devices_start_audio_capture(TrackMedia*, GC::Cell* opening, OnMicrophoneOpened);
+void web_media_devices_start_audio_capture(TrackMedia*, HTML::Window*, FlatPtr platform_device_id, GC::Cell* opening, OnMicrophoneOpened);
 void web_media_devices_open_camera(HTML::Window*, FlatPtr platform_device_id, Camera::StreamRequest const*, GC::Cell* opening, OnCameraOpened);
 void web_media_devices_set_camera_source(TrackMedia*, CameraVideoSource*);
-}
-
-HTML::Window& MediaDevices::window() const
-{
-    return *web_rust_media_devices_window(this);
 }
 
 void MediaDevices::end_tracks_without_permission()
 {
     web_rust_media_devices_end_tracks_without_permission(this);
-}
-
-void MediaDevices::track_was_cloned(MediaStreamTrack& clone)
-{
-    web_rust_media_devices_track_was_cloned(this, &clone);
-}
-
-void MediaDevices::track_source_ended(MediaStreamTrack& track)
-{
-    web_rust_media_devices_track_source_ended(this, &track);
 }
 
 void MediaDevices::system_focus_changed()
@@ -185,26 +164,6 @@ void web_media_devices_for_each_device(Bindings::MediaDeviceKind kind, void* dev
     VERIFY_NOT_REACHED();
 }
 
-void web_media_devices_tie_track(TrackMedia* track_media, MediaDevices* media_devices, CaptureDeviceKind kind, FlatPtr platform_device_id)
-{
-    Optional<Utf16String> device_id;
-    if (platform_device_id != 0)
-        device_id = Utf16String::adopt_raw(platform_device_id);
-    track_media->set_media_devices(*media_devices, kind, move(device_id));
-}
-
-CaptureDeviceKind web_media_devices_capture_device_kind(TrackMedia const* track_media)
-{
-    return track_media->capture_device_kind().value();
-}
-
-FlatPtr web_media_devices_platform_device_id(TrackMedia const* track_media)
-{
-    if (auto device_id = track_media->device_id(); device_id.has_value())
-        return device_id.release_value().into_raw();
-    return 0;
-}
-
 static DeviceAccess device_access(ErrorOr<void> const& access)
 {
     if (!access.is_error())
@@ -216,11 +175,15 @@ static DeviceAccess device_access(ErrorOr<void> const& access)
     return DeviceAccess::Failed;
 }
 
-void web_media_devices_start_audio_capture(TrackMedia* track_media, GC::Cell* opening, OnMicrophoneOpened on_opened)
+void web_media_devices_start_audio_capture(TrackMedia* track_media, HTML::Window* window, FlatPtr platform_device_id, GC::Cell* opening, OnMicrophoneOpened on_opened)
 {
-    track_media->start_audio_capture(GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *opening }, on_opened), [](auto& opening, auto& on_opened, ErrorOr<void> access) {
-        on_opened(opening.ptr(), device_access(access));
-    }));
+    GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started;
+    if (opening) {
+        on_started = GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *opening }, on_opened), [](auto& opening, auto& on_opened, ErrorOr<void> access) {
+            on_opened(opening.ptr(), device_access(access));
+        });
+    }
+    track_media->start_audio_capture(window->page(), Utf16String::from_raw(platform_device_id).to_byte_string(), on_started);
 }
 
 void web_media_devices_open_camera(HTML::Window* window, FlatPtr platform_device_id, Camera::StreamRequest const* request, GC::Cell* opening, OnCameraOpened on_opened)

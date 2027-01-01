@@ -11,7 +11,6 @@
 #include <LibGC/WeakInlines.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/MediaCapture/EncodedVideoSource.h>
-#include <LibWeb/MediaCapture/MediaDevices.h>
 #include <LibWeb/MediaCapture/MediaStreamTrack.h>
 #include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/MediaCapture/VideoPictureSource.h>
@@ -23,6 +22,12 @@
 namespace Web::MediaCapture {
 
 GC_DEFINE_ALLOCATOR(TrackMedia);
+
+extern "C" {
+// Defined in Bindings/Rust/src/media_capture/media_devices.rs.
+void web_rust_media_devices_restart_audio_capture(MediaStreamTrack*);
+void web_rust_media_devices_track_source_ended(MediaStreamTrack*);
+}
 
 static constexpr size_t MAXIMUM_KEPT_VIDEO_FRAMES = 120;
 static constexpr size_t MAXIMUM_KEPT_VIDEO_BYTES = 8 * MiB;
@@ -132,39 +137,9 @@ void TrackMedia::leave_source()
         source->remove_track(*m_track);
 }
 
-void TrackMedia::run_ended_callbacks()
-{
-    // NB: A track ends only once, so its callbacks are let go of as they are called.
-    for (auto& [_, callback] : exchange(m_ended_callbacks, {}))
-        callback();
-}
-
-TrackMedia::EndedCallbackId TrackMedia::add_ended_callback(Function<void()> callback)
-{
-    auto id = m_next_ended_callback_id++;
-    m_ended_callbacks.set(id, move(callback));
-    return id;
-}
-
-void TrackMedia::remove_ended_callback(EndedCallbackId id)
-{
-    m_ended_callbacks.remove(id);
-}
-
 void TrackMedia::share_source_with_clone(TrackMedia& clone)
 {
     auto clone_is_live = clone.m_track->track_ready_state() == MediaStreamTrackState::Live;
-    clone.m_capture_device_kind = m_capture_device_kind;
-    clone.m_platform_device_id = m_platform_device_id;
-
-    // NB: The tracks of a microphone or a camera end when the permission is taken away, and those of a display when
-    //     their document unloads; the clone of such a track ends with it.
-    if (auto media_devices = m_media_devices.ptr()) {
-        media_devices->track_was_cloned(*clone.m_track);
-        clone.m_media_devices = m_media_devices;
-    }
-    if (clone_is_live && m_capture_device_kind == CaptureDeviceKind::Microphone)
-        clone.start_audio_capture();
     // NB: The clone shows the source's latest picture without waiting for a new one.
     if (clone_is_live && m_video_picture_source)
         clone.set_video_picture_source(*m_video_picture_source);
@@ -172,13 +147,6 @@ void TrackMedia::share_source_with_clone(TrackMedia& clone)
     //     sinks ask for as they are added.
     if (clone_is_live && m_encoded_video_source)
         clone.set_encoded_video_source(*m_encoded_video_source);
-}
-
-void TrackMedia::set_media_devices(MediaDevices& media_devices, CaptureDeviceKind capture_device_kind, Optional<Utf16String> platform_device_id)
-{
-    m_capture_device_kind = capture_device_kind;
-    m_platform_device_id = move(platform_device_id);
-    m_media_devices = media_devices;
 }
 
 NonnullRefPtr<AudioTrackSource> TrackMedia::audio_source()
@@ -383,30 +351,11 @@ void TrackMedia::stop_unwanted_video_encoders()
     });
 }
 
-void TrackMedia::start_audio_capture(GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started)
+void TrackMedia::start_audio_capture(Page& page, ByteString const& device_id, GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started)
 {
-    if (m_audio_capture_stream || m_audio_capture_start_pending)
-        return;
-
-    // A device-backed track is tied to the mediaDevices that made it, and captures for its window's page. Another realm
-    // can keep the track once that window is gone, as after its iframe is removed, and then it has no page to capture for.
-    auto media_devices = m_media_devices.ptr();
-    if (!media_devices) {
-        if (on_started)
-            on_started->function()(Error::from_errno(EIO));
-        else
-            m_track->stop();
-        return;
-    }
-
-    m_audio_capture_start_pending = true;
     auto capture_request_id = ++m_audio_capture_request_id;
 
-    ByteString device_id_string;
-    if (auto id = device_id(); id.has_value())
-        device_id_string = id->to_byte_string();
-
-    auto stream_promise = media_devices->window().page().client().create_audio_record_stream(device_id_string,
+    auto stream_promise = page.client().create_audio_record_stream(device_id,
         [fanout = m_audio_fanout](ReadonlyBytes data, Audio::SampleSpecification const& stream_specification, MonotonicTime captured_at) {
             // Runs on the audio backend's capture thread. Only the ref-counted fan-out is
             // captured here: the GC may reap this object while a callback is in flight, so the
@@ -431,7 +380,6 @@ void TrackMedia::start_audio_capture(GC::Ptr<GC::Function<void(ErrorOr<void>)>> 
         auto self = weak_self.ptr();
         if (!self || self->m_audio_capture_request_id != capture_request_id)
             return;
-        self->m_audio_capture_start_pending = false;
         if (self->m_track->track_ready_state() != MediaStreamTrackState::Live)
             return;
         self->m_audio_capture_stream = stream;
@@ -441,13 +389,13 @@ void TrackMedia::start_audio_capture(GC::Ptr<GC::Function<void(ErrorOr<void>)>> 
             if (!self || self->m_audio_capture_request_id != capture_request_id)
                 return;
             self->m_audio_capture_stream = nullptr;
-            self->start_audio_capture();
+            web_rust_media_devices_restart_audio_capture(self->m_track.ptr());
         };
         stream->on_capture_revoked = [weak_self = GC::Weak { *self }, capture_request_id] {
             auto self = weak_self.ptr();
             if (!self || self->m_audio_capture_request_id != capture_request_id)
                 return;
-            self->audio_source_ended();
+            web_rust_media_devices_track_source_ended(self->m_track.ptr());
         };
         if (on_started)
             on_started->function()({});
@@ -456,35 +404,23 @@ void TrackMedia::start_audio_capture(GC::Ptr<GC::Function<void(ErrorOr<void>)>> 
         auto self = weak_self.ptr();
         if (!self || self->m_audio_capture_request_id != capture_request_id)
             return;
-        self->m_audio_capture_start_pending = false;
         if (on_started) {
             on_started->function()(Error::copy(error));
             return;
         }
         // A device the track can't capture from again has permanently ended production of live samples.
-        self->audio_source_ended();
+        web_rust_media_devices_track_source_ended(self->m_track.ptr());
     });
-}
-
-void TrackMedia::audio_source_ended()
-{
-    if (auto media_devices = m_media_devices.ptr())
-        media_devices->track_source_ended(*m_track);
 }
 
 void TrackMedia::video_source_ended()
 {
     m_video_encoders.clear();
-    // A track that some MediaDevices made ends in a task, with its ended event; any other has nobody to tell.
-    if (auto media_devices = m_media_devices.ptr())
-        media_devices->track_source_ended(*m_track);
-    else
-        m_track->end();
+    web_rust_media_devices_track_source_ended(m_track.ptr());
 }
 
 void TrackMedia::stop_audio_capture()
 {
-    m_audio_capture_start_pending = false;
     ++m_audio_capture_request_id;
     m_audio_capture_stream = nullptr;
 }
@@ -507,7 +443,6 @@ void web_track_media_set_track(TrackMedia*, MediaStreamTrack*);
 void web_track_media_set_silenced(TrackMedia*, bool silenced);
 void web_track_media_notify_video_sinks_of_output_change(TrackMedia*);
 void web_track_media_leave_source(TrackMedia*);
-void web_track_media_run_ended_callbacks(TrackMedia*);
 void web_track_media_share_source_with_clone(TrackMedia*, TrackMedia* clone);
 
 TrackMedia* web_track_media_create()
@@ -535,11 +470,6 @@ void web_track_media_leave_source(TrackMedia* media)
     media->leave_source();
 }
 
-void web_track_media_run_ended_callbacks(TrackMedia* media)
-{
-    media->run_ended_callbacks();
-}
-
 void web_track_media_share_source_with_clone(TrackMedia* media, TrackMedia* clone)
 {
     media->share_source_with_clone(*clone);
@@ -562,8 +492,6 @@ struct RustCallbackContext : public RefCounted<RustCallbackContext> {
 extern "C" {
 
 // Called by Bindings/Rust/src/html/media_stream_playback.rs.
-u64 web_track_media_add_ended_callback(TrackMedia*, void* context, void (*callback)(void*), void (*destroy)(void*));
-void web_track_media_remove_ended_callback(TrackMedia*, u64 id);
 void web_track_media_request_video_key_frame(TrackMedia*);
 AudioTrackSource::Subscription* web_track_media_subscribe_to_audio_source(TrackMedia*, void* context, void (*on_subscribe)(void*, MediaClient::RustFFI::RemoteLiveAudioSource const*), void (*destroy)(void*));
 void web_audio_track_source_unsubscribe(AudioTrackSource::Subscription*);
@@ -572,18 +500,6 @@ void web_video_frame_sink_switch_off(VideoFrameSink*);
 void web_video_frame_sink_release(VideoFrameSink*);
 void web_track_media_add_video_sink(TrackMedia*, VideoFrameSink*);
 void web_track_media_remove_video_sink(TrackMedia*, VideoFrameSink*);
-
-u64 web_track_media_add_ended_callback(TrackMedia* media, void* context, void (*callback)(void*), void (*destroy)(void*))
-{
-    return media->add_ended_callback([context = adopt_ref(*new RustCallbackContext(context, destroy)), callback] {
-        callback(context->context);
-    });
-}
-
-void web_track_media_remove_ended_callback(TrackMedia* media, u64 id)
-{
-    media->remove_ended_callback(id);
-}
 
 void web_track_media_request_video_key_frame(TrackMedia* media)
 {

@@ -247,13 +247,6 @@ struct EncodedVideoFilePlayer final : public RefCounted<EncodedVideoFilePlayer> 
 
 }
 
-static bool can_deliver_audio_frames(MediaCapture::MediaStreamTrack& track, u32 sample_rate, size_t sample_count, u32 channels)
-{
-    if (!track.is_audio() || track.media().device_id().has_value() || Media::audio_sample_rate_is_outside_limits(sample_rate))
-        return false;
-    return channels != 0 && channels <= 2 && sample_count % channels == 0 && sample_count / channels <= sample_rate;
-}
-
 // Returns null where the media has no video track that can be read.
 static GC::Ptr<MediaCapture::MediaStreamTrack> create_encoded_video_track(ReadonlyBytes media, bool answers_key_frame_requests)
 {
@@ -1423,8 +1416,6 @@ void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSte
 
 void web_internals_deliver_audio_frames(MediaCapture::MediaStreamTrack& track, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
 {
-    if (!can_deliver_audio_frames(track, sample_rate, samples.size(), channels))
-        return;
     track.media().deliver_audio_frames(samples.data(), samples.size() / channels, static_cast<u8>(channels), sample_rate, MonotonicTime::now());
 }
 
@@ -1432,8 +1423,6 @@ void web_internals_deliver_audio_frames_while_main_thread_is_blocked(MediaCaptur
 {
     static constexpr u32 BLOCK_DURATION_MS = 10;
 
-    if (!can_deliver_audio_frames(track, sample_rate, samples.size(), channels))
-        return;
     auto producer = Threading::Thread::construct("Audio Producer"sv, [samples, fanout = track.media().audio_fanout(), sample_rate, channels] -> intptr_t {
         size_t const samples_per_block = sample_rate * BLOCK_DURATION_MS / 1000 * channels;
         for (size_t offset = 0; offset < samples.size(); offset += samples_per_block) {
