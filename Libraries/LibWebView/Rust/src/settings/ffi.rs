@@ -222,9 +222,6 @@ pub enum SettingsChange {
         name: FfiBytes,
         address: FfiBytes,
     },
-    RemoveProxy {
-        address: FfiBytes,
-    },
     ConfigVariable {
         id: ConfigVariableId,
         value: u64,
@@ -501,10 +498,6 @@ pub unsafe extern "C" fn webview_settings_change(settings: &mut Settings, change
                     None => values.proxies.push(added),
                 },
             )
-        }
-        SettingsChange::RemoveProxy { address } => {
-            let address = text(address);
-            settings.change(|values| values.proxies.retain(|proxy| proxy.address != address))
         }
         SettingsChange::ConfigVariable { id, value } => {
             let value = CONFIG_VARIABLES[id as usize].value_to_keep(value);

@@ -505,11 +505,6 @@ void Settings::add_proxy(SavedProxy const& proxy)
     change({ .tag = Tag::AddProxy, .add_proxy = { .name = ffi_bytes(proxy.name), .address = ffi_bytes(proxy.address) } });
 }
 
-void Settings::remove_proxy(String const& address)
-{
-    change({ .tag = Tag::RemoveProxy, .remove_proxy = { .address = ffi_bytes(address) } });
-}
-
 HTTP::DiskCacheSettings Settings::disk_cache_settings() const
 {
     return { .maximum_size = config_variable_as_integer<u64>(ConfigVariableID::MaximumDiskCacheSize) * MiB };

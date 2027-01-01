@@ -687,6 +687,7 @@ fn describe(action: SettingsPageAction) -> Value {
             ])
         }
         DetectDnsServer { server, port, asked } => json!(["detect", text(server), port, parse(asked)]),
+        AddProxy { name, address } => json!(["add-proxy", text(name), text(address)]),
         LoadPasskeys => json!("load-passkeys"),
         OpenNewTabPage => json!("open-new-tab-page"),
         RemovePasskey(id) => json!(["remove-passkey", text(id)]),

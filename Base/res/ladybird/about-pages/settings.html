@@ -172,6 +172,10 @@
                 margin-bottom: 20px;
             }
 
+            dialog .form-group select {
+                width: 100%;
+            }
+
             /* An icon button, filled under the pointer like the toolbar's buttons. */
             dialog .dialog-button {
                 display: flex;
@@ -283,6 +287,14 @@
             dialog .dialog-controls input,
             dialog .dialog-controls select {
                 flex-grow: 1;
+            }
+
+            #proxies-description {
+                margin: -4px 0 12px;
+            }
+
+            #proxy-remove {
+                margin-right: auto;
             }
 
             .crash-modes {
@@ -1602,6 +1614,22 @@
                     </div>
                 </div>
 
+                <h3 class="card-title">Proxies</h3>
+                <div class="card">
+                    <div class="card-body">
+                        <div class="card-group list-section">
+                            <div class="list-heading">
+                                <span>Your proxies</span>
+                                <button id="add-proxy" class="link-button">Add proxy…</button>
+                            </div>
+                            <p id="proxies-description" class="description">
+                                Browse through another computer with SSH, or through a proxy server.
+                            </p>
+                            <div id="proxies" class="boxed-list"></div>
+                        </div>
+                    </div>
+                </div>
+
                 <h3 class="card-title">Developer</h3>
                 <label class="search-container">
                     <svg
@@ -1646,6 +1674,42 @@
                     <button id="languages-add" class="primary-button" disabled>Add</button>
                 </div>
             </div>
+        </dialog>
+
+        <dialog id="proxy-dialog" aria-labelledby="proxy-dialog-title">
+            <form id="proxy-form" class="settings-form">
+                <div class="dialog-header">
+                    <h3 id="proxy-dialog-title" class="dialog-title"></h3>
+                    <button id="proxy-close" type="button" class="close-button dialog-button" aria-label="Close">
+                        &times;
+                    </button>
+                </div>
+                <div class="dialog-body" style="height: auto">
+                    <div class="form-group">
+                        <label for="proxy-name">Name</label>
+                        <input id="proxy-name" type="text" placeholder="Work computer" />
+                    </div>
+                    <div class="form-group">
+                        <label for="proxy-kind">Connect with</label>
+                        <select id="proxy-kind"></select>
+                    </div>
+                    <div class="form-group">
+                        <label id="proxy-server-label" for="proxy-server"></label>
+                        <input
+                            id="proxy-server"
+                            type="text"
+                            spellcheck="false"
+                            autocapitalize="off"
+                            aria-describedby="proxy-server-description"
+                        />
+                        <p id="proxy-server-description" class="description" role="status"></p>
+                    </div>
+                </div>
+                <div class="dialog-footer">
+                    <button id="proxy-remove" type="button" class="secondary-button">Remove</button>
+                    <button id="proxy-save" class="primary-button"></button>
+                </div>
+            </form>
         </dialog>
 
         <dialog id="search-dialog" closedby="any">
@@ -1817,6 +1881,7 @@
         <script src="resource://ladybird/about-pages/settings/feedback.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/languages.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/network.js" type="module"></script>
+        <script src="resource://ladybird/about-pages/settings/proxies.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/permissions.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/privacy.js" type="module"></script>
         <script src="resource://ladybird/about-pages/settings/search.js" type="module"></script>

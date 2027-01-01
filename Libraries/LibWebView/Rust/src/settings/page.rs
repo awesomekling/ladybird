@@ -152,6 +152,11 @@ pub enum SettingsPageAction {
         port: u16,
         asked: FfiBytes,
     },
+    /// Adds the proxy to the list, if the address is that of one, and tells the page whether it is.
+    AddProxy {
+        name: FfiBytes,
+        address: FfiBytes,
+    },
     LoadPasskeys,
     RemovePasskey(FfiBytes),
     /// Opens the new tab page in place of this one.
@@ -547,6 +552,20 @@ impl SettingsPage {
                 // NB: The page waits for an answer, so it gets one whatever happens.
                 _ => self.did_detect_dns_server(data.clone(), ""),
             },
+            "addProxy" => {
+                if let (Some(name), Some(address)) = (data.string("name"), data.string("address")) {
+                    let action = SettingsPageAction::AddProxy {
+                        name: self.lend(name),
+                        address: self.lend(address),
+                    };
+                    self.actions.push_back(action);
+                }
+            }
+            "removeProxy" => {
+                if let Some(address) = data.as_str() {
+                    self.did_change(settings.change(|values| values.proxies.retain(|proxy| proxy.address != address)));
+                }
+            }
             "estimateBrowsingDataSizes" | "clearBrowsingData" | "detectDNSServer" => {}
             _ => return false,
         }

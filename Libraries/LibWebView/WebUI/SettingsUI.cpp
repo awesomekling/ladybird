@@ -21,6 +21,7 @@
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/StringFFI.h>
+#include <LibWebView/TabProxy.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
@@ -231,6 +232,17 @@ void SettingsUI::perform_action(FFI::SettingsPageAction const& action)
     case Tag::DetectDnsServer: {
         auto const& request = action.detect_dns_server;
         detect_dns_server(string_view(request.server), request.port, string_view(request.asked));
+        break;
+    }
+    case Tag::AddProxy: {
+        SavedProxy proxy {
+            .name = MUST(String::from_utf8(string_view(action.add_proxy.name))),
+            .address = MUST(String::from_utf8(string_view(action.add_proxy.address))),
+        };
+        auto is_valid = TabProxy::is_valid_name(proxy.address);
+        if (is_valid)
+            Application::settings().add_proxy(proxy);
+        async_send_message("addProxyResult"sv, is_valid);
         break;
     }
     case Tag::LoadPasskeys:

@@ -307,7 +307,6 @@ public:
     String const& proxy_name(String const& address LIFETIME_BOUND) const;
     // Renames the proxy if there is one with the address.
     void add_proxy(SavedProxy const&);
-    void remove_proxy(String const& address);
 
     // Whether pages are translated with the platform's higher-quality models, rather than its faster ones.
     bool translation_prefers_higher_quality() const { return m_translation_prefers_higher_quality; }
