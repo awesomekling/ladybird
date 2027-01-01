@@ -30,6 +30,7 @@ use libjs_rust::api::{
     Object, PropertyKey, Realm, Strict, Throw, Trace, Utf16View, Value, Vm, can_be_held_weakly,
     compile_function_now as js_compile_function_now, functions_share_code as js_functions_share_code, wrappable_of,
 };
+use libmediaclient_rust::client::Client;
 use libscreencapture_rust::ipc_types::{
     ScreenCapture_BrowserPickerAnswerForTesting as BrowserPickerAnswer,
     ScreenCapture_DisplayCaptureDenial as DisplayCaptureDenial,
@@ -368,7 +369,6 @@ unsafe extern "C" {
     safe fn web_internals_audio_capture_is_pending() -> bool;
     safe fn web_internals_camera_capture_stream_count() -> u32;
     safe fn web_internals_audio_capture_stream_count() -> u64;
-    safe fn web_internals_disconnect_media_server();
     safe fn web_internals_disconnect_audio_server();
     /// Brings the layout of the document of the node and of the documents nested in it up to date.
     fn web_internals_update_layout_of_hosted_documents(node: *mut c_void);
@@ -3443,7 +3443,9 @@ impl Internals {
     }
 
     pub(crate) fn disconnect_media_server(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<()> {
-        web_internals_disconnect_media_server();
+        if let Ok(client) = Client::acquire() {
+            client.shutdown();
+        }
         Ok(())
     }
 

@@ -55,7 +55,6 @@
 #include <LibWeb/Layout/ForcedReadScope.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
@@ -729,12 +728,6 @@ u32 web_internals_camera_capture_stream_count()
 u64 web_internals_audio_capture_stream_count()
 {
     return Audio::ClientConnection::capture_stream_count_for_testing();
-}
-
-void web_internals_disconnect_media_server()
-{
-    if (auto client = MediaClient::Client::acquire(); !client.is_error())
-        client.value()->shutdown();
 }
 
 void web_internals_disconnect_audio_server()

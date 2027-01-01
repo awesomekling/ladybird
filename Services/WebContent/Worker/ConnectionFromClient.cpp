@@ -234,7 +234,7 @@ void ConnectionFromClient::set_up_agent_services()
     m_page_host->ensure_compositor_host();
     Web::IndexedDB::set_indexed_db_client(this);
 
-    MediaClient::Client::set_server_connector([this](auto client) {
+    MediaClient::set_server_connector([this](auto client) {
         async_request_media_server_connection(client);
     });
 
@@ -250,7 +250,7 @@ void ConnectionFromClient::shut_down_agent()
     if (Web::ResourceLoader::is_initialized())
         Web::ResourceLoader::the().finish_websockets();
     release_agent_state();
-    MediaClient::Client::set_server_connector(nullptr);
+    MediaClient::set_server_connector(nullptr);
     Web::Bindings::shut_down_agent();
     finish_shutdown();
 }

@@ -371,7 +371,7 @@ NEVER_INLINE NO_STACK_PROTECTOR static ErrorOr<ProcessState> initialize_process(
         .connection_to_frame_client = [webcontent_client] { return webcontent_client->compositor_process_connection(); },
     });
 
-    MediaClient::Client::set_server_connector([webcontent_client](auto client) {
+    MediaClient::set_server_connector([webcontent_client](auto client) {
         webcontent_client->async_request_media_server_connection(client);
     });
     // Microphones and the list of devices are reached through the AudioServer; this process never opens a device.
