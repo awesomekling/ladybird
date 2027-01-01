@@ -74,6 +74,7 @@ struct ClosedSessionTab {
     URL::URL active_url;
     Optional<WebView::SessionHistorySnapshot> history;
     bool pinned { false };
+    Optional<String> proxy {};
     // The tab's saved row, which stays in the database until a tab opened from it takes it over.
     Optional<SessionTabId> tab_id;
     size_t current_used_step_index { 0 };
@@ -137,6 +138,7 @@ struct RestoredSessionTab {
     SessionTabId tab_id { 0 };
     URL::URL url;
     bool pinned { false };
+    Optional<String> proxy {};
 };
 
 // A window that startup recovery kept open for the frontend to show, with its tabs in order.
@@ -182,6 +184,8 @@ public:
         URL::URL initial_url;
         Optional<i64> insertion_index;
         IsActive is_active { IsActive::No };
+        // The name of the proxy that the tab was given, if any.
+        Optional<String> proxy {};
     };
 
     struct TabStateUpdate {
@@ -235,6 +239,7 @@ public:
     void window_geometry_changed(SessionWindowId, SessionWindowGeometry);
     ErrorOr<SessionTabId> tab_opened(TabOpened, Optional<ReopenedTab> = {});
     void update_tab_state(TabStateUpdate);
+    ErrorOr<void> tab_proxy_changed(SessionTabId, Optional<String> proxy);
     ErrorOr<void> tab_closed(TabClosed);
     void tab_detached(SessionTabId);
     void tab_moved(TabMoved);
@@ -271,6 +276,8 @@ public:
         ExtensionRestore,
     };
     Vector<RecentlyClosedSessionUnit> recently_closed_units(size_t limit, ClosedUnitsFor = ClosedUnitsFor::Browser) const;
+    // The proxies of the tabs that take_closed_unit() is about to give back, in the same order.
+    Vector<Optional<String>> proxies_of_closed_unit(SessionWindowId) const;
     ErrorOr<Optional<ClosedSessionUnit>> take_closed_unit(SessionWindowId, Optional<WindowRestore> = {});
     ErrorOr<bool> forget_closed_unit(Optional<SessionWindowId> source_window_id, SessionWindowId unit_id, bool is_window);
     ErrorOr<void> remove_entries_accessed_since(UnixDateTime);
@@ -364,6 +371,7 @@ private:
         Optional<WebView::SessionHistorySnapshot> history;
         bool dirty { false };
         bool pinned { false };
+        Optional<String> proxy {};
     };
 
     struct OpenWindow {
@@ -381,6 +389,7 @@ private:
         // Transient mode captures the snapshot at demotion; persisted mode loads it on reopen.
         Optional<WebView::SessionHistorySnapshot> history;
         bool pinned { false };
+        Optional<String> proxy {};
         RefPtr<SavedSessionValues> extension_values {};
     };
 
@@ -415,6 +424,7 @@ private:
         SnapshotDisposition snapshot_disposition { SnapshotDisposition::Preserve };
         WebView::SessionHistorySnapshot const* snapshot { nullptr };
         bool pinned { false };
+        Optional<String> proxy {};
     };
 
     // Always the complete live-plus-pending order, so persisted units stay contiguous while failed
@@ -423,9 +433,18 @@ private:
         SessionWindowId id { 0 };
         Vector<SessionTabId> tabs_in_order;
         HashTable<SessionTabId> pinned_tabs;
+        HashMap<SessionTabId, String> proxies;
         i64 active_tab_index { 0 };
         i64 activation_sequence { 0 };
         Optional<SessionWindowGeometry> geometry;
+
+        void take_pin_and_proxy(SessionTabId tab_id, auto const& tab)
+        {
+            if (tab.pinned)
+                pinned_tabs.set(tab_id);
+            if (tab.proxy.has_value())
+                proxies.set(tab_id, *tab.proxy);
+        }
     };
 
     struct OpenTabWrite {
@@ -491,6 +510,7 @@ private:
         URL::URL url;
         size_t current_used_step_index { 0 };
         bool pinned { false };
+        Optional<String> proxy {};
     };
 
     struct RecoveredWindow {
@@ -592,6 +612,7 @@ private:
         Optional<size_t> tab_index(SessionTabId) const;
         size_t window_count() const { return m_windows.size(); }
 
+        bool set_tab_proxy(SessionTabId, Optional<String> proxy);
         void set_tab_state(SessionTabId, Optional<WebView::SessionHistorySnapshot>, URL::URL, bool dirty);
         bool set_tab_pinned(SessionTabId, bool pinned);
         void mark_tab_flushed(SessionTabId, size_t current_used_step_index);

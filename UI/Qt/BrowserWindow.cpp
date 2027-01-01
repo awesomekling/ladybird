@@ -1059,6 +1059,7 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
             .history = {},
             .discarded_tab_state_id = {},
             .first_load = {},
+            .proxy = restored.proxy,
         };
         auto* tab = new Tab(this, AK::move(deferred_tab));
         tab->set_pinned(restored.pinned);
@@ -1068,7 +1069,7 @@ Tab& BrowserWindow::create_restored_tab(RestoredSessionTab const& restored, int 
         return *tab;
     }
 
-    auto* tab = new Tab(this);
+    auto* tab = new Tab(this, {}, { .proxy = restored.proxy });
     // The tab already has a row, so initialize_tab() doesn't register a new one.
     tab->set_session_tab_id(restored.tab_id);
     tab->set_pinned(restored.pinned);
@@ -1148,8 +1149,11 @@ Optional<u64> BrowserWindow::restore_closed_session_for_extension(RecentlyClosed
     // Leave the entire entry available for a retry if even one of its views can't be created.
     Vector<NonnullOwnPtr<Tab>> prepared;
     prepared.ensure_capacity(closed.tab_count);
-    for (size_t i = 0; i < closed.tab_count; ++i) {
-        auto tab = make<Tab>(this, Optional<u64> {}, InitialTabState { .wait_for_window_report = true });
+    auto proxies = session().proxies_of_closed_unit(closed.id);
+    if (proxies.size() != closed.tab_count)
+        return {};
+    for (auto& proxy : proxies) {
+        auto tab = make<Tab>(this, Optional<u64> {}, InitialTabState { .wait_for_window_report = true, .proxy = AK::move(proxy) });
         if (!tab->view().view_id())
             return {};
         prepared.unchecked_append(AK::move(tab));
@@ -1296,6 +1300,7 @@ void BrowserWindow::initialize_tab(Tab* tab, Optional<SessionStore::ReopenedTab>
             .initial_url = reopened.has_value() ? reopened->active_url : (tab->is_loaded() && !tab->view().deferred_first_load().has_value() ? URL::URL {} : tab->url()),
             .insertion_index = insertion_index >= 0 ? Optional<i64> { insertion_index } : Optional<i64> {},
             .is_active = m_current_tab == tab ? SessionStore::IsActive::Yes : SessionStore::IsActive::No,
+            .proxy = tab->proxy(),
         };
         auto session_tab_id = session().tab_opened(AK::move(opened), AK::move(reopened));
         if (session_tab_id.is_error())

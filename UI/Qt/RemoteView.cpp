@@ -77,7 +77,7 @@ bool RemoteView::open_view(Hub::View::InitialState initial_state)
 {
     auto view = HubConnection::the().create_view({
         .is_private = initial_state.is_private,
-        .proxy = move(initial_state.proxy),
+        .proxy = initial_state.proxy,
         .device_pixel_ratio = initial_state.device_pixel_ratio,
         .maximum_frames_per_second = initial_state.maximum_frames_per_second,
         .display_id = initial_state.display_id,
@@ -95,6 +95,9 @@ bool RemoteView::open_view(Hub::View::InitialState initial_state)
     });
     m_view_id = view.view_id();
     m_state = view.take_state();
+    // NB: The session store asks for this before the view opens.
+    if (m_view_id == 0)
+        m_state.proxy = move(initial_state.proxy);
     return m_view_id != 0;
 }
 
@@ -863,6 +866,10 @@ void RemoteView::set_state(Hub::ViewState state)
     // so reopening the tab or restoring the session won't load the initial empty document.
     if (m_session_tab_id.has_value() && m_state.deferred_first_load.has_value() && !previous_state.deferred_first_load.has_value())
         Application::session_store(m_is_private).update_tab_state({ .tab_id = *m_session_tab_id, .history = {}, .url = *m_state.deferred_first_load });
+    if (m_session_tab_id.has_value() && m_state.proxy != previous_state.proxy) {
+        if (auto result = Application::session_store(m_is_private).tab_proxy_changed(*m_session_tab_id, m_state.proxy); result.is_error())
+            dbgln("Unable to save the proxy of a tab: {}", result.error());
+    }
     if (m_translate_action && m_state.is_translated != previous_state.is_translated)
         update_translation_icon();
     update_view_actions();

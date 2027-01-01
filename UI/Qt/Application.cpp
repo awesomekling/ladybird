@@ -2039,7 +2039,7 @@ Tab* Application::reopen_recently_closed_tab(BrowserWindow* target_window, Optio
         if (closed_tab.tab_id.has_value())
             reopened = SessionStore::ReopenedTab { .unit_id = unit.id, .tab_id = *closed_tab.tab_id, .active_url = closed_tab.active_url, .current_used_step_index = closed_tab.current_used_step_index };
         auto batch = window->batch_reports_to_hub();
-        auto& tab = window->create_new_tab(Web::HTML::ActivateTab::No, location, { .extension_values = move(closed_tab.extension_values) }, move(reopened));
+        auto& tab = window->create_new_tab(Web::HTML::ActivateTab::No, location, { .extension_values = move(closed_tab.extension_values), .proxy = move(closed_tab.proxy) }, move(reopened));
         window->tab_widget().prepare_hidden_tab_for(tab, closed_tab.active_url);
         if (next_insertion_index.has_value())
             ++*next_insertion_index;
