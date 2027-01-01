@@ -158,7 +158,7 @@ impl Queue {
                 "Unexpected Opus frame size",
             ));
         }
-        let mut converter = libmedia_rust::decoder_try_alloc!(FFmpegAudioConverter::try_create());
+        let mut converter = FFmpegAudioConverter::default();
 
         let mut frame = AudioBlock::default();
         frame.initialize_at_frame_index(format, 0, FRAME_SIZE);

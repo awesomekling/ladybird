@@ -88,8 +88,7 @@ static_assert(sizeof(void*) != 8 || (sizeof(AVChannelCustom) == 32 && offsetof(A
     F(av_channel_layout_uninit)             \
     F(av_sample_fmt_is_planar)              \
     F(av_get_planar_sample_fmt)             \
-    F(av_rescale_q)                         \
-    F(av_rescale_rnd)
+    F(av_rescale_q)
 
 // Audio is only ever converted through the bundled libswresample.
 #define FFMPEG_ENUMERATE_BUNDLED_FUNCTIONS(F) \

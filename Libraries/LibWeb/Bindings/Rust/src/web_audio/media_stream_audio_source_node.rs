@@ -92,7 +92,7 @@ impl RingFeeder {
         } else {
             ChannelMap::stereo()
         };
-        let mut converter = FFmpegAudioConverter::try_create().ok()?;
+        let mut converter = FFmpegAudioConverter::default();
         converter
             .set_output_sample_specification(SampleSpecification::new(sample_rate, channel_map))
             .ok()?;

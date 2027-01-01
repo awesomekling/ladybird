@@ -96,7 +96,7 @@ impl LiveAudioSource {
         if let Some(output) = outputs.iter_mut().find(|output| output.format == format) {
             output.playbacks.push(Rc::downgrade(&playback));
         } else {
-            let mut converter = FFmpegAudioConverter::try_create().ok()?;
+            let mut converter = FFmpegAudioConverter::default();
             converter.set_output_sample_specification(format).ok()?;
             outputs.push(Output {
                 format,

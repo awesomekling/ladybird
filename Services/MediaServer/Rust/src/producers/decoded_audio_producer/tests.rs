@@ -633,7 +633,7 @@ struct PushHoldingAudioConverter {
 impl PushHoldingAudioConverter {
     fn new(overlap: Arc<ConverterCallOverlap>) -> Self {
         Self {
-            inner: Box::new(FFmpegAudioConverter::try_create().unwrap()),
+            inner: Box::new(FFmpegAudioConverter::default()),
             overlap,
         }
     }

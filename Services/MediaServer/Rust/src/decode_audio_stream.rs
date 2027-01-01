@@ -178,7 +178,7 @@ pub fn decode_entire_audio_stream(
     let mut demuxer_track_reader = demuxer.create_context_for_track(&track)?;
 
     let mut sequence = AudioDecoderSequence::new();
-    let mut converter = libmedia_rust::decoder_try_alloc!(FFmpegAudioConverter::try_create());
+    let mut converter = FFmpegAudioConverter::default();
 
     let mut data = DecodedAudioData::default();
     let mut target_specification: Option<SampleSpecification> = None;

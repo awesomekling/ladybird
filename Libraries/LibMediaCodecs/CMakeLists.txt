@@ -14,13 +14,12 @@ set(SOURCES
     Color/CodingIndependentCodePoints.cpp
     Color/ColorMetadata.cpp
     DecoderFFI.cpp
-    FFmpeg/FFmpegAudioConverter.cpp
-    FFmpeg/FFmpegAudioConverterFFI.cpp
     FFmpeg/FFmpegAudioEncoder.cpp
     FFmpeg/FFmpegChannelLayout.cpp
     FFmpeg/FFmpegDecoderShim.cpp
     FFmpeg/FFmpegFunctions.cpp
     FFmpeg/FFmpegHelpers.cpp
+    FFmpeg/FFmpegResampler.cpp
     FFmpeg/FFmpegVideoEncoder.cpp
     FFmpeg/MallocTuning.cpp
     GpuDeviceFailure.cpp

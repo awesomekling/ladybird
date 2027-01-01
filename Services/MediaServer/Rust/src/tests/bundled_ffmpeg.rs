@@ -7,7 +7,8 @@
 use crate::decoders::decoder_registrations::audio_decoders;
 use crate::tests::read_test_file;
 use ak::time::Duration;
-use libaudio_rust::channel_map::ChannelMap;
+use libaudio_rust::channel_map::{Channel, ChannelMap};
+use libaudio_rust::limits::{MAX_AUDIO_SAMPLE_RATE, MIN_AUDIO_SAMPLE_RATE};
 use libaudio_rust::sample_specification::SampleSpecification;
 use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::audio_decoder::AudioDecoder;
@@ -211,7 +212,7 @@ fn the_audio_decoders_decode_into_blocks() {
 fn the_ffmpeg_audio_converter_converts_blocks_to_its_output_specification() {
     load_bundled_ffmpeg().unwrap();
 
-    let mut converter = FFmpegAudioConverter::try_create().unwrap();
+    let mut converter = FFmpegAudioConverter::default();
     let output_specification = SampleSpecification::new(24000, ChannelMap::mono());
     converter.set_output_sample_specification(output_specification).unwrap();
 
@@ -273,7 +274,7 @@ fn resampling_contiguous_packets_preserves_contiguous_output() {
         &[],
     )
     .unwrap();
-    let mut converter = FFmpegAudioConverter::try_create().unwrap();
+    let mut converter = FFmpegAudioConverter::default();
     converter
         .set_output_sample_specification(SampleSpecification::new(48000, ChannelMap::mono()))
         .unwrap();
@@ -298,4 +299,161 @@ fn resampling_contiguous_packets_preserves_contiguous_output() {
     converter.signal_end_of_stream();
     assert_eq!(read_output(&mut converter), DecoderErrorCategory::EndOfStream);
     assert_eq!(next_frame, 160 * 1024);
+}
+
+#[test]
+fn the_ffmpeg_audio_converter_refuses_sample_rates_outside_the_limits() {
+    load_bundled_ffmpeg().unwrap();
+    for (sample_rate, is_accepted) in [
+        (MIN_AUDIO_SAMPLE_RATE, true),
+        (MAX_AUDIO_SAMPLE_RATE, true),
+        (1, false),
+        (MAX_AUDIO_SAMPLE_RATE + 1, false),
+    ] {
+        let specification = SampleSpecification::new(sample_rate, ChannelMap::stereo());
+        let mut converter = FFmpegAudioConverter::default();
+        assert_eq!(
+            converter.set_output_sample_specification(specification).is_ok(),
+            is_accepted
+        );
+
+        let mut converter = FFmpegAudioConverter::default();
+        converter
+            .set_output_sample_specification(SampleSpecification::new(48000, ChannelMap::stereo()))
+            .unwrap();
+        let mut block = AudioBlock::default();
+        block.initialize_at_frame_index(specification, 0, 1024);
+        assert_eq!(converter.push_block(&block).is_ok(), is_accepted);
+    }
+}
+
+const REMIXED_FRAME_COUNT: usize = 128;
+
+fn level_of_channel(channel: usize) -> f32 {
+    0.125 * (channel + 1) as f32
+}
+
+// Converts a block whose channels each hold a level of their own, and returns the level of each channel that comes out.
+fn remixed_levels(converter: &mut FFmpegAudioConverter, input_map: ChannelMap, output_map: ChannelMap) -> Vec<f32> {
+    converter
+        .set_output_sample_specification(SampleSpecification::new(48000, output_map))
+        .unwrap();
+    let mut block = AudioBlock::default();
+    block.initialize_at_frame_index(SampleSpecification::new(48000, input_map), 0, REMIXED_FRAME_COUNT);
+    for (channel, samples) in block.all_channel_data_mut().enumerate() {
+        samples.fill(level_of_channel(channel));
+    }
+    converter.push_block(&block).unwrap();
+
+    let mut converted = AudioBlock::default();
+    converter.retrieve_block(&mut converted).unwrap();
+    assert_eq!(*converted.sample_specification().channel_map(), output_map);
+    assert_eq!(converted.frame_count(), REMIXED_FRAME_COUNT);
+    (0..usize::from(converted.channel_count()))
+        .map(|channel| {
+            let samples = converted.channel_data(channel);
+            assert!(samples.iter().all(|sample| (sample - samples[0]).abs() < 1e-6));
+            samples[0]
+        })
+        .collect()
+}
+
+fn assert_same_levels(levels: &[f32], expected: &[f32]) {
+    assert_eq!(levels.len(), expected.len());
+    for (level, expected) in levels.iter().zip(expected) {
+        assert!((level - expected).abs() < 1e-6, "{levels:?} is not {expected:?}");
+    }
+}
+
+fn channels_in_no_known_position(channel_count: usize) -> ChannelMap {
+    ChannelMap::from_slice(&vec![Channel::Unknown; channel_count])
+}
+
+#[test]
+fn stereo_converts_into_a_layout_with_top_side_speakers() {
+    load_bundled_ffmpeg().unwrap();
+    let layout_with_top_side_speakers = ChannelMap::new([
+        Channel::FrontLeft,
+        Channel::FrontRight,
+        Channel::FrontCenter,
+        Channel::LowFrequency,
+        Channel::BackLeft,
+        Channel::BackRight,
+        Channel::TopSideLeft,
+        Channel::TopSideRight,
+    ]);
+    let levels = remixed_levels(
+        &mut FFmpegAudioConverter::default(),
+        ChannelMap::stereo(),
+        layout_with_top_side_speakers,
+    );
+    assert_same_levels(
+        &levels,
+        &[level_of_channel(0), level_of_channel(1), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    );
+}
+
+#[test]
+fn a_layout_libswresample_cant_remix_converts_as_the_default_layout_for_its_channel_count() {
+    load_bundled_ffmpeg().unwrap();
+    let remix = |input_map, output_map| remixed_levels(&mut FFmpegAudioConverter::default(), input_map, output_map);
+    let one_back_speaker = ChannelMap::new([
+        Channel::FrontLeft,
+        Channel::FrontRight,
+        Channel::FrontCenter,
+        Channel::LowFrequency,
+        Channel::BackLeft,
+    ]);
+    let partly_known = ChannelMap::new([Channel::FrontLeft, Channel::FrontRight, Channel::Unknown]);
+    for input_map in [
+        one_back_speaker,
+        partly_known,
+        ChannelMap::new([Channel::BackLeft, Channel::BackRight]),
+        ChannelMap::new([Channel::SideLeft, Channel::SideRight]),
+        ChannelMap::new([Channel::FrontLeft, Channel::FrontCenter]),
+        channels_in_no_known_position(3),
+        channels_in_no_known_position(5),
+        channels_in_no_known_position(7),
+    ] {
+        let default_map = ChannelMap::default_for_channel_count(input_map.channel_count().into()).unwrap();
+        for output_map in [ChannelMap::stereo(), ChannelMap::surround_5_1()] {
+            assert_same_levels(&remix(input_map, output_map), &remix(default_map, output_map));
+        }
+    }
+    assert_same_levels(
+        &remix(ChannelMap::stereo(), partly_known),
+        &remix(ChannelMap::stereo(), ChannelMap::surround_3_0()),
+    );
+}
+
+#[test]
+fn channels_in_no_known_position_beyond_eight_convert_by_channel_index() {
+    load_bundled_ffmpeg().unwrap();
+    for channel_count in [9, ChannelMap::capacity()] {
+        let unknown = channels_in_no_known_position(channel_count);
+        for (input_map, output_map) in [
+            (unknown, ChannelMap::stereo()),
+            (unknown, ChannelMap::surround_5_1()),
+            (ChannelMap::stereo(), unknown),
+        ] {
+            let expected: Vec<_> = (0..output_map.channel_count())
+                .map(|channel| {
+                    if channel < input_map.channel_count() {
+                        level_of_channel(channel.into())
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            let mut converter = FFmpegAudioConverter::default();
+            assert_same_levels(&remixed_levels(&mut converter, input_map, output_map), &expected);
+
+            // The conversion after it is one by position again.
+            let (surround, stereo) = (ChannelMap::surround_5_1(), ChannelMap::stereo());
+            assert_same_levels(
+                &remixed_levels(&mut converter, surround, stereo),
+                &remixed_levels(&mut FFmpegAudioConverter::default(), surround, stereo),
+            );
+        }
+    }
 }

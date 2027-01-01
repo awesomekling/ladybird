@@ -122,7 +122,7 @@ impl DecodedAudioProducer {
         track: &Track,
         auto_suspend_idle_timeout: Duration,
     ) -> DecoderErrorOr<Arc<DecodedAudioProducer>> {
-        let converter = libmedia_rust::decoder_try_alloc!(FFmpegAudioConverter::try_create());
+        let converter = FFmpegAudioConverter::default();
         Self::try_create_with_converter(
             main_thread_event_loop,
             demuxer,
