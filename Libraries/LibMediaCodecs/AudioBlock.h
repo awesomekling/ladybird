@@ -44,10 +44,6 @@ public:
     {
         return channel_data(channel)[frame];
     }
-    void set_sample(size_t channel, size_t frame, float sample)
-    {
-        channel_data(channel)[frame] = sample;
-    }
 
     void clear()
     {
