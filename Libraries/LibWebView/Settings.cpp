@@ -78,7 +78,7 @@ Settings::Settings(FFI::Settings* settings)
     : m_settings(settings)
 {
     FFI::SettingsChanges everything {};
-    everything.languages = everything.content = everything.search_engine = everything.autoplay = everything.dns = everything.content_blockers = true;
+    everything.languages = everything.proxies = everything.content = everything.search_engine = everything.autoplay = everything.dns = everything.content_blockers = true;
     read(everything);
 }
 
@@ -196,6 +196,11 @@ void Settings::take_values(FFI::SettingsValues const& values, FFI::SettingsChang
     // NB: What did not change stays in place for those who hold on to it.
     if (changes.languages)
         m_languages = to_strings(values.languages, values.language_count);
+    if (changes.proxies) {
+        m_proxies.clear();
+        for (auto const& proxy : ReadonlySpan<FFI::FfiSavedProxy> { values.proxies, values.proxy_count })
+            m_proxies.append({ .name = to_string(proxy.name), .address = to_string(proxy.address) });
+    }
     if (changes.content) {
         m_content_settings = {};
         m_content_settings.default_zoom_level_factor = values.default_zoom_level_factor;
@@ -486,6 +491,25 @@ void Settings::remove_autoplay_site_filter(String const& site)
     change({ .tag = Tag::RemoveAutoplaySite, .remove_autoplay_site = { .site = ffi_bytes(site) } });
 }
 
+String const& Settings::proxy_name(String const& address) const
+{
+    for (auto const& proxy : m_proxies) {
+        if (proxy.address == address)
+            return proxy.name;
+    }
+    return address;
+}
+
+void Settings::add_proxy(SavedProxy const& proxy)
+{
+    change({ .tag = Tag::AddProxy, .add_proxy = { .name = ffi_bytes(proxy.name), .address = ffi_bytes(proxy.address) } });
+}
+
+void Settings::remove_proxy(String const& address)
+{
+    change({ .tag = Tag::RemoveProxy, .remove_proxy = { .address = ffi_bytes(address) } });
+}
+
 HTTP::DiskCacheSettings Settings::disk_cache_settings() const
 {
     return { .maximum_size = config_variable_as_integer<u64>(ConfigVariableID::MaximumDiskCacheSize) * MiB };
@@ -580,6 +604,8 @@ void SettingsObserver::settings_changed(FFI::SettingsChanges const& changes)
         restore_previous_session_changed();
     if (changes.languages)
         languages_changed();
+    if (changes.proxies)
+        proxies_changed();
     if (changes.appearance)
         appearance_changed();
     if (changes.content)

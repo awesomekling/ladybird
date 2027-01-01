@@ -1718,7 +1718,7 @@ void ViewImplementation::tab_proxy_did_fail(Badge<TabProxy>, String const& messa
     // NB: The tab keeps the proxy, which goes on trying to connect, and the page that is shown stays.
     if (!exchange(m_loads_page_once_proxy_connects, false))
         return;
-    auto name = m_tab_proxy->name();
+    auto name = Application::settings().proxy_name(m_tab_proxy->name());
     Application::the().show_notice(MUST(String::formatted("Can’t connect to {}", name)), message);
 }
 

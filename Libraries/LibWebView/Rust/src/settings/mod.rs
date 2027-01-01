@@ -222,6 +222,13 @@ pub enum AutoplayPolicy {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct SavedProxy {
+    /// What the user calls the proxy.
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct SearchEngine {
     pub name: String,
     pub query_url: String,
@@ -303,6 +310,8 @@ pub struct Values {
     pub new_tab_page_url: String,
     pub restore_previous_session: bool,
     pub languages: Vec<String>,
+    /// The proxies that the user can choose for a tab.
+    pub proxies: Vec<SavedProxy>,
     pub translation_prefers_higher_quality: bool,
     pub appearance: Appearance,
     pub default_zoom_level_factor: f64,
@@ -356,6 +365,7 @@ impl Values {
             new_tab_page_url: DEFAULT_NEW_TAB_PAGE_URL.to_owned(),
             restore_previous_session: false,
             languages: default_languages(),
+            proxies: Vec::new(),
             translation_prefers_higher_quality: false,
             appearance: Appearance::default(),
             default_zoom_level_factor: 1.0,
@@ -509,6 +519,7 @@ pub struct SettingsChanges {
     pub new_tab_page_url: bool,
     pub restore_previous_session: bool,
     pub languages: bool,
+    pub proxies: bool,
     pub appearance: bool,
     pub content: bool,
     pub tabs: bool,
@@ -809,6 +820,7 @@ impl SettingsChanges {
             new_tab_page_url: changed("newTabPageURL"),
             restore_previous_session: changed("restorePreviousSession"),
             languages: changed("languages"),
+            proxies: changed("proxies"),
             appearance: changed("appearance"),
             content: changed("content"),
             tabs: changed("tabs"),

@@ -144,6 +144,12 @@ struct TabSettings {
     bool keep_spare_web_content_process { false };
 };
 
+// A proxy that the user can choose for a tab. See TabProxy for what the address can be.
+struct SavedProxy {
+    String name;
+    String address;
+};
+
 struct SearchEngineSettings {
     Optional<SearchEngine> engine;
     bool suggestions { false };
@@ -216,6 +222,7 @@ public:
     virtual void new_tab_page_url_changed() { }
     virtual void restore_previous_session_changed() { }
     virtual void languages_changed() { }
+    virtual void proxies_changed() { }
     virtual void appearance_changed() { }
     virtual void content_settings_changed() { }
     virtual void tab_settings_changed() { }
@@ -294,6 +301,13 @@ public:
     bool restore_previous_session() const { return m_restore_previous_session; }
 
     Vector<String> const& languages() const { return m_languages; }
+
+    Vector<SavedProxy> const& proxies() const { return m_proxies; }
+    // What the user calls the proxy, or its address if it is not in the list.
+    String const& proxy_name(String const& address LIFETIME_BOUND) const;
+    // Renames the proxy if there is one with the address.
+    void add_proxy(SavedProxy const&);
+    void remove_proxy(String const& address);
 
     // Whether pages are translated with the platform's higher-quality models, rather than its faster ones.
     bool translation_prefers_higher_quality() const { return m_translation_prefers_higher_quality; }
@@ -395,6 +409,7 @@ private:
     URL::URL m_new_tab_page_url;
     bool m_restore_previous_session { false };
     Vector<String> m_languages;
+    Vector<SavedProxy> m_proxies;
     bool m_translation_prefers_higher_quality { false };
     Appearance m_appearance;
     ContentSettings m_content_settings;

@@ -13,9 +13,9 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Appearance, AutoplayPolicy, BrowsingBehavior, CONFIG_VARIABLES, ColorTheme, ContentBlockerList, DevToolsSide,
-    DnsServer, DnsTransport, DraggedSize, HorizontalTabMinWidthPreset, SearchEngine, ShowBookmarksBar, TabProcesses,
-    TabSettings, ThemePreference, Values, VerticalTabsPosition, WindowSettings, canonical_content_blocking_host,
-    default_languages, is_locale_available, parse_http_url, parse_url,
+    DnsServer, DnsTransport, DraggedSize, HorizontalTabMinWidthPreset, SavedProxy, SearchEngine, ShowBookmarksBar,
+    TabProcesses, TabSettings, ThemePreference, Values, VerticalTabsPosition, WindowSettings,
+    canonical_content_blocking_host, default_languages, is_locale_available, parse_http_url, parse_url,
 };
 use crate::permissions::PermissionName;
 
@@ -270,6 +270,24 @@ impl DnsServer {
     }
 }
 
+impl SavedProxy {
+    fn from_json(json: &Value) -> Option<Self> {
+        Some(Self {
+            name: json.string("name")?.to_owned(),
+            address: json.string("address")?.to_owned(),
+        })
+    }
+
+    fn to_json(&self) -> Value {
+        json!({ "name": self.name, "address": self.address })
+    }
+}
+
+fn proxies_from_json(json: &Value) -> Vec<SavedProxy> {
+    let proxies = json.as_array().into_iter().flatten();
+    proxies.filter_map(SavedProxy::from_json).collect()
+}
+
 /// The user's languages that there is a locale for, or the default ones if there is none.
 pub fn languages_from_json(json: &Value) -> Vec<String> {
     let languages: Vec<_> = json
@@ -348,6 +366,7 @@ impl Values {
         }
         set(&mut self.restore_previous_session, json.bool("restorePreviousSession"));
         set(&mut self.languages, json.get("languages").map(languages_from_json));
+        set(&mut self.proxies, json.get("proxies").map(proxies_from_json));
         set(
             &mut self.translation_prefers_higher_quality,
             json.bool("translationPrefersHigherQuality"),
@@ -498,6 +517,7 @@ impl Values {
             insert("devtoolsWindow", self.devtools_window.to_json());
         }
         insert("languages", json!(self.languages));
+        insert("proxies", self.proxies.iter().map(SavedProxy::to_json).collect());
         insert(
             "translationPrefersHigherQuality",
             self.translation_prefers_higher_quality.into(),
