@@ -191,7 +191,9 @@ Optional<Proxy const&> ProxyConfiguration::proxy_for(URL::URL const& url) const
 
     if (!proxy || !proxy->has_value() || !url.host().has_value())
         return {};
-    if (url.host()->is_loopback_or_localhost() || is_excluded(url.serialized_host()))
+    // As in Chromium, this entry sends the hosts to the proxy that otherwise never go there.
+    auto proxies_loopback = m_no_proxy.contains_slow("<-loopback>"sv);
+    if ((!proxies_loopback && url.host()->is_loopback_or_localhost()) || is_excluded(url.serialized_host()))
         return {};
     return **proxy;
 }

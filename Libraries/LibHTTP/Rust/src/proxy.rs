@@ -148,7 +148,9 @@ impl ProxyConfiguration {
         };
         let proxy = proxy.as_ref()?;
         let host = host?;
-        if is_loopback(host) || self.is_excluded(host) {
+        // This entry sends the hosts to the proxy that otherwise never go there.
+        let proxies_loopback = self.no_proxy.iter().any(|entry| entry == b"<-loopback>");
+        if (!proxies_loopback && is_loopback(host)) || self.is_excluded(host) {
             return None;
         }
         Some(proxy)
@@ -317,6 +319,11 @@ mod tests {
             "0.0.0.0",
             "[::2]",
         ] {
+            assert!(configuration.proxy_for("http", Some(host)).is_some(), "{host}");
+        }
+
+        let configuration = self::configuration(&["<-loopback>"]);
+        for host in ["localhost", "127.0.0.1", "[::1]"] {
             assert!(configuration.proxy_for("http", Some(host)).is_some(), "{host}");
         }
     }

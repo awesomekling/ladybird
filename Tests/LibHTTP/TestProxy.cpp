@@ -131,4 +131,8 @@ TEST_CASE(loopback_hosts_use_no_proxy)
         EXPECT(!is_proxied(string));
     for (auto string : { "http://notlocalhost/"sv, "http://localhost.example/"sv, "http://126.0.0.1/"sv, "http://0.0.0.0/"sv, "http://[::2]/"sv })
         EXPECT(is_proxied(string));
+
+    configuration = configuration_from({ { "all_proxy"sv, "http://proxy"sv }, { "no_proxy"sv, "<-loopback>"sv } });
+    for (auto string : { "http://localhost/"sv, "ws://127.0.0.1/"sv, "http://[::1]/"sv })
+        EXPECT(is_proxied(string));
 }
