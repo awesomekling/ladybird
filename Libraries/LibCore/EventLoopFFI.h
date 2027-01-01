@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/Function.h>
 #include <AK/Types.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Export.h>
@@ -35,4 +36,11 @@ CORE_API bool ladybird_core_event_loop_post_after(Core::WeakEventLoopReference*,
 CORE_API Core::EventLoop* ladybird_core_event_loop_create_for_current_thread();
 CORE_API void ladybird_core_event_loop_destroy(Core::EventLoop*);
 CORE_API size_t ladybird_core_event_loop_pump(Core::EventLoop*);
+}
+
+namespace Core {
+
+// The task as a function that runs it, and that destroys its context when it goes.
+CORE_API Function<void()> function_from_rust(LadybirdCoreEventLoopTask);
+
 }

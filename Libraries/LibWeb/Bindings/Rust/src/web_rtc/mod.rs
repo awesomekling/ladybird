@@ -50,3 +50,4 @@ pub(crate) mod s_frame_encrypter_stream;
 pub(crate) mod s_frame_transform_error_event;
 mod sent_frame_clock;
 mod transformed_audio;
+pub(crate) mod worker_transforms;

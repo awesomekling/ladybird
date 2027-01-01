@@ -8,7 +8,6 @@
 #include <LibWeb/Compositor/RenderClock.h>
 #include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
-#include <LibWeb/WebRTC/TransformedAudioSink.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
 #include <WebContent/Worker/DedicatedWorkerThreadLink.h>
 
@@ -130,44 +129,10 @@ void DedicatedWorkerThreadLink::report_death_to_owner()
     });
 }
 
-void DedicatedWorkerThreadLink::rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record)
+void DedicatedWorkerThreadLink::post_task(WaitsForScript waits_for_script, Function<void()> task)
 {
-    post_to_worker([transform_id, options_record = move(options_record)](ConnectionFromClient& connection) mutable {
-        connection.rtc_transform_init(transform_id, move(options_record));
-    });
-}
-
-void DedicatedWorkerThreadLink::rtc_transform_teardown(u64 transform_id)
-{
-    post_to_worker([transform_id](ConnectionFromClient& connection) {
-        connection.rtc_transform_teardown(transform_id);
-    });
-}
-
-void DedicatedWorkerThreadLink::rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame frame)
-{
-    post_to_worker([transform_id, frame = move(frame)](ConnectionFromClient& connection) mutable {
-        connection.rtc_transform_encoded_frame(transform_id, move(frame));
-    });
-}
-
-void DedicatedWorkerThreadLink::rtc_transform_give_audio_to(u64 transform_id, NonnullRefPtr<Web::WebRTC::TransformedAudioSink> sink)
-{
-    post_to_worker([transform_id, sink = move(sink)](ConnectionFromClient& connection) {
-        connection.rtc_transform_give_audio_to(transform_id, sink);
-    });
-}
-
-void DedicatedWorkerThreadLink::did_write_rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame frame)
-{
-    if (!m_worker_connection)
-        return;
-    if (auto sink = m_worker_connection->audio_sink_of_rtc_transform(transform_id)) {
-        sink->take_transformed_frame(transform_id, frame);
-        return;
-    }
-    post_to_owner([owner_token = m_owner_token, transform_id, frame = move(frame)]() mutable {
-        Web::HTML::WorkerAgentParent::did_write_rtc_transform_encoded_frame(owner_token, transform_id, move(frame));
+    post_to_worker([waits_for_script, task = move(task)](ConnectionFromClient& connection) mutable {
+        connection.run_task_in_global_scope(waits_for_script, move(task));
     });
 }
 

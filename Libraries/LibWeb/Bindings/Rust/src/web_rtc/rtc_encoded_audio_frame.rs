@@ -9,7 +9,7 @@
 use ak::Utf16String;
 use libjs_rust::api::{ArrayBuffer, ArrayBufferShared, Gc, Object, Realm, RecordedCell, Trace, Value, Vm};
 
-use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
@@ -17,7 +17,6 @@ use crate::web_rtc::rtc_encoded_video_frame::{
     FrameData, RTCEncodedFrameMetadata, clone_frame_data, frame_data_bytes, frame_data_for_world_of_call,
     override_present_field,
 };
-use crate::web_rtc::rtc_rtp_script_transformer::RTCRtpScriptTransformer;
 
 // https://w3c.github.io/webrtc-encoded-transform/#dictdef-rtcencodedaudioframemetadata
 #[derive(Clone, Default)]
@@ -78,6 +77,19 @@ impl RTCEncodedAudioFrame {
     pub(crate) fn set_data(&self, _: &BrandedCallContext<'_>, value: Gc<ArrayBuffer>) -> WebIdlResult<()> {
         self.data.set(FrameData::new(value));
         Ok(())
+    }
+
+    /// The fields of the RTP packet of the frame as it leaves a script transform, which are zero where its metadata has none,
+    /// and the bytes of its data.
+    pub(super) fn packet_and_payload(&self) -> (RTCEncodedAudioFramePacket, Vec<u8>) {
+        let metadata = &self.metadata;
+        let packet = RTCEncodedAudioFramePacket {
+            ssrc: metadata.parent.synchronization_source.unwrap_or(0),
+            payload_type: metadata.parent.payload_type.unwrap_or(0),
+            rtp_timestamp: metadata.parent.rtp_timestamp.unwrap_or(0),
+            sequence_number: metadata.sequence_number.unwrap_or(0).cast_unsigned(),
+        };
+        (packet, frame_data_bytes(self.data.get().buffer()))
     }
 
     pub(crate) fn get_metadata(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<RTCEncodedAudioFrameMetadata> {
@@ -215,10 +227,9 @@ impl Serializable for RTCEncodedAudioFrame {
     }
 }
 
-/// What a frame on its way through a script transform carries besides its data, as WebRTC/RTCEncodedAudioFrame.h
-/// has it: the fields of an RTP packet.
-#[repr(C)]
-pub struct RTCEncodedAudioFramePacket {
+/// What a frame on its way through a script transform carries besides its data: the fields of an RTP packet.
+#[derive(Clone, Copy)]
+pub(crate) struct RTCEncodedAudioFramePacket {
     pub(crate) ssrc: u32,
     pub(crate) payload_type: u8,
     pub(crate) rtp_timestamp: u32,
@@ -230,10 +241,10 @@ pub struct RTCEncodedAudioFramePacket {
 pub(crate) fn create_frame(
     vm: &Vm,
     realm: Gc<Realm>,
-    payload: ak::Span<'_, u8>,
+    payload: &[u8],
     packet: &RTCEncodedAudioFramePacket,
 ) -> Ref<RTCEncodedAudioFrame> {
-    let data = ArrayBuffer::create_from_bytes(vm, realm, payload.as_slice(), ArrayBufferShared::No);
+    let data = ArrayBuffer::create_from_bytes(vm, realm, payload, ArrayBufferShared::No);
     let metadata = RTCEncodedAudioFrameMetadata {
         parent: RTCEncodedFrameMetadata {
             synchronization_source: Some(packet.ssrc),
@@ -260,37 +271,4 @@ pub(crate) fn create_frame_of_bytes(vm: &Vm, realm: Gc<Realm>, bytes: &[u8]) -> 
         data: RecordedCell::new(FrameData::new(data)),
         metadata: RTCEncodedAudioFrameMetadata::default(),
     })
-}
-
-/// Enqueues a new RTCEncodedAudioFrame of the payload of an RTP packet, whose data is a new ArrayBuffer of the bytes in
-/// the realm of the transformer, into the readable of the transformer, as the frame enters a script transform. Returns
-/// whether that did not throw.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_encoded_audio_frame_enqueue(
-    transformer: &InterfaceCell,
-    payload: ak::Span<'_, u8>,
-    packet: &RTCEncodedAudioFramePacket,
-) -> bool {
-    let vm = transformer.vm();
-    let transformer = transformer.implementation::<RTCRtpScriptTransformer>();
-    transformer.enqueue_encoded_frame(vm, create_frame(vm, transformer.realm(), payload, packet))
-}
-
-/// The fields of the RTP packet of the RTCEncodedAudioFrame as it leaves a script transform, which are zero where its
-/// metadata has none, and the bytes of its data, which stay valid until script runs or the garbage collector does.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_encoded_audio_frame_packet(
-    frame: &InterfaceCell,
-    packet: &mut RTCEncodedAudioFramePacket,
-    data: &mut ak::Span<'static, u8>,
-) {
-    let frame = frame.implementation::<RTCEncodedAudioFrame>();
-    let metadata = &frame.metadata;
-    *packet = RTCEncodedAudioFramePacket {
-        ssrc: metadata.parent.synchronization_source.unwrap_or(0),
-        payload_type: metadata.parent.payload_type.unwrap_or(0),
-        rtp_timestamp: metadata.parent.rtp_timestamp.unwrap_or(0),
-        sequence_number: metadata.sequence_number.unwrap_or(0).cast_unsigned(),
-    };
-    *data = frame_data_bytes(frame.data.get().buffer());
 }

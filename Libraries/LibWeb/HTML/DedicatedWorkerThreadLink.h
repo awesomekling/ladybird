@@ -7,11 +7,9 @@
 #pragma once
 
 #include <AK/AtomicRefCounted.h>
-#include <AK/ByteBuffer.h>
+#include <AK/Function.h>
 #include <AK/NonnullRefPtr.h>
 #include <LibWeb/Forward.h>
-#include <LibWeb/WebRTC/EncodedFrame.h>
-#include <LibWebCommon/HTML/SerializationRecords.h>
 
 namespace Web::HTML {
 
@@ -21,12 +19,14 @@ public:
 
     virtual void terminate() = 0;
 
-    virtual void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record) = 0;
-    virtual void rtc_transform_teardown(u64 transform_id) = 0;
-    // Called on any thread.
-    virtual void rtc_transform_encoded_frame(u64 transform_id, WebRTC::EncodedFrame) = 0;
-    // What the transform writes from here on goes to the sink on the worker's thread, rather than to the owner.
-    virtual void rtc_transform_give_audio_to(u64 transform_id, NonnullRefPtr<WebRTC::TransformedAudioSink>) = 0;
+    // Runs the task on the worker's thread, in the execution context of its global scope, unless the worker is closed by
+    // then. If its script has not run yet, the task waits for that, or is dropped if it is not to wait. Called on any
+    // thread.
+    enum class WaitsForScript : u8 {
+        No,
+        Yes,
+    };
+    virtual void post_task(WaitsForScript, Function<void()>) = 0;
 
     // Called on the render clock's thread.
     virtual void display_ticked() = 0;

@@ -44,13 +44,7 @@ public:
 
     virtual void terminate() override;
 
-    virtual void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record) override;
-    virtual void rtc_transform_teardown(u64 transform_id) override;
-    virtual void rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame) override;
-    virtual void rtc_transform_give_audio_to(u64 transform_id, NonnullRefPtr<Web::WebRTC::TransformedAudioSink>) override;
-
-    // Called on the worker's thread.
-    void did_write_rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame);
+    virtual void post_task(WaitsForScript, Function<void()>) override;
 
     virtual void display_ticked() override;
     virtual void display_tick_was_refused() override;

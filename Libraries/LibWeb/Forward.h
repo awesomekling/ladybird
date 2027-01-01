@@ -100,16 +100,6 @@ class MediaDevices;
 
 }
 
-namespace Web::WebRTC {
-
-class RTCEncodedAudioFrame;
-class RTCEncodedVideoFrame;
-class RTCRtpScriptTransform;
-class RTCRtpScriptTransformer;
-class TransformedAudioSink;
-
-}
-
 namespace Web::ContentSecurityPolicy {
 
 class Policy;

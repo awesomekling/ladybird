@@ -12,12 +12,11 @@ use libjs_rust::api::{
 };
 use libmedia_rust::codec_id::CodecID;
 
-use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::realm_data::is_of_another_world;
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::StoredValue;
 use crate::bindings::{Exception, WebIdlResult};
-use crate::web_rtc::rtc_rtp_script_transformer::RTCRtpScriptTransformer;
 
 // https://w3c.github.io/webcodecs/#enumdef-encodedvideochunktype
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,11 +130,9 @@ pub(crate) fn frame_data_for_world_of_call(cx: &BrandedCallContext<'_>, frame_da
         .expect("a clone of an ArrayBuffer is an ArrayBuffer")
 }
 
-/// What a transform can't change about a frame, which WebRTC/RTCEncodedVideoFrame.cpp keeps as an
-/// EncodedFrame::Video.
-#[repr(C)]
+/// What a transform can't change about a frame.
 #[derive(Clone, Copy)]
-pub struct RTCEncodedVideoFrameVideo {
+pub(crate) struct RTCEncodedVideoFrameVideo {
     pub(super) codec: CodecID,
     pub(super) is_key_frame: bool,
     /// Counts the frames given to the transform, so that one it doesn't hand back is missed.
@@ -148,10 +145,9 @@ pub struct RTCEncodedVideoFrameVideo {
     pub(super) receiver_id: u64,
 }
 
-/// What a frame on its way through a script transform carries besides its data, as WebRTC/RTCEncodedVideoFrame.cpp
-/// has it.
-#[repr(C)]
-pub struct RTCEncodedVideoFramePacket {
+/// What a frame on its way through a script transform carries besides its data.
+#[derive(Clone, Copy)]
+pub(crate) struct RTCEncodedVideoFramePacket {
     pub(super) ssrc: u32,
     pub(super) payload_type: u8,
     pub(super) rtp_timestamp: u32,
@@ -228,20 +224,32 @@ impl RTCEncodedVideoFrame {
         Ok(())
     }
 
+    /// What the frame carries besides its data as it leaves a script transform, where the fields of its metadata are zero if
+    /// it has none, and the bytes of its data.
+    pub(super) fn packet_and_payload(&self) -> (RTCEncodedVideoFramePacket, Vec<u8>) {
+        let metadata = &self.metadata.parent;
+        let packet = RTCEncodedVideoFramePacket {
+            ssrc: metadata.synchronization_source.unwrap_or(0),
+            payload_type: metadata.payload_type.unwrap_or(0),
+            rtp_timestamp: metadata.rtp_timestamp.unwrap_or(0),
+            video: self.video,
+        };
+        (packet, frame_data_bytes(self.data.get().buffer()))
+    }
+
     pub(crate) fn get_metadata(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<RTCEncodedVideoFrameMetadata> {
         Ok(self.metadata.clone())
     }
 }
 
-/// The bytes of the data of a frame as it leaves a script transform, which stay valid until script runs or the garbage
-/// collector does. A detached ArrayBuffer has none.
-pub(crate) fn frame_data_bytes(data: Gc<ArrayBuffer>) -> ak::Span<'static, u8> {
+/// The bytes of the data of a frame as it leaves a script transform. A detached ArrayBuffer has none.
+pub(super) fn frame_data_bytes(data: Gc<ArrayBuffer>) -> Vec<u8> {
     if data.is_detached() {
-        return ak::Span::default();
+        return Vec::new();
     }
     data.with_data_block(|block| {
-        // SAFETY: The block holds `size` bytes, which the caller reads before script or the garbage collector runs.
-        ak::Span::new(unsafe { ak::slice_from_raw_parts(block.data_at(0), block.size()) })
+        // SAFETY: The block holds `size` bytes, and no script runs while they are copied.
+        unsafe { ak::slice_from_raw_parts(block.data_at(0), block.size()) }.to_vec()
     })
 }
 
@@ -262,31 +270,28 @@ pub(crate) fn create_frame_of_bytes(vm: &Vm, realm: Gc<Realm>, bytes: &[u8]) -> 
     })
 }
 
-/// Enqueues a new RTCEncodedVideoFrame of the encoded frame, whose data is a new ArrayBuffer of the bytes and whose
-/// MIME type the string is, into the readable of the transformer, as the frame enters a script transform. Returns
-/// whether that did not throw.
-///
-/// # Safety
-///
-/// The MIME type must be the raw word of a string that the call borrows.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_rtc_encoded_video_frame_enqueue(
-    transformer: &InterfaceCell,
-    payload: ak::Span<'_, u8>,
+/// A new RTCEncodedVideoFrame of the packet, whose data is a new ArrayBuffer of the bytes in the realm, as the frame
+/// enters a script transform.
+pub(super) fn create_frame(
+    vm: &Vm,
+    realm: Gc<Realm>,
+    payload: &[u8],
     packet: &RTCEncodedVideoFramePacket,
-    mime_type: usize,
-) -> bool {
-    let vm = transformer.vm();
-    let transformer = transformer.implementation::<RTCRtpScriptTransformer>();
-    let data = ArrayBuffer::create_from_bytes(vm, transformer.realm(), payload.as_slice(), ArrayBufferShared::No);
+) -> Ref<RTCEncodedVideoFrame> {
+    let data = ArrayBuffer::create_from_bytes(vm, realm, payload, ArrayBufferShared::No);
     let video = packet.video;
+    let mime_type: &[u8] = match video.codec {
+        CodecID::VP8 => b"video/VP8",
+        CodecID::VP9 => b"video/VP9",
+        CodecID::H264 => b"video/H264",
+        _ => unreachable!("no other video codec is negotiated"),
+    };
     let metadata = RTCEncodedVideoFrameMetadata {
         parent: RTCEncodedFrameMetadata {
             synchronization_source: Some(packet.ssrc),
             payload_type: Some(packet.payload_type),
             rtp_timestamp: Some(packet.rtp_timestamp),
-            // SAFETY: The caller lends the string for the call.
-            mime_type: Some(unsafe { Utf16String::from_raw_borrowed(mime_type) }),
+            mime_type: Some(Utf16String::from_ascii(mime_type)),
             ..RTCEncodedFrameMetadata::default()
         },
         // https://w3c.github.io/webrtc-encoded-transform/#dom-rtcencodedvideoframemetadata-frameid
@@ -295,29 +300,9 @@ pub unsafe extern "C" fn web_rust_rtc_encoded_video_frame_enqueue(
         frame_id: (video.sender_pipeline != 0).then_some(video.frame_id),
         ..RTCEncodedVideoFrameMetadata::default()
     };
-    let frame = allocate(vm, |_| RTCEncodedVideoFrame {
+    allocate(vm, |_| RTCEncodedVideoFrame {
         data: RecordedCell::new(FrameData::new(data)),
         metadata,
         video,
-    });
-    transformer.enqueue_encoded_frame(vm, frame)
-}
-
-/// What else the RTCEncodedVideoFrame carries as it leaves a script transform, where the fields of its metadata are
-/// zero if it has none, and the bytes of its data, which stay valid until script runs or the garbage collector does.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_encoded_video_frame_packet(
-    frame: &InterfaceCell,
-    packet: &mut RTCEncodedVideoFramePacket,
-    data: &mut ak::Span<'static, u8>,
-) {
-    let frame = frame.implementation::<RTCEncodedVideoFrame>();
-    let metadata = &frame.metadata.parent;
-    *packet = RTCEncodedVideoFramePacket {
-        ssrc: metadata.synchronization_source.unwrap_or(0),
-        payload_type: metadata.payload_type.unwrap_or(0),
-        rtp_timestamp: metadata.rtp_timestamp.unwrap_or(0),
-        video: frame.video,
-    };
-    *data = frame_data_bytes(frame.data.get().buffer());
+    })
 }

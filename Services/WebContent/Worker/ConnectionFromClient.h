@@ -7,7 +7,7 @@
 #pragma once
 
 #include <AK/ByteBuffer.h>
-#include <AK/HashMap.h>
+#include <AK/Function.h>
 #include <AK/Utf16String.h>
 #include <LibCompositing/ConnectionLosses.h>
 #include <LibFetch/ServiceWorker/ResponseBodyReader.h>
@@ -19,10 +19,10 @@
 #include <LibRequests/Forward.h>
 #include <LibWeb/Compositor/CompositorConnection.h>
 #include <LibWeb/Forward.h>
+#include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
 #include <LibWeb/HTML/Scripting/ScriptAbortHandle.h>
 #include <LibWeb/IndexedDB/IndexedDBClient.h>
 #include <LibWeb/Loader/FileRequest.h>
-#include <LibWeb/WebRTC/RTCRtpScriptTransformer.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/BroadcastChannelMessage.h>
 #include <LibWebCommon/HTML/WorkerAgentTypes.h>
@@ -69,11 +69,7 @@ public:
 
     Web::Compositor::CompositorConnection* compositor_process_connection();
 
-    void rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
-    void rtc_transform_teardown(u64 transform_id);
-    void rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame);
-    void rtc_transform_give_audio_to(u64 transform_id, NonnullRefPtr<Web::WebRTC::TransformedAudioSink>);
-    RefPtr<Web::WebRTC::TransformedAudioSink> audio_sink_of_rtc_transform(u64 transform_id);
+    void run_task_in_global_scope(Web::HTML::DedicatedWorkerThreadLink::WaitsForScript, Function<void()>);
 
     void display_ticked();
     void display_tick_was_refused();
@@ -139,11 +135,8 @@ private:
     // FIXME: Route console messages to the Browser UI using a ConsoleClient
 
     RefPtr<DedicatedWorkerThreadLink> m_dedicated_worker_thread_link;
-    HashMap<u64, GC::Root<Web::WebRTC::RTCRtpScriptTransformer>> m_transformers;
-    HashMap<u64, Web::HTML::SerializedTransferRecord> m_pending_transform_inits;
-    HashMap<u64, NonnullRefPtr<Web::WebRTC::TransformedAudioSink>> m_audio_sinks_of_transforms;
+    Vector<Function<void()>> m_tasks_waiting_for_script;
 
-    void run_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record);
     Web::HTML::DedicatedWorkerGlobalScope* dedicated_worker_global_scope();
     void begin_closing();
     void cancel_script_body_read();

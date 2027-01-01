@@ -508,7 +508,7 @@ impl PeerConnectionMedia {
         // https://w3c.github.io/webrtc-encoded-transform/#stream-processing
         // The frame goes through the sender's transform, if it has one, and what the transform writes is what is sent.
         if let Some(script_transform) = sender.script_transform() {
-            RTCRtpScriptTransform::enqueue_video_frame(script_transform, &packet, frame.data);
+            script_transform.enqueue_video_frame(&packet, frame.data);
             return;
         }
         // FIXME: An SFrame transform should encrypt the frame, rather than keep it from being sent.
@@ -692,7 +692,7 @@ impl PeerConnectionMedia {
         };
 
         self.deliver_received_video_written_by(script_transform, receiver_id);
-        RTCRtpScriptTransform::enqueue_video_frame(script_transform, &packet, &message.payload);
+        script_transform.enqueue_video_frame(&packet, &message.payload);
     }
 
     fn deliver_received_video_written_by(&self, script_transform: Ref<RTCRtpScriptTransform>, receiver_id: u64) {

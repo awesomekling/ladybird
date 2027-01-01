@@ -26,7 +26,7 @@ struct CppEventLoop {
 }
 
 #[repr(C)]
-struct FfiEventLoopTask {
+pub struct FfiEventLoopTask {
     context: *mut c_void,
     run: unsafe extern "C" fn(context: *mut c_void),
     destroy_context: unsafe extern "C" fn(context: *mut c_void),
@@ -48,7 +48,7 @@ unsafe extern "C" {
 
 // A panic that would unwind out of these aborts the process.
 unsafe extern "C" fn run_task(context: *mut c_void) {
-    // SAFETY: The context is the task that task_to_ffi() boxed, which lives until destroy_task() is called.
+    // SAFETY: The context is the task that FfiEventLoopTask::from() boxed, which lives until destroy_task() is called.
     let task = unsafe { (*context.cast::<Option<EventLoopTask>>()).take() };
     task.unwrap()();
 }
@@ -64,11 +64,13 @@ unsafe extern "C" fn destroy_task(context: *mut c_void) {
     drop(task);
 }
 
-fn task_to_ffi(task: EventLoopTask) -> FfiEventLoopTask {
-    FfiEventLoopTask {
-        context: Box::into_raw(Box::new(Some(task))).cast(),
-        run: run_task,
-        destroy_context: destroy_task,
+impl From<EventLoopTask> for FfiEventLoopTask {
+    fn from(task: EventLoopTask) -> Self {
+        Self {
+            context: Box::into_raw(Box::new(Some(task))).cast(),
+            run: run_task,
+            destroy_context: destroy_task,
+        }
     }
 }
 
@@ -106,7 +108,7 @@ impl Drop for CoreEventLoop {
 impl EventLoop for CoreEventLoop {
     fn post(&self, task: EventLoopTask) -> bool {
         // SAFETY: `self` holds one count of the reference until Drop, and C++ takes ownership of the task.
-        unsafe { ladybird_core_event_loop_post(self.reference.as_ptr(), task_to_ffi(task)) }
+        unsafe { ladybird_core_event_loop_post(self.reference.as_ptr(), task.into()) }
     }
 
     fn post_after(&self, delay: Duration, task: EventLoopTask) {
@@ -114,7 +116,7 @@ impl EventLoop for CoreEventLoop {
         let delay_in_milliseconds = delay.to_ceiled_milliseconds().max(0);
         // SAFETY: `self` holds one count of the reference until Drop, and C++ takes ownership of the task.
         unsafe {
-            ladybird_core_event_loop_post_after(self.reference.as_ptr(), delay_in_milliseconds, task_to_ffi(task));
+            ladybird_core_event_loop_post_after(self.reference.as_ptr(), delay_in_milliseconds, task.into());
         }
     }
 

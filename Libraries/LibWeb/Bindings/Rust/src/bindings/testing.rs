@@ -506,7 +506,7 @@ pub extern "C" fn web_bindings_define_rtc_encoded_audio_frame_global_for_testing
         rtp_timestamp,
         sequence_number,
     };
-    let frame = create_frame(vm, realm, payload, &packet);
+    let frame = create_frame(vm, realm, payload.as_slice(), &packet);
     let wrapper = CallContext::new(vm, realm).with_brand(|cx| wrap(cx, frame));
     define_global(vm, realm, &name, wrapper);
 }

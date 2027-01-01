@@ -7,54 +7,12 @@
 //! Passes the audio packets of a sender or a receiver on, by way of a script transform if there is one, on whichever
 //! thread has the next packet.
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::rtc_encoded_audio_frame::RTCEncodedAudioFramePacket;
 use super::rtc_rtp_script_transform::RTCRtpScriptTransform;
+use super::worker_transforms::{EncodedFrame, WorkerThreadLink};
 use crate::bindings::interface::Ref;
-
-#[expect(improper_ctypes, reason = "C++ holds the sink opaque, by pointer")]
-unsafe extern "C" {
-    fn web_dedicated_worker_thread_link_release(worker: NonNull<c_void>);
-    /// Copies the payload.
-    fn web_dedicated_worker_thread_link_transform_audio_frame(
-        worker: NonNull<c_void>,
-        transform_id: u64,
-        packet: &RTCEncodedAudioFramePacket,
-        payload: ak::Span<'_, u8>,
-    );
-    /// Has web_rust_rtc_transformed_audio_sink_take() called with the audio frames that the transform writes from here
-    /// on, on the worker's thread. Takes over the sink, which web_rust_rtc_transformed_audio_sink_release() lets go of.
-    fn web_dedicated_worker_thread_link_give_audio_to(
-        worker: NonNull<c_void>,
-        transform_id: u64,
-        sink: *mut SharedTransformedAudioSink,
-    );
-}
-
-/// A reference to an HTML::DedicatedWorkerThreadLink, which hands frames to the thread of a worker.
-pub(super) struct WorkerThreadLink(NonNull<c_void>);
-
-// SAFETY: The reference count is atomic, and a link hands on what it is given from any thread.
-unsafe impl Send for WorkerThreadLink {}
-
-impl WorkerThreadLink {
-    /// # Safety
-    ///
-    /// The caller must hand over a reference to an HTML::DedicatedWorkerThreadLink.
-    pub(super) unsafe fn from_raw(worker: NonNull<c_void>) -> Self {
-        Self(worker)
-    }
-}
-
-impl Drop for WorkerThreadLink {
-    fn drop(&mut self) {
-        // SAFETY: This gives up its reference.
-        unsafe { web_dedicated_worker_thread_link_release(self.0) };
-    }
-}
 
 pub(super) enum Route {
     Direct,
@@ -79,15 +37,9 @@ impl<D: AudioDestination> RoutedAudio<D> {
     pub(super) fn pass_on(&mut self, packet: &RTCEncodedAudioFramePacket, payload: &[u8]) {
         match &self.route {
             Route::Direct => self.destination.deliver(packet, payload),
-            // SAFETY: The link is live, and the packet and the payload are lent for the call.
-            Route::ToScriptTransform { worker, transform_id } => unsafe {
-                web_dedicated_worker_thread_link_transform_audio_frame(
-                    worker.0,
-                    *transform_id,
-                    packet,
-                    ak::Span::new(payload),
-                );
-            },
+            Route::ToScriptTransform { worker, transform_id } => {
+                worker.transform_frame(*transform_id, EncodedFrame::Audio(*packet, payload.to_vec()));
+            }
             Route::Nowhere => {}
         }
     }
@@ -115,16 +67,9 @@ impl<D: AudioDestination> TransformedAudioSink<D> {
         let worker = script_transform.and_then(|transform| Some((transform.worker_thread_link()?, transform.id())));
         let route = match worker {
             Some((worker, transform_id)) => {
-                let sink: SharedTransformedAudioSink = Box::new(Arc::clone(self));
+                let sink = Arc::clone(self);
                 // NB: The worker has to know where the transform's output goes before it is given the first packet.
-                // SAFETY: The link is live, and takes over the sink.
-                unsafe {
-                    web_dedicated_worker_thread_link_give_audio_to(
-                        worker.0,
-                        transform_id,
-                        Box::into_raw(Box::new(sink)),
-                    );
-                }
+                worker.with_transformer(transform_id, |transformer| transformer.give_audio_to(Box::new(sink)));
                 Route::ToScriptTransform { worker, transform_id }
             }
             // FIXME: An SFrame transform should encrypt or decrypt the packets, rather than keep them from going anywhere.
@@ -146,27 +91,4 @@ impl<D: AudioDestination> TakeTransformedFrame for Arc<TransformedAudioSink<D>> 
             routed.destination.deliver(packet, payload);
         }
     }
-}
-
-/// A reference to a sink, as C++ holds it.
-pub type SharedTransformedAudioSink = Box<dyn TakeTransformedFrame>;
-
-/// Takes a frame that the transform wrote, on the thread of its worker.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_transformed_audio_sink_take(
-    sink: &SharedTransformedAudioSink,
-    transform_id: u64,
-    packet: &RTCEncodedAudioFramePacket,
-    payload: ak::Span<'_, u8>,
-) {
-    sink.take_transformed_frame(transform_id, packet, payload.as_slice());
-}
-
-/// # Safety
-///
-/// `sink` must be one that web_dedicated_worker_thread_link_give_audio_to() was handed, and that C++ gives up.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_rtc_transformed_audio_sink_release(sink: *mut SharedTransformedAudioSink) {
-    // SAFETY: The caller gives up the sink.
-    drop(unsafe { Box::from_raw(sink) });
 }

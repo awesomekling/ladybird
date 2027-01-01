@@ -34,8 +34,6 @@
 #include <LibWeb/Platform/ImageDecoder.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/WebLocks/AbstractOperations.h>
-#include <LibWeb/WebRTC/RTCRtpScriptTransformer.h>
-#include <LibWeb/WebRTC/TransformedAudioSink.h>
 #include <WebContent/Worker/ConnectionFromClient.h>
 #include <WebContent/Worker/DedicatedWorkerThreadLink.h>
 #include <WebContent/Worker/PageHost.h>
@@ -275,8 +273,7 @@ void ConnectionFromClient::release_agent_state()
         m_service_worker_host->run_closing_steps();
     m_service_worker_host = nullptr;
 
-    m_transformers.clear();
-    m_pending_transform_inits.clear();
+    m_tasks_waiting_for_script.clear();
     // The callbacks can hold roots in the heap that goes away next. What still runs before that can make requests.
     m_agent_requests.close();
     if (m_compositor_connection)
@@ -406,9 +403,8 @@ void ConnectionFromClient::start_worker(URL::URL url, Web::HTML::WorkerType type
     m_worker_host->set_on_script_ready(GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr<ConnectionFromClient>()), [](auto& connection) {
         if (!connection)
             return;
-        auto pending = move(connection->m_pending_transform_inits);
-        for (auto& entry : pending)
-            connection->run_transform_init(entry.key, move(entry.value));
+        for (auto& task : exchange(connection->m_tasks_waiting_for_script, {}))
+            connection->run_task_in_global_scope(DedicatedWorkerThreadLink::WaitsForScript::Yes, move(task));
     }));
 
     if (!script_response.has_value()) {
@@ -629,91 +625,16 @@ void ConnectionFromClient::connect_service_worker_fetch_channel(IPC::ChannelEnd<
         m_service_worker_host->connect_fetch_channel(move(handle), move(client_id), move(script_request_client_id));
 }
 
-void ConnectionFromClient::rtc_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record)
+void ConnectionFromClient::run_task_in_global_scope(DedicatedWorkerThreadLink::WaitsForScript waits_for_script, Function<void()> task)
 {
     if (!m_worker_host || !m_worker_host->script_has_run()) {
-        // Wait for the worker script to install onrtctransform so the event is not dropped.
-        m_pending_transform_inits.set(transform_id, move(options_record));
+        if (waits_for_script == DedicatedWorkerThreadLink::WaitsForScript::Yes)
+            m_tasks_waiting_for_script.append(move(task));
         return;
     }
-    run_transform_init(transform_id, move(options_record));
-}
-
-void ConnectionFromClient::rtc_transform_teardown(u64 transform_id)
-{
-    m_pending_transform_inits.remove(transform_id);
-    m_audio_sinks_of_transforms.remove(transform_id);
-
-    // The worker's script may hold on to the transformer, but nothing it writes has anywhere to go anymore.
-    if (auto transformer = m_transformers.take(transform_id); transformer.has_value())
-        (*transformer)->set_write_encoded_data_algorithm(nullptr);
-}
-
-void ConnectionFromClient::run_transform_init(u64 transform_id, Web::HTML::SerializedTransferRecord options_record)
-{
-    if (!m_worker_host)
-        return;
-    auto global_scope = m_worker_host->global_scope();
-    if (!global_scope) {
-        dbgln("ConnectionFromClient::rtc_transform_init: no worker global scope yet (transform_id={})", transform_id);
-        return;
-    }
-    auto& settings_object = Web::HTML::relevant_settings_object(*global_scope);
-    Web::HTML::TemporaryExecutionContext context(settings_object, Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
-
-    // Spec step 8.1: deserialize serializedOptions in the worker realm.
-    // Spec step 8.2: create an RTCRtpScriptTransformer with the deserialized options.
-    auto transformer = Web::WebRTC::RTCRtpScriptTransformer::create(settings_object, options_record);
-    if (!transformer) {
-        dbgln("ConnectionFromClient::rtc_transform_init: failed to deserialize options for id={}", transform_id);
-        return;
-    }
-    m_transformers.set(transform_id, GC::make_root(*transformer));
-
-    auto write_encoded_data = GC::create_function(GC::Heap::the(), GC::captures(NonnullRefPtr { *m_dedicated_worker_thread_link }, transform_id), [](auto& link, auto& transform_id, ErrorOr<Web::WebRTC::EncodedFrame> written) {
-        if (written.is_error()) {
-            dbgln_if(WEBRTC_DEBUG, "worker: write algorithm got no frame for id={}: {}", transform_id, written.error());
-            return;
-        }
-        dbgln_if(WEBRTC_DEBUG, "worker: write algorithm received frame id={}", transform_id);
-        link->did_write_rtc_transform_encoded_frame(transform_id, written.release_value());
-    });
-    transformer->set_write_encoded_data_algorithm(write_encoded_data);
-
-    // Spec step 8: queue a global task on the DOM manipulation task source so the
-    // event fires on the worker's own event loop, after any pending script setup
-    // (e.g. `self.onrtctransform = ...`) has had a chance to run.
-    transformer->queue_a_transform_event(*global_scope);
-}
-
-void ConnectionFromClient::rtc_transform_encoded_frame(u64 transform_id, Web::WebRTC::EncodedFrame encoded_frame)
-{
-    auto entry = m_transformers.get(transform_id);
-    if (!entry.has_value()) {
-        dbgln_if(WEBRTC_DEBUG, "worker: rtc_transform_encoded_frame for unknown id={} (have {} transformers)", transform_id, m_transformers.size());
-        return;
-    }
-    auto transformer = *entry;
-    dbgln_if(WEBRTC_DEBUG, "worker: rtc_transform_encoded_frame id={} ssrc={} seq={} len={}", transform_id, encoded_frame.ssrc, encoded_frame.sequence_number, encoded_frame.payload.size());
-
-    if (!m_worker_host || !m_worker_host->global_scope())
-        return;
-    Web::HTML::TemporaryExecutionContext context(Web::HTML::relevant_settings_object(*m_worker_host->global_scope()), Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
-
-    if (!transformer->enqueue_encoded_frame(encoded_frame))
-        dbgln_if(WEBRTC_DEBUG, "rtc_transform_encoded_frame: enqueue failed for transform_id={}", transform_id);
-}
-
-void ConnectionFromClient::rtc_transform_give_audio_to(u64 transform_id, NonnullRefPtr<Web::WebRTC::TransformedAudioSink> sink)
-{
-    m_audio_sinks_of_transforms.set(transform_id, move(sink));
-}
-
-RefPtr<Web::WebRTC::TransformedAudioSink> ConnectionFromClient::audio_sink_of_rtc_transform(u64 transform_id)
-{
-    if (auto sink = m_audio_sinks_of_transforms.get(transform_id); sink.has_value())
-        return *sink;
-    return {};
+    auto& settings_object = Web::HTML::relevant_settings_object(*dedicated_worker_global_scope());
+    Web::HTML::TemporaryExecutionContext const execution_context { settings_object, Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
+    task();
 }
 
 Web::HTML::DedicatedWorkerGlobalScope* ConnectionFromClient::dedicated_worker_global_scope()

@@ -9,7 +9,7 @@
 #include <LibCore/ForeignCallbackContext.h>
 #include <LibCore/Timer.h>
 
-static Function<void()> to_function(LadybirdCoreEventLoopTask task)
+Function<void()> Core::function_from_rust(LadybirdCoreEventLoopTask task)
 {
     return [context = Core::ForeignCallbackContext { task.context, task.destroy_context }, run = task.run] {
         run(context.context());
@@ -28,13 +28,13 @@ void ladybird_core_event_loop_reference_release(Core::WeakEventLoopReference* ev
 
 bool ladybird_core_event_loop_post(Core::WeakEventLoopReference* event_loop, LadybirdCoreEventLoopTask task)
 {
-    return event_loop->deferred_invoke(to_function(task));
+    return event_loop->deferred_invoke(Core::function_from_rust(task));
 }
 
 bool ladybird_core_event_loop_post_after(Core::WeakEventLoopReference* event_loop, i64 delay_in_milliseconds, LadybirdCoreEventLoopTask task)
 {
     // A timer belongs to the event loop of the thread that starts it.
-    return event_loop->deferred_invoke([delay_in_milliseconds, run_task = to_function(task)] mutable {
+    return event_loop->deferred_invoke([delay_in_milliseconds, run_task = Core::function_from_rust(task)] mutable {
         auto timer = Core::Timer::create();
         timer->set_single_shot(true);
         timer->set_interval(AK::Duration::from_milliseconds(delay_in_milliseconds));

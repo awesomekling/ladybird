@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <AK/HashMap.h>
 #include <AK/Utf16String.h>
 #include <LibGC/Cell.h>
 #include <LibGC/CellAllocator.h>
@@ -42,7 +41,6 @@ public:
     static WEB_API void did_report_content_security_policy_violation(WorkerAgentOwnerToken, u64 policy_index, String effective_directive, URL::URL resource);
     static WEB_API void did_close_worker(WorkerAgentOwnerToken);
     static WEB_API void did_worker_agent_die(WorkerAgentOwnerToken);
-    static WEB_API void did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken, u64 transform_id, WebRTC::EncodedFrame);
 
     void terminate();
 
@@ -51,14 +49,6 @@ public:
 protected:
     virtual void visit_edges(Cell::Visitor&) override;
     virtual void finalize() override;
-
-public:
-    void rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record);
-    void rtc_transform_teardown(u64 transform_id);
-    void rtc_transform_encoded_frame(u64 transform_id, WebRTC::EncodedFrame);
-
-    using TransformFrameWrittenCallback = AK::Function<void(WebRTC::EncodedFrame)>;
-    void register_transform_frame_callback(u64 transform_id, TransformFrameWrittenCallback callback);
 
 private:
     WorkerAgentParent(URL::URL, WorkerOptions const&, bool extended_lifetime, GC::Ptr<MessagePort> outside_port,
@@ -87,8 +77,6 @@ private:
     GC::Ptr<MessagePort> m_outside_port;
     GC::Ref<EnvironmentSettingsObject> m_outside_settings;
     GC::Ref<DOM::EventTarget> m_worker_event_target;
-
-    HashMap<u64, TransformFrameWrittenCallback> m_transform_frame_callbacks;
 };
 
 }

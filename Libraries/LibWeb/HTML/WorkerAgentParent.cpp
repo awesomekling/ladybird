@@ -7,6 +7,7 @@
 #include <AK/Atomic.h>
 #include <AK/Diagnostics.h>
 #include <AK/HashMap.h>
+#include <LibCore/EventLoopFFI.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/Compositor/CompositorHost.h>
 #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
@@ -275,41 +276,27 @@ void WorkerAgentParent::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_worker_event_target);
 }
 
-void WorkerAgentParent::rtc_transform_init(u64 transform_id, SerializedTransferRecord options_record)
-{
-    if (!m_dedicated_worker_thread_link)
-        return;
-    options_record.serialized.same_agent_side_table = nullptr;
-    m_dedicated_worker_thread_link->rtc_transform_init(transform_id, move(options_record));
+extern "C" {
+// Called by Bindings/Rust/src/web_rtc/worker_transforms.rs.
+DedicatedWorkerThreadLink* web_worker_agent_dedicated_worker_thread_link(WorkerAgentParent const*);
+void web_dedicated_worker_thread_link_release(DedicatedWorkerThreadLink*);
+void web_dedicated_worker_thread_link_post(DedicatedWorkerThreadLink*, LadybirdCoreEventLoopTask, bool waits_for_script);
 }
 
-void WorkerAgentParent::rtc_transform_teardown(u64 transform_id)
+DedicatedWorkerThreadLink* web_worker_agent_dedicated_worker_thread_link(WorkerAgentParent const* agent)
 {
-    m_transform_frame_callbacks.remove(transform_id);
-    if (!m_dedicated_worker_thread_link)
-        return;
-    m_dedicated_worker_thread_link->rtc_transform_teardown(transform_id);
+    return agent->dedicated_worker_thread_link().leak_ref();
 }
 
-void WorkerAgentParent::rtc_transform_encoded_frame(u64 transform_id, WebRTC::EncodedFrame frame)
+void web_dedicated_worker_thread_link_release(DedicatedWorkerThreadLink* link)
 {
-    if (!m_dedicated_worker_thread_link)
-        return;
-    m_dedicated_worker_thread_link->rtc_transform_encoded_frame(transform_id, move(frame));
+    link->unref();
 }
 
-void WorkerAgentParent::register_transform_frame_callback(u64 transform_id, TransformFrameWrittenCallback callback)
+void web_dedicated_worker_thread_link_post(DedicatedWorkerThreadLink* link, LadybirdCoreEventLoopTask task, bool waits_for_script)
 {
-    m_transform_frame_callbacks.set(transform_id, move(callback));
-}
-
-void WorkerAgentParent::did_write_rtc_transform_encoded_frame(WorkerAgentOwnerToken owner_token, u64 transform_id, WebRTC::EncodedFrame frame)
-{
-    auto parent = worker_agent_parents().find(owner_token);
-    if (parent == worker_agent_parents().end())
-        return;
-    if (auto it = parent->value->m_transform_frame_callbacks.find(transform_id); it != parent->value->m_transform_frame_callbacks.end())
-        it->value(move(frame));
+    using WaitsForScript = DedicatedWorkerThreadLink::WaitsForScript;
+    link->post_task(waits_for_script ? WaitsForScript::Yes : WaitsForScript::No, Core::function_from_rust(task));
 }
 
 }

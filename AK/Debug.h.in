@@ -130,6 +130,3 @@
 #    cmakedefine01 WEB_FETCH_DEBUG
 #endif
 
-#ifndef WEBRTC_DEBUG
-#    cmakedefine01 WEBRTC_DEBUG
-#endif

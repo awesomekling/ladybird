@@ -28,6 +28,7 @@ use crate::html::structured_serialize::TransferListEntry;
 pub(crate) use crate::html::window_or_worker_global_scope::{cancel_animation_frame, request_animation_frame};
 use crate::html::worker_global_scope::{Owner, WorkerGlobalScope, WorkerGlobalScopeRef, worker_global_scope};
 use crate::platform::timer::CppTimer;
+use crate::web_rtc::worker_transforms::ScriptTransformers;
 
 // https://html.spec.whatwg.org/multipage/workers.html#dedicatedworkerglobalscope
 #[derive(Trace)]
@@ -35,6 +36,7 @@ pub(crate) struct DedicatedWorkerGlobalScope {
     worker_global_scope: WorkerGlobalScopeRef,
     rendering_update_timer: RecordedOnceCell<CppTimer>,
     rendering_update_is_scheduled: Cell<bool>,
+    script_transformers: ScriptTransformers,
 }
 
 pub(crate) type DedicatedWorkerGlobalScopeRef = Gc<EmbedderCell<DedicatedWorkerGlobalScope>>;
@@ -47,6 +49,14 @@ impl EmbedderValue for DedicatedWorkerGlobalScope {
 }
 
 impl DedicatedWorkerGlobalScope {
+    pub(crate) fn worker_global_scope(&self) -> WorkerGlobalScopeRef {
+        self.worker_global_scope
+    }
+
+    pub(crate) fn script_transformers(&self) -> &ScriptTransformers {
+        &self.script_transformers
+    }
+
     /// The state of the DedicatedWorkerGlobalScope.
     ///
     /// # Safety
@@ -209,6 +219,7 @@ pub extern "C" fn web_html_dedicated_worker_global_scope_create(
         worker_global_scope,
         rendering_update_timer: RecordedOnceCell::new(),
         rendering_update_is_scheduled: Cell::new(false),
+        script_transformers: ScriptTransformers::new(),
     })
 }
 

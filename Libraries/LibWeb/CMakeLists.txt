@@ -194,11 +194,6 @@ set(SOURCES
     WebIDL/DOMException.cpp
     WebIDL/Promise.cpp
     WebRTC/HelperConnection.cpp
-    WebRTC/RTCEncodedAudioFrame.cpp
-    WebRTC/RTCEncodedVideoFrame.cpp
-    WebRTC/RTCRtpScriptTransform.cpp
-    WebRTC/RTCRtpScriptTransformer.cpp
-    WebRTC/TransformedAudioSink.cpp
     WebSockets/WebSocket.cpp
     XHR/FormData.cpp
 )

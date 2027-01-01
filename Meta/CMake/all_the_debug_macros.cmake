@@ -30,7 +30,6 @@ set(WEBDRIVER_DEBUG ON)
 set(WEBDRIVER_ROUTE_DEBUG ON)
 set(WEBVIEW_PROCESS_DEBUG ON)
 set(WEB_FETCH_DEBUG ON)
-set(WEBRTC_DEBUG ON)
 
 # False positive: ANDROID_LOG_DEBUG is a log level, not a debug flag
 # set(ANDROID_LOG_DEBUG ON)

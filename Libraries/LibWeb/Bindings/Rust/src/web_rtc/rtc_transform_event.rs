@@ -7,17 +7,15 @@
 //! RTCTransformEvent, https://w3c.github.io/webrtc-encoded-transform/#rtctransformevent
 
 use ak::Utf16String;
-use libjs_rust::api::Trace;
+use libjs_rust::api::{Trace, Vm};
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
-use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
-use crate::bindings::event_target::CppEventTarget;
-use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::event::inherits_event;
 use crate::dom::event::{Event, EventInit};
+use crate::html::worker_global_scope::WorkerGlobalScopeRef;
 use crate::web_rtc::rtc_rtp_script_transformer::RTCRtpScriptTransformer;
 
 // https://w3c.github.io/webrtc-encoded-transform/#rtctransformevent
@@ -41,18 +39,13 @@ impl RTCTransformEvent {
 
 /// Queues a global task on the DOM manipulation task source to fire an event named rtctransform at the global scope,
 /// using RTCTransformEvent, with its transformer attribute set to the transformer.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_queue_a_transform_event(
-    global_scope: &LentCppCell<cpp_class::EventTarget>,
-    settings_object: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
-    transformer: &InterfaceCell,
+pub(super) fn queue_a_transform_event(
+    vm: &Vm,
+    global_scope: WorkerGlobalScopeRef,
+    transformer: Ref<RTCRtpScriptTransformer>,
 ) {
-    let vm = global_scope.vm();
-    let global = CppEnvironmentSettingsObject::from_lent(settings_object).global_object();
-    let captures = (
-        CppEventTarget::from_lent(global_scope),
-        transformer.object::<RTCRtpScriptTransformer>(),
-    );
+    let global = global_scope.relevant_settings_object().global_object();
+    let captures = (global_scope.event_target().clone(), transformer);
     queue_a_global_task(
         vm,
         global,
