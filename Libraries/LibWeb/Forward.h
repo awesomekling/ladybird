@@ -96,16 +96,12 @@ enum class ServiceWorkerUpdateViaCache : u8;
 
 namespace Web::MediaCapture {
 
-class AudioFrameFanout;
 class MediaDevices;
-class TrackMedia;
 
 }
 
 namespace Web::WebRTC {
 
-class IncomingAudioReceiver;
-class OutgoingAudioSender;
 class RTCEncodedAudioFrame;
 class RTCEncodedVideoFrame;
 class RTCRtpScriptTransform;

@@ -11,6 +11,7 @@
 #[allow(clippy::all, unused_imports)]
 mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/ReceivedAudioReaderEndpoint.rs"));
+    include!(concat!(env!("OUT_DIR"), "/ReceivedAudioWriterEndpoint.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebRTCClientServerEndpoint.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebRTCClientClientEndpoint.rs"));
 }
@@ -18,5 +19,6 @@ mod ipc_types {
 pub use ipc_types::WebRTCClient_CodecPreference as CodecPreference;
 pub use ipc_types::WebRTCClient_TransceiverState as TransceiverState;
 pub use ipc_types::received_audio_reader;
+pub use ipc_types::received_audio_writer;
 pub use ipc_types::web_rtcclient_client as webrtc_client_client;
 pub use ipc_types::web_rtcclient_server as webrtc_client_server;

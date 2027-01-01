@@ -52,11 +52,6 @@ Client::~Client()
     RustFFI::media_client_release(m_client);
 }
 
-bool Client::did_server_start() const
-{
-    return RustFFI::media_client_did_server_start(m_client);
-}
-
 void Client::shutdown()
 {
     RustFFI::media_client_shutdown(m_client);

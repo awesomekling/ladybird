@@ -4,9 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::audio::audio_converter::AudioConverter;
 use crate::connection_from_client::ConnectionFromClient;
-use crate::decoders::ffi::FFmpegAudioConverter;
 use crate::ipc_types::encoded_audio_reader::{self, messages::PacketEncoded};
 use crate::ipc_types::encoded_audio_writer;
 use ak::time::Duration;
@@ -18,6 +16,7 @@ use libipc_rust::{ChannelEnd, Connection, DispatcherSlot};
 use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 use libmediadecoders_rust::ffmpeg::ffmpeg_audio_encoder::FFmpegAudioEncoder;
 use std::collections::VecDeque;
 use std::rc::Rc;

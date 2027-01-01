@@ -5,9 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::audio::audio_converter::AudioConverter;
 use crate::decoders::audio_decoder_sequence::AudioDecoderSequence;
-use crate::decoders::ffi::FFmpegAudioConverter;
 use ak::error::ErrorOr;
 use ak::time::{Duration, MonotonicTime};
 use libaudio_rust::sample_specification::SampleSpecification;
@@ -23,6 +21,7 @@ use libmedia_rust::playback_debug_info::{AudioTrackDebugInfo, TrackDecodingDebug
 use libmedia_rust::producers::audio_producer::{AudioProducer, AudioProducerOutput};
 use libmedia_rust::synchronized_wake_handler::{HandlerSlot, SynchronizedWakeHandler};
 use libmedia_rust::track::Track;
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, WaitTimeoutResult};

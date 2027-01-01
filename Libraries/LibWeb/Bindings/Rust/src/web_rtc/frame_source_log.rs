@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The sources of the frames that an RTCRtpReceiver receives, which C++ tells of from whichever thread has the frame.
+//! The sources of the frames that an RTCRtpReceiver receives, from whichever thread has the frame.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use crate::html::timers::unsafe_shared_current_time;
 
@@ -49,7 +49,7 @@ struct Frames {
 }
 
 #[derive(Default)]
-pub struct FrameSourceLog(Mutex<Frames>);
+pub(super) struct FrameSourceLog(Mutex<Frames>);
 
 impl FrameSourceLog {
     pub(super) fn received_frame(&self, frame: FrameSources) {
@@ -100,38 +100,4 @@ impl FrameSourceLog {
         }
         delivered.clone()
     }
-}
-
-/// # Safety
-///
-/// `log` must be a reference that web_rtc_rtp_receiver_create_incoming_audio() gave the caller, who hands it back.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_rtc_frame_source_log_release(log: *const FrameSourceLog) {
-    // SAFETY: The caller hands back the reference.
-    drop(unsafe { Arc::from_raw(log) });
-}
-
-/// Notes the sources of a frame that was received. A negative audio level stands for none.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_frame_source_log_received_frame(
-    log: &FrameSourceLog,
-    ssrc: u32,
-    rtp_timestamp: u32,
-    csrcs: ak::Span<'_, u32>,
-    audio_level: i32,
-    csrc_levels: ak::Span<'_, u8>,
-) {
-    log.received_frame(FrameSources {
-        ssrc,
-        rtp_timestamp,
-        csrcs: csrcs.as_slice().to_vec(),
-        audio_level: u8::try_from(audio_level).ok(),
-        csrc_levels: csrc_levels.as_slice().to_vec(),
-    });
-}
-
-/// Lists the sources of a received frame that is delivered to the receiver's track now.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_frame_source_log_delivered_frame(log: &FrameSourceLog, ssrc: u32, rtp_timestamp: u32) {
-    log.delivered_frame(ssrc, rtp_timestamp);
 }

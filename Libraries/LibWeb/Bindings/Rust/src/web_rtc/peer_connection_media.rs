@@ -22,12 +22,14 @@ use libwebrtcclient_rust::webrtc_client_server::messages;
 
 use super::agent::existing_helper;
 use super::frame_source_log::FrameSources;
+use super::incoming_audio::stop_routing_incoming_audio;
 use super::outgoing_audio::OutgoingAudioPipeline;
 use super::received_media_timing::ReceivedMediaTiming;
 use super::rtc_encoded_video_frame::{RTCEncodedVideoFramePacket, RTCEncodedVideoFrameVideo};
-use super::rtc_rtp_receiver::{RTCRtpReceiver, stop_routing_incoming_audio};
+use super::rtc_rtp_receiver::RTCRtpReceiver;
 use super::rtc_rtp_script_transform::RTCRtpScriptTransform;
 use super::rtc_rtp_sender::RTCRtpSender;
+use super::sent_frame_clock::SentFrameClock;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::{Ref, Wrapped, with_temporary_execution_context};
 use crate::media_capture::encoded_video::{ENCODABLE_CODECS, EncodedVideoFrame, EncodedVideoSource, VideoTrackEncoder};
@@ -53,23 +55,6 @@ fn name_of_video_codec(codec: CodecID) -> Option<&'static str> {
         CodecID::H264 => Some("H264"),
         _ => None,
     }
-}
-
-/// The backend stamps each frame with its own clock and then moves the clock on by the duration given with the frame.
-/// Given the time since the frame before, the clock keeps the pace of the frames, one frame late, and goes on past the
-/// time that nothing was sent, such as while a track's output was disabled.
-fn duration_since_last_sent_frame_micros(last_sent_rtp_timestamp: Option<u32>, rtp_timestamp: u32) -> u32 {
-    const FIRST_FRAME_DURATION_MICROS: u32 = 33_333;
-    const MAXIMUM_FRAME_DURATION_MICROS: u32 = 5_000_000;
-    let Some(last_sent_rtp_timestamp) = last_sent_rtp_timestamp else {
-        return FIRST_FRAME_DURATION_MICROS;
-    };
-    // RTP timestamps wrap around, and so does their difference.
-    let ticks = rtp_timestamp.wrapping_sub(last_sent_rtp_timestamp);
-    let duration = u64::from(ticks) * 1_000_000 / u64::from(VIDEO_CLOCK_RATE);
-    u32::try_from(duration).map_or(MAXIMUM_FRAME_DURATION_MICROS, |duration| {
-        duration.min(MAXIMUM_FRAME_DURATION_MICROS)
-    })
 }
 
 /// Received video stays encoded on its way to the receiver's track, and is decoded by whatever plays the track.
@@ -99,8 +84,7 @@ struct OutgoingVideo {
     /// Frames are stamped with how long after the first one they were captured.
     first_captured_at: Cell<Option<MonotonicTime>>,
     next_frame_id: Cell<u64>,
-    /// The backend moves its clock on by a duration after each frame, which is the time from the frame before.
-    last_sent_rtp_timestamp: Cell<Option<u32>>,
+    sent_frame_clock: RefCell<SentFrameClock>,
     has_warned_about_codec: Cell<bool>,
     pipeline: u64,
     /// Follows the track's key frames for the size of their pictures, which black frames are sent at.
@@ -389,7 +373,7 @@ impl PeerConnectionMedia {
             codec,
             first_captured_at: Cell::new(None),
             next_frame_id: Cell::new(0),
-            last_sent_rtp_timestamp: Cell::new(None),
+            sent_frame_clock: RefCell::new(SentFrameClock::new(VIDEO_CLOCK_RATE, 33_333)),
             has_warned_about_codec: Cell::new(false),
             pipeline,
             key_frame_format_tracker: RefCell::new(None),
@@ -545,10 +529,10 @@ impl PeerConnectionMedia {
         if packet.video.sender_pipeline != video.pipeline {
             return;
         }
-        let last_sent_rtp_timestamp = video.last_sent_rtp_timestamp.replace(Some(packet.rtp_timestamp));
+        let duration_micros = video.sent_frame_clock.borrow_mut().advance_to(packet.rtp_timestamp);
         helper.post(messages::VideoTrackEncodedFrame {
             sender_id,
-            duration_micros: duration_since_last_sent_frame_micros(last_sent_rtp_timestamp, packet.rtp_timestamp),
+            duration_micros,
             payload: payload.to_vec(),
         });
     }

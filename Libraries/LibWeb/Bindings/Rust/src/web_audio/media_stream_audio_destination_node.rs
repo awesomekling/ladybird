@@ -22,12 +22,12 @@ use super::audio_context::AudioContext;
 use super::audio_node::{AnyAudioNode, AudioNode, AudioNodeDefaultOptions, AudioNodeOptions, ChannelCountMode};
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::WebIdlResult;
-use crate::bindings::cpp_cell::WeakCppCell;
 use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::media_capture::media_stream::MediaStream;
 use crate::media_capture::media_stream_constraints::MediaTrackSettings;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack, MediaStreamTrackKind};
+use crate::media_capture::track_audio::{AudioFrameFanout, AudioFrames};
 
 // https://webaudio.github.io/web-audio-api/#MediaStreamAudioDestinationNode
 #[derive(Trace)]
@@ -52,8 +52,7 @@ impl Wrappable for MediaStreamAudioDestinationNode {
     const FINALIZES: bool = true;
 
     fn finalize(node: Ref<Self>) {
-        // Drop the feeder of the track — and with it its weak reference to the track — on the
-        // control thread. Any drain the render node still has queued becomes a no-op.
+        // Drop the feeder of the track on the control thread. Any drain the render node still has queued becomes a no-op.
         if let Some(pipe) = node.pipe.get() {
             pipe.set_client(None);
         }
@@ -61,21 +60,10 @@ impl Wrappable for MediaStreamAudioDestinationNode {
     }
 }
 
-unsafe extern "C" {
-    fn web_media_capture_deliver_audio_frames(
-        media: *mut c_void,
-        interleaved_samples: ak::Span<'_, f32>,
-        channel_count: u8,
-        sample_rate: u32,
-        captured_at_ns: i64,
-    );
-}
-
 /// Gives the track the audio that the render node renders.
 struct TrackFeeder {
-    // The feeder holds the track weakly, as the node keeps the track alive: a root would keep alive all that the
-    // track's listeners reach, which can be the node, whose finalizer drops the feeder.
-    track_media: WeakCppCell,
+    // NB: This does not hold the track, whose listeners can reach the node, whose finalizer drops the feeder.
+    track: Arc<AudioFrameFanout>,
     sample_rate: u32,
     chunk: RefCell<Vec<f32>>,
     next_captured_at: Cell<Option<MonotonicTime>>,
@@ -83,9 +71,6 @@ struct TrackFeeder {
 
 impl MediaStreamDestinationClient for TrackFeeder {
     fn drain(&self, ring: &AudioFrameRing) {
-        let Some(track_media) = self.track_media.get() else {
-            return;
-        };
         let duration_of = |frame_count: usize| Duration::from_time_units(frame_count as i64, 1, self.sample_rate);
 
         // The render thread doesn't say when it rendered what is in the ring, and renders ahead in bursts. So the audio
@@ -112,16 +97,12 @@ impl MediaStreamDestinationClient for TrackFeeder {
             if frame_count == 0 {
                 break;
             }
-            // SAFETY: The media is live.
-            unsafe {
-                web_media_capture_deliver_audio_frames(
-                    track_media.as_ptr(),
-                    ak::Span::new(&chunk[..frame_count * channel_count]),
-                    channel_count as u8,
-                    self.sample_rate,
-                    captured_at.nanoseconds(),
-                );
-            }
+            self.track.deliver(AudioFrames {
+                interleaved_samples: &chunk[..frame_count * channel_count],
+                channel_count: channel_count as u8,
+                sample_rate: self.sample_rate,
+                captured_at,
+            });
             captured_at += duration_of(frame_count);
         }
         self.next_captured_at.set(Some(captured_at));
@@ -176,7 +157,7 @@ impl MediaStreamAudioDestinationNode {
         });
         let pipe = MediaStreamDestinationPipe::new(node.node.channel_count_value() as usize);
         pipe.set_client(Some(Rc::new(TrackFeeder {
-            track_media: WeakCppCell::new(cx.vm(), track.media()),
+            track: Arc::clone(track.audio_fanout()),
             sample_rate,
             chunk: RefCell::new(Vec::new()),
             next_captured_at: Cell::new(None),

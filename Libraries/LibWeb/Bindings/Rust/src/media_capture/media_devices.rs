@@ -10,6 +10,7 @@ use core::cell::{Cell, OnceCell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ak::Utf16String;
 use libcrypto_rust::{ShaHashKind, hmac_sign};
@@ -34,7 +35,8 @@ use super::media_stream_constraints::{
     MediaStreamConstraints, MediaTrackConstraintSet, MediaTrackConstraints, MediaTrackSettings,
     MediaTrackSupportedConstraints,
 };
-use super::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack, MediaStreamTrackKind};
+use super::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack, MediaStreamTrackKind, WeakMediaStreamTrack};
+use super::track_audio::{AudioFrameFanout, MicrophoneStream};
 use crate::bindings::callback::CallbackInterface;
 use crate::bindings::conversions::DOMStringOrDOMStringSequence;
 use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, relevant_settings_object};
@@ -103,13 +105,16 @@ unsafe extern "C" {
         on_device: unsafe extern "C" fn(*mut c_void, DeviceAbi),
     );
 
-    /// The opening is null if nothing waits for it.
-    fn web_media_devices_start_audio_capture(
-        track_media: *mut c_void,
+    /// Has the fanout take what the microphone records, as web_rust_audio_frame_fanout_deliver() does, and takes over
+    /// the reference to it, and the start, which on_opened() is called with once, with a reference to the stream if the
+    /// microphone opened.
+    #[expect(improper_ctypes, reason = "C++ holds the fanout and the start opaque, by pointer")]
+    fn web_media_devices_open_microphone(
         window: *mut c_void,
         platform_device_id: usize,
-        opening: *mut c_void,
-        on_opened: unsafe extern "C" fn(*mut c_void, DeviceAccess),
+        fanout: *const AudioFrameFanout,
+        start: *mut MicrophoneCaptureStart,
+        on_opened: unsafe extern "C" fn(*mut MicrophoneCaptureStart, DeviceAccess, Option<NonNull<c_void>>),
     );
     fn web_media_devices_open_camera(
         window: *mut c_void,
@@ -615,10 +620,37 @@ unsafe fn embedder_cell_from_abi<T: EmbedderValue>(cell: *mut c_void) -> Gc<Embe
         .expect("LibWeb passes the cell it was given")
 }
 
-unsafe extern "C" fn on_microphone_opened(opening: *mut c_void, access: DeviceAccess) {
-    // SAFETY: LibWeb kept the cell alive.
-    let opening = unsafe { embedder_cell_from_abi::<MicrophoneOpening>(opening) };
-    MediaDevices::finish_opening_microphone(Vm::of_this_thread(), &opening, access);
+/// A track that waits for its microphone to open. This does not keep the track alive, so a track nothing else holds can
+/// be collected meanwhile, and then there's nothing left to start.
+struct MicrophoneCaptureStart {
+    track: WeakMediaStreamTrack,
+    request_id: u64,
+    opening: Option<CellRoot<EmbedderCell<MicrophoneOpening>>>,
+}
+
+unsafe extern "C" fn on_microphone_opened(
+    start: *mut MicrophoneCaptureStart,
+    access: DeviceAccess,
+    stream: Option<NonNull<c_void>>,
+) {
+    // SAFETY: LibWeb hands back the start.
+    let start = unsafe { Box::from_raw(start) };
+    // SAFETY: LibWeb hands over a reference to the stream.
+    let stream = stream.map(|stream| unsafe { MicrophoneStream::from_raw(stream) });
+    let Some(track) = start.track.get() else { return };
+    if !track.audio().is_awaiting_capture(start.request_id) {
+        return;
+    }
+    let is_open = stream.is_some();
+    if let Some(stream) = stream {
+        track.audio().set_capture(stream, start.track);
+    }
+    if let Some(opening) = start.opening {
+        MediaDevices::finish_opening_microphone(Vm::of_this_thread(), &opening.cell(), access);
+    } else if !is_open {
+        // A device the track can't capture from again has permanently ended production of live samples.
+        track_source_ended(track);
+    }
 }
 
 unsafe extern "C" fn on_camera_opened(
@@ -674,8 +706,6 @@ struct PendingGetUserMediaRequest {
     video_request: Option<VideoRequest>,
 }
 
-type WeakMediaStreamTrack = GcWeak<EmbedderCell<Wrapped<MediaStreamTrack>>>;
-
 // https://w3c.github.io/mediacapture-main/#mediadevices
 #[derive(Trace)]
 pub(crate) struct MediaDevices {
@@ -708,7 +738,7 @@ pub(crate) struct MediaDevices {
     // [[mediaStreamTrackSources]]
     // FIXME: Replace the tracks with concrete source objects when MediaCapture source modeling lands.
     #[gc(untraced)]
-    media_stream_track_sources: RefCell<Vec<WeakMediaStreamTrack>>,
+    media_stream_track_sources: RefCell<Vec<GcWeak<EmbedderCell<Wrapped<MediaStreamTrack>>>>>,
 
     pending_enumerate_devices_requests: GcRefCell<Vec<StoredPromise>>,
     pending_get_user_media_requests: GcRefCell<Vec<PendingGetUserMediaRequest>>,
@@ -1693,7 +1723,7 @@ impl MediaDevices {
             granted_device_id,
             video_request,
         });
-        start_audio_capture(&track, Some(opening));
+        start_audio_capture(AnyMediaStreamTrack::MediaStreamTrack(track), Some(opening));
     }
 
     // https://w3c.github.io/mediacapture-main/#dom-mediadevices-getusermedia
@@ -2472,30 +2502,29 @@ fn capture_device(track: &MediaStreamTrack) -> &CaptureDevice {
 
 /// Has the track capture from its microphone from here until it ends, whether or not anything consumes it. Without an
 /// opening, a microphone that won't open ends the track.
-pub(super) fn start_audio_capture(track: &MediaStreamTrack, opening: Option<Gc<EmbedderCell<MicrophoneOpening>>>) {
-    let device = capture_device(track);
+pub(super) fn start_audio_capture(track: AnyMediaStreamTrack, opening: Option<Gc<EmbedderCell<MicrophoneOpening>>>) {
+    let device = capture_device(&track);
     // A device-backed track is tied to the mediaDevices that made it, and captures for its window's page. Another realm
     // can keep the track once that window is gone, as after its iframe is removed, and then it has no page to capture for.
     let Some(media_devices) = device.media_devices() else {
         track.stop_steps();
         return;
     };
-    // SAFETY: The track's media, the Window and the cell are live, and the ID is lent for the call.
+    let start = MicrophoneCaptureStart {
+        track: WeakMediaStreamTrack::new(Vm::of_this_thread(), track),
+        request_id: track.audio().next_capture_request_id(),
+        opening: opening.map(CellRoot::new),
+    };
+    // SAFETY: The Window is live, the ID is lent for the call, and LibWeb takes over the fanout and the start.
     unsafe {
-        web_media_devices_start_audio_capture(
-            track.media().as_ptr(),
+        web_media_devices_open_microphone(
             media_devices.window.as_ptr(),
             device.platform_device_id.as_ref().map_or(0, Utf16String::raw_identity),
-            opening.map_or(core::ptr::null_mut(), |opening| opening.as_ptr().cast()),
+            Arc::into_raw(Arc::clone(track.audio_fanout())),
+            Box::into_raw(Box::new(start)),
             on_microphone_opened,
         );
     }
-}
-
-/// Has the track, whose microphone is lost, capture from it again.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_restart_audio_capture(track: &InterfaceCell) {
-    start_audio_capture(&AnyMediaStreamTrack::from_abi(track), None);
 }
 
 #[unsafe(no_mangle)]
@@ -2523,11 +2552,6 @@ pub(super) fn track_source_ended(track: AnyMediaStreamTrack) {
         }
         _ => track.end(),
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_track_source_ended(track: &InterfaceCell) {
-    track_source_ended(AnyMediaStreamTrack::from_abi(track));
 }
 
 #[unsafe(no_mangle)]

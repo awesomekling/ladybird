@@ -5,7 +5,11 @@
  */
 
 #include <AK/NeverDestroyed.h>
+#include <AK/Noncopyable.h>
+#include <AK/OwnPtr.h>
 #include <LibAudio/AudioDevices.h>
+#include <LibAudio/RecordStream.h>
+#include <LibAudio/SampleSpecification.h>
 #include <LibCamera/CaptureStream.h>
 #include <LibCamera/Devices.h>
 #include <LibCamera/StreamRequest.h>
@@ -15,7 +19,6 @@
 #include <LibIPC/TransportHandleFFI.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
-#include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWebCommon/Bindings/MediaDeviceInfo.h>
 
@@ -38,8 +41,11 @@ enum class DeviceAccess : u8 {
     Failed,
 };
 
+struct AudioFrameFanout;
+struct MicrophoneCaptureStart;
+
 using OnDevice = void (*)(void* devices, DeviceABI);
-using OnMicrophoneOpened = void (*)(GC::Cell* opening, DeviceAccess);
+using OnMicrophoneOpened = void (*)(MicrophoneCaptureStart*, DeviceAccess, Audio::RecordStream*);
 using OnCameraOpened = void (*)(GC::Cell* opening, DeviceAccess, Camera::CaptureStream*, Camera::StreamRequest settings);
 
 extern "C" {
@@ -48,6 +54,10 @@ void web_rust_media_devices_audio_device_list_changed(MediaDevices*);
 void web_rust_media_devices_camera_list_changed(MediaDevices*);
 void web_rust_media_devices_end_tracks_without_permission(MediaDevices*);
 void web_rust_media_devices_system_focus_changed(MediaDevices*);
+
+// Defined in Bindings/Rust/src/media_capture/track_audio.rs.
+void web_rust_audio_frame_fanout_deliver(AudioFrameFanout const*, ReadonlySpan<float> interleaved_samples, u8 channel_count, u32 sample_rate, i64 captured_at_ns);
+void web_rust_audio_frame_fanout_release(AudioFrameFanout const*);
 
 // Called by Bindings/Rust/src/media_capture/media_devices.rs.
 u64 web_media_devices_add_audio_device_list_listener(MediaDevices*);
@@ -60,8 +70,12 @@ void web_media_devices_ensure_watching_cameras();
 bool web_media_devices_has_camera_list();
 bool web_media_devices_request_fresh_camera_list();
 void web_media_devices_for_each_device(Bindings::MediaDeviceKind, void* devices, OnDevice);
-void web_media_devices_start_audio_capture(TrackMedia*, HTML::Window*, FlatPtr platform_device_id, GC::Cell* opening, OnMicrophoneOpened);
+void web_media_devices_open_microphone(HTML::Window*, FlatPtr platform_device_id, AudioFrameFanout const*, MicrophoneCaptureStart*, OnMicrophoneOpened);
 void web_media_devices_open_camera(HTML::Window*, FlatPtr platform_device_id, Camera::StreamRequest const*, GC::Cell* opening, OnCameraOpened);
+
+// Called by Bindings/Rust/src/media_capture/track_audio.rs.
+void web_microphone_stream_set_on_gone(Audio::RecordStream*, void const* track, void (*on_lost)(void const* track), void (*on_revoked)(void const* track));
+void web_microphone_stream_release(Audio::RecordStream*);
 
 // Called by Bindings/Rust/src/media_capture/camera_source.rs.
 void web_camera_stream_set_on_gone(Camera::CaptureStream*, void const* source, void (*on_gone)(void const* source));
@@ -173,26 +187,58 @@ void web_media_devices_for_each_device(Bindings::MediaDeviceKind kind, void* dev
     VERIFY_NOT_REACHED();
 }
 
-static DeviceAccess device_access(ErrorOr<void> const& access)
+static DeviceAccess device_access(Error const& error)
 {
-    if (!access.is_error())
-        return DeviceAccess::Granted;
-    if (access.error().is_errno() && access.error().code() == EPERM)
+    if (error.is_errno() && error.code() == EPERM)
         return DeviceAccess::NotPermitted;
-    if (access.error().is_errno() && access.error().code() == EIO)
+    if (error.is_errno() && error.code() == EIO)
         return DeviceAccess::NotReadable;
     return DeviceAccess::Failed;
 }
 
-void web_media_devices_start_audio_capture(TrackMedia* track_media, HTML::Window* window, FlatPtr platform_device_id, GC::Cell* opening, OnMicrophoneOpened on_opened)
-{
-    GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started;
-    if (opening) {
-        on_started = GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *opening }, on_opened), [](auto& opening, auto& on_opened, ErrorOr<void> access) {
-            on_opened(opening.ptr(), device_access(access));
-        });
+struct AudioFrameFanoutReference {
+    AK_MAKE_NONCOPYABLE(AudioFrameFanoutReference);
+    AK_MAKE_NONMOVABLE(AudioFrameFanoutReference);
+    AK_ALLOC_WITH_KMALLOC;
+
+public:
+    explicit AudioFrameFanoutReference(AudioFrameFanout const* fanout)
+        : fanout(fanout)
+    {
     }
-    track_media->start_audio_capture(window->page(), Utf16String::from_raw(platform_device_id).to_byte_string(), on_started);
+    ~AudioFrameFanoutReference() { web_rust_audio_frame_fanout_release(fanout); }
+
+    AudioFrameFanout const* const fanout;
+};
+
+void web_media_devices_open_microphone(HTML::Window* window, FlatPtr platform_device_id, AudioFrameFanout const* fanout, MicrophoneCaptureStart* start, OnMicrophoneOpened on_opened)
+{
+    auto promise = window->page().client().create_audio_record_stream(Utf16String::from_raw(platform_device_id).to_byte_string(),
+        [reference = make<AudioFrameFanoutReference>(fanout)](ReadonlyBytes data, Audio::SampleSpecification const& specification, MonotonicTime captured_at) {
+            // Runs on the audio backend's capture thread. Only the ref-counted fan-out is captured here: the GC may reap
+            // the track while a callback is in flight, so the callback must never reference it.
+            ReadonlySpan<float> samples { reinterpret_cast<float const*>(data.data()), data.size() / sizeof(float) };
+            web_rust_audio_frame_fanout_deliver(reference->fanout, samples, specification.channel_count(), specification.sample_rate(), (captured_at - MonotonicTime {}).to_nanoseconds());
+        });
+    promise->when_resolved([start, on_opened](NonnullRefPtr<Audio::RecordStream>& stream) {
+        on_opened(start, DeviceAccess::Granted, &NonnullRefPtr { stream }.leak_ref());
+    });
+    promise->when_rejected([start, on_opened](Error& error) {
+        on_opened(start, device_access(error), nullptr);
+    });
+}
+
+void web_microphone_stream_set_on_gone(Audio::RecordStream* stream, void const* track, void (*on_lost)(void const* track), void (*on_revoked)(void const* track))
+{
+    stream->on_capture_lost = [track, on_lost] { on_lost(track); };
+    stream->on_capture_revoked = [track, on_revoked] { on_revoked(track); };
+}
+
+void web_microphone_stream_release(Audio::RecordStream* stream)
+{
+    stream->on_capture_lost = nullptr;
+    stream->on_capture_revoked = nullptr;
+    stream->unref();
 }
 
 void web_media_devices_open_camera(HTML::Window* window, FlatPtr platform_device_id, Camera::StreamRequest const* request, GC::Cell* opening, OnCameraOpened on_opened)
@@ -213,7 +259,7 @@ void web_media_devices_open_camera(HTML::Window* window, FlatPtr platform_device
         on_opened(opening.ptr(), DeviceAccess::Granted, &NonnullRefPtr { stream }.leak_ref(), settings);
     });
     promise->when_rejected([opening = GC::Root<GC::Cell>(*opening), on_opened](Error& error) {
-        on_opened(opening.ptr(), device_access(Error::copy(error)), nullptr, {});
+        on_opened(opening.ptr(), device_access(error), nullptr, {});
     });
 }
 

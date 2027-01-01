@@ -13,7 +13,7 @@ use std::sync::Arc;
 pub struct RemoteLiveAudioSource {
     pub(crate) client: Rc<Client>,
     pub(crate) id: u64,
-    pub(crate) feed: Arc<LiveAudioFeed>,
+    feed: Arc<LiveAudioFeed>,
     on_connection_lost: Box<dyn Fn()>,
 }
 
@@ -33,6 +33,11 @@ impl RemoteLiveAudioSource {
             samples,
         });
         Ok(source)
+    }
+
+    /// Takes the samples of the source to the MediaServer, from any thread.
+    pub fn feed(&self) -> &Arc<LiveAudioFeed> {
+        &self.feed
     }
 
     pub(crate) fn connection_lost(&self) {

@@ -13,7 +13,7 @@ use core::ffi::c_void;
 use core::fmt::Display;
 use core::ptr::NonNull;
 
-use ak::time::Duration;
+use ak::time::{Duration, MonotonicTime};
 use ak::{Utf16FlyString, Utf16String};
 use libaudio_rust::limits::audio_sample_rate_is_outside_limits;
 use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixels};
@@ -107,6 +107,7 @@ use crate::ipc_types::web_content_test_client::messages::*;
 use crate::ipc_types::{web_content_client, web_content_test_client};
 use crate::loader::source_highlighter::highlight_source;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
+use crate::media_capture::track_audio::AudioFrames;
 use crate::media_session::active_media_session::{self, FfiMediaSessionState};
 use crate::media_session::media_session::{MediaSessionAction, MediaSessionActionDetails};
 use crate::notifications_api::notification::Notification;
@@ -466,18 +467,6 @@ unsafe extern "C" {
     ) -> usize;
     /// Lends the JSON value that the text is to the steps, unless it is none.
     fn web_internals_lend_json(text: usize, context: *mut c_void, steps: JsonNodeSteps);
-    fn web_internals_deliver_audio_frames(
-        media: *mut c_void,
-        sample_rate: u32,
-        samples: ak::Span<'_, f32>,
-        channels: u32,
-    );
-    fn web_internals_deliver_audio_frames_while_main_thread_is_blocked(
-        media: *mut c_void,
-        sample_rate: u32,
-        samples: ak::Span<'_, f32>,
-        channels: u32,
-    );
 }
 
 /// Whether the samples can be those of the track, which no device feeds.
@@ -5053,12 +5042,13 @@ impl Internals {
         samples: Vec<f32>,
         channels: u32,
     ) -> WebIdlResult<()> {
-        if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
-            return Ok(());
-        }
-        // SAFETY: The media is live, and the samples are lent for the call.
-        unsafe {
-            web_internals_deliver_audio_frames(track.media().as_ptr(), sample_rate, ak::Span::new(&samples), channels);
+        if can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
+            track.audio_fanout().deliver(AudioFrames {
+                interleaved_samples: &samples,
+                channel_count: channels as u8,
+                sample_rate,
+                captured_at: MonotonicTime::now(),
+            });
         }
         Ok(())
     }
@@ -5074,15 +5064,22 @@ impl Internals {
         if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
             return Ok(());
         }
-        // SAFETY: The media is live, and the samples are lent for the call.
-        unsafe {
-            web_internals_deliver_audio_frames_while_main_thread_is_blocked(
-                track.media().as_ptr(),
-                sample_rate,
-                ak::Span::new(&samples),
-                channels,
-            );
-        }
+        const BLOCKS_PER_SECOND: u32 = 100;
+        let samples_per_block = (sample_rate / BLOCKS_PER_SECOND * channels) as usize;
+        let fanout = track.audio_fanout();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for interleaved_samples in samples.chunks(samples_per_block) {
+                    fanout.deliver(AudioFrames {
+                        interleaved_samples,
+                        channel_count: channels as u8,
+                        sample_rate,
+                        captured_at: MonotonicTime::now(),
+                    });
+                    std::thread::sleep(core::time::Duration::from_secs(1) / BLOCKS_PER_SECOND);
+                }
+            });
+        });
         Ok(())
     }
 

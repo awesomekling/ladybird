@@ -4,9 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::audio::audio_converter::AudioConverter;
 use crate::audio_encoder::AudioEncoder;
-use crate::decoders::ffi::FFmpegAudioConverter;
 use crate::ipc_types::live_audio_feed_reader::messages::{AddSamples, AddSamplesResponse};
 use crate::ipc_types::{live_audio_feed_reader, live_audio_feed_writer};
 use crate::live_demuxer::LiveDemuxer;
@@ -18,6 +16,7 @@ use libcore_rust::event_loop_handle::{EventLoopHandle, LoopBoundWeak};
 use libipc_rust::wire::Misbehavior;
 use libipc_rust::{ChannelEnd, DispatcherSlot, Reply};
 use libmedia_rust::audio_block::AudioBlock;
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;

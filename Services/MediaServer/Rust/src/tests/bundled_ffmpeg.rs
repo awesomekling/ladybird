@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::*;
 use crate::decoders::decoder_registrations::audio_decoders;
 use crate::tests::read_test_file;
 use ak::time::Duration;
 use libaudio_rust::channel_map::ChannelMap;
+use libaudio_rust::sample_specification::SampleSpecification;
+use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::audio_decoder::AudioDecoder;
 use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::codec_parameters::ParsedCodec;
@@ -18,6 +19,7 @@ use libmedia_rust::decoder_capabilities::CodecQuery;
 use libmedia_rust::decoder_error::DecoderErrorCategory;
 use libmedia_rust::frame_flags::FrameFlags;
 use libmediadecoders_rust::ffi::load_bundled_ffmpeg;
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 
 struct CodedAudioStream {
     codec: ParsedCodec,

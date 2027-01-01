@@ -15,6 +15,18 @@
 
 namespace Web::WebRTC {
 
+// What a frame carries besides its data, as Bindings/Rust/src/web_rtc/rtc_encoded_audio_frame.rs has it: the fields of
+// an RTP packet.
+struct RTCEncodedAudioFramePacket {
+    static RTCEncodedAudioFramePacket from(EncodedFrame const&);
+    ErrorOr<EncodedFrame> to_encoded_frame(ReadonlyBytes data) const;
+
+    u32 ssrc { 0 };
+    u8 payload_type { 0 };
+    u32 rtp_timestamp { 0 };
+    u16 sequence_number { 0 };
+};
+
 // https://w3c.github.io/webrtc-encoded-transform/#rtcencodedaudioframe
 // RTCEncodedAudioFrame is implemented in Bindings/Rust/src/web_rtc/rtc_encoded_audio_frame.rs.
 class WEB_API RTCEncodedAudioFrame final : public Bindings::RustInterfaceCell {

@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! NB: WebRTC/ReceivedMediaTiming.cpp does the same for audio, which C++ receives.
-
 use ak::time::{Duration, MonotonicTime};
 
 /// A frame that arrives this much later than its RTP timestamp puts it is taken to follow a stall or a jump in the

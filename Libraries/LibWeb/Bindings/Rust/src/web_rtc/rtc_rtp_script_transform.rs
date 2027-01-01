@@ -10,6 +10,7 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::rc::Rc;
 
@@ -18,6 +19,7 @@ use libjs_rust::api::{MarkedVec, Trace, Value};
 use super::rtc_encoded_video_frame::RTCEncodedVideoFramePacket;
 use super::rtcs_frame_receiver_transform::RTCSFrameReceiverTransform;
 use super::rtcs_frame_sender_transform::RTCSFrameSenderTransform;
+use super::transformed_audio::WorkerThreadLink;
 use crate::bindings::Exception;
 use crate::bindings::WebIdlResult;
 use crate::bindings::cpp_cell::CppCell;
@@ -28,6 +30,8 @@ use crate::html::structured_serialize::transfer_record::TransferRecord;
 use crate::html::worker::Worker;
 
 unsafe extern "C" {
+    /// A reference to the DedicatedWorkerThreadLink of the WorkerAgentParent, or null if its worker was terminated.
+    fn web_rtc_rtp_script_transform_worker_thread_link(agent: *mut c_void) -> *mut c_void;
     /// Creates the transformer of the transform in the worker that the WorkerAgentParent runs. Takes over the
     /// serialized options.
     fn web_rtc_rtp_script_transform_init(agent: *mut c_void, transform_id: u64, serialized_options: *mut c_void);
@@ -94,7 +98,6 @@ pub(crate) struct RTCRtpScriptTransform {
     )]
     use_sframe: bool,
 
-    /// The ID under which the worker knows the transformer of the transform.
     #[gc(untraced)]
     transform_id: u64,
     /// Whether the agent of the worker was told where the frames that the worker writes go.
@@ -235,23 +238,23 @@ impl RTCRtpScriptTransform {
         self.on_frame_written.replace(Some(callback));
     }
 
+    /// The ID under which the worker knows the transformer of the transform.
+    pub(super) fn id(&self) -> u64 {
+        self.transform_id
+    }
+
+    /// What frames go to the worker through from any thread, or None if it was terminated or the transform was detached.
+    pub(super) fn worker_thread_link(&self) -> Option<WorkerThreadLink> {
+        let agent = self.agent_unless_detached()?;
+        // SAFETY: The agent is live.
+        let link = NonNull::new(unsafe { web_rtc_rtp_script_transform_worker_thread_link(agent.as_ptr()) })?;
+        // SAFETY: LibWeb hands over the reference.
+        Some(unsafe { WorkerThreadLink::from_raw(link) })
+    }
+
     fn agent_unless_detached(&self) -> Option<CppCell> {
         self.worker.agent().filter(|_| !self.detached.get())
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_script_transform_id(transform: &InterfaceCell) -> u64 {
-    transform.implementation::<RTCRtpScriptTransform>().transform_id
-}
-
-/// The WorkerAgentParent that frames go to, or null if the worker was terminated or the transform was detached.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_script_transform_agent(transform: &InterfaceCell) -> *mut c_void {
-    let agent = transform
-        .implementation::<RTCRtpScriptTransform>()
-        .agent_unless_detached();
-    agent.map_or(core::ptr::null_mut(), |agent| agent.as_ptr())
 }
 
 /// Gives a video frame that the worker wrote to what takes them.

@@ -215,7 +215,7 @@ impl Serializable for RTCEncodedAudioFrame {
     }
 }
 
-/// What a frame on its way through a script transform carries besides its data, as WebRTC/RTCEncodedAudioFrame.cpp
+/// What a frame on its way through a script transform carries besides its data, as WebRTC/RTCEncodedAudioFrame.h
 /// has it: the fields of an RTP packet.
 #[repr(C)]
 pub struct RTCEncodedAudioFramePacket {

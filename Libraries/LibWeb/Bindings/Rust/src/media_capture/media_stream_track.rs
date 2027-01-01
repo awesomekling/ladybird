@@ -20,22 +20,15 @@ use libweb_rust::crypto::crypto::generate_random_uuid;
 use super::canvas_capture_media_stream_track::CanvasCaptureMediaStreamTrack;
 use super::media_devices::{CaptureDevice, start_audio_capture};
 use super::media_stream_constraints::{MediaTrackCapabilities, MediaTrackConstraints, MediaTrackSettings};
+use super::track_audio::TrackAudio;
 use super::track_video::TrackVideo;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::ToJs;
-use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::event_target::{CppEventTarget, EventListenerListChanged};
 use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
 use crate::bindings::world::{BrandedCallContext, StoredPromise, Value};
 use crate::dom::event::Event;
 use crate::html::html_canvas_element;
-
-unsafe extern "C" {
-    fn web_track_media_create() -> *mut c_void;
-    fn web_track_media_set_track(media: *mut c_void, track: *mut c_void);
-    fn web_track_media_set_silenced(media: *mut c_void, silenced: bool);
-    fn web_track_media_stop_audio_capture(media: *mut c_void);
-}
 
 // https://w3c.github.io/mediacapture-main/#dom-mediastreamtrackstate
 #[repr(u8)]
@@ -60,7 +53,8 @@ type EndedCallback = Box<dyn FnOnce()>;
 pub(crate) struct MediaStreamTrack {
     event_target: CppEventTarget,
     this: RecordedCell<Option<AnyMediaStreamTrack>>,
-    media: CppCell,
+    #[gc(untraced)]
+    audio: TrackAudio,
     #[gc(untraced)]
     video: TrackVideo,
     // The realm of the MediaDevices that the track's source is tied to, which can end or mute the track.
@@ -117,6 +111,7 @@ impl Wrappable for MediaStreamTrack {
     const FINALIZES: bool = true;
 
     fn finalize(object: Ref<Self>) {
+        object.audio.stop_capture();
         object.leave_video_source();
     }
 }
@@ -147,8 +142,7 @@ impl MediaStreamTrack {
         Self {
             event_target: CppEventTarget::new(),
             this: RecordedCell::new(None),
-            // SAFETY: LibWeb returns a new, live TrackMedia.
-            media: unsafe { CppCell::from_raw(web_track_media_create()) },
+            audio: TrackAudio::default(),
             video: TrackVideo::default(),
             realm_of_source: RecordedCell::new(None),
             capture_device: OnceCell::new(),
@@ -218,8 +212,8 @@ impl MediaStreamTrack {
         *self.capabilities.borrow_mut() = capabilities;
     }
 
-    pub(crate) fn media(&self) -> &CppCell {
-        &self.media
+    pub(super) fn audio(&self) -> &TrackAudio {
+        &self.audio
     }
 
     pub(super) fn video(&self) -> &TrackVideo {
@@ -259,8 +253,7 @@ impl MediaStreamTrack {
 
     fn update_audio_silence_state(&self) {
         let silenced = self.output_is_disabled() || !self.is_live();
-        // SAFETY: The media is live.
-        unsafe { web_track_media_set_silenced(self.media.as_ptr(), silenced) };
+        self.audio.set_silenced(silenced);
     }
 
     /// Notes that the track's source is tied to the MediaDevices of the realm.
@@ -401,7 +394,7 @@ impl MediaStreamTrack {
                 media_devices.track_was_cloned(vm, track_clone);
             }
             if clone_is_live && self.kind == MediaStreamTrackKind::Audio {
-                start_audio_capture(&track_clone, None);
+                start_audio_capture(AnyMediaStreamTrack::MediaStreamTrack(track_clone), None);
             }
         }
         if clone_is_live {
@@ -427,10 +420,7 @@ impl MediaStreamTrack {
         }
 
         // 3. Notify track's source that track is ended.
-        // NB: Every track of a device holds a stream of it, and the process keeps the device's capture open while any
-        //     does.
-        // SAFETY: The media is live.
-        unsafe { web_track_media_stop_audio_capture(self.media.as_ptr()) };
+        self.audio.stop_capture();
         self.leave_video_source();
 
         // 4. Set track's [[ReadyState]] to "ended".
@@ -551,8 +541,6 @@ impl AnyMediaStreamTrack {
                 .event_target
                 .set_event_listener_list_changed_steps::<MediaStreamTrack>();
         }
-        // SAFETY: The media and the track are live.
-        unsafe { web_track_media_set_track(self.media.as_ptr(), self.as_abi()) };
         self.update_audio_silence_state();
     }
 }

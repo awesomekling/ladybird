@@ -15,27 +15,19 @@ namespace Web::WebRTC {
 
 extern "C" {
 // Defined in Bindings/Rust/src/web_rtc/rtc_rtp_script_transform.rs.
-u64 web_rust_rtc_rtp_script_transform_id(RTCRtpScriptTransform const*);
-HTML::WorkerAgentParent* web_rust_rtc_rtp_script_transform_agent(RTCRtpScriptTransform const*);
 void web_rust_rtc_rtp_script_transform_frame_written(RTCRtpScriptTransform const*, RTCEncodedVideoFramePacket const*, ReadonlyBytes payload);
 
 // Called by Bindings/Rust/src/web_rtc/rtc_rtp_script_transform.rs.
+HTML::DedicatedWorkerThreadLink* web_rtc_rtp_script_transform_worker_thread_link(HTML::WorkerAgentParent*);
 void web_rtc_rtp_script_transform_init(HTML::WorkerAgentParent*, u64 transform_id, HTML::SerializedTransferRecord* serialized_options);
 void web_rtc_rtp_script_transform_teardown(HTML::WorkerAgentParent*, u64 transform_id);
 void web_rtc_rtp_script_transform_take_written_frames(HTML::WorkerAgentParent*, u64 transform_id, RTCRtpScriptTransform*);
 void web_rtc_rtp_script_transform_enqueue_video_frame(HTML::WorkerAgentParent*, u64 transform_id, RTCEncodedVideoFramePacket const*, ReadonlyBytes payload);
 }
 
-u64 RTCRtpScriptTransform::transform_id() const
+HTML::DedicatedWorkerThreadLink* web_rtc_rtp_script_transform_worker_thread_link(HTML::WorkerAgentParent* agent)
 {
-    return web_rust_rtc_rtp_script_transform_id(this);
-}
-
-RefPtr<HTML::DedicatedWorkerThreadLink> RTCRtpScriptTransform::worker_thread_link() const
-{
-    if (GC::Ptr agent = web_rust_rtc_rtp_script_transform_agent(this))
-        return agent->dedicated_worker_thread_link();
-    return {};
+    return agent->dedicated_worker_thread_link().leak_ref();
 }
 
 void web_rtc_rtp_script_transform_init(HTML::WorkerAgentParent* agent, u64 transform_id, HTML::SerializedTransferRecord* serialized_options)

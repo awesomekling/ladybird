@@ -5,7 +5,6 @@
  */
 
 pub mod audio_buffer;
-pub mod audio_converter;
 pub mod audio_ring_buffer;
 pub mod time_stretcher;
 pub mod wsola_algorithm;

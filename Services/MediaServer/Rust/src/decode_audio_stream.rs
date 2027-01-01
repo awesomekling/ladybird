@@ -5,9 +5,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::audio::audio_converter::AudioConverter;
 use crate::decoders::audio_decoder_sequence::AudioDecoderSequence;
-use crate::decoders::ffi::FFmpegAudioConverter;
 use libaudio_rust::sample_specification::SampleSpecification;
 use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::audio_decoder::AudioDecoder;
@@ -15,6 +13,7 @@ use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderEr
 use libmedia_rust::demuxer_registry::create_demuxer;
 use libmedia_rust::media_stream::MediaStream;
 use libmedia_rust::track_type::TrackType;
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 use std::sync::Arc;
 
 // Linear PCM audio held entirely in memory: one Vector of samples per channel, all of equal length.

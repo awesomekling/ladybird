@@ -34,12 +34,9 @@ public:
 
     ~Client();
 
-    // False for a client that was lost because no server could be launched for it.
-    bool did_server_start() const;
     void shutdown();
 
 private:
-    friend class RemoteLiveAudioSource;
     explicit Client(RustFFI::Client const*);
 
     RustFFI::Client const* m_client { nullptr };

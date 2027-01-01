@@ -12,52 +12,26 @@
 #include <LibIPC/TransportHandleFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/WebRTC/HelperConnection.h>
-#include <LibWeb/WebRTC/IncomingAudioThread.h>
 
 namespace Web::WebRTC {
 
 struct RustHostLookupReply;
 
 extern "C" {
-// Defined in Bindings/Rust/src/web_rtc/agent.rs.
-RustHelperConnection const* web_rust_rtc_acquire_existing_helper();
-
 // Defined in Bindings/Rust/src/web_rtc/helper_connection.rs.
-void web_rust_rtc_helper_release(RustHelperConnection const*);
-void web_rust_rtc_helper_send_encoded_audio_frame(RustHelperConnection const*, u64 sender_id, u32 duration_micros, ReadonlyBytes payload);
 void web_rust_rtc_answer_host_lookup(RustHostLookupReply*, ReadonlySpan<ReadonlyBytes> addresses);
 void web_rust_rtc_abandon_host_lookup(RustHostLookupReply*);
 
 // Called by Bindings/Rust/src/web_rtc/helper_connection.rs.
 bool web_rtc_launch_helper(LadybirdIPCTransportHandle client);
-void web_rtc_start_incoming_audio_thread(void* receiver, void (*receive)(void* receiver, LadybirdIPCTransportHandle));
 void web_rtc_resolve_host_for_helper(RustHostLookupReply*, ReadonlyBytes host);
 }
 
-static NeverDestroyed<HelperConnection::Launcher> s_launcher;
+static NeverDestroyed<HelperLauncher> s_launcher;
 
-void HelperConnection::set_launcher(Launcher launcher)
+void set_helper_launcher(HelperLauncher launcher)
 {
     *s_launcher = move(launcher);
-}
-
-Optional<HelperConnection> HelperConnection::existing()
-{
-    auto const* connection = web_rust_rtc_acquire_existing_helper();
-    if (!connection)
-        return {};
-    return HelperConnection { connection };
-}
-
-HelperConnection::~HelperConnection()
-{
-    if (m_connection)
-        web_rust_rtc_helper_release(m_connection);
-}
-
-void HelperConnection::send_encoded_audio_frame(u64 sender_id, u32 duration_micros, ReadonlyBytes payload) const
-{
-    web_rust_rtc_helper_send_encoded_audio_frame(m_connection, sender_id, duration_micros, payload);
 }
 
 bool web_rtc_launch_helper(LadybirdIPCTransportHandle ffi_client)
@@ -69,20 +43,6 @@ bool web_rtc_launch_helper(LadybirdIPCTransportHandle ffi_client)
     }
     (*s_launcher)(move(client));
     return true;
-}
-
-void web_rtc_start_incoming_audio_thread(void* receiver, void (*receive)(void* receiver, LadybirdIPCTransportHandle))
-{
-    auto received_audio_writer = start_incoming_audio_thread();
-    if (received_audio_writer.is_error()) {
-        dbgln("WebRTC: Unable to receive audio from a WebRTC helper: {}", received_audio_writer.error());
-        return;
-    }
-    auto result = received_audio_writer.value().handle().hand_over_to_rust([&](LadybirdIPCTransportHandle ffi_handle) {
-        receive(receiver, ffi_handle);
-    });
-    if (result.is_error())
-        dbgln("WebRTC: Unable to hand the writer of received audio over: {}", result.error());
 }
 
 // The helper learns that no answer comes if this is destroyed without one.

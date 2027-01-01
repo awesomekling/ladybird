@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod ffmpeg_audio_converter;
 pub mod ffmpeg_audio_decoder;
 #[cfg(feature = "audio-encoder")]
 pub mod ffmpeg_audio_encoder;

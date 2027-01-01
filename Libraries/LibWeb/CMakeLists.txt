@@ -145,12 +145,8 @@ set(SOURCES
     Loader/FileRequest.cpp
     Loader/ResourceLoader.cpp
     Loader/SourceHighlighter.cpp
-    MediaClient/AudioDecoder.cpp
     MediaClient/Client.cpp
-    MediaClient/RemoteLiveAudioSource.cpp
-    MediaCapture/AudioTrackSource.cpp
     MediaCapture/MediaDevices.cpp
-    MediaCapture/TrackMedia.cpp
     MediaSession/MediaSession.cpp
     MixedContent/SettingsObject.cpp
     Page/EventHandler.cpp
@@ -180,7 +176,6 @@ set(SOURCES
     WebLocks/AbstractOperations.cpp
     WebAudio/AudioWorkletGlobalScope.cpp
     WebAudio/AudioServerConnection.cpp
-    WebAudio/MediaStreamAudioSourceNode.cpp
     WebDriver/Actions.cpp
     WebDriver/BiDi/BiDi.cpp
     WebDriver/BiDi/BrowsingContext.cpp
@@ -198,16 +193,11 @@ set(SOURCES
     WebIDL/CallbackType.cpp
     WebIDL/DOMException.cpp
     WebIDL/Promise.cpp
-    WebRTC/FrameSourceLog.cpp
     WebRTC/HelperConnection.cpp
-    WebRTC/IncomingAudioReceiver.cpp
-    WebRTC/IncomingAudioThread.cpp
-    WebRTC/OutgoingAudioSender.cpp
     WebRTC/RTCEncodedAudioFrame.cpp
     WebRTC/RTCEncodedVideoFrame.cpp
     WebRTC/RTCRtpScriptTransform.cpp
     WebRTC/RTCRtpScriptTransformer.cpp
-    WebRTC/ReceivedMediaTiming.cpp
     WebRTC/TransformedAudioSink.cpp
     WebSockets/WebSocket.cpp
     XHR/FormData.cpp
@@ -218,12 +208,7 @@ generate_css_implementation()
 
 generate_web_extensions_implementation()
 
-compile_ipc(../../Services/WebRTCClient/ReceivedAudioReader.ipc ../../Services/WebRTCClient/ReceivedAudioReaderEndpoint.h)
-compile_ipc(../../Services/WebRTCClient/ReceivedAudioWriter.ipc ../../Services/WebRTCClient/ReceivedAudioWriterEndpoint.h)
-
 set(GENERATED_SOURCES
-    ../../Services/WebRTCClient/ReceivedAudioReaderEndpoint.h
-    ../../Services/WebRTCClient/ReceivedAudioWriterEndpoint.h
     CSS/GeneratedCSSNumericFactoryMethods.idl
     CSS/PropertyID.cpp
     CSS/PseudoElement.cpp

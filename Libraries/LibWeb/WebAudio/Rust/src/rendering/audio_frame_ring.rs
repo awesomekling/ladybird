@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use libaudio_rust::shared_audio_frame_ring::CacheAligned;
@@ -96,33 +95,6 @@ impl AudioFrameRing {
         let head = self.head.0.load(Ordering::Acquire);
         self.frame_capacity.saturating_sub(tail.saturating_sub(head)) as usize
     }
-}
-
-/// Pushes the frames of a block that comes from the source of a track, or drops all of them if they do not fit.
-///
-/// # Safety
-///
-/// The ring must be one that Arc::into_raw() gave out.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn web_audio_frame_ring_push_block(
-    ring: *const AudioFrameRing,
-    interleaved_samples: ak::Span<'_, f32>,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let ring = unsafe { &*ring };
-    let interleaved_samples = interleaved_samples.as_slice();
-    if interleaved_samples.len() / ring.channel_count <= ring.frames_free() {
-        ring.try_push(interleaved_samples);
-    }
-}
-
-/// # Safety
-///
-/// The ring must be one that Arc::into_raw() gave out, which nothing uses after this.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn web_audio_frame_ring_release(ring: *const AudioFrameRing) {
-    // SAFETY: Guaranteed by the caller.
-    drop(unsafe { Arc::from_raw(ring) });
 }
 
 #[cfg(test)]

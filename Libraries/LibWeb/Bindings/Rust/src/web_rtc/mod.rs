@@ -10,6 +10,7 @@
 pub(crate) mod agent;
 mod frame_source_log;
 mod helper_connection;
+mod incoming_audio;
 pub(crate) mod key_frame_request_event;
 mod outgoing_audio;
 mod peer_connection_events;
@@ -47,3 +48,5 @@ pub(crate) mod rtcs_frame_sender_transform;
 pub(crate) mod s_frame_decrypter_stream;
 pub(crate) mod s_frame_encrypter_stream;
 pub(crate) mod s_frame_transform_error_event;
+mod sent_frame_clock;
+mod transformed_audio;

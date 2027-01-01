@@ -5,48 +5,46 @@
  */
 
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
-#include <LibWeb/WebRTC/RTCRtpScriptTransform.h>
+#include <LibWeb/WebRTC/RTCEncodedAudioFrame.h>
 #include <LibWeb/WebRTC/TransformedAudioSink.h>
 
 namespace Web::WebRTC {
 
-TransformedAudioSink::TransformedAudioSink(Route initial_route)
-    : m_route(move(initial_route))
-{
+extern "C" {
+// Defined in Bindings/Rust/src/web_rtc/transformed_audio.rs.
+void web_rust_rtc_transformed_audio_sink_take(RustTransformedAudioSink const*, u64 transform_id, RTCEncodedAudioFramePacket const*, ReadonlyBytes payload);
+void web_rust_rtc_transformed_audio_sink_release(RustTransformedAudioSink*);
+
+// Called by Bindings/Rust/src/web_rtc/transformed_audio.rs.
+void web_dedicated_worker_thread_link_release(HTML::DedicatedWorkerThreadLink*);
+void web_dedicated_worker_thread_link_transform_audio_frame(HTML::DedicatedWorkerThreadLink*, u64 transform_id, RTCEncodedAudioFramePacket const*, ReadonlyBytes payload);
+void web_dedicated_worker_thread_link_give_audio_to(HTML::DedicatedWorkerThreadLink*, u64 transform_id, RustTransformedAudioSink*);
 }
 
-TransformedAudioSink::~TransformedAudioSink() = default;
-
-void TransformedAudioSink::set_route(Route route)
+TransformedAudioSink::~TransformedAudioSink()
 {
-    MutexLocker locker(m_mutex);
-    m_route = move(route);
-}
-
-void TransformedAudioSink::set_route_for_transform(bool has_transform, GC::Ptr<RTCRtpScriptTransform> script_transform)
-{
-    if (!has_transform) {
-        set_route(Direct {});
-        return;
-    }
-    auto worker = script_transform ? script_transform->worker_thread_link() : nullptr;
-    if (!worker) {
-        // FIXME: An SFrame transform should encrypt or decrypt the packets, rather than keep them from going anywhere.
-        set_route(Nowhere {});
-        return;
-    }
-    // NB: The worker has to know where the transform's output goes before it is given the first packet.
-    auto transform_id = script_transform->transform_id();
-    worker->rtc_transform_give_audio_to(transform_id, *this);
-    set_route(ToScriptTransform { .worker = worker.release_nonnull(), .transform_id = transform_id });
+    web_rust_rtc_transformed_audio_sink_release(m_sink);
 }
 
 void TransformedAudioSink::take_transformed_frame(u64 transform_id, EncodedFrame const& frame)
 {
-    MutexLocker locker(m_mutex);
-    auto const* transform = m_route.get_pointer<ToScriptTransform>();
-    if (transform && transform->transform_id == transform_id)
-        deliver_transformed_frame(frame);
+    auto packet = RTCEncodedAudioFramePacket::from(frame);
+    web_rust_rtc_transformed_audio_sink_take(m_sink, transform_id, &packet, frame.payload.bytes());
+}
+
+void web_dedicated_worker_thread_link_release(HTML::DedicatedWorkerThreadLink* link)
+{
+    link->unref();
+}
+
+void web_dedicated_worker_thread_link_transform_audio_frame(HTML::DedicatedWorkerThreadLink* link, u64 transform_id, RTCEncodedAudioFramePacket const* packet, ReadonlyBytes payload)
+{
+    link->rtc_transform_encoded_frame(transform_id, MUST(packet->to_encoded_frame(payload)));
+}
+
+void web_dedicated_worker_thread_link_give_audio_to(HTML::DedicatedWorkerThreadLink* link, u64 transform_id, RustTransformedAudioSink* sink)
+{
+    link->rtc_transform_give_audio_to(transform_id, adopt_ref(*new TransformedAudioSink(sink)));
 }
 
 }

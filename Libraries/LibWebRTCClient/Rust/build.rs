@@ -13,7 +13,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let source_dir = manifest_dir.join("../../..");
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     ladybird_build_support::generate_ipc_rust_modules(
-        ["ReceivedAudioReader", "WebRTCClientServer", "WebRTCClientClient"].map(|endpoint| {
+        [
+            "ReceivedAudioReader",
+            "ReceivedAudioWriter",
+            "WebRTCClientServer",
+            "WebRTCClientClient",
+        ]
+        .map(|endpoint| {
             (
                 source_dir.join(format!("Services/WebRTCClient/{endpoint}.ipc")),
                 out_dir.join(format!("{endpoint}Endpoint.rs")),

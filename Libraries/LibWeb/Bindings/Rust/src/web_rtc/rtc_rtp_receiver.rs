@@ -5,12 +5,8 @@
  */
 
 //! RTCRtpReceiver, https://w3c.github.io/webrtc-pc/#rtcrtpreceiver-interface
-//!
-//! NB: C++ gives the audio of a receiver to its track, see WebRTC/IncomingAudioReceiver.cpp.
 
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
-use core::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,36 +15,19 @@ use libjs_rust::api::{GcRefCell, MarkedVec, RecordedCell, Trace, Vm};
 use libwebcommon_rust::high_resolution_time::clocks::coarsen_time;
 
 use super::frame_source_log::{DeliveredSource, DeliveredSources, FrameSourceLog};
+use super::incoming_audio::{IncomingAudio, route_incoming_audio};
 use super::rtc_rtp_capabilities::capabilities_for_receiving;
 use super::rtc_rtp_script_transform::{RTCRtpReceiverTransform, RTCRtpScriptTransform};
 use super::rtc_rtp_sender::RTCRtpCapabilities;
 use crate::bindings::WebIdlResult;
 use crate::bindings::environment_settings_object::relevant_settings_object;
-use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::promise::{TaskId, currently_running_task};
 use crate::bindings::world::BrandedCallContext;
 use crate::media_capture::encoded_video::EncodedVideoSource;
 use crate::media_capture::media_stream::MediaStream;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack, MediaStreamTrackKind};
 use crate::navigation_timing::performance_timing::estimated_monotonic_time_of_the_unix_epoch;
-
-unsafe extern "C" {
-    /// A reference to a new IncomingAudioReceiver, which takes audio to the track of the media. Takes over the reference
-    /// to the log, which web_rust_rtc_frame_source_log_release() lets go of.
-    #[expect(improper_ctypes, reason = "C++ holds the log opaque, by pointer")]
-    fn web_rtc_rtp_receiver_create_incoming_audio(media: *mut c_void, log: *const FrameSourceLog) -> NonNull<c_void>;
-    /// Lets go of a reference to an IncomingAudioReceiver.
-    fn web_rtc_rtp_receiver_release_incoming_audio(incoming_audio: NonNull<c_void>);
-    /// Has the audio go through the transform, if the receiver has one.
-    fn web_rtc_rtp_receiver_set_route_for_transform(
-        incoming_audio: NonNull<c_void>,
-        has_transform: bool,
-        script_transform: *mut c_void,
-    );
-    /// Has the IncomingAudioReceiver take the packets of a source of a peer connection, until they are stopped.
-    fn web_rtc_route_incoming_audio(pc_id: u64, source_id: u64, incoming_audio: NonNull<c_void>);
-    safe fn web_rtc_stop_routing_incoming_audio(pc_id: u64, source_id: u64);
-}
 
 // https://w3c.github.io/webrtc-pc/#dom-rtcrtpcontributingsource
 pub(crate) struct RTCRtpContributingSource {
@@ -80,25 +59,9 @@ fn to_dictionaries(sources: &[DeliveredSource], cx: &BrandedCallContext<'_>) -> 
         .collect()
 }
 
-/// Has the packets of a source of a peer connection go nowhere, if they went to a receiver.
-pub(super) fn stop_routing_incoming_audio(pc_id: u64, source_id: u64) {
-    web_rtc_stop_routing_incoming_audio(pc_id, source_id);
-}
-
-/// A reference to an IncomingAudioReceiver, which this owns.
-struct CppIncomingAudioReceiver(NonNull<c_void>);
-
-impl Drop for CppIncomingAudioReceiver {
-    fn drop(&mut self) {
-        // SAFETY: This owns the reference.
-        unsafe { web_rtc_rtp_receiver_release_incoming_audio(self.0) };
-    }
-}
-
 // https://w3c.github.io/webrtc-pc/#rtcrtpreceiver-interface
 #[derive(Trace)]
 pub(crate) struct RTCRtpReceiver {
-    /// C++ tells the log of frames from whichever thread has them.
     #[gc(untraced)]
     frame_source_log: Arc<FrameSourceLog>,
     #[gc(untraced)]
@@ -122,7 +85,7 @@ pub(crate) struct RTCRtpReceiver {
 
     /// What takes the audio that an audio receiver receives to its track.
     #[gc(untraced)]
-    incoming_audio: RefCell<Option<CppIncomingAudioReceiver>>,
+    incoming_audio: Option<Arc<IncomingAudio>>,
 }
 
 impl Wrappable for RTCRtpReceiver {}
@@ -130,25 +93,19 @@ impl Wrappable for RTCRtpReceiver {}
 impl RTCRtpReceiver {
     pub(super) fn create(vm: &Vm, kind: MediaStreamTrackKind) -> Ref<Self> {
         let track = MediaStreamTrack::create(vm, kind, Utf16String::default(), false);
-        let receiver = allocate(vm, |_| Self {
-            frame_source_log: Arc::default(),
+        let frame_source_log = Arc::<FrameSourceLog>::default();
+        let incoming_audio = (kind == MediaStreamTrackKind::Audio)
+            .then(|| IncomingAudio::create(Arc::clone(track.audio_fanout()), Arc::clone(&frame_source_log)));
+        allocate(vm, |_| Self {
+            frame_source_log,
             sources_at_last_query: RefCell::default(),
             last_query_task: Cell::new(None),
             track: AnyMediaStreamTrack::MediaStreamTrack(track),
             transform: RecordedCell::new(None),
             associated_remote_streams: GcRefCell::default(),
             encoded_video_source: RefCell::new(None),
-            incoming_audio: RefCell::new(None),
-        });
-        if kind == MediaStreamTrackKind::Audio {
-            let log = Arc::into_raw(Arc::clone(&receiver.frame_source_log));
-            // SAFETY: The media is live, and C++ takes over the log, and hands over the reference that it returns.
-            let incoming_audio = unsafe { web_rtc_rtp_receiver_create_incoming_audio(track.media().as_ptr(), log) };
-            receiver
-                .incoming_audio
-                .replace(Some(CppIncomingAudioReceiver(incoming_audio)));
-        }
-        receiver
+            incoming_audio,
+        })
     }
 
     pub(super) fn associated_remote_streams<'vm>(&self, vm: &'vm Vm) -> MarkedVec<'vm, Ref<MediaStream>> {
@@ -191,9 +148,8 @@ impl RTCRtpReceiver {
 
     /// Has the receiver take the audio of the source to its track, if it is an audio receiver.
     pub(super) fn route_incoming_audio(&self, pc_id: u64, source_id: u64) {
-        if let Some(incoming_audio) = &*self.incoming_audio.borrow() {
-            // SAFETY: C++ adds a reference of its own.
-            unsafe { web_rtc_route_incoming_audio(pc_id, source_id, incoming_audio.0) };
+        if let Some(incoming_audio) = &self.incoming_audio {
+            route_incoming_audio(pc_id, source_id, incoming_audio);
         }
     }
 
@@ -232,12 +188,8 @@ impl RTCRtpReceiver {
             old_script_transform.detach();
         }
         this.transform.set(value);
-        if let Some(incoming_audio) = &*this.incoming_audio.borrow() {
-            let script_transform = this.script_transform().map_or(core::ptr::null_mut(), cell_into_abi);
-            // SAFETY: The IncomingAudioReceiver is live, and so is the transform, if there is one.
-            unsafe {
-                web_rtc_rtp_receiver_set_route_for_transform(incoming_audio.0, value.is_some(), script_transform);
-            }
+        if let Some(incoming_audio) = &this.incoming_audio {
+            incoming_audio.set_route_for_transform(value.is_some(), this.script_transform());
         }
         Ok(())
     }

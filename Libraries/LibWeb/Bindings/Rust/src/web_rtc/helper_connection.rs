@@ -5,20 +5,20 @@
  */
 
 //! The connection to the WebRTC helper, the process that runs the transports of the peer connections of this one.
-//!
-//! C++ posts the audio of a peer connection to the helper through it too, see WebRTC/HelperConnection.cpp.
 
 use core::ffi::c_void;
 use std::sync::{Arc, Weak};
 
 use libcore_rust::core_event_loop::CoreEventLoop;
 use libipc_rust::transport::Transport;
-use libipc_rust::transport_handle_ffi::{FfiTransportHandle, transport_handle_from_ffi, with_transport_handle_for_cpp};
+use libipc_rust::transport_handle_ffi::{FfiTransportHandle, with_transport_handle_for_cpp};
 use libipc_rust::wire::{EndpointMessage, Utf8String};
-use libipc_rust::{AsyncMessage, ChannelEnd, Connection, DispatcherSlot, Reply, SyncMessage, TransportHandle};
+use libipc_rust::{AsyncMessage, ChannelEnd, Connection, DispatcherSlot, Reply, SyncMessage};
 use libwebrtcclient_rust::webrtc_client_client::messages::ResolveHostResponse;
 use libwebrtcclient_rust::webrtc_client_client::{self, Handler};
 use libwebrtcclient_rust::webrtc_client_server::{self, messages};
+
+use super::incoming_audio::start_incoming_audio_thread;
 
 pub(super) type ConnectionToHelper = Connection<webrtc_client_client::Endpoint, webrtc_client_server::Endpoint>;
 type HelperDispatcherSlot = DispatcherSlot<webrtc_client_client::Endpoint, webrtc_client_server::Endpoint>;
@@ -28,12 +28,6 @@ unsafe extern "C" {
     /// Has the Browser launch a helper that serves the client, or drop the client. Returns false if this process has no
     /// way to reach the Browser.
     fn web_rtc_launch_helper(client: FfiTransportHandle) -> bool;
-    /// Starts the thread that receives audio from a helper, and hands the end of the connection to it that the helper
-    /// sends through to receive() before returning. Nothing is handed over if the thread did not start.
-    fn web_rtc_start_incoming_audio_thread(
-        receiver: *mut c_void,
-        receive: unsafe extern "C" fn(receiver: *mut c_void, handle: FfiTransportHandle),
-    );
     /// Looks the host up with the resolver of the browser. Takes over the reply, a HostLookupReply, and hands it back to
     /// web_rust_rtc_answer_host_lookup() or web_rust_rtc_abandon_host_lookup().
     fn web_rtc_resolve_host_for_helper(reply: *mut c_void, host: ak::Span<'_, u8>);
@@ -54,7 +48,9 @@ impl HelperConnection {
     /// Has the Browser launch a helper, and connects this process to it without waiting for that. A launch that fails
     /// looks like a helper that died. The connection belongs to the event loop of the calling thread.
     pub(super) fn launch(create_handler: CreateHandler) -> Option<Arc<Self>> {
-        let received_audio_writer = start_incoming_audio_thread()?;
+        let received_audio_writer = start_incoming_audio_thread()
+            .inspect_err(|error| ak::dbgln!("WebRTC: Unable to receive audio from a WebRTC helper: {error}"))
+            .ok()?;
         let (transport, helper_end) = match HelperEnd::with_transport_of_peer() {
             Ok(channel) => channel,
             Err(error) => {
@@ -68,7 +64,7 @@ impl HelperConnection {
 
         let helper = Self::connect(transport, create_handler);
         helper.post(messages::SetReceivedAudioWriter {
-            writer: received_audio_writer.into(),
+            writer: received_audio_writer,
         });
         Some(helper)
     }
@@ -125,8 +121,9 @@ impl HelperConnection {
         }
     }
 
-    pub(super) fn connection_with_one_reference_for_cpp(&self) -> *const ConnectionToHelper {
-        Arc::into_raw(self.connection.clone())
+    /// Any thread may send through the connection, and what it sends once the helper is gone is dropped.
+    pub(super) fn connection(&self) -> &Arc<ConnectionToHelper> {
+        &self.connection
     }
 }
 
@@ -144,43 +141,6 @@ fn have_browser_launch_helper(client: HelperEnd) -> bool {
         is_launching = unsafe { web_rtc_launch_helper(client) };
     });
     is_launching
-}
-
-fn start_incoming_audio_thread() -> Option<TransportHandle> {
-    unsafe extern "C" fn receive(receiver: *mut c_void, handle: FfiTransportHandle) {
-        // SAFETY: The receiver is the one lent below, and C++ hands over the handle, whose bytes and attachments it
-        //         lends for the call.
-        unsafe { *receiver.cast::<Option<TransportHandle>>() = Some(transport_handle_from_ffi(handle)) };
-    }
-    let mut received_audio_writer = None;
-    // SAFETY: The receiver outlives the call, which is the only time receive() writes it.
-    unsafe { web_rtc_start_incoming_audio_thread((&raw mut received_audio_writer).cast(), receive) };
-    received_audio_writer
-}
-
-/// # Safety
-///
-/// `connection` must be a reference that C++ was handed, and that it hands back.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_rtc_helper_release(connection: *const ConnectionToHelper) {
-    // SAFETY: The caller hands back the reference.
-    drop(unsafe { Arc::from_raw(connection) });
-}
-
-// NB: C++ may post from any thread.
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_send_encoded_audio_frame(
-    connection: &ConnectionToHelper,
-    sender_id: u64,
-    duration_micros: u32,
-    payload: ak::Span<'_, u8>,
-) {
-    let _ = connection.post(messages::AudioTrackEncodedFrame {
-        sender_id,
-        duration_micros,
-        payload: payload.as_slice().to_vec(),
-    });
 }
 
 /// # Safety

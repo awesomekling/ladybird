@@ -1,16 +1,25 @@
 /*
  * Copyright (c) 2026-present, the Ladybird developers.
+ * Copyright (c) 2025, Gregory Bertilson <gregory@ladybird.org>
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::audio::audio_converter::AudioConverter;
+use crate::ffi::{CppDecoderError, FfiError, decoder_result_from_ffi, result_from_ffi};
 use ak::error::ErrorOr;
 use libaudio_rust::sample_specification::SampleSpecification;
 use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::decoder_error::DecoderErrorOr;
-use libmediadecoders_rust::ffi::{CppDecoderError, FfiError, decoder_result_from_ffi, result_from_ffi};
 use std::ptr::NonNull;
+
+pub trait AudioConverter: Send {
+    fn set_output_sample_specification(&mut self, sample_specification: SampleSpecification) -> ErrorOr<()>;
+
+    fn push_block(&mut self, block: &AudioBlock) -> ErrorOr<()>;
+    fn retrieve_block(&mut self, into: &mut AudioBlock) -> DecoderErrorOr<()>;
+    fn signal_end_of_stream(&mut self);
+    fn flush(&mut self);
+}
 
 // The functions of LibMediaCodecs/FFmpeg/FFmpegAudioConverterFFI.h.
 
@@ -101,6 +110,3 @@ impl AudioConverter for FFmpegAudioConverter {
         unsafe { ladybird_media_ffmpeg_audio_converter_flush(self.converter.as_ptr()) };
     }
 }
-
-#[cfg(all(test, cpp_media_libraries))]
-mod tests;

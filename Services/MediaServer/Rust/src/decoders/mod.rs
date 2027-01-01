@@ -7,7 +7,6 @@
 pub mod alpha_video_decoders;
 pub(crate) mod audio_decoder_sequence;
 pub mod decoder_registrations;
-pub mod ffi;
 pub mod paired_video_decoders;
 pub mod raw_yuv;
 pub mod raw_yuv_video_decoder;

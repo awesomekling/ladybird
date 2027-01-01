@@ -16,7 +16,7 @@ use libipc_rust::wire::{Misbehavior, Utf8String};
 use libjs_rust::api::{CellRoot, EmbedderCell, Trace, Vm};
 use libwebrtcclient_rust::webrtc_client_client::{Handler, messages};
 
-use super::helper_connection::{ConnectionToHelper, HelperConnection, HostLookupReply, resolve_host_for_helper};
+use super::helper_connection::{HelperConnection, HostLookupReply, resolve_host_for_helper};
 use super::rtc_data_channel::{RTCDataChannel, RTCDataChannelTransportEvent};
 use super::rtc_peer_connection::RTCPeerConnection;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
@@ -159,14 +159,6 @@ pub(crate) fn close_peer_connections(vm: &Vm, settings_object: &CppEnvironmentSe
             connection.close_for_document_destruction(vm);
         }
     });
-}
-
-/// A reference to the connection to the helper, if one is running, which web_rust_rtc_helper_release() lets go of.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_acquire_existing_helper() -> *const ConnectionToHelper {
-    existing_helper().map_or(core::ptr::null(), |helper| {
-        helper.connection_with_one_reference_for_cpp()
-    })
 }
 
 /// Hands the messages of the helper to the connections and data channels that they are about.

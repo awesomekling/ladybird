@@ -9,7 +9,12 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use ak::time::Duration;
+use libaudio_rust::channel_map::ChannelMap;
+use libaudio_rust::sample_specification::SampleSpecification;
 use libjs_rust::api::{Trace, Utf16View};
+use libmedia_rust::audio_block::AudioBlock;
+use libmediadecoders_rust::ffmpeg::ffmpeg_audio_converter::{AudioConverter, FFmpegAudioConverter};
 use libweb_webaudio::rendering::audio_frame_ring::AudioFrameRing;
 use libweb_webaudio::rendering::media_stream_source_render_node::create_media_stream_source_render_node;
 
@@ -21,6 +26,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::media_capture::media_stream::MediaStream;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
+use crate::media_capture::track_audio::{AudioFrameSink, AudioFrames};
 
 // https://webaudio.github.io/web-audio-api/#MediaStreamAudioSourceNode
 #[derive(Trace)]
@@ -37,7 +43,7 @@ pub(crate) struct MediaStreamAudioSourceNode {
     // Carries the track's audio from the producing thread to the ring of the render node. It is registered on the input
     // track, and never references this GC node. None once this is detached, or if the audio can't be converted.
     #[gc(untraced)]
-    sink: Cell<Option<NonNull<c_void>>>,
+    sink: Cell<Option<Arc<AudioFrameSink>>>,
 }
 
 inherits!(MediaStreamAudioSourceNode, AudioNode, node);
@@ -57,8 +63,7 @@ impl Wrappable for MediaStreamAudioSourceNode {
         if let Some(track) = &*node.input_track.borrow()
             && let Some(sink) = node.sink.take()
         {
-            // SAFETY: The media is live, and the sink is the one that it was given.
-            unsafe { web_audio_media_source_detach(track.media().as_ptr(), sink) };
+            track.audio_fanout().remove_sink(&sink);
         }
     }
 }
@@ -67,16 +72,76 @@ pub(crate) struct MediaStreamAudioSourceOptions {
     pub media_stream: Ref<MediaStream>,
 }
 
-#[expect(improper_ctypes, reason = "C++ only passes the ring back")]
-unsafe extern "C" {
-    /// Takes over the reference to the ring, and gives out one to the sink that web_audio_media_source_detach() takes.
-    fn web_audio_media_source_attach(
-        media: *mut c_void,
-        ring: *const AudioFrameRing,
-        channel_count: u32,
-        sample_rate: f32,
-    ) -> Option<NonNull<c_void>>;
-    fn web_audio_media_source_detach(media: *mut c_void, sink: NonNull<c_void>);
+/// Brings the frames of a track to the format of the render node, and puts them in its ring.
+// NB: This never references the GC-managed source node.
+struct RingFeeder {
+    ring: Arc<AudioFrameRing>,
+    channel_map: ChannelMap,
+    converter: FFmpegAudioConverter,
+    frames_received: u64,
+    input: Box<AudioBlock>,
+    converted: Box<AudioBlock>,
+    interleaved_samples: Vec<f32>,
+}
+
+impl RingFeeder {
+    /// Returns None if the audio can't be converted.
+    fn new(ring: Arc<AudioFrameRing>, sample_rate: u32) -> Option<Self> {
+        let channel_map = if ring.channel_count() == 1 {
+            ChannelMap::mono()
+        } else {
+            ChannelMap::stereo()
+        };
+        let mut converter = FFmpegAudioConverter::try_create().ok()?;
+        converter
+            .set_output_sample_specification(SampleSpecification::new(sample_rate, channel_map))
+            .ok()?;
+        Some(Self {
+            ring,
+            channel_map,
+            converter,
+            frames_received: 0,
+            input: Box::default(),
+            converted: Box::default(),
+            interleaved_samples: Vec::new(),
+        })
+    }
+
+    fn take(&mut self, frames: &AudioFrames<'_>) {
+        if frames.sample_rate == 0 {
+            return;
+        }
+        let Ok(first_frame_index) = i64::try_from(self.frames_received) else {
+            return;
+        };
+        self.frames_received += frames.frame_count() as u64;
+        self.input.initialize_at_media_time(
+            SampleSpecification::new(frames.sample_rate, self.channel_map),
+            Duration::from_time_units(first_frame_index, 1, frames.sample_rate),
+            frames.frame_count(),
+        );
+        let input_channels = usize::from(frames.channel_count);
+        for (channel, output) in self.input.all_channel_data_mut().enumerate() {
+            let input_channel = if channel < input_channels { channel } else { 0 };
+            for (output, frame) in output
+                .iter_mut()
+                .zip(frames.interleaved_samples.chunks_exact(input_channels))
+            {
+                *output = frame[input_channel];
+            }
+        }
+        if self.converter.push_block(&self.input).is_err() {
+            return;
+        }
+        while self.converter.retrieve_block(&mut self.converted).is_ok() && !self.converted.is_empty() {
+            self.interleaved_samples.resize(self.converted.sample_count(), 0.);
+            self.converted.copy_to_interleaved(&mut self.interleaved_samples, 0);
+            // NB: A block that does not fit is dropped as a whole.
+            if self.converted.frame_count() <= self.ring.frames_free() {
+                self.ring.try_push(&self.interleaved_samples);
+            }
+        }
+    }
 }
 
 impl MediaStreamAudioSourceNode {
@@ -132,15 +197,10 @@ impl MediaStreamAudioSourceNode {
                 BaseAudioContext::RENDER_QUANTUM_SIZE as usize,
                 Arc::clone(&ring),
             ));
-        // SAFETY: The media is live.
-        node.sink.set(unsafe {
-            web_audio_media_source_attach(
-                track.media().as_ptr(),
-                Arc::into_raw(ring),
-                channel_count,
-                context.sample_rate_value(),
-            )
-        });
+        if let Some(mut feeder) = RingFeeder::new(ring, context.sample_rate_value() as u32) {
+            let sink = track.audio_fanout().add_sink(move |frames| feeder.take(frames));
+            node.sink.set(Some(sink));
+        }
         context.add_media_stream_source(cx.vm(), node);
         Ok(node)
     }

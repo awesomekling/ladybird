@@ -23,8 +23,6 @@
 #include <LibGC/Heap.h>
 #include <LibGfx/Cursor.h>
 #include <LibHTTP/Cache/Utilities.h>
-#include <LibMediaCodecs/Limits.h>
-#include <LibThreading/Thread.h>
 #include <LibURL/Parser.h>
 #include <LibURL/RustIntegration.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
@@ -57,7 +55,6 @@
 #include <LibWeb/Layout/ForcedReadScope.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/EventHandler.h>
@@ -1342,28 +1339,6 @@ void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSte
 {
     if (auto value = JsonValue::from_string(Utf16String::from_raw(text).to_utf8()); !value.is_error())
         WebDriver::lend_json_nodes(value.value(), context, steps);
-}
-
-void web_internals_deliver_audio_frames(MediaCapture::TrackMedia& media, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
-{
-    media.deliver_audio_frames(samples.data(), samples.size() / channels, static_cast<u8>(channels), sample_rate, MonotonicTime::now());
-}
-
-void web_internals_deliver_audio_frames_while_main_thread_is_blocked(MediaCapture::TrackMedia& media, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
-{
-    static constexpr u32 BLOCK_DURATION_MS = 10;
-
-    auto producer = Threading::Thread::construct("Audio Producer"sv, [samples, fanout = media.audio_fanout(), sample_rate, channels] -> intptr_t {
-        size_t const samples_per_block = sample_rate * BLOCK_DURATION_MS / 1000 * channels;
-        for (size_t offset = 0; offset < samples.size(); offset += samples_per_block) {
-            auto block = samples.slice(offset, min(samples_per_block, samples.size() - offset));
-            fanout->deliver(block.data(), block.size() / channels, static_cast<u8>(channels), sample_rate, MonotonicTime::now());
-            MUST(Core::System::sleep_ms(BLOCK_DURATION_MS));
-        }
-        return 0;
-    });
-    producer->start();
-    (void)producer->join();
 }
 }
 

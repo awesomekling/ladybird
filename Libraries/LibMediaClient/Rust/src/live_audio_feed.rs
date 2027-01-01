@@ -46,7 +46,7 @@ impl LiveAudioFeed {
         start_time_ns: i64,
         sample_rate: u32,
         channel_count: u8,
-        interleaved_samples: &[u8],
+        interleaved_samples: &[f32],
     ) {
         if !self.connection.is_open() || channel_count == 0 || sample_rate == 0 {
             return;
@@ -55,8 +55,10 @@ impl LiveAudioFeed {
         self.dispatcher.dispatch_arrived(&mut NoMessages);
 
         // A Web Audio burst can contain many small quanta before the first acknowledgement arrives.
-        let frame_size = usize::from(channel_count).wrapping_mul(size_of::<f32>());
-        let frames = interleaved_samples.len().checked_div(frame_size).unwrap();
+        let frames = interleaved_samples
+            .len()
+            .checked_div(usize::from(channel_count))
+            .unwrap();
         let duration = Duration::from_time_units(frames as i64, 1, sample_rate);
         let mut pending = self.pending_duration.lock().unwrap();
         if duration.is_zero() || (!pending.is_zero() && *pending + duration > MAXIMUM_PENDING_DURATION) {
@@ -67,7 +69,10 @@ impl LiveAudioFeed {
             start_time_ns,
             sample_rate,
             channel_count,
-            interleaved_samples: interleaved_samples.to_vec(),
+            interleaved_samples: interleaved_samples
+                .iter()
+                .flat_map(|sample| sample.to_ne_bytes())
+                .collect(),
         };
         let pending_duration = Arc::clone(&self.pending_duration);
         let sent = self
