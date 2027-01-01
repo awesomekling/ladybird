@@ -1,10 +1,7 @@
 set(SOURCES
     AudioDevices.cpp
     AudioFrameRingBase.cpp
-    ClientConnection.cpp
     NullPlaybackStream.cpp
-    RecordStream.cpp
-    RemoteRecordStream.cpp
     SampleSpecification.cpp
     SharedAudioFrameRing.cpp
 )

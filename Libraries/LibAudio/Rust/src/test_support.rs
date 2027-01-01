@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use libipc_rust::transport_handle_ffi::{FfiTransportHandle, with_transport_handle_for_cpp};
 
-// The process has one server connector and one connection to the AudioServer, so the tests that use them run one at a
-// time.
+// The process has one server connector and one connection to the AudioServer, and the C++ servers in it have one list of
+// devices, so the tests that use them run one at a time.
 static PROCESS_CONNECTION_USERS: Mutex<()> = Mutex::new(());
 
 pub fn use_the_process_connection() -> MutexGuard<'static, ()> {
@@ -288,6 +288,19 @@ unsafe extern "C" {
     fn ladybird_audio_test_device_render(fixture: *mut CppFixture, frame_count: usize, samples: *mut f32) -> usize;
     fn ladybird_audio_test_device_lose_output(fixture: *mut CppFixture);
 
+    fn ladybird_audio_test_report_devices(input_name: ak::Span<'_, u8>, output_count: usize);
+    fn ladybird_audio_test_fixture_set_capture_answer(fixture: *mut CppFixture, answer: CaptureAnswer);
+    fn ladybird_audio_test_fixture_has_withheld_capture_answer(fixture: *mut CppFixture) -> bool;
+    fn ladybird_audio_test_fixture_capturing_stream_count(fixture: *mut CppFixture) -> usize;
+    fn ladybird_audio_test_fixture_open_capture_device_count(fixture: *mut CppFixture) -> usize;
+    fn ladybird_audio_test_fixture_capture(
+        fixture: *mut CppFixture,
+        device_index: usize,
+        frame_count: usize,
+        value: f32,
+        captured_at_ns: i64,
+    );
+
     fn ladybird_audio_test_server_connect(
         fixture: *mut CppFixture,
         handle: FfiTransportHandle,
@@ -297,6 +310,7 @@ unsafe extern "C" {
     fn ladybird_audio_test_server_close(server: *mut CppServer);
     fn ladybird_audio_test_server_is_destroyed(server: *mut CppServer) -> bool;
     fn ladybird_audio_test_server_destroy(server: *mut CppServer);
+    fn ladybird_audio_test_server_set_capture_permitted(server: *mut CppServer, permitted: bool);
 
     fn ladybird_audio_test_ring_map(fd: i32, size: u64) -> *mut CppRing;
     fn ladybird_audio_test_ring_destroy(ring: *mut CppRing);
@@ -307,6 +321,15 @@ unsafe extern "C" {
     fn ladybird_audio_test_ring_try_pop(ring: *mut CppRing, samples: *mut f32, sample_count: usize) -> usize;
     fn ladybird_audio_test_ring_discard_all(ring: *mut CppRing);
     fn ladybird_audio_test_ring_publish_consumption(ring: *mut CppRing, played_at_ns: i64, playing: bool);
+}
+
+// What the Browser says to a request to capture.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum CaptureAnswer {
+    Refuse,
+    Allow,
+    Withhold,
 }
 
 struct FixtureHandle(NonNull<CppFixture>);
@@ -388,6 +411,49 @@ impl AudioServerFixture {
         unsafe { ladybird_audio_test_device_lose_output(self.pointer()) };
     }
 
+    // The platform reports the microphone with the name, and as many speakers.
+    pub fn report_devices(input_name: &str, output_count: usize) {
+        // SAFETY: The name is lent for the call.
+        unsafe { ladybird_audio_test_report_devices(ak::Span::new(input_name.as_bytes()), output_count) };
+    }
+
+    // Gives a withheld answer too.
+    pub fn set_capture_answer(&self, answer: CaptureAnswer) {
+        // SAFETY: `self.fixture` holds an `Rc` of the fixture, which only the last holder's Drop destroys.
+        unsafe { ladybird_audio_test_fixture_set_capture_answer(self.pointer(), answer) };
+    }
+
+    pub fn has_withheld_capture_answer(&self) -> bool {
+        // SAFETY: `self.fixture` holds an `Rc` of the fixture, which only the last holder's Drop destroys.
+        unsafe { ladybird_audio_test_fixture_has_withheld_capture_answer(self.pointer()) }
+    }
+
+    // What the Browser shows as capturing.
+    pub fn capturing_stream_count(&self) -> usize {
+        // SAFETY: `self.fixture` holds an `Rc` of the fixture, which only the last holder's Drop destroys.
+        unsafe { ladybird_audio_test_fixture_capturing_stream_count(self.pointer()) }
+    }
+
+    pub fn open_capture_device_count(&self) -> usize {
+        // SAFETY: `self.fixture` holds an `Rc` of the fixture, which only the last holder's Drop destroys.
+        unsafe { ladybird_audio_test_fixture_open_capture_device_count(self.pointer()) }
+    }
+
+    // One device callback worth of input from the capture device that was opened at the index, every sample of it the
+    // value.
+    pub fn capture(&self, device_index: usize, frame_count: usize, value: f32, captured_at: MonotonicTime) {
+        // SAFETY: `self.fixture` holds an `Rc` of the fixture, which only the last holder's Drop destroys.
+        unsafe {
+            ladybird_audio_test_fixture_capture(
+                self.pointer(),
+                device_index,
+                frame_count,
+                value,
+                captured_at.nanoseconds(),
+            );
+        }
+    }
+
     // Serves the client on the other end of the handle with a ServerConnection.
     pub fn connect(&self, handle: TransportHandle, client_id: i32) -> AudioServerConnection {
         let mut server = std::ptr::null_mut();
@@ -423,6 +489,11 @@ impl AudioServerConnection {
     pub fn is_destroyed(&self) -> bool {
         // SAFETY: `self` owns the server handle, which only Drop destroys.
         unsafe { ladybird_audio_test_server_is_destroyed(self.server.as_ptr()) }
+    }
+
+    pub fn set_capture_permitted(&self, permitted: bool) {
+        // SAFETY: `self` owns the server handle, which only Drop destroys.
+        unsafe { ladybird_audio_test_server_set_capture_permitted(self.server.as_ptr(), permitted) };
     }
 }
 

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use libaudio_rust::client_connection::ClientConnection;
+use libaudio_rust::client_connection::{AudioServerEnd, ClientConnection};
 use libipc_rust::transport_handle_ffi::{FfiTransportHandle, with_transport_handle_for_cpp};
 
 use crate::rust_panic::abort_on_panic;
@@ -20,24 +20,20 @@ unsafe extern "C" {
 #[unsafe(no_mangle)]
 pub extern "C" fn web_audio_install_audio_server_connector() {
     abort_on_panic(|| {
-        ClientConnection::set_server_connector(
-            &CoreEventLoop::current(),
-            Some(Box::new(|client| {
-                with_transport_handle_for_cpp(client.into(), |client| {
-                    // SAFETY: The handle owns what it names, and C++ takes it over.
-                    unsafe { web_audio_connect_to_audio_server(client) };
-                });
-            })),
-        );
+        ClientConnection::set_server_connector(&CoreEventLoop::current(), Some(Box::new(connect_to_audio_server)));
+    });
+}
+
+pub fn connect_to_audio_server(client: AudioServerEnd) {
+    with_transport_handle_for_cpp(client.into(), |client| {
+        // SAFETY: The handle owns what it names, and C++ takes it over.
+        unsafe { web_audio_connect_to_audio_server(client) };
     });
 }
 
 // Closes the connection that the audio contexts of the process play through, as an AudioServer crash would.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_audio_disconnect_audio_server() {
-    abort_on_panic(|| {
-        if let Some(connection) = ClientConnection::established() {
-            connection.shutdown();
-        }
-    });
+pub fn disconnect_audio_contexts() {
+    if let Some(connection) = ClientConnection::established() {
+        connection.shutdown();
+    }
 }

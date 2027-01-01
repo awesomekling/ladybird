@@ -18,7 +18,6 @@
 #include <AK/Time.h>
 #include <AK/Utf16String.h>
 #include <AK/Variant.h>
-#include <LibAudio/Forward.h>
 #include <LibAudio/PlaybackGroupId.h>
 #include <LibCompositing/Types.h>
 #include <LibCore/Forward.h>
@@ -871,7 +870,6 @@ public:
     // The group that the sound of this page plays in.
     virtual Audio::PlaybackGroupId audio_playback_group();
     // Every microphone track captures through its own, for this page.
-    virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Audio::RecordStream>>> create_audio_record_stream(StringView device_id, Function<void(ReadonlyBytes, Audio::SampleSpecification const&, MonotonicTime captured_at)>);
     virtual void page_did_change_screen_wake_lock_state(ScreenWakeLockState) { }
 
     virtual void pump_gamepad_events() { }

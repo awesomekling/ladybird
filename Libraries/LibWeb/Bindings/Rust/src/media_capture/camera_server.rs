@@ -22,6 +22,7 @@ use libipc_rust::transport_handle_ffi::{FfiTransportHandle, with_transport_handl
 use libipc_rust::wire::{ByteString, EndpointMessage, Misbehavior};
 use libipc_rust::{ChannelEnd, Connection, DispatcherSlot};
 
+use super::device_watch::DeviceWatch;
 use crate::ipc_types::camera_client::messages::{CaptureStreamEnded, DevicesChanged};
 use crate::ipc_types::camera_client::{self, messages::CaptureStreamClosed};
 use crate::ipc_types::camera_server::messages::{
@@ -55,11 +56,7 @@ struct CameraServer {
 struct Cameras {
     /// Connected to on first use, and again after the server went away.
     server: RefCell<Option<Rc<CameraServer>>>,
-    devices: RefCell<Vec<DeviceInfo>>,
-    has_device_list: Cell<bool>,
-    is_watching: Cell<bool>,
-    listeners: RefCell<BTreeMap<u64, Rc<dyn Fn()>>>,
-    newest_listener_id: Cell<u64>,
+    watch: DeviceWatch<Vec<DeviceInfo>>,
 }
 
 // NB: Not destroyed as the thread exits, when what its connection needs may be gone.
@@ -75,20 +72,6 @@ impl Cameras {
         let server = CameraServer::connect()?;
         *self.server.borrow_mut() = Some(Rc::clone(&server));
         Some(server)
-    }
-
-    fn report(&self, devices: Vec<DeviceInfo>) {
-        *self.devices.borrow_mut() = devices;
-        self.has_device_list.set(true);
-
-        // NB: A listener may add or remove others as it hears.
-        let listener_ids: Vec<u64> = self.listeners.borrow().keys().copied().collect();
-        for listener_id in listener_ids {
-            let listener = self.listeners.borrow().get(&listener_id).cloned();
-            if let Some(listener) = listener {
-                listener();
-            }
-        }
     }
 }
 
@@ -139,7 +122,7 @@ struct MessagesFromServer(Rc<CameraServer>);
 
 impl camera_client::Handler for MessagesFromServer {
     fn devices_changed(&mut self, message: DevicesChanged) -> Result<(), Misbehavior> {
-        CAMERAS.with(|cameras| cameras.report(message.devices));
+        CAMERAS.with(|cameras| cameras.watch.report(message.devices));
         Ok(())
     }
 
@@ -160,8 +143,8 @@ impl camera_client::Handler for MessagesFromServer {
                 on_gone();
             }
             // The cameras went with the server; the next to look for them starts another.
-            if cameras.is_watching.replace(false) {
-                cameras.report(Vec::new());
+            if cameras.watch.is_watching.replace(false) {
+                cameras.watch.report(Vec::new());
             }
         });
     }
@@ -263,35 +246,35 @@ impl Drop for CameraStream {
 /// Starts watching the cameras, launching the server on first use. Pages that never look for cameras need no server.
 pub(super) fn ensure_watching_cameras() {
     CAMERAS.with(|cameras| {
-        if cameras.is_watching.get() {
+        if cameras.watch.is_watching.get() {
             return;
         }
         // A process with no server to reach has no cameras.
         let Some(server) = cameras.server() else {
-            cameras.report(Vec::new());
+            cameras.watch.report(Vec::new());
             return;
         };
         // A list kept from a server that went away is not the new server's.
-        cameras.has_device_list.set(false);
-        cameras.is_watching.set(true);
+        cameras.watch.has_list.set(false);
+        cameras.watch.is_watching.set(true);
         server.post(WatchDevices {});
     });
 }
 
 pub(super) fn has_camera_list() -> bool {
-    CAMERAS.with(|cameras| cameras.has_device_list.get())
+    CAMERAS.with(|cameras| cameras.watch.has_list.get())
 }
 
 /// Empty until some page of the process has looked for a camera.
 pub(super) fn cameras() -> Vec<DeviceInfo> {
-    CAMERAS.with(|cameras| cameras.devices.borrow().clone())
+    CAMERAS.with(|cameras| cameras.watch.devices.borrow().clone())
 }
 
 /// Has the server report its list again. False when there is no server to ask, so no report will come.
 pub(super) fn request_fresh_camera_list() -> bool {
     CAMERAS.with(|cameras| {
         let server = cameras.server.borrow().clone();
-        let Some(server) = server.filter(|_| cameras.is_watching.get()) else {
+        let Some(server) = server.filter(|_| cameras.watch.is_watching.get()) else {
             return false;
         };
         server.post(WatchDevices {});
@@ -300,17 +283,11 @@ pub(super) fn request_fresh_camera_list() -> bool {
 }
 
 pub(super) fn add_camera_list_listener(listener: impl Fn() + 'static) -> u64 {
-    CAMERAS.with(|cameras| {
-        let listener_id = cameras.newest_listener_id.get() + 1;
-        cameras.newest_listener_id.set(listener_id);
-        cameras.listeners.borrow_mut().insert(listener_id, Rc::new(listener));
-        listener_id
-    })
+    CAMERAS.with(|cameras| cameras.watch.add_listener(listener))
 }
 
 pub(super) fn remove_camera_list_listener(listener_id: u64) {
-    let listener = CAMERAS.with(|cameras| cameras.listeners.borrow_mut().remove(&listener_id));
-    drop(listener);
+    CAMERAS.with(|cameras| cameras.watch.remove_listener(listener_id));
 }
 
 pub(crate) fn camera_stream_count_for_testing() -> u32 {

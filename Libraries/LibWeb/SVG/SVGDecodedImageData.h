@@ -67,7 +67,6 @@ public:
 
     virtual bool is_headless() const override { return m_host_page->client().is_headless(); }
     virtual Audio::PlaybackGroupId audio_playback_group() override;
-    virtual NonnullRefPtr<Core::Promise<NonnullRefPtr<Audio::RecordStream>>> create_audio_record_stream(StringView device_id, Function<void(ReadonlyBytes, Audio::SampleSpecification const&, MonotonicTime captured_at)>) override;
 
     void register_svg_image_data(HTML::DecodedImageData&);
     void record_style_environment_change(DOM::StyleEnvironmentChange);

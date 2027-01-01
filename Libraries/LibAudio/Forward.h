@@ -8,7 +8,6 @@
 
 namespace Audio {
 
-class ClientConnection;
 class PlaybackStream;
 class RecordStream;
 class SampleSpecification;

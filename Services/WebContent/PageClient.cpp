@@ -12,7 +12,6 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
-#include <LibAudio/RecordStream.h>
 #include <LibCore/Process.h>
 #include <LibCore/Timer.h>
 #include <LibFetch/HTML/Scripting/RemoteEnvironmentSettings.h>
@@ -2041,11 +2040,6 @@ void PageClient::page_did_change_input_method_context()
 Audio::PlaybackGroupId PageClient::audio_playback_group()
 {
     return Audio::PlaybackGroupId { m_id.value() };
-}
-
-NonnullRefPtr<Audio::RecordStream::CreatePromise> PageClient::create_audio_record_stream(StringView device_id, Audio::RecordStream::RecordCallback callback)
-{
-    return Audio::RecordStream::create(device_id, audio_playback_group(), move(callback));
 }
 
 void PageClient::page_did_change_media_session_state(Optional<Web::MediaSession::MediaSessionState> const& state)

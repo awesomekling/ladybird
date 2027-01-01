@@ -10,7 +10,6 @@
 #include <AK/NumericLimits.h>
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
-#include <LibAudio/ClientConnection.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/System.h>
 #include <LibCore/TimeZone.h>
@@ -61,7 +60,6 @@
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/Platform/ImageDecoder.h>
 #include <LibWeb/Streams/ReadableStream.h>
-#include <LibWeb/WebAudio/AudioServerConnection.h>
 #include <LibWeb/WebDriver/Actions.h>
 #include <LibWeb/WebDriver/JSON.h>
 #include <LibWeb/WebIDL/Promise.h>
@@ -712,23 +710,6 @@ WebIDL::Promise* web_internals_is_known_hsts_host(HTML::Window& window, FlatPtr 
 void web_internals_copy_context_menu_image(HTML::Window& window)
 {
     window.page().copy_context_menu_image();
-}
-
-bool web_internals_audio_capture_is_pending()
-{
-    return Audio::ClientConnection::capture_is_pending_for_testing();
-}
-
-u64 web_internals_audio_capture_stream_count()
-{
-    return Audio::ClientConnection::capture_stream_count_for_testing();
-}
-
-void web_internals_disconnect_audio_server()
-{
-    if (auto connection = Audio::ClientConnection::acquire(); !connection.is_error())
-        connection.value()->shutdown();
-    WebAudio::disconnect_audio_server();
 }
 
 void web_internals_update_layout_of_hosted_documents(GC::Cell& node)

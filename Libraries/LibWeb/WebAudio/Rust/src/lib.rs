@@ -10,7 +10,7 @@
 mod rust_panic;
 
 pub mod audio_param_timeline;
-mod audio_server_connection;
+pub mod audio_server_connection;
 pub mod control_message;
 pub mod control_message_queue;
 pub mod rendering;

@@ -9,11 +9,13 @@
 #include <AudioServer/CaptureDevices.h>
 #include <AudioServer/PlaybackStreamMixer.h>
 #include <AudioServer/ServerConnection.h>
+#include <LibAudio/AudioDevices.h>
 #include <LibAudio/SharedAudioFrameRing.h>
 #include <LibCore/AnonymousBuffer.h>
 #include <LibCore/EventLoop.h>
 #include <LibIPC/Transport.h>
 #include <LibIPC/TransportHandleFFI.h>
+#include <Tests/AudioServer/FakeRecordStream.h>
 #include <unistd.h>
 
 // The AudioServer that the unit tests of the Rust client of LibAudio play through, hosted on the event loop of the
@@ -24,6 +26,13 @@
 struct LadybirdAudioTestFixture;
 struct LadybirdAudioTestServer;
 struct LadybirdAudioTestRing;
+
+// What the Browser says to a request to capture.
+enum class CaptureAnswer : u8 {
+    Refuse,
+    Allow,
+    Withhold,
+};
 
 extern "C" {
 TEST_HOOK LadybirdAudioTestFixture* ladybird_audio_test_fixture_create(u32 device_latency_ms);
@@ -37,11 +46,19 @@ TEST_HOOK bool ladybird_audio_test_device_is_playing(LadybirdAudioTestFixture*);
 TEST_HOOK size_t ladybird_audio_test_device_render(LadybirdAudioTestFixture*, size_t frame_count, float* samples);
 TEST_HOOK void ladybird_audio_test_device_lose_output(LadybirdAudioTestFixture*);
 
+TEST_HOOK void ladybird_audio_test_report_devices(ReadonlyBytes input_name, size_t output_count);
+TEST_HOOK void ladybird_audio_test_fixture_set_capture_answer(LadybirdAudioTestFixture*, CaptureAnswer);
+TEST_HOOK bool ladybird_audio_test_fixture_has_withheld_capture_answer(LadybirdAudioTestFixture*);
+TEST_HOOK size_t ladybird_audio_test_fixture_capturing_stream_count(LadybirdAudioTestFixture*);
+TEST_HOOK size_t ladybird_audio_test_fixture_open_capture_device_count(LadybirdAudioTestFixture*);
+TEST_HOOK void ladybird_audio_test_fixture_capture(LadybirdAudioTestFixture*, size_t device_index, size_t frame_count, float value, i64 captured_at_ns);
+
 TEST_HOOK LadybirdAudioTestServer* ladybird_audio_test_server_connect(LadybirdAudioTestFixture*, LadybirdIPCTransportHandle, int client_id);
 TEST_HOOK bool ladybird_audio_test_server_has_died(LadybirdAudioTestServer*);
 TEST_HOOK void ladybird_audio_test_server_close(LadybirdAudioTestServer*);
 TEST_HOOK bool ladybird_audio_test_server_is_destroyed(LadybirdAudioTestServer*);
 TEST_HOOK void ladybird_audio_test_server_destroy(LadybirdAudioTestServer*);
+TEST_HOOK void ladybird_audio_test_server_set_capture_permitted(LadybirdAudioTestServer*, bool permitted);
 
 TEST_HOOK LadybirdAudioTestRing* ladybird_audio_test_ring_map(int fd, u64 size);
 TEST_HOOK void ladybird_audio_test_ring_destroy(LadybirdAudioTestRing*);
@@ -126,13 +143,6 @@ private:
     Function<void()> m_on_output_lost;
 };
 
-NonnullRefPtr<Audio::CaptureDevices> create_capture_devices_that_refuse()
-{
-    return Audio::CaptureDevices::create([](Audio::SampleSpecification const&, u32, StringView, Audio::RecordStream::RecordCallback) {
-        return Audio::RecordStream::CreatePromise::rejected(Error::from_string_literal("No capture in this test"));
-    });
-}
-
 }
 
 struct LadybirdAudioTestServer {
@@ -151,6 +161,12 @@ struct LadybirdAudioTestFixture {
     u64 device_generation { 0 };
     RefPtr<Audio::PlaybackStreamMixer> mixer;
     Vector<LadybirdAudioTestServer*> servers;
+
+    RefPtr<Audio::CaptureDevices> capture_devices;
+    Vector<NonnullRefPtr<FakeRecordStream>> capture_streams;
+    CaptureAnswer capture_answer { CaptureAnswer::Allow };
+    Function<void(bool)> give_withheld_answer;
+    size_t capturing_stream_count { 0 };
 };
 
 struct LadybirdAudioTestRing {
@@ -171,6 +187,13 @@ LadybirdAudioTestFixture* ladybird_audio_test_fixture_create(u32 device_latency_
         return promise;
     });
     fixture->mixer->set_group_authorization(Audio::PlaybackGroupId { 1 }, Audio::PlaybackGroupAuthorization::Authorized);
+    fixture->capture_devices = Audio::CaptureDevices::create([fixture](Audio::SampleSpecification const&, u32, StringView device_id, Audio::RecordStream::RecordCallback callback) {
+        if (device_id == "missing"sv)
+            return Audio::RecordStream::CreatePromise::rejected(Error::from_string_literal("No such device"));
+        auto stream = make_ref_counted<FakeRecordStream>(Audio::SampleSpecification(FakeRecordStream::SAMPLE_RATE, Audio::ChannelMap::stereo()), move(callback));
+        fixture->capture_streams.append(stream);
+        return Audio::RecordStream::CreatePromise::resolved(NonnullRefPtr<Audio::RecordStream>(stream));
+    });
     return fixture;
 }
 
@@ -228,6 +251,45 @@ void ladybird_audio_test_device_lose_output(LadybirdAudioTestFixture* fixture)
     fixture->device->lose_output();
 }
 
+void ladybird_audio_test_report_devices(ReadonlyBytes input_name, size_t output_count)
+{
+    auto device = [](StringView name) {
+        return Audio::AudioDeviceInfo { .dom_device_id = name, .label = name, .group_id = {}, .sample_rate_hz = 48000, .channel_count = 2, .is_default = true };
+    };
+    Audio::AudioDeviceEnumeration devices;
+    devices.inputs.append(device(StringView { input_name }));
+    for (size_t i = 0; i < output_count; i++)
+        devices.outputs.append(device("speaker"sv));
+    Audio::AudioDevices::the().report_device_list(move(devices));
+}
+
+void ladybird_audio_test_fixture_set_capture_answer(LadybirdAudioTestFixture* fixture, CaptureAnswer answer)
+{
+    fixture->capture_answer = answer;
+    if (auto give_answer = move(fixture->give_withheld_answer))
+        give_answer(answer == CaptureAnswer::Allow);
+}
+
+bool ladybird_audio_test_fixture_has_withheld_capture_answer(LadybirdAudioTestFixture* fixture)
+{
+    return !!fixture->give_withheld_answer;
+}
+
+size_t ladybird_audio_test_fixture_capturing_stream_count(LadybirdAudioTestFixture* fixture)
+{
+    return fixture->capturing_stream_count;
+}
+
+size_t ladybird_audio_test_fixture_open_capture_device_count(LadybirdAudioTestFixture* fixture)
+{
+    return fixture->capture_devices->open_device_count();
+}
+
+void ladybird_audio_test_fixture_capture(LadybirdAudioTestFixture* fixture, size_t device_index, size_t frame_count, float value, i64 captured_at_ns)
+{
+    fixture->capture_streams[device_index]->capture(frame_count, value, MonotonicTime {} + AK::Duration::from_nanoseconds(captured_at_ns));
+}
+
 // Serves the client on the other end of the handle. Returns null if the transport could not be made.
 LadybirdAudioTestServer* ladybird_audio_test_server_connect(LadybirdAudioTestFixture* fixture, LadybirdIPCTransportHandle handle, int client_id)
 {
@@ -236,7 +298,14 @@ LadybirdAudioTestServer* ladybird_audio_test_server_connect(LadybirdAudioTestFix
         return nullptr;
     auto* server = new LadybirdAudioTestServer;
     server->fixture = fixture;
-    server->server = Audio::ServerConnection::construct(transport.release_value(), client_id, *fixture->mixer, create_capture_devices_that_refuse(), [](ByteString const&, Audio::PlaybackGroupId, Function<void(bool)> on_decided) { on_decided(false); });
+    server->server = Audio::ServerConnection::construct(transport.release_value(), client_id, *fixture->mixer, *fixture->capture_devices, [fixture](ByteString const&, Audio::PlaybackGroupId, Function<void(bool)> on_decided) {
+        if (fixture->capture_answer == CaptureAnswer::Withhold)
+            fixture->give_withheld_answer = move(on_decided);
+        else
+            on_decided(fixture->capture_answer == CaptureAnswer::Allow);
+    });
+    server->server->on_capture_started = [fixture](auto) { fixture->capturing_stream_count++; };
+    server->server->on_capture_stopped = [fixture](auto) { fixture->capturing_stream_count--; };
     server->server->set_capture_permitted(true);
     server->server->on_death = [server] { server->died = true; };
     server->server_weak = server->server->make_weak_ptr<Audio::ServerConnection>();
@@ -268,6 +337,11 @@ void ladybird_audio_test_server_destroy(LadybirdAudioTestServer* server)
     server->server = nullptr;
     server->fixture->servers.remove_first_matching([&](auto* candidate) { return candidate == server; });
     delete server;
+}
+
+void ladybird_audio_test_server_set_capture_permitted(LadybirdAudioTestServer* server, bool permitted)
+{
+    server->server->set_capture_permitted(permitted);
 }
 
 // A consumer's mapping of a ring that a producer made, the way the AudioServer receives it. The descriptor is

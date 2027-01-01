@@ -10,7 +10,6 @@
 #include <AK/SourceLocation.h>
 #include <AK/TemporaryChange.h>
 #include <AK/Utf16StringBuilder.h>
-#include <LibAudio/RecordStream.h>
 #include <LibCore/ForeignCallbackContext.h>
 #include <LibGC/Heap.h>
 #include <LibGC/HeapVector.h>
@@ -2162,11 +2161,6 @@ void web_page_did_change_translator_of(DOM::Document& document)
 {
     document.update_has_mutation_listener();
 }
-}
-
-NonnullRefPtr<Audio::RecordStream::CreatePromise> PageClient::create_audio_record_stream(StringView, Audio::RecordStream::RecordCallback)
-{
-    VERIFY_NOT_REACHED();
 }
 
 void Page::set_listen_for_dom_mutations(bool listen_for_dom_mutations)

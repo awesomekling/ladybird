@@ -35,7 +35,7 @@ struct AudioDeviceEnumeration {
 // Reports the devices once a list is available and again on every change; an error is a report that could not be made.
 using AudioDeviceListCallback = Function<void(ErrorOr<AudioDeviceEnumeration>)>;
 
-// The process's view of the audio devices, kept current by watching their source from first use on.
+// The audio devices, as the platform last reported them.
 class AUDIO_API AudioDevices {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -46,24 +46,19 @@ public:
     Vector<AudioDeviceInfo> input_devices() const;
     Vector<AudioDeviceInfo> output_devices() const;
 
-    // The watched source's latest word, which the listeners then hear of.
+    // The platform's latest word, which the listeners then hear of.
     void report_device_list(ErrorOr<AudioDeviceEnumeration>);
-    // Has the source report its list again. False when there is no source to ask, so no report will come.
-    bool request_fresh_device_list();
 
     using ListenerId = u64;
     ListenerId add_devices_changed_listener(Function<void()>);
     void remove_devices_changed_listener(ListenerId);
 
 private:
-    void ensure_watching();
     void notify_listeners();
 
     Vector<AudioDeviceInfo> m_cached_input_devices;
     Vector<AudioDeviceInfo> m_cached_output_devices;
-    bool m_watching { false };
     bool m_has_device_list { false };
-    bool m_awaits_fresh_device_list { false };
 
     ListenerId m_next_listener_id { 1 };
     HashMap<ListenerId, Function<void()>> m_listeners;

@@ -110,13 +110,6 @@ public:
     // Consumer only.
     // Adds this ring's next frames, scaled by gain, into `mix` and returns how many frames it added.
     size_t pop_mixing_into(Span<float> mix, float gain);
-    struct CapturedFrames {
-        size_t frame_count { 0 };
-        MonotonicTime captured_at;
-    };
-    // Like try_pop(), for frames pushed with try_push_captured(). Stops where the frames stop following on from the
-    // first, so that the time of the first is the time of all of them.
-    CapturedFrames try_pop_captured(Span<float> interleaved_samples);
     // Drops up to the given number of this ring's next frames and returns how many it dropped.
     size_t discard(size_t maximum_frame_count);
     void discard_all();

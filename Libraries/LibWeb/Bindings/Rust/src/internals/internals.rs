@@ -107,6 +107,9 @@ use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::web_content_test_client::messages::*;
 use crate::ipc_types::{web_content_client, web_content_test_client};
 use crate::loader::source_highlighter::highlight_source;
+use crate::media_capture::audio_devices::{
+    disconnect_audio_server_for_testing, microphone_is_opening_for_testing, microphone_stream_count_for_testing,
+};
 use crate::media_capture::camera_server::camera_stream_count_for_testing;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
 use crate::media_capture::track_audio::AudioFrames;
@@ -367,9 +370,6 @@ unsafe extern "C" {
     fn web_internals_get_https_echo_server_port() -> u16;
     fn web_internals_is_known_hsts_host(window: *mut c_void, domain: usize) -> *mut c_void;
     fn web_internals_copy_context_menu_image(window: *mut c_void);
-    safe fn web_internals_audio_capture_is_pending() -> bool;
-    safe fn web_internals_audio_capture_stream_count() -> u64;
-    safe fn web_internals_disconnect_audio_server();
     /// Brings the layout of the document of the node and of the documents nested in it up to date.
     fn web_internals_update_layout_of_hosted_documents(node: *mut c_void);
     fn web_internals_dump_gc_graph() -> usize;
@@ -3334,7 +3334,7 @@ impl Internals {
     }
 
     pub(crate) fn audio_capture_is_pending(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
-        Ok(web_internals_audio_capture_is_pending())
+        Ok(microphone_is_opening_for_testing())
     }
 
     pub(crate) fn media_element_is_fetching(
@@ -3389,7 +3389,7 @@ impl Internals {
     }
 
     pub(crate) fn audio_capture_stream_count(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<u64> {
-        Ok(web_internals_audio_capture_stream_count())
+        Ok(microphone_stream_count_for_testing())
     }
 
     pub(crate) fn tab_audibility_transitions(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Vec<Utf16String>> {
@@ -3450,7 +3450,7 @@ impl Internals {
     }
 
     pub(crate) fn disconnect_audio_server(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<()> {
-        web_internals_disconnect_audio_server();
+        disconnect_audio_server_for_testing();
         Ok(())
     }
 

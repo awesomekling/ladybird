@@ -112,32 +112,6 @@ size_t SharedAudioFrameRing::try_push_captured(ReadonlySpan<float> interleaved_s
     return try_push(interleaved_samples);
 }
 
-SharedAudioFrameRing::CapturedFrames SharedAudioFrameRing::try_pop_captured(Span<float> interleaved_samples)
-{
-    // The tail is read first, so the anchors are at least as new as the frames that can be popped.
-    auto frames_available = this->frames_available();
-    if (frames_available == 0)
-        return { .frame_count = 0, .captured_at = MonotonicTime::now() };
-    auto head = m_header->head.load(AK::MemoryOrder::memory_order_relaxed);
-    // The frames wait for anchors that are being written, rather than being timed when they are read.
-    auto maybe_anchors = m_shared_header->capture_time.read();
-    if (!maybe_anchors.has_value() || maybe_anchors.value().count > CaptureTimeAnchors::CAPACITY)
-        return { .frame_count = 0, .captured_at = MonotonicTime::now() };
-    auto const& anchors = maybe_anchors.value();
-    if (anchors.count == 0)
-        return { .frame_count = try_pop(interleaved_samples), .captured_at = MonotonicTime::now() };
-
-    // The frames are timed by the last anchor at or before them, and are taken only up to the next one.
-    auto anchor_index = 0u;
-    while (anchor_index + 1 < anchors.count && anchors.anchors[anchor_index + 1].frame_index <= head)
-        anchor_index++;
-    auto frame_count = min(frames_available, interleaved_samples.size() / m_channel_count);
-    if (anchor_index + 1 < anchors.count)
-        frame_count = min<u64>(frame_count, anchors.anchors[anchor_index + 1].frame_index - head);
-    auto captured_at = capture_time_of(anchors.anchors[anchor_index], head, m_sample_rate);
-    return { .frame_count = try_pop(interleaved_samples.trim(frame_count * m_channel_count)), .captured_at = captured_at };
-}
-
 size_t SharedAudioFrameRing::pop_mixing_into(Span<float> mix, float gain)
 {
     auto channel_count = m_channel_count;

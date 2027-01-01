@@ -7,13 +7,12 @@
 //! The audio of a MediaStreamTrack, on its way from its source to what takes it.
 
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
-use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
 use ak::time::{Duration, MonotonicTime};
+use libaudio_rust::capture_client::{CaptureEnd, RecordStream};
 use libaudio_rust::limits::audio_sample_rate_is_outside_limits;
 use libcore_rust::core_event_loop::CoreEventLoop;
 use libcore_rust::event_loop_handle::LoopBoundWeak;
@@ -21,6 +20,7 @@ use libmediaclient_rust::client::Client;
 use libmediaclient_rust::live_audio_feed::LiveAudioFeed;
 use libmediaclient_rust::remote_live_audio_source::RemoteLiveAudioSource;
 
+use super::media_devices::{start_audio_capture, track_source_ended};
 use super::media_stream_track::{MediaStreamTrack, WeakMediaStreamTrack};
 
 /// Consecutive frames of a track, and when the first of them was captured.
@@ -116,40 +116,6 @@ impl AudioFrameFanout {
             captured_at += chunk.duration();
         }
     }
-}
-
-/// Delivers what an Audio::RecordStream recorded, on the thread of the audio backend.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_audio_frame_fanout_deliver(
-    fanout: &AudioFrameFanout,
-    interleaved_samples: ak::Span<'_, f32>,
-    channel_count: u8,
-    sample_rate: u32,
-    captured_at_ns: i64,
-) {
-    let interleaved_samples = interleaved_samples.as_slice();
-    if !interleaved_samples.len().is_multiple_of(usize::from(channel_count)) {
-        ak::dbgln!(
-            "AudioFrameFanout: Dropping {} samples that are no whole frames of {channel_count} channels",
-            interleaved_samples.len()
-        );
-        return;
-    }
-    fanout.deliver(AudioFrames {
-        interleaved_samples,
-        channel_count,
-        sample_rate,
-        captured_at: MonotonicTime::from_nanoseconds(captured_at_ns),
-    });
-}
-
-/// # Safety
-///
-/// `fanout` must be a reference that LibWeb was handed, and that it hands back.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_audio_frame_fanout_release(fanout: *const AudioFrameFanout) {
-    // SAFETY: The caller hands back the reference.
-    drop(unsafe { Arc::from_raw(fanout) });
 }
 
 type OnSubscribe = Rc<dyn Fn(&RemoteLiveAudioSource)>;
@@ -282,67 +248,11 @@ impl Drop for AudioSubscription {
     }
 }
 
-unsafe extern "C" {
-    /// Has on_lost called once the backend behind the stream is gone for good, and on_revoked once the permission to
-    /// capture is, for as long as the stream is held.
-    #[expect(improper_ctypes, reason = "C++ holds the track opaque, by pointer")]
-    fn web_microphone_stream_set_on_gone(
-        stream: NonNull<c_void>,
-        track: *const WeakMediaStreamTrack,
-        on_lost: unsafe extern "C" fn(*const WeakMediaStreamTrack),
-        on_revoked: unsafe extern "C" fn(*const WeakMediaStreamTrack),
-    );
-    fn web_microphone_stream_release(stream: NonNull<c_void>);
-}
-
-/// A reference to an Audio::RecordStream, which has the AudioServer keep the microphone open.
-pub(super) struct MicrophoneStream(NonNull<c_void>);
-
-impl MicrophoneStream {
-    /// # Safety
-    ///
-    /// The caller must hand over a reference to an Audio::RecordStream.
-    pub(super) unsafe fn from_raw(stream: NonNull<c_void>) -> Self {
-        Self(stream)
-    }
-}
-
-impl Drop for MicrophoneStream {
-    fn drop(&mut self) {
-        // SAFETY: This gives up its reference to the stream.
-        unsafe { web_microphone_stream_release(self.0) };
-    }
-}
-
-/// The capture of a track from its microphone. The stream goes before the track that it tells.
-struct MicrophoneCapture {
-    _stream: MicrophoneStream,
-    _track: Box<WeakMediaStreamTrack>,
-}
-
-unsafe extern "C" fn on_microphone_lost(track: *const WeakMediaStreamTrack) {
-    // SAFETY: The capture holds the track for as long as it holds the stream, which calls this.
-    let track = unsafe { &*track }.get();
-    if let Some(track) = track {
-        // A fresh stream picks the capture up again.
-        track.audio().capture.take();
-        super::media_devices::start_audio_capture(track, None);
-    }
-}
-
-unsafe extern "C" fn on_microphone_revoked(track: *const WeakMediaStreamTrack) {
-    // SAFETY: The capture holds the track for as long as it holds the stream, which calls this.
-    let track = unsafe { &*track }.get();
-    if let Some(track) = track {
-        super::media_devices::track_source_ended(track);
-    }
-}
-
 #[derive(Default)]
 pub(super) struct TrackAudio {
     fanout: Arc<AudioFrameFanout>,
     source: RefCell<Weak<AudioTrackSource>>,
-    capture: RefCell<Option<MicrophoneCapture>>,
+    capture: RefCell<Option<RecordStream>>,
     capture_request_id: Cell<u64>,
 }
 
@@ -358,19 +268,20 @@ impl TrackAudio {
         self.capture_request_id.get() == request_id
     }
 
-    pub(super) fn set_capture(&self, stream: MicrophoneStream, track: WeakMediaStreamTrack) {
-        let track = Box::new(track);
-        // SAFETY: The stream is live, and goes before the track does.
-        unsafe {
-            web_microphone_stream_set_on_gone(stream.0, &raw const *track, on_microphone_lost, on_microphone_revoked);
-        }
-        self.capture.replace(Some(MicrophoneCapture {
-            _stream: stream,
-            _track: track,
-        }));
+    /// Records through the stream until the capture is stopped, or until the stream ends, of which the track hears.
+    pub(super) fn set_capture(&self, stream: RecordStream, track: WeakMediaStreamTrack) {
+        stream.set_on_end(move |end| {
+            let Some(track) = track.get() else { return };
+            match end {
+                // A fresh stream picks the capture up again.
+                CaptureEnd::Lost => start_audio_capture(track, None),
+                CaptureEnd::Revoked => track_source_ended(track),
+            }
+        });
+        self.capture.replace(Some(stream));
     }
 
-    // NB: Every track of a device holds a stream of it, and the process keeps the device's capture open while any does.
+    // NB: Every track of a device holds a stream of it, and the AudioServer keeps the device open while any does.
     pub(super) fn stop_capture(&self) {
         self.next_capture_request_id();
         self.capture.take();

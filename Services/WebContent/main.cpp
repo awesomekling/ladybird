@@ -5,7 +5,6 @@
  */
 
 #include <AK/LexicalPath.h>
-#include <LibAudio/ClientConnection.h>
 #include <LibCore/ArgsParser.h>
 #include <LibCore/CrashHandler.h>
 #include <LibCore/Environment.h>
@@ -373,11 +372,8 @@ NEVER_INLINE NO_STACK_PROTECTOR static ErrorOr<ProcessState> initialize_process(
     MediaClient::set_server_connector([webcontent_client](auto client) {
         webcontent_client->async_request_media_server_connection(client);
     });
-    // Microphones and the list of devices are reached through the AudioServer; this process never opens a device.
-    Audio::ClientConnection::set_server_connector([webcontent_client](auto client) {
-        webcontent_client->async_request_audio_server_connection(client);
-    });
-    // Likewise for WebAudio's output, which plays through a connection of its own.
+    // WebAudio's output, the microphones and the list of devices are reached through the AudioServer; this process never
+    // opens a device.
     Web::WebAudio::set_audio_server_connector([webcontent_client](auto client) {
         webcontent_client->async_request_audio_server_connection(client);
     });

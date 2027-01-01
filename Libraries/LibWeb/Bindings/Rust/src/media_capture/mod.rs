@@ -6,10 +6,12 @@
 
 //! Media Capture and Streams, https://w3c.github.io/mediacapture-main/
 
+pub(crate) mod audio_devices;
 pub(crate) mod camera_server;
 mod camera_source;
 pub(crate) mod canvas_capture_media_stream_track;
 pub(crate) mod canvas_capture_source;
+mod device_watch;
 mod display_capture_source;
 pub(crate) mod display_media_stream_options;
 pub(crate) mod encoded_video;

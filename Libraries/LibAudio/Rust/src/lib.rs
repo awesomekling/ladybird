@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod audio_devices;
+pub mod capture_client;
 pub mod channel_map;
 pub mod client_connection;
 mod control_loop;

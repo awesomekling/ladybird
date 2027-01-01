@@ -6,7 +6,6 @@
 
 #include <AK/NeverDestroyed.h>
 #include <AK/ScopeGuard.h>
-#include <LibAudio/RecordStream.h>
 #include <LibCore/ForeignCallbackContext.h>
 #include <LibGC/Heap.h>
 #include <LibGC/WeakHashMap.h>
@@ -442,11 +441,6 @@ void SVGPageClient::request_frame_for(DOM::Document const& document)
 Audio::PlaybackGroupId SVGPageClient::audio_playback_group()
 {
     return m_host_page->client().audio_playback_group();
-}
-
-NonnullRefPtr<Audio::RecordStream::CreatePromise> SVGPageClient::create_audio_record_stream(StringView device_id, Audio::RecordStream::RecordCallback callback)
-{
-    return m_host_page->client().create_audio_record_stream(device_id, move(callback));
 }
 
 }
