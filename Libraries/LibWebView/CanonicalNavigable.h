@@ -20,6 +20,7 @@
 #include <AK/WeakPtr.h>
 #include <AK/Weakable.h>
 #include <LibHTTP/Forward.h>
+#include <LibHTTP/Proxy.h>
 #include <LibRequests/Forward.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Forward.h>
@@ -150,6 +151,8 @@ public:
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#nav-bc
     CanonicalBrowsingContext& active_browsing_context() const;
+    // The proxy that the document of a navigation is fetched through.
+    Optional<HTTP::Proxy> const& proxy_for_navigation() const;
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
     void navigate(URL::URL, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
@@ -159,7 +162,12 @@ public:
     void begin_navigation(Web::HTML::PreparedNavigationDescriptor, WebContentPage::NavigationInitiator);
     void admit_navigation(URL::URL, Utf16String navigation_id, Web::HTML::NavigationStartRequest, WebContentPage::NavigationInitiator, WebContentPage& worker);
 
-    CanonicalBrowsingContext::BrowsingContextAndDocument obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationParams const&);
+    // Whether the process of the active document hosts the new one whatever the proxy of the tab is by now.
+    enum class StaysInProcess : bool {
+        No,
+        Yes,
+    };
+    CanonicalBrowsingContext::BrowsingContextAndDocument obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationParams const&, StaysInProcess);
 
     enum class ReuseInitialWindow : bool {
         No,
@@ -169,7 +177,7 @@ public:
         NonnullRefPtr<CanonicalDocument> document;
         Web::HTML::DocumentInitialization initialization;
     };
-    InitializedDocument create_and_initialize_a_document(NavigationParams const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, Optional<Web::HTML::EnvironmentId> existing_environment_id = {});
+    InitializedDocument create_and_initialize_a_document(NavigationParams const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, Optional<Web::HTML::EnvironmentId> existing_environment_id = {}, StaysInProcess = StaysInProcess::No);
 
     CanonicalNavigable& append_child(NonnullOwnPtr<CanonicalNavigable>);
     NonnullOwnPtr<CanonicalNavigable> remove_child(CanonicalNavigable&);
@@ -349,7 +357,7 @@ private:
     ErrorOr<RefPtr<WebContentClient>> process_to_host(CanonicalDocument const&) const;
     ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host(CanonicalDocument const&);
     RefPtr<WebContentClient> preferred_process_for(CanonicalDocument const&) const;
-    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host_in(RefPtr<WebContentClient> process);
+    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host_in(RefPtr<WebContentClient> process, Optional<HTTP::Proxy> const& proxy_of_new_process);
 
     BlobURLStore* blob_url_store() const;
     BlobURLHandle m_pending_navigation_blob_url;

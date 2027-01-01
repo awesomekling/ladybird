@@ -24,8 +24,10 @@
 #include <LibWebView/BluetoothAdvertScanner.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/FidoHIDDevice.h>
+#include <LibWebView/HelperProcess.h>
 #include <LibWebView/Passkeys.h>
 #include <LibWebView/PlatformAuthenticatorBackend.h>
+#include <LibWebView/RequestServerManager.h>
 #include <LibWebView/StringFFI.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentClient.h>
@@ -531,6 +533,8 @@ static bool has_means(FFI::Means means)
 struct PhoneConnection {
     OwnPtr<BluetoothAdvertScanner> scanner;
     RefPtr<Requests::WebSocket> tunnel;
+    // Keeps the RequestServer of the tunnel from going idle.
+    Optional<RequestServerClientConnection> request_server_client {};
 };
 
 static HashMap<FFI::WaitId, PhoneConnection>& phone_connections()
@@ -568,19 +572,28 @@ static bool listen_for_phone(FFI::WaitId wait)
     return true;
 }
 
-static bool open_tunnel(FFI::WaitId wait, FFI::FfiBytes url_string, FFI::FfiBytes subprotocol)
+static bool open_tunnel(FFI::RequestId request_id, FFI::WaitId wait, FFI::FfiBytes url_string, FFI::FfiBytes subprotocol)
 {
     auto connection = phone_connections().find(wait);
-    if (connection == phone_connections().end())
+    auto request = pending_requests().find(request_id);
+    if (connection == phone_connections().end() || request == pending_requests().end())
         return false;
     connection->value.scanner->stop();
     auto url = URL::Parser::basic_parse(string_view(url_string));
-    auto client = Application::the().request_server_client();
-    if (!url.has_value() || client.is_error())
+    if (!url.has_value())
         return false;
+    // NB: The service must not see another address of the user than the page does.
+    auto const& page_client = request->value.page->client();
+    auto instance = Application::request_server_manager().browser_instance(page_client.session(), page_client.proxy());
+    if (instance.is_error())
+        return false;
+    auto client = Application::request_server_manager().connect_new_client(*instance.value(), page_client.session(), RequestServer::SiteBinding::Bound);
+    if (client.is_error())
+        return false;
+    connection->value.request_server_client = client.release_value();
 
     // NB: The tunnel service gets nothing that tells it who the user is: no cookies, and no origin of a page.
-    auto tunnel = client.value()->websocket_connect(*url, {}, url->origin().serialize().to_byte_string(), { ByteString { string_view(subprotocol) } }, {}, HTTP::HeaderList::create(), 0, {}, HTTP::Cookie::IncludeCredentials::No);
+    auto tunnel = instance.value()->ui_client().websocket_connect(*url, {}, url->origin().serialize().to_byte_string(), { ByteString { string_view(subprotocol) } }, {}, HTTP::HeaderList::create(), 0, {}, HTTP::Cookie::IncludeCredentials::No);
     if (!tunnel)
         return false;
     tunnel->on_open = [wait] { did_happen(wait, FFI::FfiEventKind::TunnelOpened); };

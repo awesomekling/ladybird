@@ -414,7 +414,7 @@ static ErrorOr<void> connect_to_font_service(ClientType& client)
     return {};
 }
 
-ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(BrowsingSession& session, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id)
+ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id)
 {
     auto const& browser_options = WebView::Application::browser_options();
     auto const& web_content_options = WebView::Application::web_content_options();
@@ -459,7 +459,7 @@ ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(Bro
     if (web_content_options.proxy_autoconfig_url.has_value())
         arguments.append(ByteString::formatted("--proxy-autoconfig-url={}", *web_content_options.proxy_autoconfig_url));
 
-    auto client = TRY(launch_server_process<WebView::WebContentClient>("ladybird-render"sv, move(arguments), RendererSandbox::sandbox_policy(s_ladybird_resource_root), session.is_private(), session, initial_page_id, root_navigable_id));
+    auto client = TRY(launch_server_process<WebView::WebContentClient>("ladybird-render"sv, move(arguments), RendererSandbox::sandbox_policy(s_ladybird_resource_root), session.is_private(), session, proxy, initial_page_id, root_navigable_id));
     TRY(connect_to_font_service(*client));
 
     // The test-only messages live on their own endpoint pair, over a transport that only exists in test mode.
@@ -507,7 +507,7 @@ ErrorOr<void> launch_webrtc_client_process(WebContentClient& client, IPC::Channe
     Vector<ByteString> arguments;
     // Without the network, the helper cannot reveal the user's address.
     auto network_access = WebRTCClient::NetworkAccess::Allowed;
-    if (!webrtc_may_use_network()) {
+    if (client.proxy().has_value() || !webrtc_may_use_network()) {
         arguments.append("--disable-network"sv);
         network_access = WebRTCClient::NetworkAccess::Denied;
     }
@@ -753,7 +753,7 @@ static Vector<ByteString> files_that_requests_are_answered_from(StringView resou
     return files;
 }
 
-ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, Optional<Utf16String> const& site, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode)
+ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, Optional<Utf16String> const& site, IsPrivate is_private, HTTPDiskCacheMode http_disk_cache_mode, HTTP::ProxyConfiguration const& proxy_configuration, ExtensionWebRequests::ObservedEvents const& observed_events)
 {
     auto const& request_server_options = Application::request_server_options();
 
@@ -807,13 +807,13 @@ ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_pro
     if (site.has_value())
         client->async_set_top_level_site(*site);
     client->async_set_disk_cache_settings(Application::settings().disk_cache_settings());
-    auto observed_events = ExtensionWebRequests::observed_events(is_private);
     // NB: This is the first answer that the process gives. One that ends before it has to fail to launch, as it would
     //     otherwise be replaced over and over.
     auto response = send_sync_to_helper<Messages::RequestServerControl::SetWebRequestInterception>(*client, observed_events.before_request, observed_events.before_send_headers, observed_events.headers_received, observed_events.finished, observed_events.request_body_url_patterns, observed_events.observed_url_patterns, observed_events.proxy_url_patterns);
     if (!response)
         return Error::from_string_literal("The RequestServer ended as it was launched");
-    client->async_set_proxy_configuration(Application::proxy_configuration());
+    if (!send_sync_to_helper<Messages::RequestServerControl::SetProxyConfiguration>(*client, proxy_configuration))
+        return Error::from_string_literal("The RequestServer ended as it was launched");
     if (!Application::settings().dns_settings().has<SystemDNS>())
         apply_dns_settings(*client);
 

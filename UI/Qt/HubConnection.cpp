@@ -385,6 +385,11 @@ void HubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
     Application::the().open_urls_in_new_tabs(urls);
 }
 
+void HubConnection::app_open_view_in_new_window(u64 view_id, WebView::IsPrivate is_private)
+{
+    Application::the().open_view_in_new_window(view_id, is_private);
+}
+
 void HubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab)
 {
     Application::the().open_view_in_new_tab(view_id, source_view_id, is_private, activate_tab);
@@ -1084,9 +1089,9 @@ void HubConnection::app_focus_view_from_notification(u64 view_id)
     Application::the().focus_view_from_notification(view_id);
 }
 
-void HubConnection::app_open_url_in_new_tab_from_notification(URL::URL url, Optional<u64> view_id, WebView::IsPrivate is_private)
+void HubConnection::app_open_url_in_new_tab_from_notification(URL::URL url, Optional<u64> view_id, WebView::IsPrivate is_private, Optional<String> proxy)
 {
-    Application::the().open_url_in_new_tab_from_notification(url, view_id, is_private);
+    Application::the().open_url_in_new_tab_from_notification(url, view_id, is_private, move(proxy));
 }
 
 void HubConnection::external_url_resolve_handler(URL::URL url, IPC::Reply<Optional<u64>, String, bool> reply)

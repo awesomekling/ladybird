@@ -926,9 +926,9 @@ void BrowserWindow::on_devtools_disabled()
     m_devtools_banner->hide();
 }
 
-Tab& BrowserWindow::new_tab_from_url(URL::URL const& url, Web::HTML::ActivateTab activate_tab, TabLocation location)
+Tab& BrowserWindow::new_tab_from_url(URL::URL const& url, Web::HTML::ActivateTab activate_tab, TabLocation location, Optional<String> proxy)
 {
-    auto& tab = create_new_tab(activate_tab, location);
+    auto& tab = create_new_tab(activate_tab, location, { .proxy = AK::move(proxy) });
     m_tabs_container->prepare_hidden_tab_for(tab, url);
     tab.navigate(url);
     return tab;
@@ -980,7 +980,7 @@ void BrowserWindow::duplicate_tab(Tab& source_tab, Web::HTML::ActivateTab activa
     }
 
     auto batch = batch_reports_to_hub();
-    InitialTabState state;
+    InitialTabState state { .proxy = source_tab.proxy() };
     if (auto source_id = source_tab.last_view_id(); !history_step.has_value() && source_id.has_value())
         state.duplicate = Hub::TabToDuplicate { *source_id, !source_tab.is_loaded() };
     cancel_window_close_preflight();
@@ -1342,7 +1342,7 @@ void BrowserWindow::initialize_tab_view(Tab* tab)
         for (size_t i = 1; i < urls.size(); ++i) {
             auto const& url = urls[i];
             if (WebView::is_url_handled_internally(url))
-                new_tab_from_url(url, Web::HTML::ActivateTab::No, TabLocation::end());
+                new_tab_from_url(url, Web::HTML::ActivateTab::No, TabLocation::end(), tab->proxy());
             else
                 tab->view().open_url_in_new_tab(url, Web::HTML::ActivateTab::No);
         }
@@ -1796,6 +1796,7 @@ void BrowserWindow::discard_tab(Tab& tab, u64 generation)
         .allow_scripts_to_close = tab.view().allows_scripts_to_close(),
         .first_load = {},
         .extension_values = keep_tab_values(tab),
+        .proxy = tab.proxy(),
     };
     auto* discarded_tab = new Tab(this, AK::move(deferred_tab));
     discarded_tab->set_needs_attention(tab.needs_attention());

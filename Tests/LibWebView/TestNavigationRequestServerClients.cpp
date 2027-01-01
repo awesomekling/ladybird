@@ -41,7 +41,7 @@ WebView::NavigationRequestSites sites_of(StringView site)
 
 NonnullRefPtr<WebView::PartitionedRequestServerClient> connect(WebView::BrowsingSession& session, Optional<WebView::NavigationRequestSites> sites, Optional<u64> performance_owner = {})
 {
-    return MUST(WebView::PartitionedRequestServerClient::connect(session, move(sites), performance_owner));
+    return MUST(WebView::PartitionedRequestServerClient::connect(session, {}, move(sites), performance_owner));
 }
 
 NonnullRefPtr<WebView::RequestServerInstance> instance_of(WebView::PartitionedRequestServerClient const& client)

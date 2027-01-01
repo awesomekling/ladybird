@@ -109,6 +109,12 @@ CanonicalTraversable::CanonicalTraversable(Web::HTML::CrossProcessId id, Nonnull
 {
 }
 
+void CanonicalTraversable::start_with_proxy(Optional<HTTP::Proxy> proxy)
+{
+    active_browsing_context().group()->set_proxy(proxy);
+    m_proxy = move(proxy);
+}
+
 void CanonicalTraversable::clone_session_storage_from(CanonicalTraversable const& other)
 {
     // https://storage.spec.whatwg.org/#legacy-clone-a-traversable-storage-shed
@@ -572,7 +578,7 @@ void CanonicalTraversable::did_activate_document_in(Badge<CanonicalNavigable>, W
         stop_hosting_in_page(*this, stand_in_page.release_nonnull());
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_to_host_traversable(RefPtr<WebContentClient> host)
+ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_to_host_traversable(RefPtr<WebContentClient> host, Optional<HTTP::Proxy> const& proxy_of_new_process)
 {
     auto view = this->view();
     if (!view.has_value())
@@ -582,13 +588,13 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_to_host
         return display_page.release_nonnull();
 
     auto current_entry = m_session_history.entry_descriptor(m_session_history.current_entry());
-    auto page = TRY(obtain_page_for_navigable(*this, move(host), move(current_entry), view->session()));
+    auto page = TRY(obtain_page_for_navigable(*this, move(host), move(current_entry), view->session(), proxy_of_new_process));
     give_stand_in_its_opener(page);
     view->prepare_page_for_tab(page);
     return page;
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_for_navigable(CanonicalNavigable& navigable, RefPtr<WebContentClient> host, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession& session)
+ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_for_navigable(CanonicalNavigable& navigable, RefPtr<WebContentClient> host, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession& session, Optional<HTTP::Proxy> const& proxy_of_new_process)
 {
     RefPtr<WebContentPage> page;
     if (host) {
@@ -601,7 +607,7 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalTraversable::obtain_page_for_nav
         host->async_create_embedded_page(page_id, remote_navigable_graph(), navigable.id(), move(current_entry), system_visibility_state());
         page = host->register_embedded_page(page_id, *this);
     } else {
-        page = TRY(Application::the().open_page_for_navigable_in_new_process(navigable, move(current_entry), session));
+        page = TRY(Application::the().open_page_for_navigable_in_new_process(navigable, move(current_entry), session, proxy_of_new_process));
     }
 
     represent_group_in(page->client());
@@ -2327,7 +2333,7 @@ static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigab
     };
 
     // 16. Return the result of loading an HTML document given navigationParams.
-    auto new_document = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, environment_id).document;
+    auto new_document = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, environment_id, CanonicalNavigable::StaysInProcess::Yes).document;
     new_document->set_csp_derived_sandboxing_flags(csp_derived_sandboxing_flags);
     return new_document;
 }
@@ -2349,6 +2355,10 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
 
     // AD-HOC: The new document would inherit initiatorOrigin even though the target requires an opaque origin.
     if (has_flag(target.target_snapshot_params.sandboxing_flags, Web::HTML::SandboxingFlagSet::SandboxedOrigin))
+        return;
+
+    // AD-HOC: The new document would stay in the process of the active one, whose proxy is no longer that of the tab.
+    if (target_navigable.is_top_level_traversable() && is_proxy_pending())
         return;
 
     // AD-HOC: Without document.domain, an initiatorOrigin that passes is the active document's origin, so use the Hub's.
@@ -3756,6 +3766,11 @@ void CanonicalTraversable::did_receive_changing_navigable_continuation_applied(W
     }
 
     run_webdriver_commands_waiting_for_a_document();
+}
+
+bool CanonicalTraversable::is_proxy_pending() const
+{
+    return proxy() != active_browsing_context().group()->proxy();
 }
 
 }

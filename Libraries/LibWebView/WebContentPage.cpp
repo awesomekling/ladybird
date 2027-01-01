@@ -3896,6 +3896,7 @@ Optional<WebContentPage::SourceOfNavigation> WebContentPage::source_of_navigatio
         .active_sandboxing_flag_set = navigable.active_document().active_sandboxing_flag_set(),
         .embedder_policy = navigable.active_document().embedder_policy(),
         .session = page.client().session().make_weak_ptr(),
+        .proxy = page.client().proxy(),
         .may_read_local_file = page.client().may_read_local_files() ? MayReadLocalFile::Yes : MayReadLocalFile::No,
         .hosted_extension = page.client().hosted_extension(),
         .is_page_of_the_browser = navigable.is_top_level_traversable() && URL::is_webui_url(navigable.active_document().creation_url()),
@@ -4001,7 +4002,7 @@ RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_param
     }
     if (auto const* parent = navigable.parent())
         frame.parent_document_url = parent->active_document_url();
-    auto network_loader = NetworkLoader::create(session, view_if_exists(), may_read_local_file, frame, navigable.active_document().navigation_client());
+    auto network_loader = NetworkLoader::create(session, navigable.proxy_for_navigation(), view_if_exists(), may_read_local_file, frame, navigable.active_document().navigation_client());
     if (auto const& data = client().site_compatibility_data_for_testing())
         network_loader->set_site_compatibility_data_for_testing(*data);
     auto extension_access = extension_navigation_access(client(), initiator, held_extension_uuid);
@@ -4393,7 +4394,7 @@ void WebContentPage::fetch_download(SourceOfNavigation source, Web::HTML::Serial
     }
     static u64 s_next_pending_download_id = 0;
     auto pending_download_id = s_next_pending_download_id++;
-    auto network_loader = NetworkLoader::create(*session, view, source.may_read_local_file, move(frame));
+    auto network_loader = NetworkLoader::create(*session, source.proxy, view, source.may_read_local_file, move(frame));
     auto fetch_controller = WebView::fetch(*session, request, move(network_loader), FetchController::ResponseBody::LeftInRequestServer, FetchController::ManualRedirects::NotProcessed,
         {
             .process_response = [downloader = downloader.make_weak_ptr(), pending_download_id, request, proposed_filename = move(proposed_filename), started_in_browser_ui, chosen_destination = move(chosen_destination), interface_origin = source.client_context->origin, webdriver_bidi_context = move(webdriver_bidi_context)](NonnullRefPtr<Web::Fetch::Infrastructure::Response const> response, Web::Fetch::Engine::LocalBodyPresentation body) {
@@ -4984,6 +4985,7 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
         : current_navigable->choose_a_new_top_level_traversable(*this, name, no_opener, move(current_document_base_url), root_navigable_id, document_id);
 
     auto new_page_id = Application::the().allocate_page_id();
+    traversable.start_with_proxy(this->traversable().active_browsing_context().group()->proxy());
     client().open_page_for_new_top_level_traversable(new_page_id, traversable);
 
     String window_handle;

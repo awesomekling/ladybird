@@ -87,9 +87,9 @@ public:
 
     static NonnullRefPtr<NetworkLoader> create(ClientProvider, ContentBlocking, MayReadLocalFile);
     // A loader whose network use counts towards the view's, if there is one.
-    static NonnullRefPtr<NetworkLoader> create(BrowsingSession&, ViewImplementation const*, MayReadLocalFile, Optional<NavigationFrame> = {}, RefPtr<PartitionedRequestServerClient> previous_client = {});
+    static NonnullRefPtr<NetworkLoader> create(BrowsingSession&, Optional<HTTP::Proxy>, ViewImplementation const*, MayReadLocalFile, Optional<NavigationFrame> = {}, RefPtr<PartitionedRequestServerClient> previous_client = {});
 
-    static ClientProvider client_provider_for(BrowsingSession&, Optional<u64> performance_owner, Optional<NavigationFrame> = {}, RefPtr<PartitionedRequestServerClient> previous_client = {});
+    static ClientProvider client_provider_for(BrowsingSession&, Optional<HTTP::Proxy>, Optional<u64> performance_owner, Optional<NavigationFrame> = {}, RefPtr<PartitionedRequestServerClient> previous_client = {});
 
     void set_disk_cache_enabled_for_testing() { m_disk_cache_enabled_for_testing = true; }
 

@@ -16,6 +16,7 @@
 #include <AK/Weakable.h>
 #include <LibCore/Promise.h>
 #include <LibCore/Timer.h>
+#include <LibHTTP/Proxy.h>
 #include <LibRequests/CacheSizes.h>
 #include <LibRequests/RequestClient.h>
 #include <LibRequests/RequestControlClient.h>
@@ -24,6 +25,7 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/SystemCertificates.h>
+#include <LibWebView/TabProxy.h>
 #include <RequestServer/SiteBinding.h>
 
 namespace RequestServer {
@@ -33,6 +35,12 @@ struct SiteGrant;
 }
 
 namespace WebView {
+
+namespace ExtensionWebRequests {
+
+struct ObservedEvents;
+
+}
 
 // The sites of the network partition key of a request that a navigation the UI process fetches makes.
 struct NavigationRequestSites {
@@ -66,6 +74,12 @@ public:
     // requests under no site.
     Optional<Utf16String> const& site() const { return m_site; }
     BrowsingSession* session() const { return m_session.ptr(); }
+    // The proxy of the tabs whose requests this RequestServer makes. Those of other tabs go to another RequestServer.
+    Optional<HTTP::Proxy> const& proxy() const { return m_proxy; }
+    // NB: A private session keeps nothing on disk, and the same URL can name something else behind a proxy.
+    bool keeps_disk_cache() const;
+    HTTP::ProxyConfiguration proxy_configuration() const;
+    ExtensionWebRequests::ObservedEvents observed_events() const;
     ByteString const& cache_path() const { return m_cache_path; }
 
     Requests::RequestControlClient& control_client() { return *m_control_client; }
@@ -88,12 +102,15 @@ public:
 private:
     friend class RequestServerManager;
 
-    RequestServerInstance(BrowsingSession&, Optional<Utf16String> site, ByteString cache_path);
+    RequestServerInstance(BrowsingSession&, Optional<Utf16String> site, Optional<HTTP::Proxy>, ByteString cache_path);
 
     bool is_idle() const;
 
     WeakPtr<BrowsingSession> m_session;
     Optional<Utf16String> m_site;
+    Optional<HTTP::Proxy> m_proxy;
+    // Keeps the proxy connected for requests that outlive the tab that made them, such as downloads.
+    RefPtr<TabProxy> m_tab_proxy;
     ByteString m_cache_path;
 
     RefPtr<Requests::RequestControlClient> m_control_client;
@@ -136,11 +153,11 @@ public:
     ~RequestServerManager();
 
     // The RequestServer with no site of the session. The default session's is launched with the browser.
-    ErrorOr<NonnullRefPtr<RequestServerInstance>> browser_instance(BrowsingSession&);
+    ErrorOr<NonnullRefPtr<RequestServerInstance>> browser_instance(BrowsingSession&, Optional<HTTP::Proxy> const& = {});
 
     // The RequestServer of a site, launched when first asked for. Once there are as many as allowed and none is idle,
     // further sites share the RequestServer with no site.
-    ErrorOr<NonnullRefPtr<RequestServerInstance>> instance_for_site(BrowsingSession&, Utf16String const& top_level_site);
+    ErrorOr<NonnullRefPtr<RequestServerInstance>> instance_for_site(BrowsingSession&, Utf16String const& top_level_site, Optional<HTTP::Proxy> const& = {});
 
     RefPtr<RequestServerInstance> instance_for_client(int client_id);
     void for_each_instance(Function<IterationDecision(RequestServerInstance&)> const&);
@@ -149,9 +166,9 @@ public:
 
     // Connects a client for the requests of a navigation the UI process fetches, bound to the given sites, or to none on
     // the session's RequestServer with no site.
-    ErrorOr<RequestServerClientConnection> connect_navigation_client(BrowsingSession&, Optional<NavigationRequestSites> const&, Optional<u64> performance_owner, Optional<NavigationFrame> = {});
+    ErrorOr<RequestServerClientConnection> connect_navigation_client(BrowsingSession&, Optional<HTTP::Proxy> const&, Optional<NavigationRequestSites> const&, Optional<u64> performance_owner, Optional<NavigationFrame> = {});
 
-    ErrorOr<RequestServerClientConnection> connect_host_permission_client(BrowsingSession&, Utf16String const& site, Utf16String extension_site);
+    ErrorOr<RequestServerClientConnection> connect_host_permission_client(BrowsingSession&, Optional<HTTP::Proxy> const&, Utf16String const& site, Utf16String extension_site);
 
     // The recently rejected certificate for this session, host and port, if unambiguous.
     Optional<BrowsingSession::RejectedCertificate> rejected_certificate(BrowsingSession&, URL::URL const&) const;
@@ -162,6 +179,8 @@ public:
 
     void disk_cache_settings_changed();
     void dns_settings_changed();
+    void proxy_connection_changed(Badge<TabProxy>, TabProxy const&);
+
     // Tells each RequestServer whether to ask the Hub about requests that extensions may see.
     void web_request_interception_changed();
     void proxy_configuration_changed();
@@ -180,8 +199,9 @@ public:
     void retire_session(BrowsingSession&);
 
 private:
-    ErrorOr<NonnullRefPtr<RequestServerInstance>> launch(NonnullRefPtr<BrowsingSession>, Optional<Utf16String> site);
+    ErrorOr<NonnullRefPtr<RequestServerInstance>> launch(NonnullRefPtr<BrowsingSession>, Optional<Utf16String> site, Optional<HTTP::Proxy>);
     ErrorOr<void> launch_process(RequestServerInstance&);
+    void apply_proxy_configuration(RequestServerInstance&);
     void did_lose_process(RequestServerInstance&);
     void client_disconnected(RequestServerInstance&, int client_id);
     NonnullRefPtr<Core::Promise<Empty>> clear_live_cache(RequestServerInstance&, UnixDateTime since);

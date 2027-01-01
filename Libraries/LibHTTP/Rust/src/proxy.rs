@@ -156,6 +156,11 @@ impl ProxyConfiguration {
         Some(proxy)
     }
 
+    /// Whether the host is this computer, and yet requests for it go to a proxy, which takes it to mean another one.
+    pub fn maps_loopback_elsewhere(&self, scheme: &str, host: Option<&str>) -> bool {
+        host.is_some_and(is_loopback) && self.proxy_for(scheme, host).is_some()
+    }
+
     // Matches the host the way libcurl matches NO_PROXY: "*" excludes every host, an address or CIDR range excludes the
     // addresses in it, and a name excludes itself and every name below it. Extensions also use "<local>", which excludes
     // the names without a dot, and "*.example.com", which excludes the names below that one.

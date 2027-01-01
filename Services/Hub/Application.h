@@ -69,9 +69,9 @@ private:
     virtual Optional<WebView::ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, WebView::ViewImplementation const* related_view = nullptr, MayBePrivate = MayBePrivate::Yes) const override;
     virtual void open_url_in_new_tab(URL::URL const&, Web::HTML::ActivateTab, WebView::ViewImplementation const* source_view = nullptr) const override;
     virtual void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const override;
-    virtual void open_url_in_new_window(URL::URL const&, WebView::IsPrivate) override;
+    virtual void open_url_in_new_window(URL::URL const&, WebView::IsPrivate, WebView::ViewImplementation const* source_view) override;
     virtual void open_navigation_in_new_tab(WebView::WebContentPage::NavigationFromPage, Web::HTML::ActivateTab, WebView::ViewImplementation const* source_view = nullptr) const override;
-    virtual void open_navigation_in_new_window(WebView::WebContentPage::NavigationFromPage, WebView::IsPrivate) override;
+    virtual void open_navigation_in_new_window(WebView::WebContentPage::NavigationFromPage, WebView::IsPrivate, WebView::ViewImplementation const* source_view) override;
     virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_download_path(ByteString const& file) const override;
     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override;
     virtual void display_error_dialog(StringView error_message) const override;
@@ -101,7 +101,7 @@ private:
     virtual Web::CSS::PreferredColorScheme interface_color_scheme() const override;
     virtual Optional<String> system_font_family() const override;
     virtual void focus_page_from_notification(WebView::WebContentPage& page) override;
-    virtual void open_url_in_new_tab_from_notification(URL::URL const& url, Web::PageId originating_page, WebView::CanonicalTraversable* canonical_traversable, WebView::IsPrivate is_private) override;
+    virtual void open_url_in_new_tab_from_notification(URL::URL const& url, Web::PageId originating_page, WebView::CanonicalTraversable* canonical_traversable, WebView::IsPrivate is_private, Optional<String> proxy) override;
     virtual bool supports_picture_in_picture() const override;
     virtual OwnPtr<WebView::PictureInPictureWindow> create_picture_in_picture_window(WebView::WebContentPage& requesting_page, WebView::CanonicalTraversable& canonical_traversable, Gfx::IntSize video_size) override;
     virtual OwnPtr<WebView::ExtensionSidebar> create_extension_sidebar(WebView::ViewImplementation&, u64 window_id, String extension_id) override;
@@ -139,6 +139,10 @@ private:
     // The icons that extensions set their toolbar buttons to show, by their serials.
     HashMap<u64, Gfx::ShareableBitmap> m_extension_action_icons;
     IPC::ReplyScope m_extension_permission_prompt;
+
+    // A tab that opens from one with a proxy goes through the same one from the start, so the Hub makes its view.
+    static bool new_view_takes_proxy_of(WebView::ViewImplementation const* source_view) { return source_view && source_view->tab_proxy(); }
+    WebView::ViewImplementation* open_blank_new_window(WebView::ViewImplementation const& source_view, WebView::IsPrivate);
 
     struct NewTabSource {
         Optional<u64> view_id;

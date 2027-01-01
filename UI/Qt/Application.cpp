@@ -2663,7 +2663,7 @@ void Application::focus_view_from_notification(u64 view_id)
         view->on_activate_tab_and_window();
 }
 
-void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Optional<u64> view_id, WebView::IsPrivate is_private)
+void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Optional<u64> view_id, WebView::IsPrivate is_private, Optional<String> proxy)
 {
     BrowserWindow* window = nullptr;
     if (view_id.has_value()) {
@@ -2684,11 +2684,9 @@ void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Opt
             }
         }
     }
-    if (!window) {
-        new_window({ url }, configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private);
-        return;
-    }
-    window->new_tab_from_url(url, Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::end());
+    if (!window)
+        window = &new_window({}, configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private);
+    window->new_tab_from_url(url, Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::end(), move(proxy));
     window->bring_to_front();
 }
 
@@ -2794,6 +2792,11 @@ Application::NewTabTarget Application::target_for_new_tab(Optional<u64> source_v
         }
     }
     return { fallback, fallback ? fallback->current_tab() : nullptr };
+}
+
+void Application::open_view_in_new_window(u64 view_id, WebView::IsPrivate is_private)
+{
+    new_window({}, configuration_for_new_window(), BrowserWindow::IsPopupWindow::No, is_private, view_id);
 }
 
 void Application::open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab)

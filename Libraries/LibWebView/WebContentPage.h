@@ -103,8 +103,9 @@ public:
         // https://html.spec.whatwg.org/multipage/browsers.html#active-sandboxing-flag-set
         Web::HTML::SandboxingFlagSet active_sandboxing_flag_set;
         Web::HTML::EmbedderPolicy embedder_policy;
-        // The browsing session, local file access and extension of the process hosting the source.
+        // The browsing session, proxy, local file access and extension of the process hosting the source.
         WeakPtr<BrowsingSession> session;
+        Optional<HTTP::Proxy> proxy;
         MayReadLocalFile may_read_local_file;
         RefPtr<Extension> hosted_extension;
         bool is_page_of_the_browser { false };

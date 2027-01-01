@@ -79,12 +79,14 @@ struct DeferredTab {
     // it, instead.
     Variant<Empty, URL::URL, Web::HTML::PreparedNavigationDescriptor> first_load;
     RefPtr<SavedSessionValues> extension_values {};
+    Optional<String> proxy {};
 };
 
 struct InitialTabState {
     bool wait_for_window_report { false };
     RefPtr<SavedSessionValues> extension_values {};
     Optional<Hub::TabToDuplicate> duplicate {};
+    Optional<String> proxy {};
 };
 
 class Popover;
@@ -119,6 +121,8 @@ public:
     void ensure_loaded();
 
     URL::URL url() const;
+    // The name of the proxy that the tab was given, if any.
+    Optional<String> proxy() const { return m_deferred_tab.has_value() ? m_deferred_tab->proxy : view().proxy(); }
     bool is_new_tab_page() const;
     bool is_new_tab_page_url(URL::URL const&) const;
 

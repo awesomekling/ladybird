@@ -2156,7 +2156,7 @@ void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
         open_url_in_new_tab(url, Web::HTML::ActivateTab::No);
 }
 
-ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(BrowsingSession& session, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt, Optional<Web::HTML::CrossProcessId> initial_document_state_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
+ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt, Optional<Web::HTML::CrossProcessId> initial_document_state_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry, Web::HTML::VisibilityState system_visibility_state)
 {
     auto cross_process_id_allocator = allocate_cross_process_id_allocator();
     auto root_navigable_id = navigable_to_adopt.has_value() ? *navigable_to_adopt : allocate_ui_process_cross_process_id();
@@ -2168,7 +2168,7 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
     //     every other one.
     auto renderer_seed = Web::HTML::generate_renderer_seed();
 
-    auto client = TRY(WebView::launch_web_content_process(session, initial_page_id, root_navigable_id));
+    auto client = TRY(WebView::launch_web_content_process(session, proxy, initial_page_id, root_navigable_id));
     client->set_initialization_state({}, cross_process_id_allocator.namespace_id, renderer_seed);
     // A process launched while there is no Compositor is connected to it along with every other process once it is up.
     // That goes for a Compositor that died too, whether we know of its death yet or learn of it from this connection.
@@ -2193,7 +2193,7 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
     if (!navigable_to_adopt.has_value())
         client->set_initial_top_level_history_entry({}, move(initial_history_entry), initial_document_id, move(initial_environment_id));
 
-    TRY(client->request_server_site_bindings().connect(session));
+    TRY(client->request_server_site_bindings().connect(session, proxy));
 
     m_web_content_clients.set(client);
     return client;
@@ -2941,31 +2941,31 @@ bool Application::tabs_may_share_processes() const
         && m_settings->tab_settings().tab_processes != TabProcesses::PerTab;
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(BrowsingSession& session)
+ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy)
 {
     if (m_spare_web_content_process && !m_spare_web_content_process->is_open())
         m_spare_web_content_process = nullptr;
 
     RefPtr<WebContentClient> web_content_client;
-    if (session.is_private() == IsPrivate::Yes) {
-        web_content_client = TRY(create_web_content_client(session, allocate_page_id()));
+    if (session.is_private() == IsPrivate::Yes || proxy.has_value()) {
+        web_content_client = TRY(create_web_content_client(session, proxy, allocate_page_id()));
     } else if (m_spare_web_content_process) {
         web_content_client = m_spare_web_content_process.release_nonnull();
         send_system_time_zone_to(*web_content_client);
         launch_spare_web_content_process();
     } else {
         launch_spare_web_content_process();
-        web_content_client = TRY(create_web_content_client(default_session(), allocate_page_id()));
+        web_content_client = TRY(create_web_content_client(default_session(), {}, allocate_page_id()));
     }
     return web_content_client->open_initial_page_for_new_top_level_traversable();
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_navigable_in_new_process(CanonicalNavigable& navigable, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession& session)
+ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_navigable_in_new_process(CanonicalNavigable& navigable, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession& session, Optional<HTTP::Proxy> const& proxy)
 {
     auto& traversable = navigable.top_level_traversable();
     auto page_id = allocate_page_id();
     auto document_state_id = current_entry.document_state.id;
-    auto client = TRY(create_web_content_client(session, page_id, navigable.id(), document_state_id, traversable.remote_navigable_graph(), move(current_entry), traversable.system_visibility_state()));
+    auto client = TRY(create_web_content_client(session, proxy, page_id, navigable.id(), document_state_id, traversable.remote_navigable_graph(), move(current_entry), traversable.system_visibility_state()));
     return client->register_embedded_page(page_id, traversable);
 }
 
@@ -2986,7 +2986,7 @@ Optional<CanonicalTraversable&> Application::create_traversable_for_extension_po
 // shows a WebUI starts in a process that hosts nothing else, and does not wait for a second one.
 Optional<CanonicalTraversable&> Application::create_traversable_for_web_ui(String host, IsPrivate is_private)
 {
-    auto process = create_web_content_client(session_for_new_view(is_private), allocate_page_id());
+    auto process = create_web_content_client(session_for_new_view(is_private), {}, allocate_page_id());
     if (process.is_error()) {
         warnln("Unable to launch a process for {}: {}", host, process.error());
         return {};
@@ -2995,9 +2995,9 @@ Optional<CanonicalTraversable&> Application::create_traversable_for_web_ui(Strin
     return process.value()->open_initial_page_for_new_top_level_traversable().traversable();
 }
 
-ErrorOr<NonnullRefPtr<WebContentClient>> Application::launch_web_content_process_without_page(BrowsingSession& session)
+ErrorOr<NonnullRefPtr<WebContentClient>> Application::launch_web_content_process_without_page(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy)
 {
-    return create_web_content_client(session, allocate_page_id());
+    return create_web_content_client(session, proxy, allocate_page_id());
 }
 
 bool Application::keeps_spare_web_content_process() const
@@ -3033,7 +3033,7 @@ void Application::launch_spare_web_content_process()
         if (!keeps_spare_web_content_process())
             return;
 
-        auto web_content_client = create_web_content_client(default_session(), allocate_page_id());
+        auto web_content_client = create_web_content_client(default_session(), {}, allocate_page_id());
         if (web_content_client.is_error()) {
             dbgln("Unable to create spare web content client: {}", web_content_client.error());
             return;

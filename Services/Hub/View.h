@@ -22,6 +22,8 @@ public:
         WebView::IsPrivate is_private { WebView::IsPrivate::No };
         // The browsing session of the view that this one is related to.
         RefPtr<WebView::BrowsingSession> session {};
+        // The name of the proxy of the tab.
+        Optional<String> proxy {};
         double device_pixel_ratio { 1.0 };
         double maximum_frames_per_second { 60.0 };
         Optional<u64> display_id;

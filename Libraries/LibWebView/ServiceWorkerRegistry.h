@@ -48,6 +48,8 @@ public:
     explicit ServiceWorkerClientConnection(WebWorkerClient&);
 
     void const* identity() const;
+    // Whether the requests of the client go through a proxy that is not the one of its service workers.
+    bool has_proxy() const;
 
     template<typename Callback>
     void visit_open_connection(Callback callback) const
@@ -444,6 +446,7 @@ private:
     Optional<Web::ServiceWorker::ServiceWorkerDescriptor> descriptor_of(Optional<Web::ServiceWorker::ServiceWorkerId>) const;
 
     static Optional<Partition> partition_of(CanonicalEnvironmentSettingsObject const&);
+    static Optional<Partition> partition_of_client(ServiceWorkerClientEnvironment const&);
     static RegistrationKey registration_key(Partition const&, URL::URL const& scope_url);
 
     BrowsingSession& m_session;

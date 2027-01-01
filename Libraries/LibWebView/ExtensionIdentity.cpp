@@ -144,7 +144,7 @@ static NonnullRefPtr<FetchController> start_silent_flow(u64 id, URL::URL url)
 
     auto& session = Application::default_session();
     auto blocking = Application::the().content_blocking_enabled() ? NetworkLoader::ContentBlocking::Enabled : NetworkLoader::ContentBlocking::Disabled;
-    auto loader = NetworkLoader::create(NetworkLoader::client_provider_for(session, {}), blocking, MayReadLocalFile::No);
+    auto loader = NetworkLoader::create(NetworkLoader::client_provider_for(session, {}, {}), blocking, MayReadLocalFile::No);
     if (Application::web_content_options().proxy_autoconfig_url.has_value())
         loader->set_uses_proxy_autoconfig();
     loader->set_is_silent_web_auth_flow();

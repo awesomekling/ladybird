@@ -140,6 +140,7 @@ public:
     // A page's initial navigation, when there is one, starts in place of the first initial URL.
     BrowserWindow& new_window(Vector<URL::URL> const& initial_urls, WindowConfiguration const& = {}, BrowserWindow::IsPopupWindow is_popup_window = BrowserWindow::IsPopupWindow::No, WebView::IsPrivate = WebView::IsPrivate::No, Optional<u64> hub_view_id = {}, ShowWindow = ShowWindow::Yes, Optional<Web::HTML::PreparedNavigationDescriptor> initial_navigation = {}, Function<void(BrowserWindow&)> const& arrange = {});
     WindowConfiguration configuration_for_new_window() const;
+    void open_view_in_new_window(u64 view_id, WebView::IsPrivate);
     void open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate, Web::HTML::ActivateTab);
     static HubWindow* window_with_hub_key(u64 key);
     // Does a request of extensions for the tabs and windows, and answers it once it did, after the windows that changed
@@ -345,7 +346,7 @@ private:
     OwnPtr<WebView::MediaSessionPlatformBackend> create_media_session_platform_backend();
     WebView::MediaSessionPlatformBackend* media_session_platform_backend();
     void focus_view_from_notification(u64 view_id);
-    void open_url_in_new_tab_from_notification(URL::URL const&, Optional<u64> view_id, WebView::IsPrivate);
+    void open_url_in_new_tab_from_notification(URL::URL const&, Optional<u64> view_id, WebView::IsPrivate, Optional<String> proxy);
 
     bool supports_picture_in_picture() const { return true; }
     void open_picture_in_picture_window(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size);

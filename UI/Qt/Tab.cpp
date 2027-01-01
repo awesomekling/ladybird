@@ -174,6 +174,7 @@ void Tab::initialize(Optional<u64> hub_view_id, InitialTabState state)
 
     auto view_initial_state = WebContentViewInitialState {
         .is_private = m_window->is_private(),
+        .proxy = AK::move(state.proxy),
         .maximum_frames_per_second = m_window->refresh_rate(),
         .display_id = m_window->display_id(),
         .high_dynamic_range_headroom = m_window->high_dynamic_range_headroom(),
@@ -673,7 +674,7 @@ void Tab::ensure_loaded()
     auto history = AK::move(m_deferred_tab->history);
     auto discarded_tab_state_id = m_deferred_tab->discarded_tab_state_id;
     auto first_load = AK::move(m_deferred_tab->first_load);
-    initialize({}, { .extension_values = AK::move(m_deferred_tab->extension_values) });
+    initialize({}, { .extension_values = AK::move(m_deferred_tab->extension_values), .proxy = m_deferred_tab->proxy });
     if (m_deferred_tab->allow_scripts_to_close)
         view().allow_scripts_to_close();
     m_favicon_shrunk_until_loaded = true;

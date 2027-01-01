@@ -219,6 +219,7 @@ void hub_create_view(Arguments::CreateView& arguments, void* reply)
     auto& request = arguments.request;
     auto* view = Application::the().create_view_for_new_tab({
         .is_private = request.is_private,
+        .proxy = move(request.proxy),
         .device_pixel_ratio = request.device_pixel_ratio,
         .maximum_frames_per_second = request.maximum_frames_per_second,
         .display_id = request.display_id,
@@ -868,7 +869,10 @@ void hub_view_load(View* view, Arguments::ViewLoad& arguments)
 
 void hub_view_check_single_word_search(View* view, Arguments::ViewCheckSingleWordSearch& arguments, PendingReply* reply)
 {
-    WebView::check_single_word_search(arguments.input, view->session(), Answer { reply });
+    // NB: The proxy may look the name up differently, and need not hear of it before the user means it.
+    Answer answer { reply };
+    if (!view->tab_proxy())
+        WebView::check_single_word_search(arguments.input, view->session(), move(answer));
 }
 
 void hub_page_host_create(u64 page_host_id)

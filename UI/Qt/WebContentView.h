@@ -98,6 +98,7 @@ struct WebCompatReportCapture {
 
 struct WebContentViewInitialState {
     WebView::IsPrivate is_private { WebView::IsPrivate::No };
+    Optional<String> proxy {};
     double maximum_frames_per_second { 60.0 };
     Optional<u64> display_id;
     Optional<float> high_dynamic_range_headroom;

@@ -50,11 +50,12 @@ RequestServerSiteBindings::RequestServerSiteBindings(ConnectionHandler connectio
 
 RequestServerSiteBindings::~RequestServerSiteBindings() = default;
 
-ErrorOr<void> RequestServerSiteBindings::connect(BrowsingSession& session)
+ErrorOr<void> RequestServerSiteBindings::connect(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy)
 {
     m_session = session.make_weak_ptr();
+    m_proxy = proxy;
 
-    auto instance = TRY(RequestServerManager::the().browser_instance(session));
+    auto instance = TRY(RequestServerManager::the().browser_instance(session, m_proxy));
     auto connection = TRY(connect_client(*instance, {}));
     m_connection_handler(connection, {});
 
@@ -120,7 +121,7 @@ ErrorOr<RequestServerClientConnection> RequestServerSiteBindings::connect_for_ho
     if (!session)
         return Error::from_string_literal("The process's browsing session is gone");
 
-    auto connection = TRY(RequestServerManager::the().connect_host_permission_client(*session, site, extension_site));
+    auto connection = TRY(RequestServerManager::the().connect_host_permission_client(*session, m_proxy, site, extension_site));
 
     m_host_permission_clients.remove_all_matching([&](auto const& client) { return client.site == site || !RequestServerManager::the().instance_for_client(client.client_id); });
     m_host_permission_clients.append({ connection.client_id, site, move(extension_site) });
@@ -176,8 +177,8 @@ ErrorOr<RequestServerClientConnection> RequestServerSiteBindings::replace_client
         instance = RequestServerManager::the().instance_for_client(*client_id);
     if (!instance) {
         instance = top_level_site.has_value()
-            ? TRY(RequestServerManager::the().instance_for_site(*session, *top_level_site))
-            : TRY(RequestServerManager::the().browser_instance(*session));
+            ? TRY(RequestServerManager::the().instance_for_site(*session, *top_level_site, m_proxy))
+            : TRY(RequestServerManager::the().browser_instance(*session, m_proxy));
     }
     return connect_client(*instance, top_level_site);
 }
@@ -226,7 +227,7 @@ ErrorOr<void> RequestServerSiteBindings::connect_to_site(Utf16String const& top_
     auto session = m_session.strong_ref();
     VERIFY(session);
 
-    auto instance = TRY(RequestServerManager::the().instance_for_site(*session, top_level_site));
+    auto instance = TRY(RequestServerManager::the().instance_for_site(*session, top_level_site, m_proxy));
     auto connection = TRY(connect_client(*instance, top_level_site));
     m_connection_handler(connection, top_level_site);
     return {};

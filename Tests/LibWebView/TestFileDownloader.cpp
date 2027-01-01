@@ -677,7 +677,7 @@ u64 adopt_download(TestHttpServer& server, LexicalPath const& destination, size_
     auto key = request_context.network_isolation_key();
     RefPtr<WebView::PartitionedRequestServerClient> partitioned_client;
     if (key.has_value())
-        partitioned_client = MUST(WebView::PartitionedRequestServerClient::connect(session, WebView::NavigationRequestSites { .top_level_site = key->top_level_site, .frame_site = key->frame_site }, {}));
+        partitioned_client = MUST(WebView::PartitionedRequestServerClient::connect(session, {}, WebView::NavigationRequestSites { .top_level_site = key->top_level_site, .frame_site = key->frame_site }, {}));
     auto& request_client = partitioned_client ? partitioned_client->client() : *MUST(WebView::Application::request_server_client(session));
     auto request = request_client.start_request("GET"sv, url, request_context.same_site_context(), {}, {}, HTTP::CacheMode::Default, HTTP::Cookie::IncludeCredentials::Yes, Requests::RequestClient::TransferLease::Yes, {}, Requests::RequestClient::CacheMissNotification::No, 0, move(key));
     VERIFY(request);

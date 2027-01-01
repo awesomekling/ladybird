@@ -19,6 +19,7 @@
 #include <AK/Variant.h>
 #include <AK/Vector.h>
 #include <AK/WeakPtr.h>
+#include <LibHTTP/Proxy.h>
 #include <LibWebCommon/Bindings/Navigation.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
 #include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
@@ -159,11 +160,20 @@ public:
     // the document the UI process created in its place.
 
     Optional<ViewImplementation&> view() const;
+
+    // The proxy that the tab's next document goes through, with its frames. The active document keeps the proxy it
+    // has, so a tab whose proxy changes needs a reload.
+    Optional<HTTP::Proxy> const& proxy() const { return m_proxy; }
+    void set_proxy(Optional<HTTP::Proxy> proxy) { m_proxy = move(proxy); }
+    // Whether the page that is shown still goes through another proxy.
+    bool is_proxy_pending() const;
+    // Has the initial about:blank go through the proxy too, before any process hosts a document of the group.
+    void start_with_proxy(Optional<HTTP::Proxy>);
     void set_view(Badge<ViewImplementation>, ViewImplementation&);
     RefPtr<WebContentPage> display_page() const;
-    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host_traversable(RefPtr<WebContentClient> host);
+    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host_traversable(RefPtr<WebContentClient> host, Optional<HTTP::Proxy> const& proxy_of_new_process);
     // A process holds one page per tab, with the tab's whole graph. Launches a process if given none.
-    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_for_navigable(CanonicalNavigable&, RefPtr<WebContentClient> host, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession&);
+    ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_for_navigable(CanonicalNavigable&, RefPtr<WebContentClient> host, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession&, Optional<HTTP::Proxy> const& proxy_of_new_process);
     void set_page_standing_in_for_lost_document(Badge<ViewImplementation>, NonnullRefPtr<WebContentPage>);
     bool has_page_standing_in_for_lost_document() const { return m_page_standing_in_for_lost_document; }
     void did_activate_document_in(Badge<CanonicalNavigable>, WebContentPage& host);
@@ -228,6 +238,7 @@ public:
 
 private:
     ViewImplementation* m_view { nullptr };
+    Optional<HTTP::Proxy> m_proxy;
     void session_history_changed();
     void check_if_unloading_is_canceled(ApplyHistoryStep&, Vector<Web::HTML::CrossProcessId> navigables_that_need_before_unload, Function<void(Web::HTML::CheckIfUnloadingIsCanceledResult)> on_complete);
     void queue_navigation_api_state_clear_task(ApplyHistoryStep&, ChangingNavigable&);

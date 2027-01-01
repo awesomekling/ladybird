@@ -1129,6 +1129,7 @@ impl Request {
     fn new(server: &Rc<Server>, client: &Rc<Client>, kind: RequestType, parameters: FetchParameters) -> RequestRef {
         // A response for another site only passes through this RequestServer on its way to that site's own, which is
         // the one to cache it.
+        // NB: Without the proxy, the same URL for localhost names something on this computer.
         let disk_cache = parameters
             .network_isolation_key
             .as_ref()
@@ -1136,6 +1137,10 @@ impl Request {
                 key.frame_site.is_some()
                     && !client.is_private
                     && server.process_keeps_responses_under(&key.top_level_site)
+                    && !server
+                        .proxy_configuration
+                        .borrow()
+                        .maps_loopback_elsewhere(parameters.url.scheme(), parameters.url.serialized_host())
             })
             .and_then(|_| server.options.disk_cache.clone());
         let disk_cache_partition = parameters.network_isolation_key.as_ref().and_then(disk_cache_partition);
@@ -2723,6 +2728,9 @@ impl Request {
             if self.state != State::Init {
                 return;
             }
+        } else if self.is_cache_only_request() {
+            self.transition_to_state(State::FailedCacheOnly);
+            return;
         }
 
         self.transition_to_state(State::DnsLookup);
@@ -3710,6 +3718,19 @@ impl Request {
                 .proxy_for(self.url.scheme(), self.url.serialized_host())
                 .cloned(),
         };
+
+        // NB: The user can choose so after the request began.
+        if self
+            .server
+            .proxy_configuration
+            .borrow()
+            .maps_loopback_elsewhere(self.url.scheme(), self.url.serialized_host())
+        {
+            self.disk_cache = None;
+            self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
+            self.set_cache_entry_reader(None);
+            self.remove_cache_validator_headers();
+        }
 
         // The proxy configuration can change while a lookup is pending, so resolve again for a different proxy.
         if self.resolved_proxy.as_ref() != Some(&self.proxy) {

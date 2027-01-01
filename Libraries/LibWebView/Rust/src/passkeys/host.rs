@@ -328,7 +328,8 @@ pub struct Host {
     /// Listens for the Bluetooth adverts of phones, and says whether the machine can.
     pub listen_for_phone: unsafe extern "C" fn(wait: WaitId) -> bool,
     /// Stops to listen, and opens a WebSocket to the tunnel service of the phone.
-    pub open_tunnel: unsafe extern "C" fn(wait: WaitId, url: FfiBytes, subprotocol: FfiBytes) -> bool,
+    pub open_tunnel:
+        unsafe extern "C" fn(request: RequestId, wait: WaitId, url: FfiBytes, subprotocol: FfiBytes) -> bool,
     pub send_to_phone: unsafe extern "C" fn(wait: WaitId, message: FfiBytes),
     pub close_phone: unsafe extern "C" fn(wait: WaitId),
 }
@@ -555,9 +556,9 @@ impl Host {
         unsafe { (self.listen_for_phone)(wait) }
     }
 
-    pub fn open_tunnel(&self, wait: WaitId, url: &str, subprotocol: &str) -> bool {
+    pub fn open_tunnel(&self, request: RequestId, wait: WaitId, url: &str, subprotocol: &str) -> bool {
         // SAFETY: See above.
-        unsafe { (self.open_tunnel)(wait, ffi_string(url), ffi_string(subprotocol)) }
+        unsafe { (self.open_tunnel)(request, wait, ffi_string(url), ffi_string(subprotocol)) }
     }
 
     pub fn send_to_phone(&self, wait: WaitId, message: &[u8]) {

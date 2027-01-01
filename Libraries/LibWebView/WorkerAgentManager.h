@@ -47,6 +47,8 @@ public:
     struct SharedWorkerKey {
         // NB: No owner finds a worker of another browsing session, as step 11.3 allows.
         u64 session_id { 0 };
+        // A worker goes through the proxy of its owners, so owners with different ones never share it.
+        Optional<HTTP::Proxy> proxy;
         Web::StorageAPI::StorageKey storage_key;
         URL::URL url;
         Utf16String name;

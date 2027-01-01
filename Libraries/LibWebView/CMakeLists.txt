@@ -105,6 +105,7 @@ set(SOURCES
     TabIndicators.cpp
     TabPerformanceStats.cpp
     TabPerformanceMonitor.cpp
+    TabProxy.cpp
     ProcessMonitor.cpp
     Profile.cpp
     RecentLossCounter.cpp
@@ -298,6 +299,7 @@ set_property(SOURCE PermissionManager.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libw
 set_property(SOURCE ReportSubmission.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE Settings.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE SystemDescription.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
+set_property(SOURCE TabProxy.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE TerminalWebView.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE UpdateCheck.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE Utilities.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})

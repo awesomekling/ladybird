@@ -96,6 +96,11 @@ public:
     void did_change_visited_page_title(URL::URL const&, String const& title);
     void did_finish_loading(URL::URL const&);
     String const& handle() const { return m_state.handle; }
+    // The name of the proxy that everything in the tab goes through.
+    Optional<String> const& proxy() const { return m_state.proxy; }
+    // Whether the page that is shown does not go through that proxy yet.
+    bool is_proxy_pending() const { return m_state.is_proxy_pending; }
+    void set_proxy(Optional<String> name) { HubConnection::the().async_view_set_proxy(view_id(), move(name)); }
     void set_window_position(Gfx::IntPoint position) { HubConnection::the().async_view_set_window_position(view_id(), position); }
     void set_window_size(Gfx::IntSize size) { HubConnection::the().async_view_set_window_size(view_id(), size); }
     void set_system_visibility_state(Web::HTML::VisibilityState visibility_state) { HubConnection::the().async_view_set_system_visibility_state(view_id(), move(visibility_state)); }

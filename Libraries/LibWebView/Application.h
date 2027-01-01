@@ -351,7 +351,7 @@ public:
     virtual void focus_page_from_notification(WebContentPage&) { }
     // A click on a notification whose page is gone: Open the URL in a new foreground tab of that window, if it's
     // still open, or of the active window.
-    virtual void open_url_in_new_tab_from_notification(URL::URL const&, [[maybe_unused]] Web::PageId originating_page, CanonicalTraversable*, IsPrivate) { }
+    virtual void open_url_in_new_tab_from_notification(URL::URL const&, [[maybe_unused]] Web::PageId originating_page, CanonicalTraversable*, IsPrivate, [[maybe_unused]] Optional<String> proxy) { }
 
     void appearance_changed(Badge<ApplicationSettingsObserver>);
     void tab_settings_changed(Badge<ApplicationSettingsObserver>);
@@ -423,13 +423,13 @@ public:
     void stop_watching_geolocation_position(Core::GeolocationProvider::WatchId);
 
     bool tabs_may_share_processes() const;
-    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(BrowsingSession&);
-    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_navigable_in_new_process(CanonicalNavigable&, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession&);
+    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_new_tab(BrowsingSession&, Optional<HTTP::Proxy> const&);
+    ErrorOr<NonnullRefPtr<WebContentPage>> open_page_for_navigable_in_new_process(CanonicalNavigable&, Web::HTML::SessionHistoryEntryDescriptor current_entry, BrowsingSession&, Optional<HTTP::Proxy> const&);
     Optional<CanonicalTraversable&> create_traversable_for_extension_popup(ViewImplementation const& owner_view, StringView extension_id);
     // Returns an empty value if the process could not be launched.
     Optional<CanonicalTraversable&> create_traversable_for_web_ui(String host, IsPrivate);
     // For what may share a process with no page. It ends once nothing keeps it.
-    ErrorOr<NonnullRefPtr<WebContentClient>> launch_web_content_process_without_page(BrowsingSession&);
+    ErrorOr<NonnullRefPtr<WebContentClient>> launch_web_content_process_without_page(BrowsingSession&, Optional<HTTP::Proxy> const&);
 
     MediaSessionCoordinator& media_session_coordinator() { return m_media_session_coordinator; }
     virtual OwnPtr<MediaSessionPlatformBackend> create_media_session_platform_backend();
@@ -521,9 +521,9 @@ public:
     virtual Optional<ViewImplementation&> open_blank_new_tab(Web::HTML::ActivateTab, ViewImplementation const* = nullptr, MayBePrivate = MayBePrivate::Yes) const { return {}; }
     virtual void open_url_in_new_tab(URL::URL const&, Web::HTML::ActivateTab, ViewImplementation const* source_view = nullptr) const;
     virtual void open_urls_in_new_tabs(ReadonlySpan<URL::URL>) const;
-    virtual void open_url_in_new_window(URL::URL const&, IsPrivate) { }
+    virtual void open_url_in_new_window(URL::URL const&, IsPrivate, [[maybe_unused]] ViewImplementation const* source_view = nullptr) { }
     virtual void open_navigation_in_new_tab(WebContentPage::NavigationFromPage, Web::HTML::ActivateTab, ViewImplementation const* source_view = nullptr) const;
-    virtual void open_navigation_in_new_window(WebContentPage::NavigationFromPage, IsPrivate) { }
+    virtual void open_navigation_in_new_window(WebContentPage::NavigationFromPage, IsPrivate, [[maybe_unused]] ViewImplementation const* source_view = nullptr) { }
 
     virtual void resolve_external_url_handler(URL::URL const&, ExternalURLHandlerCallback callback) const { callback(nullptr); }
 
@@ -713,7 +713,7 @@ private:
     void create_mach_port_server(ByteString const& profile_identity);
     void update_website_color_scheme();
     void send_motion_preference_to_compositor();
-    ErrorOr<NonnullRefPtr<WebContentClient>> create_web_content_client(BrowsingSession&, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt = {}, Optional<Web::HTML::CrossProcessId> initial_document_state_id = {}, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables = {}, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry = {}, Web::HTML::VisibilityState system_visibility_state = Web::HTML::VisibilityState::Hidden);
+    ErrorOr<NonnullRefPtr<WebContentClient>> create_web_content_client(BrowsingSession&, Optional<HTTP::Proxy> const&, Web::PageId initial_page_id, Optional<Web::HTML::CrossProcessId> navigable_to_adopt = {}, Optional<Web::HTML::CrossProcessId> initial_document_state_id = {}, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables = {}, Optional<Web::HTML::SessionHistoryEntryDescriptor> canonical_initial_history_entry = {}, Web::HTML::VisibilityState system_visibility_state = Web::HTML::VisibilityState::Hidden);
 
     ErrorOr<void> launch_services();
     void launch_spare_web_content_process();

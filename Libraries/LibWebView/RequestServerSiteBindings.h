@@ -13,6 +13,7 @@
 #include <AK/Utf16String.h>
 #include <AK/Vector.h>
 #include <AK/WeakPtr.h>
+#include <LibHTTP/Proxy.h>
 #include <LibURL/Forward.h>
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
@@ -46,8 +47,8 @@ public:
     ~RequestServerSiteBindings();
 
     // Connects to the server with no site and the servers of all bound top-level sites.
-    // The session supplies cookies and must be the process's session.
-    ErrorOr<void> connect(BrowsingSession&);
+    // The session supplies cookies and must be the process's session, and the proxy that of the process.
+    ErrorOr<void> connect(BrowsingSession&, Optional<HTTP::Proxy> const&);
 
     // The process's client of the RequestServer of a top-level site, or of the one with no site.
     Optional<int> client_id() const { return m_client_id; }
@@ -114,6 +115,7 @@ private:
 
     ConnectionHandler m_connection_handler;
     WeakPtr<BrowsingSession> m_session;
+    Optional<HTTP::Proxy> m_proxy;
     Optional<int> m_client_id;
     HashMap<Utf16String, int> m_site_client_ids;
     Vector<HostPermissionClient> m_host_permission_clients;

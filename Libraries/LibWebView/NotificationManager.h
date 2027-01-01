@@ -83,6 +83,8 @@ private:
         // can't close a normal window's and the other way around.
         IsPrivate is_private { IsPrivate::No };
         u64 session_id { 0 };
+        // The name of the proxy of the tab.
+        Optional<String> proxy {};
     };
 
     // An extension notification belongs to the loaded extension, independent of the page that created it.

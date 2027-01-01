@@ -74,7 +74,7 @@ struct Renderer {
     Renderer()
         : app(MUST(environment.create_application()))
         , transport(MUST(IPC::Transport::create_paired()))
-        , client(adopt_ref(*new WebView::WebContentClient(move(transport.local), app->default_session(), app->allocate_page_id(), app->allocate_ui_process_cross_process_id())))
+        , client(adopt_ref(*new WebView::WebContentClient(move(transport.local), app->default_session(), {}, app->allocate_page_id(), app->allocate_ui_process_cross_process_id())))
     {
     }
 
@@ -94,7 +94,7 @@ struct Renderer {
         auto tabs = app->settings().tab_settings();
         tabs.tab_processes = setting;
         app->settings().set_tab_settings(tabs);
-        return WebView::WebContentClient::process_to_share_tabs_with(document, client->session()) == client;
+        return WebView::WebContentClient::process_to_share_tabs_with(document, client->session(), client->proxy()) == client;
     }
 };
 

@@ -120,11 +120,13 @@ public:
     virtual Messages::WebContentClient::DidRequestBlobUrlEntryResponse did_request_blob_url_entry(Utf16String url, Optional<URL::BlobURLEntry::Token> token) override;
     virtual Messages::WebContentClient::DidRequestBlobUrlEntryOriginResponse did_request_blob_url_entry_origin(Utf16String url) override;
 
-    WebContentClient(NonnullOwnPtr<IPC::Transport>, BrowsingSession&, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id);
+    WebContentClient(NonnullOwnPtr<IPC::Transport>, BrowsingSession&, Optional<HTTP::Proxy>, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id);
     ~WebContentClient();
 
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
+    // The proxy that everything this process loads goes through, for as long as it runs. It hosts only tabs with it.
+    Optional<HTTP::Proxy> const& proxy() const { return m_proxy; }
 
     RequestServerSiteBindings& request_server_site_bindings() { return m_request_server_site_bindings; }
     RequestServerSiteBindings const& request_server_site_bindings() const { return m_request_server_site_bindings; }
@@ -209,7 +211,7 @@ public:
     // The process of the browsing session that hosts the extension pages with the key, if there is one.
     static RefPtr<WebContentClient> process_hosting_extension(IsolationKey const&, BrowsingSession const&);
     // Returns nullptr if the document's tab can share none of the processes of the browsing session.
-    static RefPtr<WebContentClient> process_to_share_tabs_with(CanonicalDocument const&, BrowsingSession const&);
+    static RefPtr<WebContentClient> process_to_share_tabs_with(CanonicalDocument const&, BrowsingSession const&, Optional<HTTP::Proxy> const&);
     bool can_reuse_for_first_document_of_tab(CanonicalDocument const&) const;
     NonnullRefPtr<WebContentPage> register_embedded_page(Web::PageId page_id, CanonicalTraversable&);
     void unregister_embedded_page(Web::PageId page_id);
@@ -382,6 +384,7 @@ private:
 
     IsPrivate m_is_private { IsPrivate::No };
     RefPtr<BrowsingSession> m_session;
+    Optional<HTTP::Proxy> const m_proxy;
     RequestServerSiteBindings m_request_server_site_bindings;
     bool m_requested_close { false };
     Optional<u64> m_cross_process_id_namespace;

@@ -215,10 +215,11 @@ static constexpr auto detached_page_close_timeout_ms = 1000;
 static constexpr auto close_server_exit_timeout_ms = 5000;
 static constexpr auto detached_page_forced_exit_timeout_ms = detached_page_close_timeout_ms + close_server_exit_timeout_ms;
 
-WebContentClient::WebContentClient(NonnullOwnPtr<IPC::Transport> transport, BrowsingSession& session, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id)
+WebContentClient::WebContentClient(NonnullOwnPtr<IPC::Transport> transport, BrowsingSession& session, Optional<HTTP::Proxy> proxy, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id)
     : IPC::ConnectionToServer<WebContentClientEndpoint, WebContentServerEndpoint, WebContentClientPageRoutingStub>(*this, move(transport))
     , m_is_private(session.is_private())
     , m_session(session)
+    , m_proxy(move(proxy))
     , m_request_server_site_bindings([this](RequestServerClientConnection& connection, Optional<Utf16String> const& top_level_site) {
         async_connect_to_request_server(connection.end, connection.client_id, top_level_site);
     })
@@ -420,11 +421,11 @@ bool WebContentClient::can_reuse_for_first_document_of_tab(CanonicalDocument con
     return m_tab_sharing.has<OnlyBlankDocuments>() ? can_reuse_for(document) : can_share_tabs_with(document);
 }
 
-RefPtr<WebContentClient> WebContentClient::process_to_share_tabs_with(CanonicalDocument const& document, BrowsingSession const& session)
+RefPtr<WebContentClient> WebContentClient::process_to_share_tabs_with(CanonicalDocument const& document, BrowsingSession const& session, Optional<HTTP::Proxy> const& proxy)
 {
     RefPtr<WebContentClient> process;
     for_each_client([&](WebContentClient& client) {
-        if (&client.session() != &session || !client.is_available_for_reuse())
+        if (&client.session() != &session || client.proxy() != proxy || !client.is_available_for_reuse())
             return IterationDecision::Continue;
         if (client.can_share_tabs_with(document) && (!process || client.child_id() < process->child_id()))
             process = client;
@@ -797,6 +798,7 @@ WebContentPage& WebContentClient::open_initial_page_for_new_top_level_traversabl
     // A tab's first process creates its traversable, in the page that displays the tab.
     VERIFY(m_initial_top_level_history_entry.has_value());
     auto& traversable = CanonicalTraversable::create_a_new_top_level_traversable(m_root_navigable_id, {}, m_initial_top_level_history_entry.release_value(), m_initial_top_level_document_id, m_initial_top_level_environment_id.release_value());
+    traversable.start_with_proxy(m_proxy);
     auto& page = open_page_for_new_top_level_traversable(initial_page_id, traversable);
     page.async_set_browsing_context_group(traversable.active_browsing_context().group()->id());
     return page;
@@ -815,6 +817,7 @@ WebContentPage& WebContentClient::open_page_for_fresh_top_level_traversable()
     async_create_top_level_page(page_id, root_navigable_id, initial_history_entry, document_id, environment_id, Web::HTML::VisibilityState::Hidden);
 
     auto& traversable = CanonicalTraversable::create_a_new_top_level_traversable(root_navigable_id, {}, move(initial_history_entry), document_id, move(environment_id));
+    traversable.start_with_proxy(m_proxy);
     auto& page = open_page_for_new_top_level_traversable(page_id, traversable);
     page.async_set_browsing_context_group(traversable.active_browsing_context().group()->id());
     return page;

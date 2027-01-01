@@ -14,6 +14,7 @@
 #include <AK/Variant.h>
 #include <AK/Vector.h>
 #include <AK/WeakPtr.h>
+#include <LibHTTP/Proxy.h>
 #include <LibURL/Origin.h>
 #include <LibURL/Site.h>
 #include <LibWebCommon/HTML/CrossOriginIsolationMode.h>
@@ -66,6 +67,11 @@ public:
     Web::HTML::CrossOriginIsolationMode cross_origin_isolation_mode() const { return m_cross_origin_isolation_mode; }
     void set_cross_origin_isolation_mode(Web::HTML::CrossOriginIsolationMode mode) { m_cross_origin_isolation_mode = mode; }
 
+    // The proxy that all documents of the group go through. They share processes, each of which has one proxy, so it is
+    // set as the group is created and never changes. A tab that is given another proxy leaves its group.
+    Optional<HTTP::Proxy> const& proxy() const { return m_proxy; }
+    void set_proxy(Optional<HTTP::Proxy> proxy) { m_proxy = move(proxy); }
+
     // https://html.spec.whatwg.org/multipage/webappapis.html#obtain-similar-origin-window-agent
     NonnullRefPtr<CanonicalSimilarOriginWindowAgent> obtain_similar_origin_window_agent(URL::Origin const&, bool requests_oac);
 
@@ -100,6 +106,8 @@ private:
     OrderedHashTable<CanonicalBrowsingContext*> m_browsing_context_set;
 
     Web::HTML::CrossOriginIsolationMode m_cross_origin_isolation_mode { Web::HTML::CrossOriginIsolationMode::None };
+
+    Optional<HTTP::Proxy> m_proxy;
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#agent-cluster-map
     // FIXME: Make this weak once canonical agent clusters have a lifetime independent of the browsing context group.

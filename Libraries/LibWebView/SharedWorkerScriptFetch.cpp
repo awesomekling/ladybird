@@ -35,7 +35,7 @@ NonnullRefPtr<SharedWorkerScriptFetch> SharedWorkerScriptFetch::start(BrowsingSe
     request->set_policy_container(Web::HTML::create_a_policy_container_from_serialized_policy_container(fetch_client->settings.policy_container));
     request->set_client_snapshot(Web::Fetch::Fetching::snapshot_client_context(fetch_client));
 
-    auto network_loader = NetworkLoader::create(session, nullptr, worker.may_read_local_files() ? MayReadLocalFile::Yes : MayReadLocalFile::No);
+    auto network_loader = NetworkLoader::create(session, worker.host()->proxy(), nullptr, worker.may_read_local_files() ? MayReadLocalFile::Yes : MayReadLocalFile::No);
     auto hosted_extension = worker.host() ? worker.host()->hosted_extension() : nullptr;
     network_loader->set_extension_access({
         .scope = hosted_extension ? ExtensionNavigationAccess::Scope::OneExtension : ExtensionNavigationAccess::Scope::WebAccessibleResources,
@@ -113,6 +113,12 @@ void SharedWorkerScriptFetch::handle_fetch(Web::Fetch::Infrastructure::Request c
     auto const* inside_settings = m_worker->inside_settings();
     if (m_cancelled || !session || !inside_settings)
         return;
+
+    // AD-HOC: Service workers make their requests without the proxy of a tab, so a worker with one gets none.
+    if (m_worker->host() && m_worker->host()->proxy().has_value()) {
+        on_complete(nullptr);
+        return;
+    }
 
     m_service_worker_response_body.clear();
     m_fetch_event = session->service_worker_registry->handle_fetch_of_worker_script(*inside_settings, request, [weak_this = make_weak_ptr(), served_origin = request.current_url().origin(), on_complete = move(on_complete)](Web::ServiceWorker::FetchEventResult result) {

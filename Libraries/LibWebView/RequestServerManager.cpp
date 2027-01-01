@@ -50,14 +50,37 @@ static constexpr auto cache_eviction_timeout = AK::Duration::from_seconds(10);
 
 static constexpr size_t site_cache_key_size = 32;
 
-RequestServerInstance::RequestServerInstance(BrowsingSession& session, Optional<Utf16String> site, ByteString cache_path)
+RequestServerInstance::RequestServerInstance(BrowsingSession& session, Optional<Utf16String> site, Optional<HTTP::Proxy> proxy, ByteString cache_path)
     : m_session(session.make_weak_ptr())
     , m_site(move(site))
+    , m_proxy(move(proxy))
+    , m_tab_proxy(m_proxy.has_value() ? TabProxy::find(*m_proxy) : nullptr)
     , m_cache_path(move(cache_path))
 {
 }
 
 RequestServerInstance::~RequestServerInstance() = default;
+
+HTTP::ProxyConfiguration RequestServerInstance::proxy_configuration() const
+{
+    if (!m_proxy.has_value())
+        return Application::proxy_configuration();
+    return m_tab_proxy ? m_tab_proxy->configuration() : TabProxy::configuration_for(*m_proxy);
+}
+
+ExtensionWebRequests::ObservedEvents RequestServerInstance::observed_events() const
+{
+    auto events = ExtensionWebRequests::observed_events(session()->is_private());
+    // NB: The proxy that the user chose for a tab wins over those of extensions, which are not even asked.
+    if (m_proxy.has_value())
+        events.proxy_url_patterns.clear();
+    return events;
+}
+
+bool RequestServerInstance::keeps_disk_cache() const
+{
+    return !m_proxy.has_value() && session()->is_private() == IsPrivate::No;
+}
 
 bool RequestServerInstance::is_idle() const
 {
@@ -118,22 +141,22 @@ RequestServerManager::RequestServerManager()
 
 RequestServerManager::~RequestServerManager() = default;
 
-ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::browser_instance(BrowsingSession& session)
+ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::browser_instance(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy)
 {
     for (auto& instance : m_instances) {
-        if (instance->m_session.ptr() == &session && !instance->site().has_value())
+        if (instance->m_session.ptr() == &session && !instance->site().has_value() && instance->proxy() == proxy)
             return instance;
     }
-    return launch(session, {});
+    return launch(session, {}, proxy);
 }
 
-ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::instance_for_site(BrowsingSession& session, Utf16String const& top_level_site)
+ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::instance_for_site(BrowsingSession& session, Utf16String const& top_level_site, Optional<HTTP::Proxy> const& proxy)
 {
     if (!uses_site_request_servers())
-        return browser_instance(session);
+        return browser_instance(session, proxy);
 
     for (auto& instance : m_instances) {
-        if (instance->m_session.ptr() != &session)
+        if (instance->m_session.ptr() != &session || instance->proxy() != proxy)
             continue;
         if (instance->site() == top_level_site || any_of(instance->m_fallback_client_sites, [&](auto const& client) { return client.value == top_level_site; }))
             return instance;
@@ -150,10 +173,10 @@ ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::instance_for
     if (site_instance_count() >= m_maximum_site_instances) {
         retire_idle_instances();
         if (site_instance_count() >= m_maximum_site_instances)
-            return browser_instance(session);
+            return browser_instance(session, proxy);
     }
 
-    return launch(session, top_level_site);
+    return launch(session, top_level_site, proxy);
 }
 
 RefPtr<RequestServerInstance> RequestServerManager::instance_for_client(int client_id)
@@ -173,10 +196,10 @@ void RequestServerManager::for_each_instance(Function<IterationDecision(RequestS
     }
 }
 
-ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
+ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site, Optional<HTTP::Proxy> proxy)
 {
     auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
-    auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
+    auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(proxy), move(cache_path)));
     TRY(launch_process(*instance));
     m_instances.append(instance);
     if (m_dormant_site_caches.has_value() && is_live_cache_path(instance->cache_path()))
@@ -205,12 +228,12 @@ void RequestServerManager::did_read_system_certificates(SystemCertificates::Chan
 
 ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instance)
 {
-    // Private sessions keep nothing on disk. Every RequestServer of a session would open the same cache otherwise.
+    // Every RequestServer of a session would open the same cache otherwise.
     // A site's responses only pass through the RequestServer with no site on their way to the site's own.
     auto is_private = instance.session()->is_private();
-    auto keeps_disk_cache = is_private == IsPrivate::No && (instance.site().has_value() || !uses_site_request_servers());
+    auto keeps_disk_cache = instance.keeps_disk_cache() && (instance.site().has_value() || !uses_site_request_servers());
     auto disk_cache_mode = keeps_disk_cache ? Application::request_server_options().http_disk_cache_mode : HTTPDiskCacheMode::Disabled;
-    auto control_client = TRY(launch_request_server_process(instance.cache_path(), instance.site(), is_private, disk_cache_mode));
+    auto control_client = TRY(launch_request_server_process(instance.cache_path(), instance.site(), is_private, disk_cache_mode, instance.proxy_configuration(), instance.observed_events()));
 
     auto weak_instance = instance.make_weak_ptr();
     control_client->on_client_disconnected = [weak_instance](int client_id) {
@@ -296,9 +319,9 @@ ErrorOr<RequestServerClientConnection> RequestServerManager::connect_new_client(
     return RequestServerClientConnection { .end = move(channel.second), .client_id = client_id };
 }
 
-ErrorOr<RequestServerClientConnection> RequestServerManager::connect_navigation_client(BrowsingSession& session, Optional<NavigationRequestSites> const& sites, Optional<u64> performance_owner, Optional<NavigationFrame> frame)
+ErrorOr<RequestServerClientConnection> RequestServerManager::connect_navigation_client(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy, Optional<NavigationRequestSites> const& sites, Optional<u64> performance_owner, Optional<NavigationFrame> frame)
 {
-    auto instance = sites.has_value() ? TRY(instance_for_site(session, sites->top_level_site)) : TRY(browser_instance(session));
+    auto instance = sites.has_value() ? TRY(instance_for_site(session, sites->top_level_site, proxy)) : TRY(browser_instance(session, proxy));
     auto top_level_site = sites.map([](auto const& sites) { return sites.top_level_site; });
     // NB: The UI process builds the network isolation keys and same-site contexts of its navigation requests itself, so
     //     its navigation clients get every grant.
@@ -310,9 +333,9 @@ ErrorOr<RequestServerClientConnection> RequestServerManager::connect_navigation_
     return connection;
 }
 
-ErrorOr<RequestServerClientConnection> RequestServerManager::connect_host_permission_client(BrowsingSession& session, Utf16String const& site, Utf16String extension_site)
+ErrorOr<RequestServerClientConnection> RequestServerManager::connect_host_permission_client(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy, Utf16String const& site, Utf16String extension_site)
 {
-    auto instance = TRY(instance_for_site(session, site));
+    auto instance = TRY(instance_for_site(session, site, proxy));
     Vector<RequestServer::SiteGrant> grants { { .top_level_site = site, .frame_site = move(extension_site), .may_be_without_cross_site_ancestor = false, .may_be_same_site = true } };
     auto connection = TRY(connect_new_client(*instance, session, RequestServer::SiteBinding::Bound, site, grants));
     instance->m_host_permission_client_ids.set(connection.client_id);
@@ -341,7 +364,7 @@ void RequestServerManager::client_disconnected(RequestServerInstance& instance, 
     auto was_for_host_permission = instance.m_host_permission_client_ids.remove(client_id);
     auto retires_without_delay = instance.m_client_ids_retiring_without_delay.remove(client_id) || was_for_host_permission;
 
-    if (!instance.site().has_value() || !instance.m_client_ids.is_empty())
+    if ((!instance.site().has_value() && !instance.proxy().has_value()) || !instance.m_client_ids.is_empty())
         return;
 
     // NB: This runs inside a message handler of the instance's control connection, which retiring the instance drops.
@@ -386,7 +409,7 @@ void RequestServerManager::did_lose_process(RequestServerInstance& instance)
     auto lost_host_permission_client_ids = move(instance.m_host_permission_client_ids);
     auto lost_a_process_client = any_of(lost_client_ids, [&](int client_id) { return !lost_navigation_clients.contains(client_id) && !lost_host_permission_client_ids.contains(client_id); });
 
-    if (instance.site().has_value() && !lost_a_process_client) {
+    if ((instance.site().has_value() || instance.proxy().has_value()) && !lost_a_process_client) {
         retire(instance);
         return;
     }
@@ -414,11 +437,12 @@ void RequestServerManager::retire(RequestServerInstance& instance)
     instance.revoke_weak_ptrs();
     m_instances.remove_first_matching([&](auto const& candidate) { return candidate.ptr() == &instance; });
 
-    if (m_dormant_site_caches.has_value() && instance.site().has_value() && instance.session()->is_private() == IsPrivate::No && !is_live_cache_path(instance.cache_path()))
+    if (m_dormant_site_caches.has_value() && instance.site().has_value() && instance.keeps_disk_cache() && !is_live_cache_path(instance.cache_path()))
         m_dormant_site_caches->set(instance.cache_path(), { .last_use = UnixDateTime::now(), .size = instance.m_disk_cache_size });
 
     // Reject outstanding control requests even if a navigation still holds the retired instance.
     instance.control_client().shutdown();
+    instance.m_tab_proxy = nullptr;
 }
 
 void RequestServerManager::retire_session(BrowsingSession& session)
@@ -437,7 +461,7 @@ void RequestServerManager::retire_session(BrowsingSession& session)
 
 void RequestServerManager::retire_once_idle(RequestServerInstance& instance)
 {
-    if (!instance.site().has_value() || !instance.m_client_ids.is_empty())
+    if ((!instance.site().has_value() && !instance.proxy().has_value()) || !instance.m_client_ids.is_empty())
         return;
     instance.m_retire_once_idle = true;
     if (instance.is_idle())
@@ -531,7 +555,7 @@ void RequestServerManager::disk_cache_settings_changed()
 void RequestServerManager::web_request_interception_changed()
 {
     for (auto& instance : m_instances) {
-        auto events = ExtensionWebRequests::observed_events(instance->session()->is_private());
+        auto events = instance->observed_events();
         // Requests arrive on other connections, so the filter must be in place before the Hub answers the extension.
         (void)send_sync_to_helper<Messages::RequestServerControl::SetWebRequestInterception>(instance->control_client(), events.before_request, events.before_send_headers, events.headers_received, events.finished, events.request_body_url_patterns, events.observed_url_patterns, events.proxy_url_patterns);
     }
@@ -539,10 +563,22 @@ void RequestServerManager::web_request_interception_changed()
 
 void RequestServerManager::proxy_configuration_changed()
 {
-    for (auto& instance : m_instances)
-        instance->control_client().async_set_proxy_configuration(Application::proxy_configuration());
-    // NB: Each process answers this once it has the configuration, so the next request already goes through the proxies.
-    web_request_interception_changed();
+    for (auto& instance : Vector { m_instances })
+        apply_proxy_configuration(*instance);
+}
+
+void RequestServerManager::proxy_connection_changed(Badge<TabProxy>, TabProxy const& proxy)
+{
+    for (auto& instance : Vector { m_instances }) {
+        if (instance->m_tab_proxy == &proxy)
+            apply_proxy_configuration(*instance);
+    }
+}
+
+// Requests arrive on other connections, so the proxy must be in place before anything makes one that is to use it.
+void RequestServerManager::apply_proxy_configuration(RequestServerInstance& instance)
+{
+    (void)send_sync_to_helper<Messages::RequestServerControl::SetProxyConfiguration>(instance.control_client(), instance.proxy_configuration());
 }
 
 void RequestServerManager::dns_settings_changed()
@@ -607,11 +643,11 @@ ByteBuffer RequestServerManager::load_or_create_site_cache_key() const
     return key;
 }
 
-// Private sessions keep nothing in the cache directories of their RequestServers.
+// A RequestServer that keeps nothing in its cache directory would not clear it either.
 bool RequestServerManager::is_live_cache_path(ByteString const& path) const
 {
     return any_of(m_instances, [&](auto const& instance) {
-        return instance->session()->is_private() == IsPrivate::No && instance->cache_path() == path;
+        return instance->keeps_disk_cache() && instance->cache_path() == path;
     });
 }
 

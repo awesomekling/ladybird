@@ -19,9 +19,9 @@ Optional<HTTP::NetworkIsolationKey> first_party_network_isolation_key(URL::URL c
     return HTTP::NetworkIsolationKey { .top_level_site = *site, .frame_site = site };
 }
 
-ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> PartitionedRequestServerClient::connect(BrowsingSession& session, Optional<NavigationRequestSites> sites, Optional<u64> performance_owner, Optional<NavigationFrame> frame)
+ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> PartitionedRequestServerClient::connect(BrowsingSession& session, Optional<HTTP::Proxy> const& proxy, Optional<NavigationRequestSites> sites, Optional<u64> performance_owner, Optional<NavigationFrame> frame)
 {
-    auto connection = TRY(RequestServerManager::the().connect_navigation_client(session, sites, performance_owner, frame));
+    auto connection = TRY(RequestServerManager::the().connect_navigation_client(session, proxy, sites, performance_owner, frame));
     auto client = TRY(connection.end.connect<Requests::RequestClient>(connection.client_id));
     return adopt_ref(*new PartitionedRequestServerClient(move(client), connection.client_id, move(sites)));
 }

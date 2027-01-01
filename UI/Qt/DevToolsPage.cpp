@@ -99,7 +99,8 @@ void DevToolsPage::open_url(StringView address) const
     auto url = URL::Parser::basic_parse(address);
     if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv) || !consume_user_activation())
         return;
-    m_pane->tab().browser_window().new_tab_from_url(*url, Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab());
+    auto& tab = m_pane->tab();
+    tab.browser_window().new_tab_from_url(*url, Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab(), tab.proxy());
     if (!m_pane->is_docked())
         m_pane->tab().browser_window().bring_to_front();
 }

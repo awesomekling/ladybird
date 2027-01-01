@@ -325,7 +325,7 @@ public slots:
     void tab_title_changed(int index, QString const&);
     void tab_favicon_changed(int index, QIcon const& icon);
     void tab_audio_state_changed(int index);
-    Tab& new_tab_from_url(URL::URL const&, Web::HTML::ActivateTab, TabLocation);
+    Tab& new_tab_from_url(URL::URL const&, Web::HTML::ActivateTab, TabLocation, Optional<String> proxy = {});
     void open_new_tab(TabLocation = TabLocation::end(), bool allow_scripts_to_close = false);
     void activate_tab(int index);
     bool definitely_close_tab(int index);

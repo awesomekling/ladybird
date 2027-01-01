@@ -31,6 +31,12 @@ class WebRTCClientServerEndpoint;
 
 namespace WebView {
 
+namespace ExtensionWebRequests {
+
+struct ObservedEvents;
+
+}
+
 // How long a helper gets to answer a request that the browser waits for.
 constexpr inline auto helper_response_timeout = AK::Duration::from_seconds(30);
 
@@ -70,7 +76,7 @@ OwnPtr<typename RequestType::ResponseType> send_sync_to_helper(ClientType& clien
     return response;
 }
 
-WEBVIEW_API ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(BrowsingSession&, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id);
+WEBVIEW_API ErrorOr<NonnullRefPtr<WebView::WebContentClient>> launch_web_content_process(BrowsingSession&, Optional<HTTP::Proxy> const&, Web::PageId initial_page_id, Web::HTML::CrossProcessId root_navigable_id);
 
 WEBVIEW_API ErrorOr<NonnullRefPtr<MediaClient::MediaServerControllerClient>> launch_media_server_process(u64 owner_child_id, IsPrivate);
 WEBVIEW_API ErrorOr<NonnullRefPtr<AudioServerControlClient>> launch_audio_server_process(u64 owner_child_id, IsPrivate);
@@ -89,7 +95,7 @@ WEBVIEW_API void video_decoder_server_exited(u64 child_id, bool was_lost);
 // The features are the Compositor's own, in the text form of PlatformFeatures::ProcessFeatures.
 WEBVIEW_API ErrorOr<NonnullRefPtr<WebView::CompositorClient>> launch_compositor_process(ByteString const& platform_features);
 // Serves the given site's partitions, or all partitions if site is empty.
-WEBVIEW_API ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, Optional<Utf16String> const& site, IsPrivate, HTTPDiskCacheMode);
+WEBVIEW_API ErrorOr<NonnullRefPtr<Requests::RequestControlClient>> launch_request_server_process(ByteString const& cache_path, Optional<Utf16String> const& site, IsPrivate, HTTPDiskCacheMode, HTTP::ProxyConfiguration const&, ExtensionWebRequests::ObservedEvents const&);
 WEBVIEW_API void apply_dns_settings(Requests::RequestControlClient&);
 
 // Launches an ImageDecoder, which is listed with the given site, or with the given process if it serves no site.

@@ -193,7 +193,7 @@ NonnullRefPtr<WebView::PartitionedRequestServerClient> connect_navigation_client
     Optional<WebView::NavigationRequestSites> sites;
     if (top_level_site.has_value())
         sites = WebView::NavigationRequestSites { .top_level_site = *top_level_site, .frame_site = *top_level_site };
-    return MUST(WebView::PartitionedRequestServerClient::connect(WebView::Application::default_session(), move(sites), {}));
+    return MUST(WebView::PartitionedRequestServerClient::connect(WebView::Application::default_session(), {}, move(sites), {}));
 }
 
 // Returns once RequestServer holds the request's lease, as other connections reach it in their own time. The body stays

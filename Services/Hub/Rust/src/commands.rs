@@ -670,6 +670,7 @@ impl Handler for Rc<Service> {
         view_open_url_in_new_tab => ViewOpenUrlInNewTab,
         view_open_url_in_new_window => ViewOpenUrlInNewWindow,
         view_set_next_history_visit_transition => ViewSetNextHistoryVisitTransition,
+        view_set_proxy => ViewSetProxy,
         view_reload => ViewReload,
         view_load_if_deferred => ViewLoadIfDeferred,
         view_load_page_snapshot => ViewLoadPageSnapshot,

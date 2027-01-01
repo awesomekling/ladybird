@@ -199,7 +199,7 @@ void ExtensionToolbarIcons::render_next_svg()
     }
 
     if (!m_svg_renderer || !m_svg_renderer->is_open()) {
-        auto renderer = Application::the().launch_web_content_process_without_page(Application::default_session());
+        auto renderer = Application::the().launch_web_content_process_without_page(Application::default_session(), {});
         if (renderer.is_error()) {
             Core::deferred_invoke([weak_this = make_weak_ptr(), key = m_svg_icons.first().key] {
                 if (weak_this)

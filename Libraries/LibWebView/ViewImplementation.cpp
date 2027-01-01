@@ -183,9 +183,10 @@ void ViewImplementation::did_leave_owners_tab(Badge<PictureInPictureWindow>)
     });
 }
 
-ViewImplementation::ViewImplementation(IsPrivate is_private, RefPtr<BrowsingSession> session_of_opener)
+ViewImplementation::ViewImplementation(IsPrivate is_private, RefPtr<TabProxy> tab_proxy, RefPtr<BrowsingSession> session_of_opener)
     : m_is_private(is_private)
     , m_session(session_of_opener && session_of_opener->is_private() == is_private ? session_of_opener.release_nonnull() : Application::session_for_new_view(is_private))
+    , m_tab_proxy(move(tab_proxy))
     , m_document_cookie_version_buffer(Core::create_shared_version_buffer())
     , m_view_id(s_view_count++)
 {
@@ -631,6 +632,7 @@ void ViewImplementation::did_change_active_document(Badge<CanonicalTraversable>)
     cancel_paste_confirmation();
     report_permission_presence();
     m_permissions_requested_by_page.clear();
+    did_change_state();
     // NB: Extensions hear of the new URL only together with the title and favicon that no longer are the old document's.
     ExtensionTabs::change_view(*this, [&] {
         m_document_discarded = false;
@@ -1557,7 +1559,7 @@ void ViewImplementation::open_navigation_in_new_window(WebContentPage::Navigatio
         return;
     }
 
-    Application::the().open_navigation_in_new_window(move(navigation), is_private);
+    Application::the().open_navigation_in_new_window(move(navigation), is_private, this);
 }
 
 void ViewImplementation::open_url_in_new_window(URL::URL const& url, IsPrivate is_private)
@@ -1567,7 +1569,7 @@ void ViewImplementation::open_url_in_new_window(URL::URL const& url, IsPrivate i
         return;
     }
 
-    Application::the().open_url_in_new_window(url, is_private);
+    Application::the().open_url_in_new_window(url, is_private, this);
 }
 
 void ViewImplementation::load_html(StringView html)
@@ -1652,6 +1654,72 @@ void ViewImplementation::answer_certificate_warning(Badge<CertificateUI>, URL::U
     navigation.csp_navigation_type = Web::ContentSecurityPolicy::Directives::NavigationType::FormSubmission;
     navigation.initiator_origin_snapshot = move(warning->form_initiator_origin);
     load(move(navigation), WebContentPage::UserAgent {});
+}
+
+void ViewImplementation::use_tab_proxy(RefPtr<TabProxy> proxy)
+{
+    m_loads_page_once_proxy_connects = false;
+    m_tab_proxy = move(proxy);
+    traversable().set_proxy(m_tab_proxy ? m_tab_proxy->proxy() : Optional<HTTP::Proxy> {});
+    did_change_state();
+}
+
+void ViewImplementation::set_proxy(Optional<String> name)
+{
+    auto proxy = name.has_value() ? RefPtr { TabProxy::obtain(name.release_value()) } : nullptr;
+    if (proxy == m_tab_proxy)
+        return;
+
+    auto is_connected = !proxy || proxy->is_connected();
+    // NB: What the old proxy still brings would otherwise show as a page of the new one. The reload takes it up again.
+    stop_loading();
+    use_tab_proxy(move(proxy));
+    // NB: The page may never have left this proxy, if the one chosen in between did not connect.
+    if (!is_proxy_pending() && !m_last_stopped_navigation.has_value())
+        return;
+    if (is_connected)
+        reload_for_proxy_change();
+    else
+        m_loads_page_once_proxy_connects = true;
+}
+
+bool ViewImplementation::is_proxy_pending() const
+{
+    return traversable().is_proxy_pending();
+}
+
+void ViewImplementation::reload_for_proxy_change()
+{
+    // NB: Nobody asked to send a form again, which the server may have got the first time. The proxy takes effect with
+    //     the next page then.
+    auto const& entry = traversable().session_history().current_entry();
+    auto sends_form = m_last_stopped_navigation.has_value()
+        ? m_last_stopped_navigation->descriptor.document_resource.has<Web::HTML::POSTResource>()
+        : entry.document_state->resource.has<Web::HTML::POSTResource>();
+    if (!sends_form)
+        reload();
+}
+
+void ViewImplementation::tab_proxy_did_connect(Badge<TabProxy>)
+{
+    if (exchange(m_loads_page_once_proxy_connects, false) && (is_proxy_pending() || m_last_stopped_navigation.has_value())) {
+        reload_for_proxy_change();
+        return;
+    }
+
+    // NB: A page that failed to load while there was no connection, such as one from the last session, loads now.
+    auto shows_error_page = traversable().active_document().creation_url() == URL::about_error();
+    if (shows_error_page && !m_last_stopped_navigation.has_value())
+        reload_for_proxy_change();
+}
+
+void ViewImplementation::tab_proxy_did_fail(Badge<TabProxy>, String const& message)
+{
+    // NB: The tab keeps the proxy, which goes on trying to connect, and the page that is shown stays.
+    if (!exchange(m_loads_page_once_proxy_connects, false))
+        return;
+    auto name = m_tab_proxy->name();
+    Application::the().show_notice(MUST(String::formatted("Can’t connect to {}", name)), message);
 }
 
 void ViewImplementation::run_command_for_document(Web::HTML::CrossProcessId document_id, DocumentCommand command)
@@ -5297,9 +5365,10 @@ void ViewImplementation::handle_resize()
 ErrorOr<void> ViewImplementation::initialize_tab(Web::HTML::VisibilityState system_visibility_state, Optional<CanonicalTraversable&> traversable)
 {
     if (!traversable.has_value()) {
-        auto page = TRY(Application::the().open_page_for_new_tab(session()));
+        auto page = TRY(Application::the().open_page_for_new_tab(session(), m_tab_proxy ? m_tab_proxy->proxy() : Optional<HTTP::Proxy> {}));
         traversable = page->traversable();
     }
+    traversable->set_proxy(m_tab_proxy ? m_tab_proxy->proxy() : Optional<HTTP::Proxy> {});
     display_traversable(*traversable, system_visibility_state);
     // The launched process's initial page, or the page the opener's process opened for the tab, displays it.
     VERIFY(page().is_open());
@@ -6423,6 +6492,7 @@ bool ViewImplementation::copy_session_history_from(ViewImplementation const& sou
         return false;
 
     traversable().copy_session_history_from(source.traversable());
+    use_tab_proxy(source.m_tab_proxy);
     reconstruct_current_session_history_entry_with_history_operation("copied-session-history-of-another-tab"sv);
     update_navigation_action_state();
     return true;
@@ -6992,7 +7062,7 @@ bool ViewImplementation::loads_page_after_crash() const
 // A new process stands in for the lost document until the traversal activates one.
 bool ViewImplementation::create_page_for_lost_document()
 {
-    auto page = traversable().obtain_page_to_host_traversable({});
+    auto page = traversable().obtain_page_to_host_traversable({}, traversable().active_browsing_context().group()->proxy());
     if (page.is_error()) {
         warnln("Unable to launch a WebContent process for the tab: {}", page.error());
         return false;

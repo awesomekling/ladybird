@@ -421,10 +421,12 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
 static_assert(to_underlying(WebView::IsPrivate::No) == 0 && to_underlying(WebView::IsPrivate::Yes) == 1);
 static_assert(sizeof(Web::HTML::ActivateTab) == sizeof(i32) && to_underlying(Web::HTML::ActivateTab::Yes) == 0 && to_underlying(Web::HTML::ActivateTab::No) == 1);
 
-u64 FFI::hub_create_blank_view(View const* source, bool is_private)
+u64 FFI::hub_create_blank_view(View const* source, bool is_private, bool takes_proxy_of_source)
 {
     auto initial_state = source ? source->initial_state_for_related_view() : View::InitialState {};
     initial_state.is_private = is_private ? WebView::IsPrivate::Yes : WebView::IsPrivate::No;
+    if (!takes_proxy_of_source)
+        initial_state.proxy = {};
     auto* view = Application::the().create_view_for_new_tab(move(initial_state));
     return view ? view->view_id() : 0;
 }
@@ -444,7 +446,7 @@ Application::NewTabSource Application::new_tab_source(WebView::ViewImplementatio
 
 void Application::open_url_in_new_tab(URL::URL const& url, Web::HTML::ActivateTab activate_tab, WebView::ViewImplementation const* source_view) const
 {
-    if (auto* ui = ConnectionFromUI::the()) {
+    if (auto* ui = ConnectionFromUI::the(); ui && !new_view_takes_proxy_of(source_view)) {
         auto source = new_tab_source(source_view);
         ui->send<Messages::HubClient::AppOpenUrlInNewTab>(url, activate_tab, source.view_id, source.is_private);
     } else {
@@ -464,15 +466,34 @@ void Application::open_urls_in_new_tabs(ReadonlySpan<URL::URL> urls) const
     ui->send<Messages::HubClient::AppOpenUrlsInNewTabs>(move(urls_to_open));
 }
 
-void Application::open_url_in_new_window(URL::URL const& url, WebView::IsPrivate is_private)
+WebView::ViewImplementation* Application::open_blank_new_window(WebView::ViewImplementation const& source_view, WebView::IsPrivate is_private)
 {
+    auto* ui = ConnectionFromUI::the();
+    if (!ui)
+        return nullptr;
+    auto initial_state = static_cast<View const&>(source_view).initial_state_for_related_view();
+    initial_state.is_private = is_private;
+    initial_state.page_host_id = {};
+    auto* view = create_view_for_new_tab(move(initial_state));
+    if (view)
+        ui->send<Messages::HubClient::AppOpenViewInNewWindow>(view->view_id(), is_private);
+    return view;
+}
+
+void Application::open_url_in_new_window(URL::URL const& url, WebView::IsPrivate is_private, WebView::ViewImplementation const* source_view)
+{
+    if (new_view_takes_proxy_of(source_view)) {
+        if (auto* view = open_blank_new_window(*source_view, is_private))
+            view->load_from_browser_ui(url);
+        return;
+    }
     if (auto* ui = ConnectionFromUI::the())
         ui->send<Messages::HubClient::AppOpenUrlInNewWindow>(url, is_private);
 }
 
 void Application::open_navigation_in_new_tab(WebView::WebContentPage::NavigationFromPage navigation, Web::HTML::ActivateTab activate_tab, WebView::ViewImplementation const* source_view) const
 {
-    if (auto* ui = ConnectionFromUI::the()) {
+    if (auto* ui = ConnectionFromUI::the(); ui && !new_view_takes_proxy_of(source_view)) {
         auto source = new_tab_source(source_view);
         ui->send<Messages::HubClient::AppOpenNavigationInNewTab>(navigation.descriptor, activate_tab, source.view_id, source.is_private);
         WebView::WebContentPage::hold_navigation(move(navigation));
@@ -481,8 +502,13 @@ void Application::open_navigation_in_new_tab(WebView::WebContentPage::Navigation
     }
 }
 
-void Application::open_navigation_in_new_window(WebView::WebContentPage::NavigationFromPage navigation, WebView::IsPrivate is_private)
+void Application::open_navigation_in_new_window(WebView::WebContentPage::NavigationFromPage navigation, WebView::IsPrivate is_private, WebView::ViewImplementation const* source_view)
 {
+    if (new_view_takes_proxy_of(source_view)) {
+        if (auto* view = open_blank_new_window(*source_view, is_private))
+            view->load(move(navigation));
+        return;
+    }
     if (auto* ui = ConnectionFromUI::the()) {
         ui->send<Messages::HubClient::AppOpenNavigationInNewWindow>(navigation.descriptor, is_private);
         WebView::WebContentPage::hold_navigation(move(navigation));
@@ -788,6 +814,7 @@ OwnPtr<WebView::ExtensionSidebar> Application::create_extension_sidebar(WebView:
     initial_state.page_host_id = {};
     initial_state.is_tab = false;
     initial_state.extension_sidebar_window = window_id;
+    initial_state.proxy = {};
     auto* view = create_view_for_new_tab(move(initial_state));
     if (!view)
         return {};
@@ -806,6 +833,7 @@ OwnPtr<WebView::ExtensionPopup> Application::create_extension_popup(WebView::Vie
     initial_state.page_host_id = {};
     initial_state.is_tab = false;
     initial_state.is_extension_popup = true;
+    initial_state.proxy = {};
     auto device_pixel_ratio = initial_state.device_pixel_ratio;
     auto* view = create_view(move(initial_state), create_traversable_for_extension_popup(owner_view, extension_id).ptr());
     if (!view)
@@ -822,7 +850,7 @@ void Application::focus_page_from_notification(WebView::WebContentPage& page)
         ui->send<Messages::HubClient::AppFocusViewFromNotification>(page.view().view_id());
 }
 
-void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Web::PageId, WebView::CanonicalTraversable* canonical_traversable, WebView::IsPrivate is_private)
+void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Web::PageId, WebView::CanonicalTraversable* canonical_traversable, WebView::IsPrivate is_private, Optional<String> proxy)
 {
     Optional<u64> view_id;
     if (canonical_traversable) {
@@ -830,7 +858,7 @@ void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Web
             view_id = view->view_id();
     }
     if (auto* ui = ConnectionFromUI::the())
-        ui->send<Messages::HubClient::AppOpenUrlInNewTabFromNotification>(url, view_id, is_private);
+        ui->send<Messages::HubClient::AppOpenUrlInNewTabFromNotification>(url, view_id, is_private, move(proxy));
 }
 
 void Application::resolve_external_url_handler(URL::URL const& url, WebView::ExternalURLHandlerCallback callback) const

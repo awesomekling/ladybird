@@ -504,6 +504,12 @@ void NavigationParamsCreation::handle_fetch(NonnullRefPtr<Web::Fetch::Infrastruc
         return;
     }
 
+    // AD-HOC: Service workers make their requests without the proxy of a tab, so a navigation through one gets none.
+    if (m_navigable.proxy_for_navigation().has_value()) {
+        on_complete(nullptr);
+        return;
+    }
+
     // NB: The session's service worker registry runs the steps that follow.
     m_service_worker_response_body = nullptr;
     auto weak_this = make_weak_ptr();

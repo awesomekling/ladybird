@@ -28,6 +28,9 @@ struct Proxy {
 
     bool resolves_hostnames() const;
 
+    // Whether both are the same proxy, whichever hosts go through it.
+    bool is_same_server(Proxy const& other) const { return type == other.type && host == other.host && port == other.port && userinfo == other.userinfo; }
+
     // For CURLOPT_PROXY.
     ByteString to_curl_url() const;
 

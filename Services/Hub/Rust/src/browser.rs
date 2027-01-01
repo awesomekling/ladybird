@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 unsafe extern "C" {
-    pub fn hub_create_blank_view(source: *const CppView, is_private: bool) -> u64;
+    pub fn hub_create_blank_view(source: *const CppView, is_private: bool, takes_proxy_of_source: bool) -> u64;
 }
 
 struct NewTab {
@@ -190,7 +190,7 @@ pub extern "C" fn hub_open_blank_new_tab(
             .as_ref()
             .map_or(std::ptr::null(), |view| view.as_ptr().cast_const());
         // SAFETY: The browser thread retains the source until the new view has been registered.
-        let view_id = unsafe { hub_create_blank_view(source, tab.is_private) };
+        let view_id = unsafe { hub_create_blank_view(source, tab.is_private, source_view_id.is_some()) };
         let Some(view) = service.browser.find(view_id) else {
             return std::ptr::null_mut();
         };

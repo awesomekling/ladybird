@@ -371,7 +371,7 @@ TEST_CASE(a_request_server_uses_the_cookies_of_its_own_clients_alone)
     };
     auto create_site = [&](StringView origin) -> Site {
         auto top_level_site = Utf16String::from_utf8(origin);
-        auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, WebView::NavigationRequestSites { .top_level_site = top_level_site, .frame_site = top_level_site }, {}));
+        auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, {}, WebView::NavigationRequestSites { .top_level_site = top_level_site, .frame_site = top_level_site }, {}));
         auto instance = MUST(manager.instance_for_site(session, top_level_site));
         return { URL::Parser::basic_parse(origin).release_value(), { .top_level_site = top_level_site }, client, instance };
     };
@@ -833,7 +833,7 @@ TEST_CASE(only_the_visited_site_sets_an_hsts_policy)
     auto& hsts_store = *session.hsts_store;
 
     auto http_site = "http://visited.example"_utf16;
-    auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, WebView::NavigationRequestSites { .top_level_site = http_site, .frame_site = http_site }, {}));
+    auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, {}, WebView::NavigationRequestSites { .top_level_site = http_site, .frame_site = http_site }, {}));
     auto instance = MUST(manager.instance_for_site(session, http_site));
     auto browser_instance = MUST(manager.browser_instance(session));
 
@@ -867,7 +867,7 @@ TEST_CASE(a_request_server_reports_the_network_use_of_its_own_clients_alone)
     auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
 
     auto site = "https://a.example"_utf16;
-    auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, WebView::NavigationRequestSites { .top_level_site = site, .frame_site = site }, view->view_id()));
+    auto client = MUST(WebView::PartitionedRequestServerClient::connect(session, {}, WebView::NavigationRequestSites { .top_level_site = site, .frame_site = site }, view->view_id()));
     auto instance = MUST(manager.instance_for_site(session, site));
     auto other_instance = MUST(manager.instance_for_site(session, "https://b.example"_utf16));
 

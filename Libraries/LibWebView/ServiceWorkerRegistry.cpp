@@ -97,6 +97,13 @@ void const* ServiceWorkerClientConnection::identity() const
     return m_connection.visit([](auto const& connection) -> void const* { return connection.ptr(); });
 }
 
+bool ServiceWorkerClientConnection::has_proxy() const
+{
+    return m_connection.visit(
+        [](WeakPtr<WebContentClient> const& client) { return client && client->proxy().has_value(); },
+        [](WeakPtr<WebWorkerClient> const& client) { return client && client->host() && client->host()->proxy().has_value(); });
+}
+
 void ServiceWorkerClientConnection::report_violation_of_environment(Web::HTML::EnvironmentId const& environment_id, u64 policy_index, Web::ContentSecurityPolicy::RemoteViolationDirective directive, URL::URL const& resource) const
 {
     m_connection.visit(
@@ -237,7 +244,7 @@ void ServiceWorkerRegistry::for_each_hosted_client(Function<IterationDecision(Ho
 {
     auto decision = IterationDecision::Continue;
     WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (&client.session() != &m_session)
+        if (&client.session() != &m_session || client.proxy().has_value())
             return IterationDecision::Continue;
         client.for_each_page([&](WebContentPage& page) {
             page.for_each_hosted_environment([&](CanonicalEnvironmentSettingsObject const& settings) {
@@ -258,7 +265,7 @@ void ServiceWorkerRegistry::for_each_hosted_client(Function<IterationDecision(Ho
         return;
 
     WorkerAgentManager::the().for_each_agent_environment([&](WebWorkerClient& client, CanonicalWorkerEnvironmentSettingsObject const& settings, BrowsingSession const* session, Web::HTML::AgentType agent_type) {
-        if (decision == IterationDecision::Break || agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session)
+        if (decision == IterationDecision::Break || agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session || (client.host() && client.host()->proxy().has_value()))
             return;
         decision = callback(HostedClient {
             .connection = ServiceWorkerClientConnection { client },
@@ -555,7 +562,7 @@ RefPtr<Web::ServiceWorker::FetchEventChannel> ServiceWorkerRegistry::fetch_chann
 Optional<ServiceWorkerControllerMatch> ServiceWorkerRegistry::match_reserved_client_of_worker(ServiceWorkerClientEnvironment const& client, URL::URL const& url)
 {
     // A worker's reserved client is the worker's own environment settings object.
-    return match_reserved_client(partition_of(client.settings), client.settings.id(), url);
+    return match_reserved_client(partition_of_client(client), client.settings.id(), url);
 }
 
 // https://w3c.github.io/ServiceWorker/#on-fetch-request-algorithm
@@ -723,6 +730,14 @@ Optional<ServiceWorkerRegistry::Partition> ServiceWorkerRegistry::partition_of(C
     };
 }
 
+// AD-HOC: A client with a proxy has no service workers, as those make their requests without it.
+Optional<ServiceWorkerRegistry::Partition> ServiceWorkerRegistry::partition_of_client(ServiceWorkerClientEnvironment const& client)
+{
+    if (client.connection.has_proxy())
+        return {};
+    return partition_of(client.settings);
+}
+
 ServiceWorkerRegistry::RegistrationKey ServiceWorkerRegistry::registration_key(Partition const& partition, URL::URL const& scope_url)
 {
     return RegistrationKey {
@@ -773,7 +788,7 @@ static bool start_register_accepts(URL::URL const& url)
 void ServiceWorkerRegistry::schedule_job(ServiceWorkerClientEnvironment const& client, ServiceWorkerJobRequest request, IPC::Reply<Web::ServiceWorker::ServiceWorkerJobResult> reply)
 {
     // NB: The client's process runs the steps up to the creation of its job.
-    auto partition = partition_of(client.settings);
+    auto partition = partition_of_client(client);
     if (!partition.has_value()) {
         // AD-HOC: Obtaining a storage key can fail, which the job algorithms do not expect.
         reply(ServiceWorkerJobError::TypeError);
@@ -2208,7 +2223,7 @@ void ServiceWorkerRegistry::pending_events_of_service_worker_ended(ServiceWorker
 // https://w3c.github.io/ServiceWorker/#service-worker-postmessage-options
 void ServiceWorkerRegistry::post_message_to_service_worker(ServiceWorkerClientEnvironment const& client, ServiceWorkerClientSnapshot source, ServiceWorkerId service_worker_id, Web::HTML::SerializedTransferRecord message)
 {
-    auto partition = partition_of(client.settings);
+    auto partition = partition_of_client(client);
     if (!partition.has_value())
         return;
 
@@ -2296,7 +2311,7 @@ void ServiceWorkerRegistry::service_worker_did_post_message_to_client(Web::HTML:
     // AD-HOC: Only a client in the partition of the worker's registration can be one the worker has a Client object
     //         for.
     WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (&client.session() != &m_session)
+        if (&client.session() != &m_session || client.proxy().has_value())
             return IterationDecision::Continue;
         client.for_each_page([&](WebContentPage& page) {
             page.for_each_hosted_environment([&](CanonicalEnvironmentSettingsObject const& settings) {
@@ -2312,7 +2327,7 @@ void ServiceWorkerRegistry::service_worker_did_post_message_to_client(Web::HTML:
     });
     if (!target_client.has_value()) {
         WorkerAgentManager::the().for_each_agent_environment([&](WebWorkerClient& client, CanonicalWorkerEnvironmentSettingsObject const& settings, BrowsingSession const* session, Web::HTML::AgentType agent_type) {
-            if (target_client.has_value() || agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session)
+            if (target_client.has_value() || agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session || (client.host() && client.host()->proxy().has_value()))
                 return;
             if (settings.id().to_string() != client_id || partition_of(settings) != service_worker->partition)
                 return;
@@ -2843,7 +2858,7 @@ void ServiceWorkerRegistry::request_clients(Web::HTML::WorkerAgentId agent_id, S
             AK::Duration::from_seconds(5));
     };
     WebContentClient::for_each_client([&](WebContentClient& client) {
-        if (&client.session() != &m_session)
+        if (&client.session() != &m_session || client.proxy().has_value())
             return IterationDecision::Continue;
         client.for_each_page([&](WebContentPage& page) {
             Vector<Web::HTML::EnvironmentId> ids;
@@ -2869,7 +2884,7 @@ void ServiceWorkerRegistry::request_clients(Web::HTML::WorkerAgentId agent_id, S
         return IterationDecision::Continue;
     });
     WorkerAgentManager::the().for_each_agent_environment([&](WebWorkerClient& client, CanonicalWorkerEnvironmentSettingsObject const& settings, BrowsingSession const* session, Web::HTML::AgentType agent_type) {
-        if (agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session)
+        if (agent_type == Web::HTML::AgentType::ServiceWorker || session != &m_session || (client.host() && client.host()->proxy().has_value()))
             return;
         auto client_type = agent_type == Web::HTML::AgentType::SharedWorker ? ClientType::Sharedworker : ClientType::Worker;
         if (partition_of(settings) != worker->partition || !matches(settings.id(), client_type))
@@ -3515,7 +3530,7 @@ void ServiceWorkerRegistry::get_registration(ServiceWorkerClientEnvironment cons
 {
     // NB: The client's process runs the other steps, and settles its promise with what step 8.1 finds here.
     // 2. Let storage key be the result of running obtain a storage key given client.
-    auto partition = partition_of(client.settings);
+    auto partition = partition_of_client(client);
 
     // 8. Run the following substeps in parallel:
     // 1. Let registration be the result of running Match Service Worker Registration given storage key and clientURL.
@@ -3535,7 +3550,7 @@ void ServiceWorkerRegistry::get_registrations(ServiceWorkerClientEnvironment con
 {
     // NB: The client's process runs the other steps, and settles its promise with what step 4 finds here.
     // 2. Let client storage key be the result of running obtain a storage key given client.
-    auto partition = partition_of(client.settings);
+    auto partition = partition_of_client(client);
 
     // 4. Run the following steps in parallel:
     // 1. Let registrations be a new list.
@@ -3581,7 +3596,7 @@ void ServiceWorkerRegistry::get_ready_registration(ServiceWorkerClientEnvironmen
     // 3. If readyPromise is pending, run the following substeps in parallel:
     // 1. Let client by this's service worker client.
     // 2. Let storage key be the result of running obtain a storage key given client.
-    auto partition = partition_of(client.settings);
+    auto partition = partition_of_client(client);
     if (!partition.has_value())
         return;
 

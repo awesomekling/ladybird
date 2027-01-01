@@ -517,7 +517,7 @@ void CanonicalNavigable::continue_navigation_waiting_for_worker()
 
 // https://html.spec.whatwg.org/multipage/browsers.html#obtain-browsing-context-navigation
 // NB: The browsing context is returned with its active document, which nothing else holds for a new one.
-CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationParams const& navigation_params)
+CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationParams const& navigation_params, StaysInProcess stays_in_process)
 {
     // 1. Let browsingContext be navigationParams's navigable's active browsing context.
     CanonicalBrowsingContext::BrowsingContextAndDocument browsing_context { active_browsing_context(), active_document() };
@@ -534,6 +534,11 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_
 
     // NB: Steps 5-8 only affect swapGroup through optional choices. This implementation does not take them.
 
+    // AD-HOC: A tab that was given another proxy leaves the group whose documents go through the old one.
+    auto const& proxy = top_level_traversable().proxy();
+    if (stays_in_process == StaysInProcess::No && active_browsing_context().group()->proxy() != proxy)
+        swap_group = true;
+
     // 9. If swapGroup is false, then:
     if (!swap_group) {
         // FIXME: 1. If coopEnforcementResult's would need a browsing context group switch due to report-only is true,
@@ -546,6 +551,7 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_
     // 10. Let newBrowsingContext be the first return value of creating a new top-level browsing context and document.
     // NB: The navigation response's document replaces that document before any process creates it.
     auto new_browsing_context = CanonicalBrowsingContext::create_a_new_top_level_browsing_context_and_document({});
+    new_browsing_context.browsing_context->group()->set_proxy(proxy);
 
     // 11. Let navigationCOOP be navigationParams's cross-origin opener policy.
     auto const& navigation_coop = navigation_params.opener_policy;
@@ -576,10 +582,10 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
-CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, Optional<Web::HTML::EnvironmentId> existing_environment_id)
+CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, Optional<Web::HTML::EnvironmentId> existing_environment_id, StaysInProcess stays_in_process)
 {
     // 1. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given navigationParams.
-    auto browsing_context_and_document = obtain_a_browsing_context_to_use_for_a_navigation_response(navigation_params);
+    auto browsing_context_and_document = obtain_a_browsing_context_to_use_for_a_navigation_response(navigation_params, stays_in_process);
     auto& browsing_context = browsing_context_and_document.browsing_context;
 
     // 2. Let permissionsPolicy be the result of creating a permissions policy from a response given navigationParams's
@@ -1221,7 +1227,7 @@ RefPtr<WebContentClient> CanonicalNavigable::preferred_process_for(CanonicalDocu
         && group->browsing_context_set().size() == 1
         && !top_level_traversable().has_page_standing_in_for_lost_document()
         && Application::the().tabs_may_share_processes()) {
-        if (auto shared_process = WebContentClient::process_to_share_tabs_with(document, process.session()))
+        if (auto shared_process = WebContentClient::process_to_share_tabs_with(document, process.session(), group->proxy()))
             return shared_process;
     }
 
@@ -1238,6 +1244,12 @@ RefPtr<WebContentClient> CanonicalNavigable::preferred_process_for(CanonicalDocu
     return nullptr;
 }
 
+Optional<HTTP::Proxy> const& CanonicalNavigable::proxy_for_navigation() const
+{
+    auto const& traversable = top_level_traversable();
+    return is_top_level_traversable() ? traversable.proxy() : traversable.active_browsing_context().group()->proxy();
+}
+
 ErrorOr<RefPtr<WebContentClient>> CanonicalNavigable::process_to_host(CanonicalDocument const& document) const
 {
     // NB: A process can end over a saved page that it can't load, which must not take other pages with it.
@@ -1252,14 +1264,23 @@ ErrorOr<RefPtr<WebContentClient>> CanonicalNavigable::process_to_host(CanonicalD
     }
 
     auto process = preferred_process_for(document);
-    return process && process->can_reuse_for(document) ? process : nullptr;
+    if (!process || !process->can_reuse_for(document))
+        return nullptr;
+    // NB: The process holding the navigable has the proxy of the group that a tab given another proxy leaves.
+    if (!process->hosted_extension_uuid().has_value() && process->proxy() != document.browsing_context().top_level_browsing_context().group()->proxy())
+        return nullptr;
+    return process;
 }
 
 ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host(CanonicalDocument const& document)
 {
     auto process = TRY(process_to_host(document));
     auto process_use = process ? WebContentClient::ProcessUse::Reuse : WebContentClient::ProcessUse::New;
-    auto page = TRY(obtain_page_to_host_in(move(process)));
+    // NB: The one process of an extension hosts its pages in every tab, so it goes through the proxy of none.
+    auto const& key = document.isolation_key();
+    auto goes_to_process_of_extension = key.has_value() && key->owner.has<IsolationKey::Extension>();
+    auto proxy = goes_to_process_of_extension ? Optional<HTTP::Proxy> {} : document.browsing_context().top_level_browsing_context().group()->proxy();
+    auto page = TRY(obtain_page_to_host_in(move(process), proxy));
     VERIFY(page->client().prepare_to_host(document, process_use));
     if (document.isolation_key().has_value())
         document.browsing_context().top_level_browsing_context().group()->register_process(page->client());
@@ -1273,11 +1294,11 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host(C
     return page;
 }
 
-ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host_in(RefPtr<WebContentClient> host)
+ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host_in(RefPtr<WebContentClient> host, Optional<HTTP::Proxy> const& proxy_of_new_process)
 {
     auto& traversable = top_level_traversable();
     if (!parent())
-        return traversable.obtain_page_to_host_traversable(move(host));
+        return traversable.obtain_page_to_host_traversable(move(host), proxy_of_new_process);
 
     // A page beginning to host the navigable starts from a document standing in for the current entry's.
     auto current_entry_descriptor = [&] {
@@ -1299,7 +1320,7 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host_i
     if (host && has_remote_host() && host == &remote_host().client())
         return remote_host();
 
-    auto page = TRY(traversable.obtain_page_for_navigable(*this, move(host), current_entry_descriptor(), reporting_page()->client().session()));
+    auto page = TRY(traversable.obtain_page_for_navigable(*this, move(host), current_entry_descriptor(), reporting_page()->client().session(), proxy_of_new_process));
     if (auto view = traversable.view(); view.has_value())
         view->prepare_page_for_navigable(page);
     return page;

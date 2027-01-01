@@ -783,14 +783,17 @@ impl request_server_control::Handler for Rc<Server> {
         Ok(())
     }
 
-    fn set_proxy_configuration(&mut self, message: control::SetProxyConfiguration) -> Result<(), Misbehavior> {
+    fn set_proxy_configuration(
+        &mut self,
+        message: control::SetProxyConfiguration,
+    ) -> Result<control::SetProxyConfigurationResponse, Misbehavior> {
         let configuration = message.proxy_configuration;
         *self.proxy_configuration.borrow_mut() = ProxyConfiguration {
             http_proxy: configuration.http_proxy.map(to_proxy),
             https_proxy: configuration.https_proxy.map(to_proxy),
             no_proxy: configuration.no_proxy.into_iter().map(|entry| entry.0).collect(),
         };
-        Ok(())
+        Ok(control::SetProxyConfigurationResponse)
     }
 
     fn set_dns_server(&mut self, server: control::SetDnsServer) -> Result<(), Misbehavior> {

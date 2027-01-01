@@ -324,7 +324,7 @@ unsafe extern "C" fn listen_for_phone(_: WaitId) -> bool {
     true
 }
 
-unsafe extern "C" fn open_tunnel(_: WaitId, _: FfiBytes, _: FfiBytes) -> bool {
+unsafe extern "C" fn open_tunnel(_: RequestId, _: WaitId, _: FfiBytes, _: FfiBytes) -> bool {
     false
 }
 

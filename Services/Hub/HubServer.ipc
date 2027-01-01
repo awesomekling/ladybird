@@ -120,6 +120,7 @@ struct Hub::TabToDuplicate {
 // What it takes to make a view, which the UI asks for when the user opens a tab.
 struct Hub::NewViewRequest {
     WebView::IsPrivate is_private;
+    Optional<String> proxy;
     double device_pixel_ratio;
     double maximum_frames_per_second;
     Optional<u64> display_id;
@@ -324,6 +325,7 @@ endpoint HubServer
     view_open_url_in_new_tab(u64 view_id, URL::URL url, Web::HTML::ActivateTab activate_tab) =|
     view_open_url_in_new_window(u64 view_id, URL::URL url, WebView::IsPrivate is_private) =|
     view_set_next_history_visit_transition(u64 view_id, WebView::HistoryVisitTransition transition) =|
+    view_set_proxy(u64 view_id, Optional<String> proxy) =|
     view_reload(u64 view_id, WebView::BypassCache bypass_cache) =|
     view_run_command_for_document(u64 view_id, Web::HTML::CrossProcessId document_id, WebView::DocumentCommand command) =|
     view_stop_loading(u64 view_id) =|

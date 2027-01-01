@@ -68,7 +68,8 @@ endpoint RequestServerControl
     // server: "udp://HOST:PORT", "tls://HOST:PORT" or "https://HOST:PORT/PATH", or empty if no transport worked.
     detect_dns_server(ByteString host, u16 port) => async (ByteString server)
 
-    set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration) =|
+    // Synchronous so that no request that is made afterwards goes out past the proxy.
+    set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration) => ()
 
     // Synchronous so the exception applies before the UI process reloads.
     trust_certificate(ByteString host, u16 port, ByteString fingerprint, Requests::CertificateError errors, ByteString error_details) => ()

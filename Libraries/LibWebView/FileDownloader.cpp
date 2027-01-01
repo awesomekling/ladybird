@@ -231,6 +231,13 @@ u64 FileDownloader::download_file(DownloadSource const& source, URL::URL const& 
 
 u64 FileDownloader::adopt_download(BrowsingSession& session, URL::URL const& url, LexicalPath destination, Optional<u64> total_size, DownloadRequestContext request_context, int request_server_client_id, u64 request_server_request_id, int owner_client_id, RefPtr<Requests::RequestClient> owner, MayIssueOwnRequests may_issue_own_requests, Optional<RequestCredentials> retry_credentials, ResponseFinished on_response_finished, MayReplaceDestination may_replace_destination)
 {
+    // NB: Requests of the download's own would not go through the proxy of the tab that started it. Nothing tells whether
+    //     there is one once the RequestServer is gone.
+    auto request_server = RequestServerManager::the().instance_for_client(owner_client_id);
+    if (!request_server || request_server->proxy().has_value()) {
+        may_issue_own_requests = MayIssueOwnRequests::No;
+        retry_credentials = {};
+    }
     auto credentials = retry_credentials.map([](auto credentials) { return static_cast<FFI::DownloadCredentials>(credentials); });
     FFI::FfiNewDownload new_download {};
     new_download.total_size = to_nullable(total_size);
@@ -242,7 +249,7 @@ u64 FileDownloader::adopt_download(BrowsingSession& session, URL::URL const& url
     if (auto download = this->download(id); download.has_value() && download->status == DownloadStatus::InProgress) {
         // The response lives in the RequestServer of its owner.
         RefPtr<Requests::Request> request;
-        if (auto request_server = RequestServerManager::the().instance_for_client(owner_client_id); request_server && request_server->session() == &session)
+        if (request_server && request_server->session() == &session)
             request = request_server->ui_client().adopt_request(request_server_client_id, request_server_request_id, Requests::RequestClient::TransferLease::No, owner_client_id);
         if (!request) {
             fail_download(id, "Unable to adopt request to download file"_string);

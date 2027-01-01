@@ -270,7 +270,7 @@ impl Phone {
                 show(PhonePromptState::Connecting);
                 if !self
                     .host
-                    .open_tunnel(self.wait, session.tunnel_url(), TUNNEL_SUBPROTOCOL)
+                    .open_tunnel(self.request, self.wait, session.tunnel_url(), TUNNEL_SUBPROTOCOL)
                 {
                     return Some(Err(SecurityKeyError::Failed));
                 }

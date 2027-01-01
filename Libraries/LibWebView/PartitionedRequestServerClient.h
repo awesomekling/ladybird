@@ -24,7 +24,7 @@ WEBVIEW_API Optional<HTTP::NetworkIsolationKey> first_party_network_isolation_ke
 // A RequestServer client bound to the sites of one network partition key, or to none.
 class WEBVIEW_API PartitionedRequestServerClient : public RefCounted<PartitionedRequestServerClient> {
 public:
-    static ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> connect(BrowsingSession&, Optional<NavigationRequestSites>, Optional<u64> performance_owner, Optional<NavigationFrame> = {});
+    static ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> connect(BrowsingSession&, Optional<HTTP::Proxy> const&, Optional<NavigationRequestSites>, Optional<u64> performance_owner, Optional<NavigationFrame> = {});
     static NonnullRefPtr<PartitionedRequestServerClient> create_for_testing(NonnullRefPtr<Requests::RequestClient>, int client_id, Optional<NavigationRequestSites>);
 
     Requests::RequestClient& client() { return *m_client; }

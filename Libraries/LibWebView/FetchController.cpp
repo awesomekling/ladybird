@@ -135,11 +135,11 @@ NonnullRefPtr<NetworkLoader> NetworkLoader::create(ClientProvider client_provide
     return adopt_ref(*new NetworkLoader(move(client_provider), content_blocking, may_read_local_file));
 }
 
-NonnullRefPtr<NetworkLoader> NetworkLoader::create(BrowsingSession& session, ViewImplementation const* view, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client)
+NonnullRefPtr<NetworkLoader> NetworkLoader::create(BrowsingSession& session, Optional<HTTP::Proxy> proxy, ViewImplementation const* view, MayReadLocalFile may_read_local_file, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client)
 {
     auto content_blocking = Application::the().content_blocking_enabled() ? ContentBlocking::Enabled : ContentBlocking::Disabled;
     auto performance_owner = view ? view->owner_view_id().value_or(view->view_id()) : Optional<u64> {};
-    auto network_loader = create(client_provider_for(session, performance_owner, move(frame), move(previous_client)), content_blocking, may_read_local_file);
+    auto network_loader = create(client_provider_for(session, move(proxy), performance_owner, move(frame), move(previous_client)), content_blocking, may_read_local_file);
     if (Application::web_content_options().proxy_autoconfig_url.has_value())
         network_loader->set_uses_proxy_autoconfig();
     if (view && view->disk_cache_enabled_for_navigations_for_testing())
@@ -165,19 +165,19 @@ NetworkLoader::NetworkLoader(ClientProvider client_provider, ContentBlocking con
 {
 }
 
-NetworkLoader::ClientProvider NetworkLoader::client_provider_for(BrowsingSession& session, Optional<u64> performance_owner, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client)
+NetworkLoader::ClientProvider NetworkLoader::client_provider_for(BrowsingSession& session, Optional<HTTP::Proxy> proxy, Optional<u64> performance_owner, Optional<NavigationFrame> frame, RefPtr<PartitionedRequestServerClient> previous_client)
 {
-    return [weak_session = session.make_weak_ptr(), performance_owner, frame, previous_client = move(previous_client)](Optional<NavigationRequestSites> const& sites) -> ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> {
+    return [weak_session = session.make_weak_ptr(), proxy = move(proxy), performance_owner, frame, previous_client = move(previous_client)](Optional<NavigationRequestSites> const& sites) -> ErrorOr<NonnullRefPtr<PartitionedRequestServerClient>> {
         auto session = weak_session.strong_ref();
         if (!session)
             return Error::from_string_literal("The browsing session has ended");
         if (previous_client && sites.has_value() && previous_client->sites() == sites && previous_client->client().is_open()) {
             auto id = previous_client->client_id();
             auto instance = RequestServerManager::the().instance_for_client(id);
-            if (instance && instance->session() == session.ptr() && instance->navigation_client_matches(id, performance_owner, frame))
+            if (instance && instance->session() == session.ptr() && instance->proxy() == proxy && instance->navigation_client_matches(id, performance_owner, frame))
                 return NonnullRefPtr { *previous_client };
         }
-        return PartitionedRequestServerClient::connect(*session, sites, performance_owner, frame);
+        return PartitionedRequestServerClient::connect(*session, proxy, sites, performance_owner, frame);
     };
 }
 

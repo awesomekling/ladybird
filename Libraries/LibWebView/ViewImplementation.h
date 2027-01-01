@@ -97,6 +97,7 @@
 #include <LibWebView/SpellChecker.h>
 #include <LibWebView/TabIndicators.h>
 #include <LibWebView/TabPerformanceStats.h>
+#include <LibWebView/TabProxy.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebDriverSessionConfig.h>
@@ -200,6 +201,15 @@ public:
 
     IsPrivate is_private() const { return m_is_private; }
     BrowsingSession& session() const { return *m_session; }
+
+    // The proxy that everything in the tab goes through, or null if nothing does.
+    TabProxy const* tab_proxy() const { return m_tab_proxy; }
+    // Loads the page again through the proxy with the name, or without one, once the proxy is connected.
+    void set_proxy(Optional<String> name);
+    void tab_proxy_did_connect(Badge<TabProxy>);
+    void tab_proxy_did_fail(Badge<TabProxy>, String const& message);
+    // Whether the page that the tab shows does not go through its proxy yet.
+    bool is_proxy_pending() const;
 
     // Asks the user, unless an identical prompt is already up, in which case its answer goes to every request for it.
     void request_permission_prompt(PermissionPromptRequest, PermissionPromptCallback);
@@ -1083,7 +1093,7 @@ protected:
     void update_compositor_display_metadata(WebContentPage&);
 
     // NB: The session is that of the page that the view opens for. Without one, it is the current one.
-    explicit ViewImplementation(IsPrivate = IsPrivate::No, RefPtr<BrowsingSession> = {});
+    explicit ViewImplementation(IsPrivate = IsPrivate::No, RefPtr<TabProxy> = {}, RefPtr<BrowsingSession> = {});
 
     void set_owner_view(ViewImplementation& owner_view);
 
@@ -1237,6 +1247,12 @@ protected:
 
     IsPrivate m_is_private { IsPrivate::No };
     NonnullRefPtr<BrowsingSession> m_session;
+
+    void use_tab_proxy(RefPtr<TabProxy>);
+    RefPtr<TabProxy> m_tab_proxy;
+    // Set while the user waits for the proxy that they chose.
+    bool m_loads_page_once_proxy_connects { false };
+    void reload_for_proxy_change();
 
     // A load the browser's UI carries out, for the user or for a page. While it is the ongoing navigation, a crash of the
     // tab's process is taken for a failure to load its URL. The page in the tab can keep the load from completing, so if

@@ -80,6 +80,7 @@ WorkerAgentManager::StartedWorkerAgent WorkerAgentManager::start_worker_agent(We
     //          2. Break.
     SharedWorkerKey key {
         .session_id = owner_client.session().id(),
+        .proxy = owner_client.proxy(),
         .storage_key = move(outside_storage_key),
         .url = request.url,
         .name = Utf16String::from_utf8(request.name),
@@ -169,7 +170,7 @@ WorkerAgentManager::StartedWorkerAgent WorkerAgentManager::start_worker_agent(We
     auto client_or_error = [&]() -> ErrorOr<NonnullRefPtr<WebWorkerClient>> {
         auto channel = TRY((IPC::create_channel<WebWorkerClientEndpoint, WebWorkerServerEndpoint>()));
         if (host_has_only_this_worker)
-            host = TRY(Application::the().launch_web_content_process_without_page(owner_client.session()));
+            host = TRY(Application::the().launch_web_content_process_without_page(owner_client.session(), owner_client.proxy()));
         worker_end = move(channel.second);
         return create_worker_client(channel.first, agent_id, request.agent_type, *host, [&](RequestServerSiteBindings& bindings) {
             bindings.bind_sites_of(owner_client.request_server_site_bindings());
@@ -287,7 +288,7 @@ ErrorOr<NonnullRefPtr<WebWorkerClient>> WorkerAgentManager::create_worker_client
     bind_sites(client->request_server_site_bindings());
 
     // The worker's requests go through the RequestServers of the sites it is bound to.
-    TRY(client->request_server_site_bindings().connect(session));
+    TRY(client->request_server_site_bindings().connect(session, host.proxy()));
     client->async_set_site_compatibility_data(Application::the().site_compatibility_data());
     client->async_set_permission_snapshot(session.permission_manager->snapshot_for({}));
     // The User-Agent string, the navigator compatibility mode, and the preferred languages live in this process.
@@ -620,7 +621,7 @@ ErrorOr<WorkerAgentManager::ServiceWorkerAgent> WorkerAgentManager::start_servic
 
     auto agent_id = ++m_next_agent_id;
     auto channel = TRY((IPC::create_channel<WebWorkerClientEndpoint, WebWorkerServerEndpoint>()));
-    auto host = TRY(Application::the().launch_web_content_process_without_page(session));
+    auto host = TRY(Application::the().launch_web_content_process_without_page(session, {}));
 
     auto client_or_error = create_worker_client(channel.first, agent_id, Web::HTML::AgentType::ServiceWorker, *host, [&](RequestServerSiteBindings& bindings) {
         bindings.bind_sites_of_service_worker(origin, *top_level_origin, has_cross_site_ancestor);

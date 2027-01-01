@@ -18,6 +18,7 @@
 #include <AK/Vector.h>
 #include <AK/Windows.h>
 #include <LibCore/Process.h>
+#include <LibCore/RustProcessState.h>
 #include <LibCore/System.h>
 
 namespace Core {
@@ -493,4 +494,10 @@ ErrorOr<Optional<Process::TerminationStatus>> Process::poll_for_termination() co
     return wait_for_child(m_handle.native(), 0);
 }
 
+}
+
+void ladybird_core_process_end_with_this_process(void* child)
+{
+    if (auto* job = Core::job_that_ends_with_this_process())
+        (void)AssignProcessToJobObject(job, child);
 }
