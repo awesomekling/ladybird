@@ -9,23 +9,6 @@
 
 namespace Web::WebRTC {
 
-// What a transform can't change about a frame, as Bindings/Rust/src/web_rtc/rtc_encoded_video_frame.rs has it.
-struct RTCEncodedVideoFrameVideo {
-    u8 codec { 0 };
-    bool is_key_frame { false };
-    u64 frame_id { 0 };
-    u64 sender_pipeline { 0 };
-    u64 receiver_id { 0 };
-};
-
-// What a frame carries besides its data, as Bindings/Rust/src/web_rtc/rtc_encoded_video_frame.rs has it.
-struct RTCEncodedVideoFramePacket {
-    u32 ssrc { 0 };
-    u8 payload_type { 0 };
-    u32 rtp_timestamp { 0 };
-    RTCEncodedVideoFrameVideo video;
-};
-
 extern "C" {
 // Defined in Bindings/Rust/src/web_rtc/rtc_encoded_video_frame.rs.
 bool web_rust_rtc_encoded_video_frame_enqueue(RTCRtpScriptTransformer*, ReadonlyBytes payload, RTCEncodedVideoFramePacket const*, size_t mime_type);
@@ -46,22 +29,45 @@ static Utf16String mime_type_of(Media::CodecID codec)
     }
 }
 
-bool RTCEncodedVideoFrame::enqueue_encoded_frame(RTCRtpScriptTransformer& transformer, EncodedFrame const& encoded_frame)
+RTCEncodedVideoFramePacket RTCEncodedVideoFramePacket::from(EncodedFrame const& frame)
 {
-    auto const& video = encoded_frame.video.value();
-    auto mime_type = mime_type_of(video.codec);
-    RTCEncodedVideoFramePacket packet {
-        .ssrc = encoded_frame.ssrc,
-        .payload_type = encoded_frame.payload_type,
-        .rtp_timestamp = encoded_frame.rtp_timestamp,
+    auto const& video = frame.video.value();
+    return {
+        .ssrc = frame.ssrc,
+        .payload_type = frame.payload_type,
+        .rtp_timestamp = frame.rtp_timestamp,
         .video = {
-            .codec = to_underlying(video.codec),
+            .codec = video.codec,
             .is_key_frame = video.is_key_frame,
             .frame_id = video.frame_id,
             .sender_pipeline = video.sender_pipeline,
             .receiver_id = video.receiver_id,
         },
     };
+}
+
+ErrorOr<EncodedFrame> RTCEncodedVideoFramePacket::to_encoded_frame(ReadonlyBytes data) const
+{
+    return EncodedFrame {
+        .payload = TRY(ByteBuffer::copy(data)),
+        .ssrc = ssrc,
+        .payload_type = payload_type,
+        .rtp_timestamp = rtp_timestamp,
+        .sequence_number = 0,
+        .video = EncodedFrame::Video {
+            .codec = video.codec,
+            .is_key_frame = video.is_key_frame,
+            .frame_id = video.frame_id,
+            .sender_pipeline = video.sender_pipeline,
+            .receiver_id = video.receiver_id,
+        },
+    };
+}
+
+bool RTCEncodedVideoFrame::enqueue_encoded_frame(RTCRtpScriptTransformer& transformer, EncodedFrame const& encoded_frame)
+{
+    auto packet = RTCEncodedVideoFramePacket::from(encoded_frame);
+    auto mime_type = mime_type_of(packet.video.codec);
     return web_rust_rtc_encoded_video_frame_enqueue(&transformer, encoded_frame.payload.bytes(), &packet, mime_type.raw_identity());
 }
 
@@ -70,20 +76,7 @@ ErrorOr<EncodedFrame> RTCEncodedVideoFrame::to_encoded_frame() const
     RTCEncodedVideoFramePacket packet {};
     ReadonlyBytes data;
     web_rust_rtc_encoded_video_frame_packet(this, &packet, &data);
-    return EncodedFrame {
-        .payload = TRY(ByteBuffer::copy(data)),
-        .ssrc = packet.ssrc,
-        .payload_type = packet.payload_type,
-        .rtp_timestamp = packet.rtp_timestamp,
-        .sequence_number = 0,
-        .video = EncodedFrame::Video {
-            .codec = static_cast<Media::CodecID>(packet.video.codec),
-            .is_key_frame = packet.video.is_key_frame,
-            .frame_id = packet.video.frame_id,
-            .sender_pipeline = packet.video.sender_pipeline,
-            .receiver_id = packet.video.receiver_id,
-        },
-    };
+    return packet.to_encoded_frame(data);
 }
 
 }

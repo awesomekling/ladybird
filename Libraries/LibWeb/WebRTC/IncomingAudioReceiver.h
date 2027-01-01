@@ -26,7 +26,8 @@ class IncomingAudioReceiver final : public TransformedAudioSink {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    static NonnullRefPtr<IncomingAudioReceiver> create(RTCRtpReceiver const&);
+    // Takes over a reference to the log.
+    static NonnullRefPtr<IncomingAudioReceiver> create(MediaCapture::TrackMedia&, RustFrameSourceLog const*);
     virtual ~IncomingAudioReceiver() override;
 
     // A receiver can be given another source to receive before the one it had is over. Packets of a source that was
@@ -37,7 +38,7 @@ public:
     void receive_packet(u64 source_id, EncodedFrame, ReadonlySpan<u32> csrcs, Optional<u8> audio_level, ReadonlyBytes csrc_levels);
 
 private:
-    explicit IncomingAudioReceiver(RTCRtpReceiver const&);
+    IncomingAudioReceiver(MediaCapture::TrackMedia&, RustFrameSourceLog const*);
 
     virtual void deliver_transformed_frame(EncodedFrame const&) override;
 

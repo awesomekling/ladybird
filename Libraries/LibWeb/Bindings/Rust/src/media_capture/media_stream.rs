@@ -19,7 +19,7 @@ use super::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
 use super::media_stream_track_event::MediaStreamTrackEvent;
 use crate::bindings::WebIdlResult;
 use crate::bindings::event_target::CppEventTarget;
-use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::event::EventInit;
 use crate::html::media_stream_playback::MediaStreamPlayback;
@@ -274,18 +274,4 @@ impl MediaStream {
             .borrow_mut()
             .retain(|existing| existing.strong_count() != 0 && !core::ptr::eq(existing.as_ptr(), observer));
     }
-}
-
-/// A new MediaStream without tracks, with a newly generated ID.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_create() -> *mut c_void {
-    cell_into_abi(MediaStream::create(Vm::of_this_thread()))
-}
-
-/// Runs the steps of addTrack() with the track.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_add_track(stream: &InterfaceCell, track: &InterfaceCell) {
-    stream
-        .implementation::<MediaStream>()
-        .add_track_steps(Vm::of_this_thread(), AnyMediaStreamTrack::from_abi(track));
 }

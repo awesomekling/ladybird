@@ -52,11 +52,6 @@ Client::~Client()
     RustFFI::media_client_release(m_client);
 }
 
-u64 Client::generation() const
-{
-    return RustFFI::media_client_generation(m_client);
-}
-
 bool Client::did_server_start() const
 {
     return RustFFI::media_client_did_server_start(m_client);
@@ -65,18 +60,6 @@ bool Client::did_server_start() const
 void Client::shutdown()
 {
     RustFFI::media_client_shutdown(m_client);
-}
-
-Optional<Vector<DemuxedVideoFrame>> Client::demux_video_frames(ReadonlyBytes media)
-{
-    Vector<DemuxedVideoFrame> frames;
-    auto demuxed = RustFFI::media_client_demux_video_frames(m_client, media, &frames, [](void* frames, u8 codec_id, bool is_keyframe, AK::SharedMemoryCodec<AK::Duration>::Representation duration, ReadonlyBytes data) {
-        auto decoded_duration = AK::SharedMemoryCodec<AK::Duration>::decode(duration).value_or(AK::Duration::zero());
-        static_cast<Vector<DemuxedVideoFrame>*>(frames)->append(DemuxedVideoFrame { static_cast<Media::CodecID>(codec_id), is_keyframe, decoded_duration, MUST(FixedArray<u8>::create(data)) });
-    });
-    if (!demuxed)
-        return {};
-    return frames;
 }
 
 }

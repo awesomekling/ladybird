@@ -24,12 +24,7 @@ RustHelperConnection const* web_rust_rtc_acquire_existing_helper();
 
 // Defined in Bindings/Rust/src/web_rtc/helper_connection.rs.
 void web_rust_rtc_helper_release(RustHelperConnection const*);
-void web_rust_rtc_helper_add_audio_track(RustHelperConnection const*, u64 pc_id, u64 sender_id);
-void web_rust_rtc_helper_add_video_track(RustHelperConnection const*, u64 pc_id, u64 sender_id, ReadonlySpan<ReadonlyBytes> sendable_codecs);
-void web_rust_rtc_helper_remove_track(RustHelperConnection const*, u64 pc_id, u64 sender_id);
 void web_rust_rtc_helper_send_encoded_audio_frame(RustHelperConnection const*, u64 sender_id, u32 duration_micros, ReadonlyBytes payload);
-void web_rust_rtc_helper_send_encoded_video_frame(RustHelperConnection const*, u64 sender_id, u32 duration_micros, ReadonlyBytes payload);
-void web_rust_rtc_helper_request_key_frame(RustHelperConnection const*, u64 pc_id, u64 receiver_id);
 void web_rust_rtc_answer_host_lookup(RustHostLookupReply*, ReadonlySpan<ReadonlyBytes> addresses);
 void web_rust_rtc_abandon_host_lookup(RustHostLookupReply*);
 
@@ -60,38 +55,9 @@ HelperConnection::~HelperConnection()
         web_rust_rtc_helper_release(m_connection);
 }
 
-void HelperConnection::add_audio_track(u64 pc_id, u64 sender_id) const
-{
-    web_rust_rtc_helper_add_audio_track(m_connection, pc_id, sender_id);
-}
-
-void HelperConnection::add_video_track(u64 pc_id, u64 sender_id, ReadonlySpan<StringView> sendable_codecs) const
-{
-    Vector<ReadonlyBytes> codecs;
-    codecs.ensure_capacity(sendable_codecs.size());
-    for (auto codec : sendable_codecs)
-        codecs.unchecked_append(codec.bytes());
-    web_rust_rtc_helper_add_video_track(m_connection, pc_id, sender_id, codecs);
-}
-
-void HelperConnection::remove_track(u64 pc_id, u64 sender_id) const
-{
-    web_rust_rtc_helper_remove_track(m_connection, pc_id, sender_id);
-}
-
 void HelperConnection::send_encoded_audio_frame(u64 sender_id, u32 duration_micros, ReadonlyBytes payload) const
 {
     web_rust_rtc_helper_send_encoded_audio_frame(m_connection, sender_id, duration_micros, payload);
-}
-
-void HelperConnection::send_encoded_video_frame(u64 sender_id, u32 duration_micros, ReadonlyBytes payload) const
-{
-    web_rust_rtc_helper_send_encoded_video_frame(m_connection, sender_id, duration_micros, payload);
-}
-
-void HelperConnection::request_key_frame(u64 pc_id, u64 receiver_id) const
-{
-    web_rust_rtc_helper_request_key_frame(m_connection, pc_id, receiver_id);
 }
 
 bool web_rtc_launch_helper(LadybirdIPCTransportHandle ffi_client)

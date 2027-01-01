@@ -11,6 +11,7 @@ use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use ak::Utf16String;
 use ak::base64;
@@ -25,7 +26,8 @@ use libgfx_rust::{IntRect, IntSize};
 use libjs_rust::api::{ThrowCompletionOr, Trace, Value, Vm};
 use libweb_rust::compositor::connection::CompositorConnection;
 use libweb_rust::dom::bindings::{
-    self as dom_bindings, CanvasContextMode, CanvasPresentation, OnMainThread, ReflectedAttribute, ShownCanvas,
+    self as dom_bindings, CanvasCapture, CanvasContextMode, CanvasPresentation, OnMainThread, ReflectedAttribute,
+    ShownCanvas,
 };
 use libweb_rust::dom::cssom_view::has_layout_box;
 use libweb_rust::dom::node::NodeCell;
@@ -50,7 +52,9 @@ use crate::html::image_bitmap_rendering_context::ImageBitmapRenderingContext;
 use crate::html::image_bitmap_rendering_context_settings::ImageBitmapRenderingContextSettings;
 use crate::html::offscreen_canvas::{OffscreenCanvas, PlaceholderToken, serialize_bitmap};
 use crate::html::predefined_color_space::PredefinedColorSpace;
+use crate::media_capture::canvas_capture_media_stream_track::CanvasCaptureMediaStreamTrack;
 use crate::media_capture::media_stream::MediaStream;
+use crate::media_capture::media_stream_track::AnyMediaStreamTrack;
 use crate::web_gl::exports::create_context;
 use crate::web_gl::state::{ContextRef, ContextState as WebGLContext, WebGLVersion};
 use crate::web_gl::web_gl_rendering_context::WebGLRenderingContext;
@@ -69,14 +73,6 @@ unsafe extern "C" {
         cell: *mut c_void,
         steps: unsafe extern "C" fn(*mut c_void),
     );
-
-    /// The MediaStream of a new capture of the canvas element at the frame request rate, if it has one, or null if
-    /// the bitmap of the canvas element is not origin-clean.
-    fn web_html_canvas_element_capture_stream(
-        canvas: *mut c_void,
-        has_frame_request_rate: bool,
-        frame_request_rate: f64,
-    ) -> *mut c_void;
 }
 
 thread_local! {
@@ -386,8 +382,30 @@ fn push_paint_facts(this: &DomNode) {
     dom_bindings::push_canvas_paint_facts(main_thread(), this.cell());
 }
 
+pub(crate) fn context_mode(this: &DomNode) -> CanvasContextMode {
+    context_of(this).0
+}
+
+/// The id of the canvas that the canvas element shows, and the connection to the Compositor that has it, which has been
+/// sent everything that was drawn to it.
+pub(crate) fn canvas_to_capture(this: &DomNode) -> Option<(&CompositorConnection, u64)> {
+    let context = context_of(this).1;
+    if let Some(RenderingContext::CanvasRenderingContext2D(context)) = &context {
+        context.ensure_backing_storage();
+    }
+    let canvas_id = shown_canvas_id(this)?;
+    // A replacement Compositor can give the same id to a different canvas before this context is restored.
+    let connection =
+        compositor_connection(this).filter(|connection| presentation(this.cell()).is_behind(connection))?;
+    match context.as_ref().and_then(RenderingContext::webgl_state) {
+        Some(state) => state.proxy.flush_commands(),
+        None => Canvas::Element(NonNull::from(this.cell()).cast()).flush_2d_stream(),
+    }
+    Some((connection, canvas_id))
+}
+
 /// The connection of the page of the canvas element to the Compositor, if it has one.
-fn compositor_connection(this: &DomNode) -> Option<&CompositorConnection> {
+pub(crate) fn compositor_connection(this: &DomNode) -> Option<&CompositorConnection> {
     // SAFETY: The node is a live canvas element, whose page keeps its connection while this runs on the main thread.
     unsafe { web_html_canvas_element_compositor_connection(this.as_ptr()).as_ref() }
 }
@@ -408,7 +426,7 @@ pub(crate) fn did_create_backing_storage(canvas: &NodeCell) {
 /// canvas, so that another draw of its context has nobody to tell.
 pub(crate) fn next_frame_presents_content(canvas: &NodeCell) -> bool {
     let presentation = presentation(canvas);
-    presentation.has_unpresented_content.get() && !presentation.has_capture_sources()
+    presentation.has_unpresented_content.get() && !presentation.has_captures()
 }
 
 /// Presents what the canvas element drew since it was presented last.
@@ -485,19 +503,6 @@ pub extern "C" fn web_html_canvas_element_bitmap_size(canvas: &NodeCell, out_siz
     *out_size = bitmap_size(&element_from(canvas));
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_html_canvas_element_is_origin_clean(canvas: &NodeCell) -> bool {
-    is_origin_clean(&element_from(canvas))
-}
-
-/// A copy of the bitmap of the canvas element in the color space of its context, in a Gfx::DecodedImageFrame allocated
-/// with new that the caller takes over, or null if it has no pixels.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_html_canvas_element_frame(canvas: &NodeCell) -> *mut c_void {
-    frame(&element_from(canvas), ReadIn::ColorSpaceOfContext)
-        .map_or(core::ptr::null_mut(), |frame| frame.hand_over_copy())
-}
-
 /// The id of the canvas in the Compositor that the canvas element shows, if it shows one.
 fn shown_canvas_id(this: &DomNode) -> Option<u64> {
     match context_of(this).0 {
@@ -557,24 +562,6 @@ pub extern "C" fn web_html_canvas_element_prepare_for_compositing(canvas: &NodeC
 #[unsafe(no_mangle)]
 pub extern "C" fn web_html_canvas_element_present(canvas: &NodeCell) {
     present(&element_from(canvas));
-}
-
-/// Sends what the WebGL context of the canvas element drew to the Compositor. Returns whether it has one.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_html_canvas_element_flush_webgl_commands(canvas: &NodeCell) -> bool {
-    let context = context_of(&element_from(canvas)).1;
-    let state = context.as_ref().and_then(RenderingContext::webgl_state);
-    if let Some(state) = state {
-        state.proxy.flush_commands();
-    }
-    state.is_some()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_html_canvas_element_ensure_backing_storage(canvas: &NodeCell) {
-    if let Some(context) = context_2d(&element_from(canvas)) {
-        context.ensure_backing_storage();
-    }
 }
 
 /// Gives up the canvas of the canvas element in the Compositor, as nothing reaches the element anymore.
@@ -653,7 +640,7 @@ pub(crate) fn set_height(this: &DomNode, cx: &BrandedCallContext<'_>, value: u32
 /// https://w3c.github.io/mediacapture-fromelement/#dom-htmlcanvaselement-capturestream
 pub(crate) fn capture_stream(
     this: &DomNode,
-    _: &BrandedCallContext<'_>,
+    cx: &BrandedCallContext<'_>,
     frame_request_rate: Option<f64>,
 ) -> WebIdlResult<Ref<MediaStream>> {
     // This method throws a NotSupportedError if frameRequestRate is negative.
@@ -662,20 +649,22 @@ pub(crate) fn capture_stream(
     }
 
     // This method throws a SecurityError exception if the canvas is not origin-clean.
-    // SAFETY: The node is a live canvas element.
-    let stream = unsafe {
-        web_html_canvas_element_capture_stream(
-            this.as_ptr(),
-            frame_request_rate.is_some(),
-            frame_request_rate.unwrap_or_default(),
-        )
-    };
-    if stream.is_null() {
+    if !is_origin_clean(this) {
         return Err(Exception::dom("SecurityError", "Canvas is not origin-clean"));
     }
 
-    // SAFETY: LibWeb returns the live cell of a MediaStream.
-    Ok(unsafe { cell_from_abi(stream) })
+    // The resulting media stream has a single video CanvasCaptureMediaStreamTrack that matches the dimensions of
+    // the canvas element.
+    let vm = cx.vm();
+    let track = CanvasCaptureMediaStreamTrack::capture(vm, *this, frame_request_rate);
+    let capture = Rc::clone(track.capture_source());
+    presentation(this.cell()).add_capture(Rc::clone(&capture) as Rc<dyn CanvasCapture>);
+    let stream = MediaStream::create(vm);
+    stream.add_track_steps(vm, AnyMediaStreamTrack::CanvasCaptureMediaStreamTrack(track));
+
+    // A new frame is captured when the stream is created, so that it shows the canvas as it is.
+    capture.request_frame();
+    Ok(stream)
 }
 
 /// https://html.spec.whatwg.org/multipage/canvas.html#dom-canvas-getcontext

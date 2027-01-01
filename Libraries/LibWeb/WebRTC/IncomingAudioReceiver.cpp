@@ -7,22 +7,27 @@
 #include <AK/Debug.h>
 #include <LibMediaCodecs/AudioBlock.h>
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
-#include <LibWeb/MediaCapture/MediaStreamTrack.h>
 #include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/WebRTC/IncomingAudioReceiver.h>
-#include <LibWeb/WebRTC/RTCRtpReceiver.h>
 
 namespace Web::WebRTC {
 
-NonnullRefPtr<IncomingAudioReceiver> IncomingAudioReceiver::create(RTCRtpReceiver const& receiver)
-{
-    return adopt_ref(*new IncomingAudioReceiver(receiver));
+extern "C" {
+// Called by Bindings/Rust/src/web_rtc/rtc_rtp_receiver.rs.
+IncomingAudioReceiver* web_rtc_rtp_receiver_create_incoming_audio(MediaCapture::TrackMedia*, RustFrameSourceLog const*);
+void web_rtc_rtp_receiver_release_incoming_audio(IncomingAudioReceiver*);
+void web_rtc_rtp_receiver_set_route_for_transform(IncomingAudioReceiver*, bool has_transform, RTCRtpScriptTransform*);
 }
 
-IncomingAudioReceiver::IncomingAudioReceiver(RTCRtpReceiver const& receiver)
+NonnullRefPtr<IncomingAudioReceiver> IncomingAudioReceiver::create(MediaCapture::TrackMedia& media, RustFrameSourceLog const* log)
+{
+    return adopt_ref(*new IncomingAudioReceiver(media, log));
+}
+
+IncomingAudioReceiver::IncomingAudioReceiver(MediaCapture::TrackMedia& media, RustFrameSourceLog const* log)
     : TransformedAudioSink(Direct {})
-    , m_track(receiver.track()->media().audio_fanout())
-    , m_source_log(FrameSourceLog::of(receiver))
+    , m_track(media.audio_fanout())
+    , m_source_log(log)
 {
 }
 
@@ -103,6 +108,21 @@ void IncomingAudioReceiver::decode_and_give_to_track(Source& source, EncodedFram
     dbgln_if(WEBRTC_DEBUG, "IncomingAudioReceiver: decoded audio ssrc={} frames={} spec={}", frame.ssrc, block.frame_count(), block.sample_specification());
     m_source_log.delivered_frame(frame.ssrc, frame.rtp_timestamp);
     m_track->deliver(m_interleaved_samples.data(), block.frame_count(), block.channel_count(), block.sample_specification().sample_rate(), captured_at);
+}
+
+IncomingAudioReceiver* web_rtc_rtp_receiver_create_incoming_audio(MediaCapture::TrackMedia* media, RustFrameSourceLog const* log)
+{
+    return &IncomingAudioReceiver::create(*media, log).leak_ref();
+}
+
+void web_rtc_rtp_receiver_release_incoming_audio(IncomingAudioReceiver* incoming_audio)
+{
+    incoming_audio->unref();
+}
+
+void web_rtc_rtp_receiver_set_route_for_transform(IncomingAudioReceiver* incoming_audio, bool has_transform, RTCRtpScriptTransform* script_transform)
+{
+    incoming_audio->set_route_for_transform(has_transform, script_transform);
 }
 
 }

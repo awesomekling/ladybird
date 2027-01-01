@@ -42,12 +42,7 @@ public:
 
     ~HelperConnection();
 
-    void add_audio_track(u64 pc_id, u64 sender_id) const;
-    void add_video_track(u64 pc_id, u64 sender_id, ReadonlySpan<StringView> sendable_codecs) const;
-    void remove_track(u64 pc_id, u64 sender_id) const;
     void send_encoded_audio_frame(u64 sender_id, u32 duration_micros, ReadonlyBytes payload) const;
-    void send_encoded_video_frame(u64 sender_id, u32 duration_micros, ReadonlyBytes payload) const;
-    void request_key_frame(u64 pc_id, u64 receiver_id) const;
 
 private:
     explicit HelperConnection(RustHelperConnection const* connection_with_one_reference)

@@ -22,8 +22,8 @@ use super::audio_context::AudioContext;
 use super::audio_node::{AnyAudioNode, AudioNode, AudioNodeDefaultOptions, AudioNodeOptions, ChannelCountMode};
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::WebIdlResult;
-use crate::bindings::cpp_cell::{CppCell, WeakCppCell};
-use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
+use crate::bindings::cpp_cell::WeakCppCell;
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::media_capture::media_stream::MediaStream;
 use crate::media_capture::media_stream_constraints::MediaTrackSettings;
@@ -63,7 +63,7 @@ impl Wrappable for MediaStreamAudioDestinationNode {
 
 unsafe extern "C" {
     fn web_media_capture_deliver_audio_frames(
-        track: *mut c_void,
+        media: *mut c_void,
         interleaved_samples: ak::Span<'_, f32>,
         channel_count: u8,
         sample_rate: u32,
@@ -75,7 +75,7 @@ unsafe extern "C" {
 struct TrackFeeder {
     // The feeder holds the track weakly, as the node keeps the track alive: a root would keep alive all that the
     // track's listeners reach, which can be the node, whose finalizer drops the feeder.
-    track: WeakCppCell,
+    track_media: WeakCppCell,
     sample_rate: u32,
     chunk: RefCell<Vec<f32>>,
     next_captured_at: Cell<Option<MonotonicTime>>,
@@ -83,7 +83,7 @@ struct TrackFeeder {
 
 impl MediaStreamDestinationClient for TrackFeeder {
     fn drain(&self, ring: &AudioFrameRing) {
-        let Some(track) = self.track.get() else {
+        let Some(track_media) = self.track_media.get() else {
             return;
         };
         let duration_of = |frame_count: usize| Duration::from_time_units(frame_count as i64, 1, self.sample_rate);
@@ -112,10 +112,10 @@ impl MediaStreamDestinationClient for TrackFeeder {
             if frame_count == 0 {
                 break;
             }
-            // SAFETY: The track is a live MediaStreamTrack.
+            // SAFETY: The media is live.
             unsafe {
                 web_media_capture_deliver_audio_frames(
-                    track.as_ptr(),
+                    track_media.as_ptr(),
                     ak::Span::new(&chunk[..frame_count * channel_count]),
                     channel_count as u8,
                     self.sample_rate,
@@ -174,11 +174,9 @@ impl MediaStreamAudioDestinationNode {
             channel_count: Some(node.node.channel_count_value()),
             ..Default::default()
         });
-        // SAFETY: The track is live.
-        let track = unsafe { CppCell::from_raw(cell_into_abi(track)) };
         let pipe = MediaStreamDestinationPipe::new(node.node.channel_count_value() as usize);
         pipe.set_client(Some(Rc::new(TrackFeeder {
-            track: WeakCppCell::new(cx.vm(), &track),
+            track_media: WeakCppCell::new(cx.vm(), track.media()),
             sample_rate,
             chunk: RefCell::new(Vec::new()),
             next_captured_at: Cell::new(None),

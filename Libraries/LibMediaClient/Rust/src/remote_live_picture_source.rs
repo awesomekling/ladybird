@@ -6,9 +6,9 @@
 
 use crate::client::Client;
 use crate::ipc_types::media_server::messages;
-use libipc_rust::ChannelEnd;
+use libipc_rust::{ChannelEnd, create_channel};
 use libmedia_rust::gfx::IntSize;
-use libmedia_rust::ipc_types::picture_feed_client;
+use libmedia_rust::ipc_types::picture_feed_server;
 use std::rc::Rc;
 
 pub struct RemoteLivePictureSource {
@@ -36,15 +36,19 @@ impl RemoteLivePictureSource {
         (self.on_connection_lost)();
     }
 
-    pub fn has_lost_connection(&self) -> bool {
-        !self.client.is_open()
+    /// Whether the server that the client is connected to has the source.
+    pub fn is_served_by(&self, client: &Rc<Client>) -> bool {
+        self.client.is_open() && Rc::ptr_eq(&self.client, client)
     }
 
-    pub fn set_feed(&self, pictures: ChannelEnd<{ picture_feed_client::ENDPOINT_MAGIC }>) {
+    /// Makes a channel, gives one end to the source, and returns the other for what makes the pictures.
+    pub fn create_feed(&self) -> std::io::Result<ChannelEnd<{ picture_feed_server::ENDPOINT_MAGIC }>> {
+        let (pictures, feed) = create_channel()?;
         self.client.post(messages::SetLivePictureSourceFeed {
             picture_source_id: self.id,
             pictures,
         });
+        Ok(feed)
     }
 
     pub fn add_black_picture(&self, size: IntSize) {

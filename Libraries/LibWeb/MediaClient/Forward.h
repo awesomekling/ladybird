@@ -13,7 +13,6 @@ namespace MediaClient {
 class Client;
 class DecoderError;
 class RemoteLiveAudioSource;
-class RemoteLivePictureSource;
 
 using DecoderErrorCategory = RustFFI::DecoderErrorCategory;
 

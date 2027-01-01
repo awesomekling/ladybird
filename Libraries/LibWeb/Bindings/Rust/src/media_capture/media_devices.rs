@@ -24,6 +24,7 @@ use libscreencapture_rust::ipc_types::{
 use libscreencapture_rust::stream::{OpenFailure, StreamConfiguration, SurfaceKind};
 use libweb_rust::crypto::crypto::generate_random_uuid;
 
+use super::camera_source::{CameraStream, camera_video_source};
 use super::display_capture_source::DisplayCaptureSource;
 use super::display_media_stream_options::{DisplayMediaStreamOptions, MonitorTypeSurfacesEnum};
 use super::media_device_info::{MediaDeviceInfo, MediaDeviceKind};
@@ -67,9 +68,9 @@ struct DeviceAbi {
 /// Camera::StreamRequest.
 #[repr(C)]
 #[derive(Clone, Copy, Trace)]
-struct StreamRequest {
-    width: u32,
-    height: u32,
+pub(super) struct StreamRequest {
+    pub(super) width: u32,
+    pub(super) height: u32,
     frame_rate: u32,
 }
 
@@ -115,9 +116,8 @@ unsafe extern "C" {
         platform_device_id: usize,
         request: &StreamRequest,
         opening: *mut c_void,
-        on_opened: unsafe extern "C" fn(*mut c_void, DeviceAccess, *mut c_void, StreamRequest),
+        on_opened: unsafe extern "C" fn(*mut c_void, DeviceAccess, Option<NonNull<c_void>>, StreamRequest),
     );
-    fn web_media_devices_set_camera_source(track_media: *mut c_void, source: *mut c_void);
 }
 
 #[derive(Clone, Copy, Default)]
@@ -624,12 +624,15 @@ unsafe extern "C" fn on_microphone_opened(opening: *mut c_void, access: DeviceAc
 unsafe extern "C" fn on_camera_opened(
     opening: *mut c_void,
     access: DeviceAccess,
-    source: *mut c_void,
+    stream: Option<NonNull<c_void>>,
     settings: StreamRequest,
 ) {
     // SAFETY: LibWeb kept the cell alive.
     let opening = unsafe { embedder_cell_from_abi::<CameraOpening>(opening) };
-    MediaDevices::finish_opening_camera(Vm::of_this_thread(), &opening, access, source, settings);
+    // SAFETY: LibWeb hands over a reference to the stream.
+    let stream = stream.map(|stream| unsafe { CameraStream::from_raw(stream) });
+    let camera = stream.ok_or(access);
+    MediaDevices::finish_opening_camera(Vm::of_this_thread(), &opening, camera, settings);
 }
 
 fn on_display_selected(selection: &DisplaySelection, outcome: DisplayCaptureOutcome) {
@@ -1846,8 +1849,7 @@ impl MediaDevices {
         //        candidates of type kind, reject p with a new DOMException object whose name attribute has the
         //        value "NotReadableError" and abort these steps. Otherwise, restart these sub steps with the
         //        updated finalSet.
-        // AD-HOC: The camera is opened through the source of the track it feeds, so the source is created
-        //         first, and the page sees a track of it only once access succeeds.
+        // AD-HOC: The track of the camera is created only once access succeeds.
         // FIXME: Restart these sub steps with the rest of finalSet when the camera fails.
         let opening = CAMERA_OPENING_CLASS.allocate(vm, |_| CameraOpening {
             media_devices: this,
@@ -1873,29 +1875,29 @@ impl MediaDevices {
     fn finish_opening_camera(
         vm: &Vm,
         opening: &CameraOpening,
-        access: DeviceAccess,
-        source: *mut c_void,
+        camera: Result<CameraStream, DeviceAccess>,
         settings: StreamRequest,
     ) {
         let this = opening.media_devices;
         let (promise, stream) = (opening.promise, opening.stream);
 
-        let failure = match access {
-            DeviceAccess::Granted => None,
-            // AD-HOC: The Browser refuses a capture only once the permission is gone, which is a failure of permission
-            //         rather than of the camera.
-            DeviceAccess::NotPermitted => Some(Exception::dom("NotAllowedError", "Permission denied")),
-            DeviceAccess::NotReadable | DeviceAccess::Failed => {
-                Some(Exception::dom("NotReadableError", "The camera could not be opened"))
+        let camera = match camera {
+            Ok(camera) => camera,
+            Err(access) => {
+                let exception = if access == DeviceAccess::NotPermitted {
+                    // AD-HOC: The Browser refuses a capture only once the permission is gone, which is a failure of
+                    //         permission rather than of the camera.
+                    Exception::dom("NotAllowedError", "Permission denied")
+                } else {
+                    Exception::dom("NotReadableError", "The camera could not be opened")
+                };
+                Self::fail_get_user_media(vm, promise, stream, exception);
+                return;
             }
         };
-        if let Some(exception) = failure {
-            Self::fail_get_user_media(vm, promise, stream, exception);
-            return;
-        }
 
-        // AD-HOC: The user may have left the document while the camera opened, or taken the permission away; the source
-        //         closes the camera as it goes, having no track.
+        // AD-HOC: The user may have left the document while the camera opened, or taken the permission away; the stream
+        //         closes the camera as it goes.
         if !this.window.associated_document().is_fully_active() {
             Self::fail_get_user_media(
                 vm,
@@ -1946,8 +1948,7 @@ impl MediaDevices {
             CaptureDeviceKind::Camera,
             Some(&opening.granted_device_id),
         );
-        // SAFETY: The track's media and the source are live.
-        unsafe { web_media_devices_set_camera_source(track.media().as_ptr(), source) };
+        track.set_video_picture_source(camera_video_source(camera, settings));
 
         // 11.9.6 Add track to stream's track set.
         stream.add_track_steps(vm, AnyMediaStreamTrack::MediaStreamTrack(track));
@@ -2514,9 +2515,7 @@ pub extern "C" fn web_rust_media_devices_end_tracks_without_permission(media_dev
 
 /// Ends the track, whose source has permanently stopped giving media.
 /// https://w3c.github.io/mediacapture-main/#track-ended
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_devices_track_source_ended(track: &InterfaceCell) {
-    let track = AnyMediaStreamTrack::from_abi(track);
+pub(super) fn track_source_ended(track: AnyMediaStreamTrack) {
     // A track that some MediaDevices made ends in a task, with its ended event; any other has nobody to tell.
     match (track, track.capture_device().and_then(CaptureDevice::media_devices)) {
         (AnyMediaStreamTrack::MediaStreamTrack(track), Some(media_devices)) => {
@@ -2524,6 +2523,11 @@ pub extern "C" fn web_rust_media_devices_track_source_ended(track: &InterfaceCel
         }
         _ => track.end(),
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_media_devices_track_source_ended(track: &InterfaceCell) {
+    track_source_ended(AnyMediaStreamTrack::from_abi(track));
 }
 
 #[unsafe(no_mangle)]

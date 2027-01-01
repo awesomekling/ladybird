@@ -40,6 +40,9 @@ pub(crate) type WebIdlPromise = Gc<PromiseCapability>;
 unsafe extern "C" {
     fn web_bindings_deferred_invoke(cell: *mut c_void, steps: unsafe extern "C" fn(*mut c_void));
 
+    /// Calls the steps with the cell as the event loop of this thread reaches step 1, which it is scheduled to do.
+    fn web_bindings_run_upon_reaching_step_1(cell: *mut c_void, steps: unsafe extern "C" fn(*mut c_void));
+
     /// Queues a task on the task source that calls the steps with the cell, as
     /// HTML::queue_a_task() queues one without a document. The cell lives until then.
     fn web_bindings_queue_a_task(task_source: TaskSource, cell: *mut c_void, steps: unsafe extern "C" fn(*mut c_void));
@@ -59,7 +62,7 @@ unsafe extern "C" {
     /// object's realm.
     fn web_bindings_remove_tasks(settings_object: *mut c_void, task_ids: ak::Span<'_, u64>);
 
-    /// The HTML::TaskID of the task that the event loop of the agent of the settings object's realm is running.
+    /// The HTML::TaskID of the task that the event loop of the agent of the settings object's realm is running, or 0 if it runs none.
     fn web_bindings_currently_running_task(settings_object: *mut c_void) -> u64;
 }
 
@@ -870,6 +873,13 @@ pub(crate) fn deferred_invoke<C: Trace + Clone + 'static>(vm: &Vm, captures: C, 
     unsafe { web_bindings_deferred_invoke(cell, run_pending_steps) };
 }
 
+/// Performs the steps with the captures once the task that is running is over, before any other task runs.
+pub(crate) fn run_upon_reaching_step_1<C: Trace + Clone + 'static>(vm: &Vm, captures: C, steps: fn(&Vm, C)) {
+    let cell = pending_steps(vm, captures, steps);
+    // SAFETY: The cell is live.
+    unsafe { web_bindings_run_upon_reaching_step_1(cell, run_pending_steps) };
+}
+
 /// Performs the steps with the captures in parallel, https://html.spec.whatwg.org/multipage/infrastructure.html#in-parallel,
 /// with an execution context of the realm on the stack.
 // NB: The context is of the realm itself, not of the realm of its settings object, which for a realm of a wrapper world
@@ -1022,11 +1032,12 @@ pub(crate) fn remove_tasks(realm: Gc<Realm>, tasks: &[TaskId]) {
     unsafe { web_bindings_remove_tasks(settings_object.as_ptr(), ak::Span::new(&task_ids)) };
 }
 
-/// The task that the event loop of the realm's agent is running.
-pub(crate) fn currently_running_task(realm: Gc<Realm>) -> TaskId {
+/// The task that the event loop of the realm's agent is running, if it is running one.
+pub(crate) fn currently_running_task(realm: Gc<Realm>) -> Option<TaskId> {
     let settings_object = settings_object_of_realm(Vm::of_this_thread(), realm);
     // SAFETY: The settings object is live.
-    TaskId(unsafe { web_bindings_currently_running_task(settings_object.as_ptr()) })
+    let task = unsafe { web_bindings_currently_running_task(settings_object.as_ptr()) };
+    (task != 0).then_some(TaskId(task))
 }
 
 /// The [[Promise]] of a promise capability that LibWeb created, which is a Promise.

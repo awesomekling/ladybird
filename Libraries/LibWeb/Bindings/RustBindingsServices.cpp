@@ -36,6 +36,7 @@ namespace Web::Bindings {
 extern "C" {
 
 void web_bindings_deferred_invoke(void* cell, void (*steps)(void*));
+void web_bindings_run_upon_reaching_step_1(void* cell, void (*steps)(void*));
 void web_bindings_queue_a_task(HTML::Task::Source task_source, void* cell, void (*steps)(void*));
 u64 web_bindings_queue_a_global_task(HTML::EnvironmentSettingsObject& global_settings_object, int task_source, u8 priority, void* cell, void (*steps)(void*));
 void web_bindings_queue_a_timer_task(HTML::EnvironmentSettingsObject& global_settings_object, u32 timer_nesting_level, void* cell, void (*steps)(void*));
@@ -210,6 +211,15 @@ void web_bindings_deferred_invoke(void* cell, void (*steps)(void*))
     }));
 }
 
+void web_bindings_run_upon_reaching_step_1(void* cell, void (*steps)(void*))
+{
+    auto& event_loop = HTML::main_thread_event_loop();
+    event_loop.run_upon_reaching_step_1(GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *static_cast<GC::Cell*>(cell) }, steps), [](auto& cell, auto& steps) {
+        steps(cell.ptr());
+    }));
+    event_loop.schedule();
+}
+
 void web_bindings_queue_a_task(HTML::Task::Source task_source, void* cell, void (*steps)(void*))
 {
     // NB: The task's captures, which the collector traces, keep the cell alive until the steps run.
@@ -256,8 +266,7 @@ u64 web_bindings_currently_running_task(HTML::EnvironmentSettingsObject* setting
 {
     auto& event_loop = *HTML::relevant_agent(*settings_object).event_loop;
     auto task_id = event_loop.currently_running_task_id();
-    VERIFY(task_id.has_value());
-    return task_id->value();
+    return task_id.has_value() ? task_id->value() : 0;
 }
 }
 

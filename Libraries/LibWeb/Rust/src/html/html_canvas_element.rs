@@ -7,9 +7,10 @@
 
 //! The canvas element, https://html.spec.whatwg.org/multipage/canvas.html#the-canvas-element
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use std::rc::Rc;
 
 use libcompositing_rust::css_pixels::CssPixels;
 use libcompositing_rust::ipc_types::Compositing_PlaceholderCanvasToken;
@@ -45,14 +46,6 @@ unsafe extern "C" {
     // None of these runs script, or updates style or layout.
     fn web_html_canvas_element_register(canvas: RawNodeRef);
     fn web_html_canvas_element_unregister(canvas: RawNodeRef);
-    fn web_html_canvas_element_drop_capture_sources(capture_sources: NonNull<c_void>);
-    /// Has the CanvasCaptureSources capture the canvas, whose content changed.
-    fn web_html_canvas_element_captured_content_changed(capture_sources: NonNull<c_void>);
-    /// Tells the CanvasCaptureSources that the canvas has backing storage behind the CompositorConnection.
-    fn web_html_canvas_element_captured_backing_storage_created(
-        capture_sources: NonNull<c_void>,
-        connection: NonNull<c_void>,
-    );
 }
 
 /// https://html.spec.whatwg.org/multipage/canvas.html#the-canvas-element
@@ -92,6 +85,14 @@ pub enum CanvasContextMode {
     Placeholder,
 }
 
+/// What captures a canvas for the tracks of a stream.
+pub trait CanvasCapture {
+    fn has_tracks(&self) -> bool;
+    /// Captures the canvas later on, if it does so as the canvas changes.
+    fn content_changed(&self);
+    fn backing_storage_created(&self, connection: &Rc<CompositorConnection>);
+}
+
 /// What a canvas element keeps about its canvas in the Compositor.
 #[derive(Default)]
 pub struct CanvasPresentation {
@@ -105,23 +106,22 @@ pub struct CanvasPresentation {
     /// Whether the last frame that a placeholder canvas element heard of is not origin-clean.
     pub placeholder_frame_is_tainted: Cell<bool>,
     connection_serial: Cell<Option<u64>>,
-    /// A CanvasCaptureSources that C++ allocates.
-    capture_sources: Cell<Option<NonNull<c_void>>>,
+    captures: RefCell<Vec<Rc<dyn CanvasCapture>>>,
 }
 
 impl CanvasPresentation {
     /// Whether a stream may capture the canvas as it changes.
-    pub fn has_capture_sources(&self) -> bool {
-        self.capture_sources.get().is_some()
+    pub fn has_captures(&self) -> bool {
+        !self.captures.borrow().is_empty()
     }
-}
 
-impl Drop for CanvasPresentation {
-    fn drop(&mut self) {
-        if let Some(capture_sources) = self.capture_sources.take() {
-            // SAFETY: Only this holds the capture sources, and nothing uses them after this.
-            unsafe { web_html_canvas_element_drop_capture_sources(capture_sources) };
-        }
+    pub fn add_capture(&self, capture: Rc<dyn CanvasCapture>) {
+        self.captures.borrow_mut().push(capture);
+    }
+
+    /// Whether the canvas has its backing storage in the Compositor behind the connection.
+    pub fn is_behind(&self, connection: &CompositorConnection) -> bool {
+        self.connection_serial.get() == Some(connection.serial())
     }
 }
 
@@ -245,19 +245,19 @@ pub(crate) fn push_paint_facts(main_thread: &MainThread<'_>, canvas: NodeRef) {
     }
 }
 
-fn capture_sources(canvas: NodeRef) -> Option<NonNull<c_void>> {
-    rare_extras(canvas)?
-        .rarer()?
-        .canvas_context
-        .presentation
-        .capture_sources
-        .get()
-}
-
 fn captured_content_changed(canvas: NodeRef) {
-    if let Some(capture_sources) = capture_sources(canvas) {
-        // SAFETY: The canvas element holds the live capture sources.
-        unsafe { web_html_canvas_element_captured_content_changed(capture_sources) };
+    let Some(rarer) = rare_extras(canvas).and_then(|extras| extras.rarer()) else {
+        return;
+    };
+    let presentation = &rarer.canvas_context.presentation;
+    if presentation.has_captures() {
+        presentation
+            .captures
+            .borrow_mut()
+            .retain(|capture| capture.has_tracks());
+        for capture in presentation.captures.borrow().iter() {
+            capture.content_changed();
+        }
     }
 }
 
@@ -288,17 +288,10 @@ pub(crate) fn did_create_backing_storage(
     connection: Option<&CompositorConnection>,
 ) {
     if let Some(connection) = connection {
-        presentation(main_thread, canvas)
-            .connection_serial
-            .set(Some(connection.serial()));
-        if let Some(capture_sources) = capture_sources(canvas) {
-            // SAFETY: The canvas element holds the live capture sources.
-            unsafe {
-                web_html_canvas_element_captured_backing_storage_created(
-                    capture_sources,
-                    NonNull::from(connection).cast(),
-                );
-            }
+        let presentation = presentation(main_thread, canvas);
+        presentation.connection_serial.set(Some(connection.serial()));
+        for capture in presentation.captures.borrow().iter() {
+            capture.backing_storage_created(&connection.shared());
         }
     }
 
@@ -326,32 +319,6 @@ pub(crate) fn placeholder_frame_committed(main_thread: &mut MainThread<'_>, canv
             }
         },
     );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_canvas_capture_sources(canvas: EntryNode<'_>) -> Option<NonNull<c_void>> {
-    let (_, canvas) = canvas.enter();
-    capture_sources(canvas)
-}
-
-/// # Safety
-///
-/// `capture_sources` must be a CanvasCaptureSources that nothing else frees.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_canvas_set_capture_sources(canvas: EntryNode<'_>, capture_sources: NonNull<c_void>) {
-    let (mut main_thread, canvas) = canvas.enter();
-    let old_sources = presentation(&mut main_thread, canvas)
-        .capture_sources
-        .replace(Some(capture_sources));
-    assert!(old_sources.is_none());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_canvas_has_connection_serial(canvas: EntryNode<'_>, serial: u64) -> bool {
-    let (_, canvas) = canvas.enter();
-    rare_extras(canvas)
-        .and_then(|extras| extras.rarer())
-        .is_some_and(|rarer| rarer.canvas_context.presentation.connection_serial.get() == Some(serial))
 }
 
 /// https://html.spec.whatwg.org/multipage/canvas.html#concept-canvas-context-mode
@@ -388,15 +355,4 @@ pub(crate) fn height(main_thread: &MainThread<'_>, canvas: NodeRef) -> u32 {
     // The width and height IDL attributes must reflect the respective content attributes of the same name, with the
     // same defaults.
     obtain_numeric_value(main_thread, canvas, ak::fly_string_raw!("height"), 150)
-}
-
-#[cfg(test)]
-mod test_stubs {
-    use core::ffi::c_void;
-    use core::ptr::NonNull;
-
-    #[unsafe(no_mangle)]
-    extern "C" fn web_html_canvas_element_drop_capture_sources(_capture_sources: NonNull<c_void>) {
-        unreachable!("the unit tests make no capture sources")
-    }
 }

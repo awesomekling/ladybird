@@ -6,14 +6,14 @@
 
 #include <LibMediaCodecs/AudioBlock.h>
 #include <LibMediaCodecs/FFmpeg/FFmpegAudioConverter.h>
-#include <LibWeb/MediaCapture/MediaStreamTrack.h>
+#include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/WebAudio/RustFFI.h>
 
 namespace Web::WebAudio {
 
 extern "C" {
-MediaCapture::AudioFrameSink* web_audio_media_source_attach(MediaCapture::MediaStreamTrack&, RustFFI::AudioFrameRing const*, u32 channel_count, float sample_rate);
-void web_audio_media_source_detach(MediaCapture::MediaStreamTrack&, MediaCapture::AudioFrameSink*);
+MediaCapture::AudioFrameSink* web_audio_media_source_attach(MediaCapture::TrackMedia&, RustFFI::AudioFrameRing const*, u32 channel_count, float sample_rate);
+void web_audio_media_source_detach(MediaCapture::TrackMedia&, MediaCapture::AudioFrameSink*);
 }
 
 // Owns a reference to the ring.
@@ -35,7 +35,7 @@ struct OwnedAudioFrameRing {
     RustFFI::AudioFrameRing const* ring;
 };
 
-MediaCapture::AudioFrameSink* web_audio_media_source_attach(MediaCapture::MediaStreamTrack& track, RustFFI::AudioFrameRing const* raw_ring, u32 output_channels, float sample_rate)
+MediaCapture::AudioFrameSink* web_audio_media_source_attach(MediaCapture::TrackMedia& media, RustFFI::AudioFrameRing const* raw_ring, u32 output_channels, float sample_rate)
 {
     OwnedAudioFrameRing ring { raw_ring };
     auto converter = Media::FFmpeg::FFmpegAudioConverter::try_create();
@@ -73,13 +73,13 @@ MediaCapture::AudioFrameSink* web_audio_media_source_attach(MediaCapture::MediaS
             RustFFI::web_audio_frame_ring_push_block(ring.ring, scratch);
         }
     };
-    track.media().add_audio_sink(sink);
+    media.add_audio_sink(sink);
     return &sink.leak_ref();
 }
 
-void web_audio_media_source_detach(MediaCapture::MediaStreamTrack& track, MediaCapture::AudioFrameSink* sink)
+void web_audio_media_source_detach(MediaCapture::TrackMedia& media, MediaCapture::AudioFrameSink* sink)
 {
-    track.media().remove_audio_sink(adopt_ref(*sink));
+    media.remove_audio_sink(adopt_ref(*sink));
 }
 
 }

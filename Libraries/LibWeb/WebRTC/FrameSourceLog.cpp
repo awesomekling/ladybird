@@ -5,7 +5,6 @@
  */
 
 #include <LibWeb/WebRTC/FrameSourceLog.h>
-#include <LibWeb/WebRTC/RTCRtpReceiver.h>
 
 namespace Web::WebRTC {
 
@@ -14,14 +13,6 @@ extern "C" {
 void web_rust_rtc_frame_source_log_release(RustFrameSourceLog const*);
 void web_rust_rtc_frame_source_log_received_frame(RustFrameSourceLog const*, u32 ssrc, u32 rtp_timestamp, ReadonlySpan<u32> csrcs, i32 audio_level, ReadonlyBytes csrc_levels);
 void web_rust_rtc_frame_source_log_delivered_frame(RustFrameSourceLog const*, u32 ssrc, u32 rtp_timestamp);
-
-// Defined in Bindings/Rust/src/web_rtc/rtc_rtp_receiver.rs.
-RustFrameSourceLog const* web_rust_rtc_rtp_receiver_acquire_frame_source_log(RTCRtpReceiver const*);
-}
-
-FrameSourceLog FrameSourceLog::of(RTCRtpReceiver const& receiver)
-{
-    return FrameSourceLog { web_rust_rtc_rtp_receiver_acquire_frame_source_log(&receiver) };
 }
 
 FrameSourceLog::~FrameSourceLog()

@@ -90,7 +90,7 @@ pub mod mach_bootstrap;
 pub use attachment::Attachment;
 pub use buffer_copied_on_receipt::BufferCopiedOnReceipt;
 pub use cancellable_wait::{CancellableWait, CancellableWaitStart};
-pub use channel_end::ChannelEnd;
+pub use channel_end::{ChannelEnd, create_channel};
 pub use connection::{
     Arrival, CallError, CallId, Connection, ConnectionClosed, DispatchStatus, Dispatcher, PostError,
     RequestCancellation, RequestError, UnsentCall,

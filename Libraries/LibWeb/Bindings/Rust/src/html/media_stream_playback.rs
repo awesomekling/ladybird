@@ -8,17 +8,11 @@
 //! https://w3c.github.io/mediacapture-main/#mediastreams-in-media-elements
 
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
-use core::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
 use ak::Utf16String;
-use ak::time::MonotonicTime;
 use libjs_rust::api::{EmbedderCell, GcWeak, Vm};
-use libmedia_rust::codec_id::CodecID;
 use libmedia_rust::decoder_error::DecoderErrorCategory;
-use libmediaclient_rust::remote_live_audio_source::RemoteLiveAudioSource;
-use libmediaclient_rust::remote_live_picture_source::RemoteLivePictureSource;
 use libmediaclient_rust::remote_live_source::RemoteLiveSource;
 use libmediaclient_rust::remote_playback_manager::RemotePlaybackManager;
 use libweb_rust::dom::bindings::{self as dom_bindings};
@@ -29,72 +23,12 @@ use crate::bindings::interface::{Ref, Wrapped};
 use crate::html::html_media_element;
 use crate::media_capture::media_stream::MediaStream;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind, WeakMediaStreamTrack};
+use crate::media_capture::track_audio::AudioSubscription;
+use crate::media_capture::track_video::{TakesPictures, VideoFrameSink};
 
 /// Every audio track is handed to the playback in this format, whatever its source produces.
 const PLAYBACK_SAMPLE_RATE: u32 = 48_000;
 const PLAYBACK_CHANNEL_COUNT: u8 = 2;
-
-unsafe extern "C" {
-    fn web_track_media_request_video_key_frame(media: *mut c_void);
-
-    /// Returns an AudioTrackSource::Subscription, whose callback is called again when the source is replaced.
-    fn web_track_media_subscribe_to_audio_source(
-        media: *mut c_void,
-        context: *mut c_void,
-        on_subscribe: unsafe extern "C" fn(*mut c_void, &RemoteLiveAudioSource),
-        destroy: unsafe extern "C" fn(*mut c_void),
-    ) -> NonNull<c_void>;
-    fn web_audio_track_source_unsubscribe(subscription: NonNull<c_void>);
-
-    /// Returns a reference to a new VideoFrameSink.
-    fn web_video_frame_sink_create(
-        context: *mut c_void,
-        on_frame: unsafe extern "C" fn(*mut c_void, CodecID, bool, i64, ak::Span<'_, u8>),
-        on_subscribe: unsafe extern "C" fn(*mut c_void, &RemoteLivePictureSource),
-        on_output_change: unsafe extern "C" fn(*mut c_void),
-        destroy: unsafe extern "C" fn(*mut c_void),
-    ) -> NonNull<c_void>;
-    fn web_video_frame_sink_switch_off(sink: NonNull<c_void>);
-    fn web_video_frame_sink_release(sink: NonNull<c_void>);
-    fn web_track_media_add_video_sink(media: *mut c_void, sink: NonNull<c_void>);
-    fn web_track_media_remove_video_sink(media: *mut c_void, sink: NonNull<c_void>);
-}
-
-unsafe extern "C" fn destroy_context<T>(context: *mut c_void) {
-    // SAFETY: C++ gives up the context, which into_context() made.
-    drop(unsafe { Box::from_raw(context.cast::<T>()) });
-}
-
-fn into_context<T>(context: T) -> *mut c_void {
-    Box::into_raw(Box::new(context)).cast()
-}
-
-struct AudioSubscription(NonNull<c_void>);
-
-impl Drop for AudioSubscription {
-    fn drop(&mut self) {
-        // SAFETY: This holds the subscription, which it gives up.
-        unsafe { web_audio_track_source_unsubscribe(self.0) };
-    }
-}
-
-/// A sink for the video of a track, which is switched off once this lets go of it.
-struct VideoSink(NonNull<c_void>);
-
-impl VideoSink {
-    fn switch_off(&self) {
-        // SAFETY: This holds a reference to the sink.
-        unsafe { web_video_frame_sink_switch_off(self.0) };
-    }
-}
-
-impl Drop for VideoSink {
-    fn drop(&mut self) {
-        self.switch_off();
-        // SAFETY: This gives up its reference to the sink.
-        unsafe { web_video_frame_sink_release(self.0) };
-    }
-}
 
 /// What the element that plays the stream follows the stream by: a video element by whether it is active, and an audio
 /// element by whether it is audible.
@@ -114,7 +48,8 @@ struct Subscription {
     /// source takes no more media and the sinks are detached.
     source_has_ended: Cell<bool>,
     audio_subscription: Cell<Option<AudioSubscription>>,
-    video_sink: Cell<Option<VideoSink>>,
+    /// The track stops giving the source its video once this is let go of.
+    video_sink: Cell<Option<Rc<VideoFrameSink>>>,
     ended_callback_id: u64,
 }
 
@@ -317,8 +252,7 @@ impl MediaStreamPlayback {
         let track = WeakMediaStreamTrack::new(vm, track);
         live_source.set_on_keyframe_needed(Some(Rc::new(move || {
             if let Some(track) = track.get() {
-                // SAFETY: The media is live.
-                unsafe { web_track_media_request_video_key_frame(track.media().as_ptr()) };
+                track.request_video_key_frame();
             }
         })));
         live_source
@@ -372,7 +306,6 @@ impl MediaStreamPlayback {
 
     fn subscribe(&self, vm: &Vm, track: AnyMediaStreamTrack) {
         let live_source = self.create_live_source(vm, track);
-        let media = track.media().as_ptr();
         let subscription = Rc::new(Subscription {
             track: WeakMediaStreamTrack::new(vm, track),
             live_source: Rc::clone(&live_source),
@@ -392,46 +325,48 @@ impl MediaStreamPlayback {
         });
 
         if track.kind_value() == MediaStreamTrackKind::Audio {
-            // SAFETY: The media is live, and C++ takes the context.
-            let audio_subscription = unsafe {
-                web_track_media_subscribe_to_audio_source(
-                    media,
-                    into_context(AudioContext {
-                        live_source: Rc::clone(&live_source),
-                        label: label_of(track),
-                    }),
-                    play_audio_source,
-                    destroy_context::<AudioContext>,
-                )
-            };
-            subscription
-                .audio_subscription
-                .set(Some(AudioSubscription(audio_subscription)));
+            let audio_subscription = track.subscribe_to_audio({
+                let live_source = Rc::clone(&live_source);
+                let label = label_of(track);
+                move |source| {
+                    live_source.play_audio_source(source, PLAYBACK_SAMPLE_RATE, PLAYBACK_CHANNEL_COUNT, label.clone());
+                }
+            });
+            subscription.audio_subscription.set(Some(audio_subscription));
             self.subscriptions.borrow_mut().push(subscription);
             self.watch_addition_of_live_source(&live_source, track.id_value().clone());
             return;
         }
 
-        // SAFETY: C++ takes the context.
-        let sink = unsafe {
-            web_video_frame_sink_create(
-                into_context(VideoContext {
-                    live_source: Rc::clone(&live_source),
-                    track: WeakMediaStreamTrack::new(vm, track),
-                }),
-                push_video_frame,
-                play_picture_source,
-                output_changed,
-                destroy_context::<VideoContext>,
-            )
-        };
+        let sink = VideoFrameSink::new(
+            TakesPictures::FromSource(Rc::new({
+                let live_source = Rc::clone(&live_source);
+                move |source| live_source.play_picture_source(source)
+            })),
+            {
+                let live_source = Rc::clone(&live_source);
+                move |frame| {
+                    live_source.push_video_frame(frame.codec_id, frame.is_key_frame, frame.captured_at, frame.data);
+                }
+            },
+            {
+                let live_source = Rc::clone(&live_source);
+                let track = WeakMediaStreamTrack::new(vm, track);
+                // A disabled track is shown as black by its source in playback, from the frames that its track still
+                // gives.
+                move || {
+                    if let Some(track) = track.get() {
+                        live_source.set_enabled(track.enabled_value());
+                    }
+                }
+            },
+        );
         if !track.enabled_value() {
             live_source.set_enabled(false);
         }
-        subscription.video_sink.set(Some(VideoSink(sink)));
+        subscription.video_sink.set(Some(Rc::clone(&sink)));
         self.subscriptions.borrow_mut().push(subscription);
-        // SAFETY: The media is live, and the subscription holds the sink.
-        unsafe { web_track_media_add_video_sink(media, sink) };
+        track.add_video_sink(&sink);
         self.watch_addition_of_live_source(&live_source, track.id_value().clone());
     }
 
@@ -446,70 +381,14 @@ impl MediaStreamPlayback {
     /// The track's media stops going to the subscription's source.
     fn detach_sinks_from_track(&self, subscription: &Subscription) {
         subscription.audio_subscription.set(None);
-        if let Some(sink) = subscription.video_sink.take() {
-            sink.switch_off();
-            if let Some(track) = subscription.track.get() {
-                // SAFETY: The media and the sink are live.
-                unsafe { web_track_media_remove_video_sink(track.media().as_ptr(), sink.0) };
-            }
+        if let Some(sink) = subscription.video_sink.take()
+            && let Some(track) = subscription.track.get()
+        {
+            track.remove_video_sink(&sink);
         }
     }
 }
 
 fn label_of(track: AnyMediaStreamTrack) -> libipc_rust::wire::Utf16String {
     libipc_rust::wire::Utf16String(track.label_value().to_utf16().into_owned())
-}
-
-struct AudioContext {
-    live_source: Rc<RemoteLiveSource>,
-    label: libipc_rust::wire::Utf16String,
-}
-
-struct VideoContext {
-    live_source: Rc<RemoteLiveSource>,
-    track: WeakMediaStreamTrack,
-}
-
-unsafe extern "C" fn play_audio_source(context: *mut c_void, source: &RemoteLiveAudioSource) {
-    // SAFETY: The context is the one that subscribe() made for this.
-    let context = unsafe { &*context.cast::<AudioContext>() };
-    context.live_source.play_audio_source(
-        source,
-        PLAYBACK_SAMPLE_RATE,
-        PLAYBACK_CHANNEL_COUNT,
-        context.label.clone(),
-    );
-}
-
-unsafe extern "C" fn push_video_frame(
-    context: *mut c_void,
-    codec_id: CodecID,
-    is_key_frame: bool,
-    captured_at_in_nanoseconds: i64,
-    data: ak::Span<'_, u8>,
-) {
-    // SAFETY: The context is the one that subscribe() made for this.
-    let context = unsafe { &*context.cast::<VideoContext>() };
-    context.live_source.push_video_frame(
-        codec_id,
-        is_key_frame,
-        MonotonicTime::from_nanoseconds(captured_at_in_nanoseconds),
-        data.as_slice(),
-    );
-}
-
-unsafe extern "C" fn play_picture_source(context: *mut c_void, source: &RemoteLivePictureSource) {
-    // SAFETY: The context is the one that subscribe() made for this.
-    unsafe { &*context.cast::<VideoContext>() }
-        .live_source
-        .play_picture_source(source);
-}
-
-unsafe extern "C" fn output_changed(context: *mut c_void) {
-    // SAFETY: The context is the one that subscribe() made for this.
-    let context = unsafe { &*context.cast::<VideoContext>() };
-    // A disabled track is shown as black by its source in playback, from the frames that its track still gives.
-    if let Some(track) = context.track.get() {
-        context.live_source.set_enabled(track.enabled_value());
-    }
 }

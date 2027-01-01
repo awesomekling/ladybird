@@ -11,28 +11,21 @@
 
 use crate::client::Client;
 use crate::live_audio_feed::LiveAudioFeed;
-use crate::remote_audio_encoder::RemoteAudioEncoder;
 use crate::remote_live_audio_source::RemoteLiveAudioSource;
-use crate::remote_live_picture_source::RemoteLivePictureSource;
-use crate::remote_video_encoder::RemoteVideoEncoder;
 use ak::shared_memory_value::{DurationRepresentation, SharedMemoryCodec};
 use ak::time::Duration;
 use ak::time::MonotonicTime;
 use core::ffi::c_void;
 use libaudio_rust::sample_specification::SampleSpecification;
-use libipc_rust::transport_handle_ffi::{FfiTransportHandle, transport_handle_from_ffi};
 use libipc_rust::wire::Decoder;
 use libmedia_rust::audio_block::AudioBlock;
 use libmedia_rust::audio_decoder::AudioDecoder;
 use libmedia_rust::codec_id::CodecID;
-use libmedia_rust::codec_parameters::ParsedCodec;
-use libmedia_rust::codecs::stream_format_tracker::StreamFormatTracker;
 use libmedia_rust::coded_frame::CodedFrame;
 use libmedia_rust::container_id::{ContainerMimeType, container_mime_type_from_mime_type};
 use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory};
 use libmedia_rust::demuxer_registry::is_supported_file_container;
 use libmedia_rust::frame_flags::FrameFlags;
-use libmedia_rust::gfx::IntSize;
 use libmediadecoders_rust::ffmpeg::ffmpeg_audio_decoder::FFmpegAudioDecoder;
 use libmediadecoders_rust::ffmpeg::ffmpeg_decoder_shim::FFmpegLibrary;
 use std::rc::Rc;
@@ -111,11 +104,6 @@ pub unsafe extern "C" fn media_client_release(client: *const Client) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn media_client_generation(client: &Client) -> u64 {
-    client.generation()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn media_client_did_server_start(client: &Client) -> bool {
     client.did_server_start()
 }
@@ -125,33 +113,6 @@ pub unsafe extern "C" fn media_client_shutdown(client: *const Client) {
     // SAFETY: The caller holds a reference to the client.
     let client = unsafe { borrow_rc(client) };
     client.shutdown();
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_demux_video_frames(
-    client: *const Client,
-    media: ak::Span<'_, u8>,
-    frame_sink: *mut c_void,
-    receive_frame: unsafe extern "C" fn(*mut c_void, u8, bool, DurationRepresentation, ak::Span<'_, u8>),
-) -> bool {
-    // SAFETY: The caller holds a reference to the client.
-    let client = unsafe { borrow_rc(client) };
-    let Some(demuxed) = client.demux_video_frames(media.as_slice()) else {
-        return false;
-    };
-    for frame in &demuxed.frames {
-        // SAFETY: C++ copies the data during the call.
-        unsafe {
-            receive_frame(
-                frame_sink,
-                demuxed.codec_id as u8,
-                frame.is_keyframe,
-                frame.duration.to_shared_memory_representation(),
-                ak::Span::new(&frame.data),
-            );
-        }
-    }
-    true
 }
 
 fn container_mime_type_of(r#type: ak::Span<'_, u8>, subtype: ak::Span<'_, u8>) -> Option<ContainerMimeType> {
@@ -171,48 +132,6 @@ pub extern "C" fn media_client_is_supported_file_container(
     subtype: ak::Span<'_, u8>,
 ) -> bool {
     container_mime_type_of(r#type, subtype).is_some_and(is_supported_file_container)
-}
-
-// Null for a codec ID that is not one of CodecID's values. The NAL units of H.264 and H.265 frames are in Annex B
-// framing.
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_stream_format_tracker_create(codec_id: u8) -> *mut StreamFormatTracker {
-    let Some(codec_id) = codec_id_of(codec_id) else {
-        return std::ptr::null_mut();
-    };
-    match StreamFormatTracker::create(&ParsedCodec::new(codec_id), &[]) {
-        Ok(tracker) => Box::into_raw(tracker),
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_stream_format_tracker_destroy(tracker: *mut StreamFormatTracker) {
-    // SAFETY: The caller gives up the tracker that media_client_stream_format_tracker_create() made.
-    drop(unsafe { Box::from_raw(tracker) });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_stream_format_tracker_apply_frame_data(
-    tracker: &mut StreamFormatTracker,
-    data: ak::Span<'_, u8>,
-) {
-    let _ = tracker.apply_frame_data(data.as_slice());
-}
-
-// Writes the size and returns true once the headers applied have said it.
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_stream_format_tracker_picture_size(
-    tracker: &StreamFormatTracker,
-    width: &mut i32,
-    height: &mut i32,
-) -> bool {
-    let Some(size) = tracker.picture_size() else {
-        return false;
-    };
-    *width = size.width();
-    *height = size.height();
-    true
 }
 
 // C++ copies the error during the call.
@@ -358,158 +277,4 @@ pub extern "C" fn media_client_live_audio_feed_add_samples(
         channel_count,
         interleaved_samples.as_slice(),
     );
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_live_picture_source_create(
-    client: *const Client,
-    context: *mut c_void,
-    on_connection_lost: unsafe extern "C" fn(*mut c_void),
-    destroy: unsafe extern "C" fn(*mut c_void),
-) -> *const RemoteLivePictureSource {
-    let callback = CppCallbackContext { context, destroy };
-    // SAFETY: C++ holds a reference to the client.
-    let client = unsafe { borrow_rc(client) };
-    Rc::into_raw(RemoteLivePictureSource::create(
-        client,
-        Box::new(move || {
-            // SAFETY: The callback owns its context.
-            unsafe { on_connection_lost(callback.get()) };
-        }),
-    ))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_live_picture_source_destroy(source: *const RemoteLivePictureSource) {
-    // SAFETY: The caller gives up its reference.
-    drop(unsafe { adopt_rc(source) });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_live_picture_source_has_lost_connection(source: &RemoteLivePictureSource) -> bool {
-    source.has_lost_connection()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_live_picture_source_set_feed(
-    source: &RemoteLivePictureSource,
-    pictures: FfiTransportHandle,
-) {
-    // SAFETY: C++ hands over the handle and lends its bytes and attachments for the call.
-    source.set_feed(unsafe { transport_handle_from_ffi(pictures) }.into());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_live_picture_source_add_black_picture(
-    source: &RemoteLivePictureSource,
-    width: i32,
-    height: i32,
-) {
-    source.add_black_picture(IntSize::new(width, height));
-}
-
-// C++ state that a callback uses on whichever thread it is called, and that is destroyed on whichever thread lets go of
-// the callback last.
-struct CppCallbackContextForAnyThread(CppCallbackContext);
-
-// SAFETY: C++ hands over only contexts that may be used and destroyed on any thread.
-unsafe impl Send for CppCallbackContextForAnyThread {}
-// SAFETY: As above.
-unsafe impl Sync for CppCallbackContextForAnyThread {}
-
-impl CppCallbackContextForAnyThread {
-    fn get(&self) -> *mut c_void {
-        self.0.get()
-    }
-}
-
-// Any thread may call on_packet and destroy its context. Null if there is no channel for the packets.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_audio_encoder_create(
-    source: &RemoteLiveAudioSource,
-    codec_id: u8,
-    packet_context: *mut c_void,
-    on_packet: unsafe extern "C" fn(*mut c_void, u64, ak::Span<'_, u8>),
-    destroy_packet_context: unsafe extern "C" fn(*mut c_void),
-    refusal_context: *mut c_void,
-    on_refused: unsafe extern "C" fn(*mut c_void),
-    destroy_refusal_context: unsafe extern "C" fn(*mut c_void),
-) -> *const RemoteAudioEncoder {
-    let packet_context = CppCallbackContextForAnyThread(CppCallbackContext {
-        context: packet_context,
-        destroy: destroy_packet_context,
-    });
-    let refusal_context = CppCallbackContext {
-        context: refusal_context,
-        destroy: destroy_refusal_context,
-    };
-    let Some(codec_id) = codec_id_of(codec_id) else {
-        return std::ptr::null();
-    };
-    let encoder = RemoteAudioEncoder::create(
-        source,
-        codec_id,
-        Box::new(move |first_sample_index, data| {
-            // SAFETY: The callback owns its context and C++ copies the bytes during the call.
-            unsafe { on_packet(packet_context.get(), first_sample_index, ak::Span::new(data)) };
-        }),
-        Box::new(move || {
-            // SAFETY: The callback owns its context.
-            unsafe { on_refused(refusal_context.get()) };
-        }),
-    );
-    match encoder {
-        Ok(encoder) => Rc::into_raw(encoder),
-        Err(error) => {
-            ak::warnln!("Unable to create the packet channel of an audio encoder: {error}");
-            std::ptr::null()
-        }
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_audio_encoder_destroy(encoder: *const RemoteAudioEncoder) {
-    // SAFETY: The caller gives up its reference.
-    drop(unsafe { adopt_rc(encoder) });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_video_encoder_create(
-    source: &RemoteLivePictureSource,
-    codec_id: u8,
-    context: *mut c_void,
-    on_frame: unsafe extern "C" fn(*mut c_void, bool, i64, ak::Span<'_, u8>),
-    destroy: unsafe extern "C" fn(*mut c_void),
-) -> *const RemoteVideoEncoder {
-    let callback = CppCallbackContext { context, destroy };
-    let Some(codec_id) = codec_id_of(codec_id) else {
-        return std::ptr::null();
-    };
-    let encoder = RemoteVideoEncoder::create(
-        source,
-        codec_id,
-        Box::new(move |is_keyframe, captured_at, data| {
-            // SAFETY: The callback owns its context and C++ reads the bytes only during the call.
-            unsafe {
-                on_frame(
-                    callback.get(),
-                    is_keyframe,
-                    captured_at.nanoseconds(),
-                    ak::Span::new(data),
-                );
-            }
-        }),
-    );
-    Rc::into_raw(encoder)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn media_client_video_encoder_destroy(encoder: *const RemoteVideoEncoder) {
-    // SAFETY: The caller gives up its reference.
-    drop(unsafe { adopt_rc(encoder) });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn media_client_video_encoder_request_keyframe(encoder: &RemoteVideoEncoder) {
-    encoder.request_keyframe();
 }

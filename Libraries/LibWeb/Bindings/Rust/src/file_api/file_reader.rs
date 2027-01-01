@@ -293,7 +293,7 @@ impl FileReader {
             TaskSource::FileReading,
             (this, QueuedSteps { captures, steps }),
             |vm, (this, task)| {
-                let current_task = currently_running_task(this.realm);
+                let current_task = currently_running_task(this.realm).expect("this runs in a task");
 
                 (task.steps)(vm, task.captures);
 

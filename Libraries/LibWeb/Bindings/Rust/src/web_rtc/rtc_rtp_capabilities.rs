@@ -16,11 +16,7 @@ use libmedia_rust::codec_id::CodecID;
 use libweb_rust::dom::strings::equals_ignoring_ascii_case;
 
 use super::rtc_rtp_sender::{RTCRtpCapabilities, RTCRtpCodec, RTCRtpHeaderExtensionCapability};
-
-unsafe extern "C" {
-    /// Lends the codecs that there is a video encoder for.
-    fn web_video_track_encoder_supported_codecs(codecs: &mut ak::Span<'static, CodecID>);
-}
+use crate::media_capture::encoded_video::ENCODABLE_CODECS;
 
 const VIDEO_CLOCK_RATE: u32 = 90_000;
 
@@ -83,10 +79,7 @@ pub(super) fn capabilities_for_sending(kind: &Utf16String) -> Option<RTCRtpCapab
     if *kind == "audio" {
         codecs.push(opus());
     } else if *kind == "video" {
-        let mut supported_codecs = ak::Span::default();
-        // SAFETY: LibWeb lends its list of codecs, which is static.
-        unsafe { web_video_track_encoder_supported_codecs(&mut supported_codecs) };
-        for &codec_id in supported_codecs.as_slice() {
+        for &codec_id in ENCODABLE_CODECS {
             codecs.extend(video_codecs(codec_id));
         }
         if !codecs.is_empty() {

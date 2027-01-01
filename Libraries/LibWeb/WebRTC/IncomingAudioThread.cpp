@@ -40,13 +40,19 @@ static MutexProtected<IncomingAudioReceivers>& incoming_audio_receivers()
     return *receivers;
 }
 
-void route_incoming_audio(u64 pc_id, u64 source_id, NonnullRefPtr<IncomingAudioReceiver> receiver)
-{
-    receiver->add_source(source_id);
-    incoming_audio_receivers().with_locked([&](auto& receivers) { receivers.set({ pc_id, source_id }, move(receiver)); });
+extern "C" {
+// Called by Bindings/Rust/src/web_rtc/rtc_rtp_receiver.rs.
+void web_rtc_route_incoming_audio(u64 pc_id, u64 source_id, IncomingAudioReceiver*);
+void web_rtc_stop_routing_incoming_audio(u64 pc_id, u64 source_id);
 }
 
-void stop_routing_incoming_audio(u64 pc_id, u64 source_id)
+void web_rtc_route_incoming_audio(u64 pc_id, u64 source_id, IncomingAudioReceiver* receiver)
+{
+    receiver->add_source(source_id);
+    incoming_audio_receivers().with_locked([&](auto& receivers) { receivers.set({ pc_id, source_id }, *receiver); });
+}
+
+void web_rtc_stop_routing_incoming_audio(u64 pc_id, u64 source_id)
 {
     auto receiver = incoming_audio_receivers().with_locked([&](auto& receivers) { return receivers.take({ pc_id, source_id }); });
     // The thread may have a packet for the receiver already, which the receiver then turns away.

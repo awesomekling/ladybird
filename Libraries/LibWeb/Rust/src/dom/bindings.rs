@@ -287,7 +287,7 @@ pub use crate::html::form_submission::FormDataError;
 use crate::html::fragment_fast_path;
 use crate::html::fragment_scrolling;
 use crate::html::gauges;
-pub use crate::html::html_canvas_element::{CanvasContextMode, CanvasPresentation, ShownCanvas};
+pub use crate::html::html_canvas_element::{CanvasCapture, CanvasContextMode, CanvasPresentation, ShownCanvas};
 use crate::html::html_element;
 pub use crate::html::html_element::HTMLElementBooleanMember;
 pub use crate::html::html_element::HTMLElementStringMember;

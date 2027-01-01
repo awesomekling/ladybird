@@ -6,7 +6,7 @@
 
 //! The connection to the WebRTC helper, the process that runs the transports of the peer connections of this one.
 //!
-//! The media of a peer connection, which is in C++, posts to the helper through it too, see WebRTC/HelperConnection.cpp.
+//! C++ posts the audio of a peer connection to the helper through it too, see WebRTC/HelperConnection.cpp.
 
 use core::ffi::c_void;
 use std::sync::{Arc, Weak};
@@ -170,31 +170,6 @@ pub unsafe extern "C" fn web_rust_rtc_helper_release(connection: *const Connecti
 // NB: C++ may post from any thread.
 
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_add_audio_track(connection: &ConnectionToHelper, pc_id: u64, sender_id: u64) {
-    let _ = connection.post(messages::AddAudioTrack { pc_id, sender_id });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_add_video_track(
-    connection: &ConnectionToHelper,
-    pc_id: u64,
-    sender_id: u64,
-    sendable_codecs: ak::Span<'_, ak::Span<'_, u8>>,
-) {
-    let codecs = sendable_codecs.as_slice().iter().map(utf8_string_from_cpp).collect();
-    let _ = connection.post(messages::AddVideoTrack {
-        pc_id,
-        sender_id,
-        codecs,
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_remove_track(connection: &ConnectionToHelper, pc_id: u64, sender_id: u64) {
-    let _ = connection.post(messages::RemoveTrack { pc_id, sender_id });
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn web_rust_rtc_helper_send_encoded_audio_frame(
     connection: &ConnectionToHelper,
     sender_id: u64,
@@ -206,25 +181,6 @@ pub extern "C" fn web_rust_rtc_helper_send_encoded_audio_frame(
         duration_micros,
         payload: payload.as_slice().to_vec(),
     });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_send_encoded_video_frame(
-    connection: &ConnectionToHelper,
-    sender_id: u64,
-    duration_micros: u32,
-    payload: ak::Span<'_, u8>,
-) {
-    let _ = connection.post(messages::VideoTrackEncodedFrame {
-        sender_id,
-        duration_micros,
-        payload: payload.as_slice().to_vec(),
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_helper_request_key_frame(connection: &ConnectionToHelper, pc_id: u64, receiver_id: u64) {
-    let _ = connection.post(messages::RequestKeyFrame { pc_id, receiver_id });
 }
 
 /// # Safety

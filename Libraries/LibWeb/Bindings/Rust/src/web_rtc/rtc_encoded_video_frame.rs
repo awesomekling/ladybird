@@ -10,6 +10,7 @@ use ak::Utf16String;
 use libjs_rust::api::{
     ArrayBuffer, ArrayBufferShared, Gc, Object, Realm, RecordedCell, Trace, Value, Vm, clone_array_buffer,
 };
+use libmedia_rust::codec_id::CodecID;
 
 use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate};
 use crate::bindings::realm_data::is_of_another_world;
@@ -135,21 +136,26 @@ pub(crate) fn frame_data_for_world_of_call(cx: &BrandedCallContext<'_>, frame_da
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct RTCEncodedVideoFrameVideo {
-    codec: u8,
-    is_key_frame: bool,
-    frame_id: u64,
-    sender_pipeline: u64,
-    receiver_id: u64,
+    pub(super) codec: CodecID,
+    pub(super) is_key_frame: bool,
+    /// Counts the frames given to the transform, so that one it doesn't hand back is missed.
+    pub(super) frame_id: u64,
+    /// Which of the sender's tracks a frame on its way out was encoded from, so that a frame the transform hands back
+    /// after the track was replaced is not sent as the new track's. Zero for a frame that was received.
+    pub(super) sender_pipeline: u64,
+    /// The source a received frame came from, so that one the transform hands back after the receiver was given another
+    /// source is not taken for the new source's, whose frames are counted from their own start.
+    pub(super) receiver_id: u64,
 }
 
 /// What a frame on its way through a script transform carries besides its data, as WebRTC/RTCEncodedVideoFrame.cpp
 /// has it.
 #[repr(C)]
 pub struct RTCEncodedVideoFramePacket {
-    ssrc: u32,
-    payload_type: u8,
-    rtp_timestamp: u32,
-    video: RTCEncodedVideoFrameVideo,
+    pub(super) ssrc: u32,
+    pub(super) payload_type: u8,
+    pub(super) rtp_timestamp: u32,
+    pub(super) video: RTCEncodedVideoFrameVideo,
 }
 
 // https://w3c.github.io/webrtc-encoded-transform/#rtcencodedvideoframe
@@ -247,7 +253,7 @@ pub(crate) fn create_frame_of_bytes(vm: &Vm, realm: Gc<Realm>, bytes: &[u8]) -> 
         data: RecordedCell::new(FrameData::new(data)),
         metadata: RTCEncodedVideoFrameMetadata::default(),
         video: RTCEncodedVideoFrameVideo {
-            codec: 0,
+            codec: CodecID::Unknown,
             is_key_frame: false,
             frame_id: 0,
             sender_pipeline: 0,

@@ -7,60 +7,21 @@
 #include <LibGC/Heap.h>
 #include <LibWeb/Bindings/Wrappable.h>
 #include <LibWeb/Compositor/CompositorHost.h>
-#include <LibWeb/Compositor/CompositorRustFFI.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/HTMLCanvasElement.h>
-#include <LibWeb/MediaCapture/CanvasCaptureMediaStreamTrack.h>
-#include <LibWeb/MediaCapture/MediaStream.h>
 #include <LibWeb/Page/Page.h>
 
 extern "C" {
 // Defined in Bindings/Rust/src/html/html_canvas_element.rs.
 void web_html_canvas_element_bitmap_size(Web::DOM::Node const*, Gfx::IntSize* out_size);
 bool web_html_canvas_element_canvas_id(Web::DOM::Node const*, u64* out_canvas_id);
-Gfx::DecodedImageFrame* web_html_canvas_element_frame(Web::DOM::Node const*);
 
 // Declared in Bindings/Rust/src/html/html_canvas_element.rs.
 Web::Compositor::CompositorConnection* web_html_canvas_element_compositor_connection(Web::DOM::Node*);
 void web_html_canvas_element_queue_blob_serialization_task(Web::DOM::Node*, GC::Cell*, void (*steps)(void*));
-Web::Bindings::RustInterfaceCell* web_html_canvas_element_capture_stream(Web::DOM::Node*, bool has_frame_request_rate, double frame_request_rate);
 }
 
 namespace Web::HTML {
-
-struct CanvasCaptureSources {
-    AK_ALLOC_WITH_KMALLOC;
-
-public:
-    Vector<NonnullRefPtr<MediaCapture::CanvasCaptureSource>> sources;
-};
-
-static CanvasCaptureSources* canvas_capture_sources(HTMLCanvasElement const& canvas)
-{
-    return static_cast<CanvasCaptureSources*>(DOM::RustFFI::rust_html_canvas_capture_sources(&canvas));
-}
-
-// https://w3c.github.io/mediacapture-fromelement/#dom-htmlcanvaselement-capturestream
-static GC::Ref<MediaCapture::MediaStream> capture_stream(HTMLCanvasElement& canvas, Optional<double> frame_request_rate)
-{
-    // The resulting media stream has a single video CanvasCaptureMediaStreamTrack that matches the dimensions of
-    // the canvas element.
-    auto* capture_sources = canvas_capture_sources(canvas);
-    if (!capture_sources) {
-        capture_sources = make<CanvasCaptureSources>().leak_ptr();
-        DOM::RustFFI::rust_html_canvas_set_capture_sources(&canvas, capture_sources);
-    }
-    capture_sources->sources.remove_all_matching([](auto const& source) { return !source->has_tracks(); });
-    auto source = MediaCapture::CanvasCaptureSource::create(canvas, frame_request_rate);
-    capture_sources->sources.append(source);
-    auto track = MediaCapture::CanvasCaptureMediaStreamTrack::create(canvas, source);
-    auto stream = MediaCapture::MediaStream::create();
-    stream->add_track(track);
-
-    // A new frame is captured when the stream is created, so that it shows the canvas as it is.
-    source->request_frame();
-    return stream;
-}
 
 Gfx::IntSize canvas_bitmap_size(HTMLCanvasElement const& canvas)
 {
@@ -69,29 +30,12 @@ Gfx::IntSize canvas_bitmap_size(HTMLCanvasElement const& canvas)
     return size;
 }
 
-Compositor::CompositorConnection* canvas_compositor(HTMLCanvasElement const& canvas)
-{
-    // A replacement Compositor can give the same id to a different canvas before this context is restored.
-    auto* connection = web_html_canvas_element_compositor_connection(const_cast<HTMLCanvasElement*>(&canvas));
-    if (!connection || !DOM::RustFFI::rust_html_canvas_has_connection_serial(&canvas, Compositor::RustFFI::compositor_connection_serial(connection)))
-        return nullptr;
-    return connection;
-}
-
 Optional<Compositing::CanvasId> compositor_canvas_id(HTMLCanvasElement const& canvas)
 {
     u64 canvas_id = 0;
     if (!web_html_canvas_element_canvas_id(&canvas, &canvas_id))
         return {};
     return Compositing::CanvasId { canvas_id };
-}
-
-Optional<Gfx::DecodedImageFrame> canvas_frame(HTMLCanvasElement const& canvas)
-{
-    auto frame = adopt_own_if_nonnull(web_html_canvas_element_frame(&canvas));
-    if (!frame)
-        return {};
-    return move(*frame);
 }
 
 }
@@ -108,25 +52,6 @@ void RustFFI::web_html_canvas_element_unregister(Node* canvas)
     canvas->document().page().unregister_canvas_element(canvas->unique_id());
 }
 
-void RustFFI::web_html_canvas_element_drop_capture_sources(void* capture_sources)
-{
-    (void)adopt_own(*static_cast<HTML::CanvasCaptureSources*>(capture_sources));
-}
-
-void RustFFI::web_html_canvas_element_captured_content_changed(void* capture_sources)
-{
-    auto& sources = static_cast<HTML::CanvasCaptureSources*>(capture_sources)->sources;
-    sources.remove_all_matching([](auto const& source) { return !source->has_tracks(); });
-    for (auto const& source : sources)
-        source->canvas_content_changed();
-}
-
-void RustFFI::web_html_canvas_element_captured_backing_storage_created(void* capture_sources, void* connection)
-{
-    for (auto& source : static_cast<HTML::CanvasCaptureSources*>(capture_sources)->sources)
-        source->did_create_backing_storage(*static_cast<Compositor::CompositorConnection*>(connection));
-}
-
 }
 
 Web::Compositor::CompositorConnection* web_html_canvas_element_compositor_connection(Web::DOM::Node* node)
@@ -141,12 +66,4 @@ void web_html_canvas_element_queue_blob_serialization_task(Web::DOM::Node* node,
     canvas.queue_an_element_task(Web::HTML::Task::Source::CanvasBlobSerializationTask, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *cell }, steps), [](auto& cell, auto& steps) {
         steps(cell.ptr());
     }));
-}
-
-Web::Bindings::RustInterfaceCell* web_html_canvas_element_capture_stream(Web::DOM::Node* node, bool has_frame_request_rate, double frame_request_rate)
-{
-    auto& canvas = static_cast<Web::HTML::HTMLCanvasElement&>(*node);
-    if (!Web::HTML::is_canvas_origin_clean(canvas))
-        return nullptr;
-    return Web::HTML::capture_stream(canvas, has_frame_request_rate ? Optional<double> { frame_request_rate } : Optional<double> {}).ptr();
 }

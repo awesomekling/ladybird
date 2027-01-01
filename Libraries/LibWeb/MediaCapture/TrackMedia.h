@@ -8,25 +8,18 @@
 
 #include <AK/Atomic.h>
 #include <AK/AtomicRefCounted.h>
-#include <AK/ByteBuffer.h>
 #include <AK/Function.h>
-#include <AK/HashMap.h>
 #include <AK/Mutex.h>
 #include <AK/NonnullRefPtr.h>
-#include <AK/Optional.h>
 #include <AK/RefCounted.h>
 #include <AK/RefPtr.h>
-#include <AK/Utf16String.h>
 #include <AK/Vector.h>
 #include <LibGC/Cell.h>
 #include <LibGC/Function.h>
 #include <LibGC/Ptr.h>
 #include <LibGC/Weak.h>
-#include <LibGfx/Size.h>
-#include <LibMediaCodecs/CodecID.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/MediaCapture/AudioTrackSource.h>
-#include <LibWeb/MediaCapture/VideoPictureSource.h>
 
 namespace Audio {
 
@@ -76,32 +69,7 @@ private:
     Vector<float> m_scratch;
 };
 
-class EncodedVideoSource;
-class VideoTrackEncoder;
-
-// One frame of a video track, as its source encoded it, or as the track encoded a picture its source gave.
-struct EncodedVideoFrame {
-    Media::CodecID codec_id { Media::CodecID::Unknown };
-    bool is_key_frame { false };
-    MonotonicTime captured_at;
-    ReadonlyBytes data;
-};
-
-// Receives a track's video on the main thread, starting from a key frame and without gaps that would keep the frames
-// from being decoded.
-struct VideoFrameSink final : public RefCounted<VideoFrameSink> {
-    Function<void(EncodedVideoFrame const&)> on_frame;
-    VideoPictureSource::Subscription picture_subscription;
-    // Set while the frames since the last key frame have not all been delivered.
-    bool needs_key_frame { true };
-    // The codec the sink takes frames in, from a track that encodes for its sinks; any, if there is none. Set before
-    // the sink is added to a track. A track that carries frames as its source encoded them gives every sink those.
-    Optional<Media::CodecID> codec;
-    // Called when the track's output is enabled or disabled, or it is muted, unmuted or ended.
-    Function<void()> on_output_change;
-};
-
-// Carries the media of a track from its source to its sinks. The track owns it.
+// Carries the audio of a track from its source to its sinks. The track owns it.
 class TrackMedia final : public GC::Cell {
     GC_CELL(TrackMedia, GC::Cell);
     GC_DECLARE_ALLOCATOR(TrackMedia);
@@ -112,13 +80,10 @@ public:
     // Out-of-line: destroying RefPtr<Audio::RecordStream> requires the complete type.
     virtual ~TrackMedia() override;
 
-    void set_track(MediaStreamTrack& track) { m_track = track; }
+    void set_track(GC::Cell& track) { m_track = track; }
 
     // Without on_started, a device that won't open ends the track.
     void start_audio_capture(Page&, ByteString const& device_id, GC::Ptr<GC::Function<void(ErrorOr<void>)>> on_started);
-
-    // The size of the source's pictures, if known, even while the track is disabled.
-    Optional<Gfx::IntSize> video_picture_size() const;
 
     void set_silenced(bool silenced) { m_audio_fanout->set_silenced(silenced); }
     NonnullRefPtr<AudioFrameFanout> audio_fanout() const { return m_audio_fanout; }
@@ -128,25 +93,8 @@ public:
 
     void deliver_audio_frames(float const* samples, size_t frame_count, u8 channel_count, u32 sample_rate, MonotonicTime captured_at);
 
-    void add_video_sink(NonnullRefPtr<VideoFrameSink>);
-    void remove_video_sink(VideoFrameSink const&);
-    void deliver_video_frame(EncodedVideoFrame const&);
-    // Asks the source for a key frame, for a sink that can't decode what it is given without one.
-    void request_video_key_frame();
-    void notify_video_sinks_of_output_change();
-    // Makes the track one of a source that gives frames already encoded, which the track passes on to its sinks.
-    void set_encoded_video_source(NonnullRefPtr<EncodedVideoSource>);
-
-    void set_video_picture_source(NonnullRefPtr<VideoPictureSource>);
-    VideoPictureSource* video_picture_source() const { return m_video_picture_source.ptr(); }
-    // The source has permanently stopped giving pictures.
-    // https://w3c.github.io/mediacapture-main/#track-ended
-    void video_source_ended();
-
-    // Lets go of the source, for a track that ends or is destroyed.
-    void leave_source();
-    // Has the media of a clone use this track's source.
-    void share_source_with_clone(TrackMedia& clone);
+    // NB: Every track of a device holds a stream of it, and the process keeps the device's capture open while any does.
+    void stop_audio_capture();
 
 private:
     TrackMedia();
@@ -154,33 +102,7 @@ private:
     virtual void visit_edges(Cell::Visitor&) override;
     virtual void finalize() override;
 
-    void stop_audio_capture();
-
-    bool encodes_for(VideoFrameSink const&, Media::CodecID) const;
-    void ensure_video_encoders();
-    void deliver_encoded_video_picture(EncodedVideoFrame const&);
-    // Each sink takes frames from a key frame on. Returns whether a sink is waiting for one.
-    bool give_video_frame_to_sinks(EncodedVideoFrame const&, bool is_rendering, Optional<Media::CodecID> codec_of_sinks);
-    void keep_video_frame_for_new_sinks(EncodedVideoFrame const&, bool is_rendering);
-    void forget_kept_video_frames();
-    void stop_unwanted_video_encoders();
-    void remove_detached_video_sinks();
-
-    GC::Ptr<MediaStreamTrack> m_track;
-
-    Vector<NonnullRefPtr<VideoFrameSink>> m_video_sinks;
-
-    RefPtr<VideoPictureSource> m_video_picture_source;
-    RefPtr<EncodedVideoSource> m_encoded_video_source;
-    struct KeptVideoFrame {
-        Media::CodecID codec_id;
-        MonotonicTime captured_at;
-        ByteBuffer data;
-    };
-    Vector<KeptVideoFrame> m_video_frames_since_key_frame;
-    size_t m_video_byte_count_since_key_frame { 0 };
-    // One for each codec that the track's sinks take its pictures in.
-    HashMap<Media::CodecID, NonnullRefPtr<VideoTrackEncoder>> m_video_encoders;
+    GC::Ptr<GC::Cell> m_track;
 
     NonnullRefPtr<AudioFrameFanout> m_audio_fanout;
     WeakPtr<AudioTrackSource> m_audio_source;

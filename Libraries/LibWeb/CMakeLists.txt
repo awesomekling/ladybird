@@ -147,23 +147,10 @@ set(SOURCES
     Loader/SourceHighlighter.cpp
     MediaClient/AudioDecoder.cpp
     MediaClient/Client.cpp
-    MediaClient/RemoteAudioEncoder.cpp
     MediaClient/RemoteLiveAudioSource.cpp
-    MediaClient/RemoteLivePictureSource.cpp
-    MediaClient/RemoteVideoEncoder.cpp
-    MediaClient/StreamFormatTracker.cpp
     MediaCapture/AudioTrackSource.cpp
-    MediaCapture/BlackVideoSource.cpp
-    MediaCapture/CameraVideoSource.cpp
-    MediaCapture/CanvasCaptureMediaStreamTrack.cpp
-    MediaCapture/DisplayCaptureVideoSource.cpp
-    MediaCapture/EncodedVideoSource.cpp
     MediaCapture/MediaDevices.cpp
-    MediaCapture/MediaStream.cpp
-    MediaCapture/MediaStreamTrack.cpp
     MediaCapture/TrackMedia.cpp
-    MediaCapture/VideoPictureSource.cpp
-    MediaCapture/VideoTrackEncoder.cpp
     MediaSession/MediaSession.cpp
     MixedContent/SettingsObject.cpp
     Page/EventHandler.cpp
@@ -216,13 +203,10 @@ set(SOURCES
     WebRTC/IncomingAudioReceiver.cpp
     WebRTC/IncomingAudioThread.cpp
     WebRTC/OutgoingAudioSender.cpp
-    WebRTC/PeerConnectionMedia.cpp
     WebRTC/RTCEncodedAudioFrame.cpp
     WebRTC/RTCEncodedVideoFrame.cpp
-    WebRTC/RTCRtpReceiver.cpp
     WebRTC/RTCRtpScriptTransform.cpp
     WebRTC/RTCRtpScriptTransformer.cpp
-    WebRTC/RTCRtpSender.cpp
     WebRTC/ReceivedMediaTiming.cpp
     WebRTC/TransformedAudioSink.cpp
     WebSockets/WebSocket.cpp

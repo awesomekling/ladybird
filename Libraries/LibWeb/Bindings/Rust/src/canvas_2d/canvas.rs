@@ -16,7 +16,7 @@ use std::sync::Arc;
 use ak::Utf16String;
 use ak::time::Duration;
 use libcompositing_rust::css_pixels::CssPixels;
-use libcompositing_rust::display_list::canvas_2d_recorder::ColorSpace;
+use libcompositing_rust::display_list::canvas_2d_recorder::{ColorSpace, Transport};
 use libcompositing_rust::filter_bytes::filter_functions_graph;
 use libcompositing_rust::video_frame_hold::VideoFrameHold;
 use libgfx_rust::IntSize;
@@ -323,6 +323,13 @@ impl Canvas {
         let transport = transport_for_settings_object(&self.settings_object())?;
         // SAFETY: LibWeb hands over a reference to the connection.
         unsafe { CompositorConnection::adopt(transport.connection) }
+    }
+
+    /// Sends the Compositor what the 2D contexts of the page of the canvas drew.
+    pub(crate) fn flush_2d_stream(self) {
+        if let Some(transport) = self.create_transport() {
+            transport.flush();
+        }
     }
 
     pub(crate) fn bitmap_size(self) -> IntSize {

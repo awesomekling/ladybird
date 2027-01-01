@@ -45,7 +45,7 @@
 #include <LibWeb/HTML/WindowOrWorkerGlobalScope.h>
 #include <LibWeb/Internals/Internals.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/MediaCapture/DisplayCaptureVideoSource.h>
+#include <LibWeb/MediaCapture/MediaDevices.h>
 #include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>

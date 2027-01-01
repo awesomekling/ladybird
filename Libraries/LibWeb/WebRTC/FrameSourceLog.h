@@ -10,7 +10,6 @@
 #include <AK/Optional.h>
 #include <AK/Span.h>
 #include <AK/Types.h>
-#include <LibWeb/Forward.h>
 
 namespace Web::WebRTC {
 
@@ -23,18 +22,17 @@ class FrameSourceLog {
     AK_MAKE_NONMOVABLE(FrameSourceLog);
 
 public:
-    static FrameSourceLog of(RTCRtpReceiver const&);
+    // Takes over a reference to the log.
+    explicit FrameSourceLog(RustFrameSourceLog const* log)
+        : m_log(log)
+    {
+    }
     ~FrameSourceLog();
 
     void received_frame(u32 ssrc, u32 rtp_timestamp, ReadonlySpan<u32> csrcs, Optional<u8> audio_level = {}, ReadonlyBytes csrc_levels = {});
     void delivered_frame(u32 ssrc, u32 rtp_timestamp);
 
 private:
-    explicit FrameSourceLog(RustFrameSourceLog const* log_with_one_reference)
-        : m_log(log_with_one_reference)
-    {
-    }
-
     RustFrameSourceLog const* m_log { nullptr };
 };
 

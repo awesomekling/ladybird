@@ -5,11 +5,8 @@
  */
 
 //! RTCRtpSender, https://w3c.github.io/webrtc-pc/#rtcrtpsender-interface
-//!
-//! NB: C++ encodes the media of a sender and hands it to the WebRTC process, see WebRTC/PeerConnectionMedia.cpp.
 
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
 
 use ak::Utf16String;
 use libjs_rust::api::{RecordedCell, Trace, Vm};
@@ -19,9 +16,7 @@ use super::agent;
 use super::rtc_peer_connection::RTCPeerConnection;
 use super::rtc_rtp_capabilities::capabilities_for_sending;
 use super::rtc_rtp_script_transform::{RTCRtpScriptTransform, RTCRtpSenderTransform};
-use crate::bindings::interface::{
-    InterfaceCell, Ref, Wrappable, allocate, cell_into_abi, with_temporary_execution_context,
-};
+use crate::bindings::interface::{Ref, Wrappable, allocate, with_temporary_execution_context};
 use crate::bindings::promise::{TaskSource, queue_a_task};
 use crate::bindings::world::{BrandedCallContext, StoredPromise, Value};
 use crate::bindings::{Exception, WebIdlResult};
@@ -209,7 +204,11 @@ impl RTCRtpSender {
         self.sender_id
     }
 
-    fn set_ssrc(&self, ssrc: u32) {
+    pub(super) fn ssrc(&self) -> u32 {
+        self.ssrc.get()
+    }
+
+    pub(super) fn set_ssrc(&self, ssrc: u32) {
         self.ssrc.set(ssrc);
         self.ssrc_confirmed.set(true);
         let mut send_encodings = self.send_encodings.borrow_mut();
@@ -227,7 +226,12 @@ impl RTCRtpSender {
         this.connection.media().on_sender_track_changed(*this);
     }
 
-    fn script_transform(&self) -> Option<Ref<RTCRtpScriptTransform>> {
+    pub(super) fn has_transform(&self) -> bool {
+        self.transform.get().is_some()
+    }
+
+    /// The transform if it is an RTCRtpScriptTransform.
+    pub(super) fn script_transform(&self) -> Option<Ref<RTCRtpScriptTransform>> {
         match self.transform.get() {
             Some(RTCRtpSenderTransform::RTCRtpScriptTransform(transform)) => Some(transform),
             Some(RTCRtpSenderTransform::RTCSFrameSenderTransform(_)) | None => None,
@@ -410,38 +414,4 @@ impl RTCRtpSender {
         promise.resolve(vm, Value::UNDEFINED);
         Ok(())
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_id(sender: &InterfaceCell) -> u64 {
-    sender.implementation::<RTCRtpSender>().sender_id
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_ssrc(sender: &InterfaceCell) -> u32 {
-    sender.implementation::<RTCRtpSender>().ssrc.get()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_set_ssrc(sender: &InterfaceCell, ssrc: u32) {
-    sender.implementation::<RTCRtpSender>().set_ssrc(ssrc);
-}
-
-/// The track of the sender, or null.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_track(sender: &InterfaceCell) -> *mut c_void {
-    let track = sender.implementation::<RTCRtpSender>().track.get();
-    track.map_or(core::ptr::null_mut(), AnyMediaStreamTrack::as_abi)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_has_transform(sender: &InterfaceCell) -> bool {
-    sender.implementation::<RTCRtpSender>().transform.get().is_some()
-}
-
-/// The transform of the sender if it is an RTCRtpScriptTransform, or null.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_rtc_rtp_sender_script_transform(sender: &InterfaceCell) -> *mut c_void {
-    let script_transform = sender.implementation::<RTCRtpSender>().script_transform();
-    script_transform.map_or(core::ptr::null_mut(), cell_into_abi)
 }

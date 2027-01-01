@@ -84,7 +84,6 @@ namespace Web::Bindings {
 
 class Wrappable;
 
-enum class MediaStreamTrackState : u8;
 enum class PredefinedColorSpace : u8;
 enum class ReferrerPolicy : u8;
 enum class RequestDestination : u8;
@@ -98,11 +97,7 @@ enum class ServiceWorkerUpdateViaCache : u8;
 namespace Web::MediaCapture {
 
 class AudioFrameFanout;
-class CanvasCaptureMediaStreamTrack;
-class CanvasCaptureSource;
 class MediaDevices;
-class MediaStream;
-class MediaStreamTrack;
 class TrackMedia;
 
 }
@@ -111,13 +106,10 @@ namespace Web::WebRTC {
 
 class IncomingAudioReceiver;
 class OutgoingAudioSender;
-class PeerConnectionMedia;
 class RTCEncodedAudioFrame;
 class RTCEncodedVideoFrame;
-class RTCRtpReceiver;
 class RTCRtpScriptTransform;
 class RTCRtpScriptTransformer;
-class RTCRtpSender;
 class TransformedAudioSink;
 
 }

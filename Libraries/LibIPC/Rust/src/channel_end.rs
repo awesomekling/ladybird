@@ -25,6 +25,13 @@ impl<const ENDPOINT_MAGIC: u32> ChannelEnd<ENDPOINT_MAGIC> {
     }
 }
 
+/// Makes a channel, for a process that gives both ends of it to others.
+pub fn create_channel<const FIRST_ENDPOINT_MAGIC: u32, const SECOND_ENDPOINT_MAGIC: u32>()
+-> std::io::Result<(ChannelEnd<FIRST_ENDPOINT_MAGIC>, ChannelEnd<SECOND_ENDPOINT_MAGIC>)> {
+    let (first, second) = Transport::create_handle_pair()?;
+    Ok((ChannelEnd(TransportHandle(first)), ChannelEnd(TransportHandle(second))))
+}
+
 /// For an end that comes from code that does not know its type.
 impl<const ENDPOINT_MAGIC: u32> From<TransportHandle> for ChannelEnd<ENDPOINT_MAGIC> {
     fn from(handle: TransportHandle) -> Self {

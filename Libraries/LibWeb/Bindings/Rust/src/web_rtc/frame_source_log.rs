@@ -17,12 +17,12 @@ const SOURCE_LIFETIME: f64 = 10_000.0;
 const MAXIMUM_PENDING_FRAMES: usize = 256;
 
 /// The sources of a frame that was received, but not delivered to the track yet.
-struct FrameSources {
-    ssrc: u32,
-    rtp_timestamp: u32,
-    csrcs: Vec<u32>,
-    audio_level: Option<u8>,
-    csrc_levels: Vec<u8>,
+pub(super) struct FrameSources {
+    pub(super) ssrc: u32,
+    pub(super) rtp_timestamp: u32,
+    pub(super) csrcs: Vec<u32>,
+    pub(super) audio_level: Option<u8>,
+    pub(super) csrc_levels: Vec<u8>,
 }
 
 /// A source, as of the last of its frames that was delivered to the track.
@@ -52,7 +52,7 @@ struct Frames {
 pub struct FrameSourceLog(Mutex<Frames>);
 
 impl FrameSourceLog {
-    fn received_frame(&self, frame: FrameSources) {
+    pub(super) fn received_frame(&self, frame: FrameSources) {
         // A script transform can discard frames or return them later.
         let pending = &mut self.0.lock().unwrap().pending;
         if pending.len() >= MAXIMUM_PENDING_FRAMES {
@@ -61,7 +61,7 @@ impl FrameSourceLog {
         pending.push_back(frame);
     }
 
-    fn delivered_frame(&self, ssrc: u32, rtp_timestamp: u32) {
+    pub(super) fn delivered_frame(&self, ssrc: u32, rtp_timestamp: u32) {
         let Frames { pending, delivered } = &mut *self.0.lock().unwrap();
         let Some(index) = pending
             .iter()
@@ -104,7 +104,7 @@ impl FrameSourceLog {
 
 /// # Safety
 ///
-/// `log` must be a reference that web_rust_rtc_rtp_receiver_acquire_frame_source_log() gave the caller, who hands it back.
+/// `log` must be a reference that web_rtc_rtp_receiver_create_incoming_audio() gave the caller, who hands it back.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn web_rust_rtc_frame_source_log_release(log: *const FrameSourceLog) {
     // SAFETY: The caller hands back the reference.

@@ -7,13 +7,12 @@
 //! The video source of a captured display, https://w3c.github.io/mediacapture-screen-share/
 
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
-use core::ptr::NonNull;
 use std::rc::{Rc, Weak};
 
 use ak::Utf16String;
-use libipc_rust::transport_handle_ffi::{FfiTransportHandle, transport_handle_from_ffi};
 use libjs_rust::api::{CellRoot, EmbedderCell, Gc, GcWeak, Trace, Vm};
+use libmedia_rust::gfx::IntSize;
+use libmediaclient_rust::remote_live_picture_source::RemoteLivePictureSource;
 use libscreencapture_rust::stream::{
     CaptureStream, InvalidConfiguration, OpenFailure, StreamConfiguration, StreamEvents, SurfaceKind,
 };
@@ -21,33 +20,19 @@ use libweb_rust::crypto::crypto::generate_random_uuid;
 
 use super::media_devices::{DisplayOpening, MediaDevices};
 use super::media_stream_constraints::{MediaTrackCapabilities, MediaTrackSettings};
-use super::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack};
+use super::media_stream_track::MediaStreamTrack;
+use super::video_picture_source::{PictureProducer, VideoPictureSource};
 use crate::bindings::global_object::CppWindow;
-use crate::bindings::interface::{InterfaceCell, with_temporary_execution_context_and_callbacks};
+use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::html::window::{Window, WindowRef};
-
-unsafe extern "C" {
-    /// Makes the source the one of the video track that `track_media` is the media of, and takes over the reference to
-    /// it.
-    fn web_display_capture_source_add_to_track(source: *const c_void, track_media: *mut c_void);
-    fn web_display_capture_source_for_each_track(
-        video_source: NonNull<c_void>,
-        context: *mut c_void,
-        steps: unsafe extern "C" fn(*mut c_void, &InterfaceCell),
-    );
-    fn web_display_capture_source_set_tracks_muted(video_source: NonNull<c_void>, muted: bool);
-    fn web_display_capture_source_end_tracks(video_source: NonNull<c_void>);
-}
 
 /// A display that the user selected for a session that Hub granted a document, as the source of the video track that
 /// getDisplayMedia() makes and of its clones. The source has its stream of the session open from when it is made until
 /// its last track leaves, and closing that stream ends the session unless another stream of it is open.
-///
-/// A Web::MediaCapture::DisplayCaptureVideoSource owns it, which knows the tracks.
 pub(super) struct DisplayCaptureSource {
-    /// The Web::MediaCapture::DisplayCaptureVideoSource, for as long as it lives.
-    video_source: Cell<Option<NonNull<c_void>>>,
+    /// The source whose pictures these are, which knows the tracks.
+    video_source: Weak<VideoPictureSource>,
     /// The tracks of the source fire their events in the window's realm.
     window: GcWeak<EmbedderCell<Window>>,
     /// Tells the display apart from those of other sources, as a track's settings say.
@@ -75,8 +60,8 @@ impl DisplayCaptureSource {
         track: &MediaStreamTrack,
         opening: Gc<EmbedderCell<DisplayOpening>>,
     ) -> Result<(), InvalidConfiguration> {
-        let source = Rc::new(Self {
-            video_source: Cell::new(None),
+        let source = |video_source: &Weak<VideoPictureSource>| Self {
+            video_source: video_source.clone(),
             window: GcWeak::new(vm.heap(), window.state()),
             device_id: generate_random_uuid(),
             surface,
@@ -87,11 +72,19 @@ impl DisplayCaptureSource {
             is_muted: Cell::new(false),
             frame_rate: Cell::new(None),
             frame_size: Cell::new(None),
+        };
+        let mut opened = Ok(());
+        let video_source = VideoPictureSource::new(|video_source| {
+            let source = Rc::new(source(video_source));
+            let events = Rc::new(EventsOfStream(Rc::downgrade(&source)));
+            match CaptureStream::open(session_id, configuration, events) {
+                Ok(stream) => *source.stream.borrow_mut() = Some(stream),
+                Err(error) => opened = Err(error),
+            }
+            source
         });
-        let events = Rc::new(EventsOfStream(Rc::downgrade(&source)));
-        *source.stream.borrow_mut() = Some(CaptureStream::open(session_id, configuration, events)?);
-        // SAFETY: The track's media is live, and C++ takes over the reference.
-        unsafe { web_display_capture_source_add_to_track(Rc::into_raw(source).cast(), track.media().as_ptr()) };
+        opened?;
+        track.set_video_picture_source(video_source);
         Ok(())
     }
 
@@ -131,13 +124,6 @@ impl DisplayCaptureSource {
             MediaDevices::finish_display_capture(Vm::of_this_thread(), &opening.cell(), result.map(|()| self));
         }
     }
-
-    fn set_tracks_muted(&self, muted: bool) {
-        if let Some(video_source) = self.video_source.get() {
-            // SAFETY: The source is live.
-            unsafe { web_display_capture_source_set_tracks_muted(video_source, muted) };
-        }
-    }
 }
 
 /// What the stream of a source tells it, which is nothing once the source is gone.
@@ -160,18 +146,12 @@ impl StreamEvents for EventsOfStream {
     }
 
     fn size_changed(&self, width: u32, height: u32) {
-        unsafe extern "C" fn apply_settings(source: *mut c_void, track: &InterfaceCell) {
-            // SAFETY: The caller lends the source for the call.
-            let source = unsafe { &*source.cast::<DisplayCaptureSource>() };
-            source.apply_settings_to(&AnyMediaStreamTrack::from_abi(track));
-        }
-
         let Some(source) = self.0.upgrade() else { return };
         source.frame_size.set(Some((width, height)));
-        if let Some(video_source) = source.video_source.get() {
-            let context = Rc::as_ptr(&source).cast_mut().cast();
-            // SAFETY: The C++ source is live, and so is this one, which the steps take.
-            unsafe { web_display_capture_source_for_each_track(video_source, context, apply_settings) };
+        if let Some(video_source) = source.video_source.upgrade() {
+            for track in video_source.tracks(Vm::of_this_thread()).values().iter() {
+                source.apply_settings_to(track);
+            }
         }
         source.finish_starting(Ok(()));
     }
@@ -211,7 +191,9 @@ impl StreamEvents for EventsOfStream {
                 // NB: The source lives for as long as it has tracks.
                 let Some(source) = source.upgrade() else { return };
                 with_temporary_execution_context_and_callbacks(window.cpp_window().realm(), || {
-                    source.set_tracks_muted(muted);
+                    if let Some(video_source) = source.video_source.upgrade() {
+                        video_source.set_tracks_muted(muted);
+                    }
                 });
             },
         );
@@ -227,72 +209,39 @@ impl StreamEvents for EventsOfStream {
         // NB: A track whose document is gone was stopped with it.
         let Some(window) = source.window.get() else { return };
         with_temporary_execution_context_and_callbacks(window.cpp_window().realm(), || {
-            if let Some(video_source) = source.video_source.get() {
-                // SAFETY: The source is live.
-                unsafe { web_display_capture_source_end_tracks(video_source) };
+            if let Some(video_source) = source.video_source.upgrade() {
+                video_source.end_tracks_for_lost_source();
             }
         });
     }
 }
 
-/// Tells the source which C++ source owns it from now on.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_display_capture_source_set_video_source(
-    source: &DisplayCaptureSource,
-    video_source: NonNull<c_void>,
-) {
-    source.video_source.set(Some(video_source));
-}
-
-/// # Safety
-///
-/// The caller must hand over the reference that it took over, and the C++ source must be going away.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_display_capture_source_drop(source: *const DisplayCaptureSource) {
-    // SAFETY: Guaranteed by the caller.
-    let source = unsafe { Rc::from_raw(source) };
-    source.video_source.set(None);
-}
-
-/// Writes the size of the source's frames, if it has had one.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_display_capture_source_frame_size(
-    source: &DisplayCaptureSource,
-    width: &mut u32,
-    height: &mut u32,
-) -> bool {
-    let Some(frame_size) = source.frame_size.get() else {
-        return false;
-    };
-    (*width, *height) = frame_size;
-    true
-}
-
-/// Has the frames go to the reader, the end of a picture feed, in place of the one attached before.
-///
-/// # Safety
-///
-/// The caller must hand over the handle, and lend its bytes and attachments for the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_display_capture_source_attach_reader(
-    source: &DisplayCaptureSource,
-    reader: FfiTransportHandle,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let reader = unsafe { transport_handle_from_ffi(reader) };
-    let stream = source.stream.borrow().clone();
-    if let Some(stream) = stream {
-        stream.attach_reader(reader.into());
+impl PictureProducer for DisplayCaptureSource {
+    fn picture_size(&self) -> Option<IntSize> {
+        // NB: The client takes no size beyond the limits of a video frame, which fit an int.
+        self.frame_size
+            .get()
+            .map(|(width, height)| IntSize::new(width.cast_signed(), height.cast_signed()))
     }
-}
 
-/// Closes the stream, as nothing shows the display any more.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_display_capture_source_close(source: &DisplayCaptureSource) {
-    let stream = source.stream.take();
-    if let Some(stream) = stream {
-        stream.close();
+    fn give_pictures_to(&self, remote_source: &RemoteLivePictureSource) {
+        let stream = self.stream.borrow().clone();
+        let Some(stream) = stream else { return };
+        match remote_source.create_feed() {
+            Ok(reader) => stream.attach_reader(reader),
+            Err(error) => {
+                ak::dbgln!("DisplayCaptureSource: Unable to connect the display to the media server: {error}");
+            }
+        }
     }
-    // NB: A closed stream says nothing more, so a source that never showed anything must not keep its opening alive.
-    drop(source.opening.take());
+
+    // Nothing shows the display any more.
+    fn stop(&self) {
+        let stream = self.stream.take();
+        if let Some(stream) = stream {
+            stream.close();
+        }
+        // NB: A closed stream says nothing more, so a source that never showed anything must not keep its opening alive.
+        drop(self.opening.take());
+    }
 }

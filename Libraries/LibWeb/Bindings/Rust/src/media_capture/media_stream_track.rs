@@ -6,7 +6,7 @@
 
 //! MediaStreamTrack, https://w3c.github.io/mediacapture-main/#mediastreamtrack
 //!
-//! NB: C++ carries the media of a track from its source to its sinks, see MediaCapture/TrackMedia.h.
+//! NB: C++ carries the audio of a track from its source to its sinks, see MediaCapture/TrackMedia.h.
 
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ffi::c_void;
@@ -20,6 +20,7 @@ use libweb_rust::crypto::crypto::generate_random_uuid;
 use super::canvas_capture_media_stream_track::CanvasCaptureMediaStreamTrack;
 use super::media_devices::{CaptureDevice, start_audio_capture};
 use super::media_stream_constraints::{MediaTrackCapabilities, MediaTrackConstraints, MediaTrackSettings};
+use super::track_video::TrackVideo;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::ToJs;
 use crate::bindings::cpp_cell::CppCell;
@@ -33,9 +34,7 @@ unsafe extern "C" {
     fn web_track_media_create() -> *mut c_void;
     fn web_track_media_set_track(media: *mut c_void, track: *mut c_void);
     fn web_track_media_set_silenced(media: *mut c_void, silenced: bool);
-    fn web_track_media_notify_video_sinks_of_output_change(media: *mut c_void);
-    fn web_track_media_leave_source(media: *mut c_void);
-    fn web_track_media_share_source_with_clone(media: *mut c_void, clone: *mut c_void);
+    fn web_track_media_stop_audio_capture(media: *mut c_void);
 }
 
 // https://w3c.github.io/mediacapture-main/#dom-mediastreamtrackstate
@@ -62,6 +61,8 @@ pub(crate) struct MediaStreamTrack {
     event_target: CppEventTarget,
     this: RecordedCell<Option<AnyMediaStreamTrack>>,
     media: CppCell,
+    #[gc(untraced)]
+    video: TrackVideo,
     // The realm of the MediaDevices that the track's source is tied to, which can end or mute the track.
     realm_of_source: RecordedCell<Option<Gc<Realm>>>,
     /// What the track captures from, if some MediaDevices made it or a track that it is a clone of.
@@ -112,6 +113,12 @@ impl Wrappable for MediaStreamTrack {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {
         self.event_target.as_cpp_parent()
     }
+
+    const FINALIZES: bool = true;
+
+    fn finalize(object: Ref<Self>) {
+        object.leave_video_source();
+    }
 }
 
 impl EventListenerListChanged for MediaStreamTrack {
@@ -136,12 +143,13 @@ impl MediaStreamTrack {
 
     pub(super) fn new(kind: MediaStreamTrackKind, label: Utf16String, muted: bool) -> Self {
         // Initialize track with the following internal slots:
-        // NB: TrackMedia holds [[Source]], which whoever makes the track gives it.
+        // NB: TrackMedia and TrackVideo hold [[Source]], which whoever makes the track gives it.
         Self {
             event_target: CppEventTarget::new(),
             this: RecordedCell::new(None),
             // SAFETY: LibWeb returns a new, live TrackMedia.
             media: unsafe { CppCell::from_raw(web_track_media_create()) },
+            video: TrackVideo::default(),
             realm_of_source: RecordedCell::new(None),
             capture_device: OnceCell::new(),
             ended_callbacks: RefCell::default(),
@@ -214,6 +222,18 @@ impl MediaStreamTrack {
         &self.media
     }
 
+    pub(super) fn video(&self) -> &TrackVideo {
+        &self.video
+    }
+
+    pub(super) fn as_any(&self) -> AnyMediaStreamTrack {
+        self.this.get().expect("a track knows itself after allocation")
+    }
+
+    pub(crate) fn output_is_disabled(&self) -> bool {
+        !self.enabled.get() || self.muted.get()
+    }
+
     pub(crate) fn capture_device(&self) -> Option<&CaptureDevice> {
         self.capture_device.get()
     }
@@ -238,16 +258,9 @@ impl MediaStreamTrack {
     }
 
     fn update_audio_silence_state(&self) {
-        let silenced = !self.enabled.get() || self.muted.get() || !self.is_live();
+        let silenced = self.output_is_disabled() || !self.is_live();
         // SAFETY: The media is live.
         unsafe { web_track_media_set_silenced(self.media.as_ptr(), silenced) };
-    }
-
-    fn notify_video_sinks_of_output_change(&self) {
-        if self.kind == MediaStreamTrackKind::Video {
-            // SAFETY: The media is live.
-            unsafe { web_track_media_notify_video_sinks_of_output_change(self.media.as_ptr()) };
-        }
     }
 
     /// Notes that the track's source is tied to the MediaDevices of the realm.
@@ -301,7 +314,7 @@ impl MediaStreamTrack {
 
         // NB: The source of a disabled track keeps running, so that enabling the track again is cheap.
         self.update_audio_silence_state();
-        if self.kind == MediaStreamTrackKind::Video && was_enabled != value {
+        if was_enabled != value {
             self.notify_video_sinks_of_output_change();
         }
         Ok(())
@@ -346,17 +359,16 @@ impl MediaStreamTrack {
     pub(super) fn clone_a_track(&self, vm: &Vm) -> AnyMediaStreamTrack {
         // 1. Let track be the MediaStreamTrack object to be cloned.
         // 2. Let source be track's [[Source]].
-        // NB: The media of the track shares its source with the clone's in step 8.
+        // NB: The track shares its source with the clone in step 8.
 
         // 3. Let trackClone be the result of creating a MediaStreamTrack with source and null.
-        let track_clone = match self.this.get().expect("a track knows itself after allocation") {
+        let track_clone = match self.as_any() {
             AnyMediaStreamTrack::MediaStreamTrack(_) => {
                 AnyMediaStreamTrack::MediaStreamTrack(Self::create(vm, self.kind, self.label.clone(), self.muted.get()))
             }
             AnyMediaStreamTrack::CanvasCaptureMediaStreamTrack(track) => {
-                AnyMediaStreamTrack::CanvasCaptureMediaStreamTrack(CanvasCaptureMediaStreamTrack::create(
+                AnyMediaStreamTrack::CanvasCaptureMediaStreamTrack(track.create_clone(
                     vm,
-                    track.canvas_value(),
                     self.label.clone(),
                     self.muted.get(),
                 ))
@@ -392,8 +404,9 @@ impl MediaStreamTrack {
                 start_audio_capture(&track_clone, None);
             }
         }
-        // SAFETY: The media of both tracks is live.
-        unsafe { web_track_media_share_source_with_clone(self.media.as_ptr(), track_clone.media.as_ptr()) };
+        if clone_is_live {
+            self.share_video_source_with(track_clone);
+        }
 
         // 9. Return trackClone.
         track_clone
@@ -414,8 +427,11 @@ impl MediaStreamTrack {
         }
 
         // 3. Notify track's source that track is ended.
+        // NB: Every track of a device holds a stream of it, and the process keeps the device's capture open while any
+        //     does.
         // SAFETY: The media is live.
-        unsafe { web_track_media_leave_source(self.media.as_ptr()) };
+        unsafe { web_track_media_stop_audio_capture(self.media.as_ptr()) };
+        self.leave_video_source();
 
         // 4. Set track's [[ReadyState]] to "ended".
         self.ready_state.set(MediaStreamTrackState::Ended);
@@ -557,68 +573,4 @@ impl WeakMediaStreamTrack {
             InterfaceCell::from_raw(cell.as_ptr())
         }))
     }
-}
-
-/// # Safety
-///
-/// `label` must be a raw AK::Utf16String that the caller hands over.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_media_stream_track_create(
-    kind: MediaStreamTrackKind,
-    label: usize,
-    muted: bool,
-) -> *mut c_void {
-    // SAFETY: The caller hands over the label.
-    let label = unsafe { Utf16String::from_raw_owned(label) };
-    cell_into_abi(MediaStreamTrack::create(Vm::of_this_thread(), kind, label, muted))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_media(track: &InterfaceCell) -> *mut c_void {
-    AnyMediaStreamTrack::from_abi(track).media.as_ptr()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_kind(track: &InterfaceCell) -> MediaStreamTrackKind {
-    AnyMediaStreamTrack::from_abi(track).kind
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_id(track: &InterfaceCell) -> usize {
-    AnyMediaStreamTrack::from_abi(track).id.clone().into_raw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_label(track: &InterfaceCell) -> usize {
-    AnyMediaStreamTrack::from_abi(track).label.clone().into_raw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_ready_state(track: &InterfaceCell) -> MediaStreamTrackState {
-    AnyMediaStreamTrack::from_abi(track).ready_state.get()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_enabled(track: &InterfaceCell) -> bool {
-    AnyMediaStreamTrack::from_abi(track).enabled.get()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_muted(track: &InterfaceCell) -> bool {
-    AnyMediaStreamTrack::from_abi(track).muted.get()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_set_muted(track: &InterfaceCell, muted: bool) {
-    AnyMediaStreamTrack::from_abi(track).set_muted(muted);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_stop(track: &InterfaceCell) {
-    AnyMediaStreamTrack::from_abi(track).stop_steps();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_stream_track_end(track: &InterfaceCell) {
-    AnyMediaStreamTrack::from_abi(track).end();
 }

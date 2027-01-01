@@ -808,14 +808,24 @@ pub struct TransportMachPort {
 impl TransportMachPort {
     /// A transport for this end, and the handle that makes the other end's transport.
     pub fn create_paired() -> std::io::Result<(Self, MachPortPair)> {
+        let (ours, theirs) = Self::create_handle_pair()?;
+        Ok((Self::from_handle(ours)?, theirs))
+    }
+
+    /// The handles that make the transports of both ends.
+    pub fn create_handle_pair() -> std::io::Result<(MachPortPair, MachPortPair)> {
         let receive_a = MachPort::allocate_receive_right().map_err(KernelError)?;
         let send_a = receive_a.make_send_right().map_err(KernelError)?;
         let receive_b = MachPort::allocate_receive_right().map_err(KernelError)?;
         let send_b = receive_b.make_send_right().map_err(KernelError)?;
-        // NB: The peer may receive messages before it has constructed its transport.
+        // NB: Either end may receive messages before it has constructed its transport.
+        receive_a.raise_queue_limit();
         receive_b.raise_queue_limit();
         Ok((
-            Self::new(receive_a, send_b)?,
+            MachPortPair {
+                receive_right: receive_a,
+                send_right: send_b,
+            },
             MachPortPair {
                 receive_right: receive_b,
                 send_right: send_a,

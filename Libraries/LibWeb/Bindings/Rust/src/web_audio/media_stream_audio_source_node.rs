@@ -57,8 +57,8 @@ impl Wrappable for MediaStreamAudioSourceNode {
         if let Some(track) = &*node.input_track.borrow()
             && let Some(sink) = node.sink.take()
         {
-            // SAFETY: The track is live, and the sink is the one that it was given.
-            unsafe { web_audio_media_source_detach(track.as_abi(), sink) };
+            // SAFETY: The media is live, and the sink is the one that it was given.
+            unsafe { web_audio_media_source_detach(track.media().as_ptr(), sink) };
         }
     }
 }
@@ -71,12 +71,12 @@ pub(crate) struct MediaStreamAudioSourceOptions {
 unsafe extern "C" {
     /// Takes over the reference to the ring, and gives out one to the sink that web_audio_media_source_detach() takes.
     fn web_audio_media_source_attach(
-        track: *mut c_void,
+        media: *mut c_void,
         ring: *const AudioFrameRing,
         channel_count: u32,
         sample_rate: f32,
     ) -> Option<NonNull<c_void>>;
-    fn web_audio_media_source_detach(track: *mut c_void, sink: NonNull<c_void>);
+    fn web_audio_media_source_detach(media: *mut c_void, sink: NonNull<c_void>);
 }
 
 impl MediaStreamAudioSourceNode {
@@ -132,10 +132,10 @@ impl MediaStreamAudioSourceNode {
                 BaseAudioContext::RENDER_QUANTUM_SIZE as usize,
                 Arc::clone(&ring),
             ));
-        // SAFETY: The track is a live MediaStreamTrack.
+        // SAFETY: The media is live.
         node.sink.set(unsafe {
             web_audio_media_source_attach(
-                track.as_abi(),
+                track.media().as_ptr(),
                 Arc::into_raw(ring),
                 channel_count,
                 context.sample_rate_value(),

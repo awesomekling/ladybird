@@ -11,12 +11,11 @@ use super::connection::CompositorConnection;
 use crate::paint_stage;
 use crate::painting::drawn_image::{EncodedImage, EncodedImageHandle};
 use ak::Span;
-use libcompositing_rust::display_list::commands::{CanvasId, CompositorContextId, ImageFrameResourceId};
+use libcompositing_rust::display_list::commands::{CanvasId, CompositorContextId};
 use libcompositing_rust::ipc_types::compositor_web_content_server::messages::*;
 use libcompositing_rust::ipc_types::{
     Compositing_PlaceholderCanvasToken, Compositing_ScreenshotRequestId, Compositing_WindowResizingInProgress,
 };
-use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::{IntPoint, IntSize};
 use libipc_rust::cpp_connection::encode_for_cpp;
 use libipc_rust::transport_handle_ffi::{FfiTransportHandle, transport_handle_from_ffi};
@@ -137,11 +136,6 @@ pub unsafe extern "C" fn compositor_connection_unref(connection: *const Composit
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn compositor_connection_serial(connection: &CompositorConnection) -> u64 {
-    connection.serial()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn compositor_connection_is_open(connection: &CompositorConnection) -> bool {
     connection.is_open()
 }
@@ -255,68 +249,6 @@ pub extern "C" fn compositor_connection_invalidate_keyboard_scroll_state(
         context_id: CompositorContextId(context_id),
         generation,
     });
-}
-
-/// Answers whether the compositor could be reached.
-///
-/// # Safety
-///
-/// `image_frame` must be a live `Gfx::DecodedImageFrame`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn compositor_connection_capture_image_frame(
-    connection: &CompositorConnection,
-    capture_id: u64,
-    image_frame: *const c_void,
-    maximum_frame_rate: f64,
-    is_requested: bool,
-) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let image_frame = unsafe { ImageFrameHandle::retain(image_frame) };
-    connection.register_image_frames(&[&image_frame])
-        && connection.post(CaptureImageFrame {
-            capture_id,
-            image_frame_id: ImageFrameResourceId(image_frame.id()),
-            maximum_frame_rate,
-            is_requested,
-        })
-}
-
-/// Answers whether the compositor could be reached.
-#[unsafe(no_mangle)]
-pub extern "C" fn compositor_connection_capture_canvas(
-    connection: &CompositorConnection,
-    capture_id: u64,
-    canvas_id: u64,
-    maximum_frame_rate: f64,
-    is_requested: bool,
-) -> bool {
-    connection.post(CaptureCanvas {
-        capture_id,
-        canvas_id: CanvasId(canvas_id),
-        maximum_frame_rate,
-        is_requested,
-    })
-}
-
-/// # Safety
-///
-/// `pictures` must be the end of a channel for the pictures of the canvas, which the caller gives up.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn compositor_connection_attach_canvas_capture_reader(
-    connection: &CompositorConnection,
-    capture_id: u64,
-    pictures: FfiTransportHandle,
-) {
-    connection.post(AttachCanvasCaptureReader {
-        capture_id,
-        // SAFETY: Guaranteed by the caller.
-        pictures: unsafe { transport_handle_from_ffi(pictures) }.into(),
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn compositor_connection_stop_canvas_capture(connection: &CompositorConnection, capture_id: u64) {
-    connection.post(StopCanvasCapture { capture_id });
 }
 
 #[unsafe(no_mangle)]

@@ -58,9 +58,7 @@ use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::global_object::{
     CppWindow, realm_window_associated_document, window_cell_of_global_object, window_from_global_object,
 };
-use crate::bindings::interface::{
-    InterfaceCell, Ref, Wrappable, allocate, cell_from_abi, with_temporary_execution_context, wrap,
-};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_from_abi, with_temporary_execution_context, wrap};
 use crate::bindings::promise::{OnceSteps, WaitingSteps, promise_from_abi, promise_object};
 use crate::bindings::world::{
     self, BrandedCallContext, StoredPromise, StoredValue, ToWorldValue, ValueOfOtherWorlds, with_call_context,
@@ -100,6 +98,7 @@ use crate::html::visibility_state::VisibilityState;
 use crate::html::window_proxy::{window_in_this_process, window_proxy_core};
 use crate::infra::json::utf16_string_of_utf8;
 use crate::internals::byte_stream::stream_of_bytes;
+use crate::internals::encoded_video_player;
 use crate::internals::internal_animation_timeline::InternalAnimationTimeline;
 use crate::internals::internal_gamepad::InternalGamepad;
 use crate::internals::session_history;
@@ -468,22 +467,17 @@ unsafe extern "C" {
     /// Lends the JSON value that the text is to the steps, unless it is none.
     fn web_internals_lend_json(text: usize, context: *mut c_void, steps: JsonNodeSteps);
     fn web_internals_deliver_audio_frames(
-        track: *mut c_void,
+        media: *mut c_void,
         sample_rate: u32,
         samples: ak::Span<'_, f32>,
         channels: u32,
     );
     fn web_internals_deliver_audio_frames_while_main_thread_is_blocked(
-        track: *mut c_void,
+        media: *mut c_void,
         sample_rate: u32,
         samples: ak::Span<'_, f32>,
         channels: u32,
     );
-    // Answers null where the media has no video track that can be read.
-    fn web_internals_create_encoded_video_track(
-        media: ak::Span<'_, u8>,
-        answers_key_frame_requests: bool,
-    ) -> *mut c_void;
 }
 
 /// Whether the samples can be those of the track, which no device feeds.
@@ -5062,9 +5056,9 @@ impl Internals {
         if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
             return Ok(());
         }
-        // SAFETY: The track is live, and the samples are lent for the call.
+        // SAFETY: The media is live, and the samples are lent for the call.
         unsafe {
-            web_internals_deliver_audio_frames(track.as_abi(), sample_rate, ak::Span::new(&samples), channels);
+            web_internals_deliver_audio_frames(track.media().as_ptr(), sample_rate, ak::Span::new(&samples), channels);
         }
         Ok(())
     }
@@ -5080,10 +5074,10 @@ impl Internals {
         if !can_deliver_audio_frames(track, sample_rate, samples.len(), channels) {
             return Ok(());
         }
-        // SAFETY: The track is live, and the samples are lent for the call.
+        // SAFETY: The media is live, and the samples are lent for the call.
         unsafe {
             web_internals_deliver_audio_frames_while_main_thread_is_blocked(
-                track.as_abi(),
+                track.media().as_ptr(),
                 sample_rate,
                 ak::Span::new(&samples),
                 channels,
@@ -5094,20 +5088,14 @@ impl Internals {
 
     pub(crate) fn create_encoded_video_track(
         &self,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         media: BufferSource,
         answers_key_frame_requests: bool,
     ) -> WebIdlResult<AnyMediaStreamTrack> {
         // SAFETY: Copying the bytes neither runs script nor allocates a cell.
         let media = unsafe { media.with_bytes(<[u8]>::to_vec) };
-        // SAFETY: The media is lent for the call.
-        let track =
-            unsafe { web_internals_create_encoded_video_track(ak::Span::new(&media), answers_key_frame_requests) };
-        if track.is_null() {
-            return Err(Exception::type_error("The media has no video track that can be read"));
-        }
-        // SAFETY: C++ returns a live track.
-        Ok(AnyMediaStreamTrack::from_abi(unsafe { InterfaceCell::from_raw(track) }))
+        encoded_video_player::create_track(cx.vm(), &media, answers_key_frame_requests)
+            .ok_or_else(|| Exception::type_error("The media has no video track that can be read"))
     }
 
     pub(crate) fn connect_virtual_gamepad(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Ref<InternalGamepad>> {

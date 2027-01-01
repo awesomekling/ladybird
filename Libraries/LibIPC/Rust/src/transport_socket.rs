@@ -889,8 +889,14 @@ pub struct TransportSocket {
 impl TransportSocket {
     /// A transport for this end, and the handle that makes the other end's transport.
     pub fn create_paired() -> io::Result<(Self, SocketHandle)> {
-        let (ours, theirs) = UnixStream::pair()?;
-        Ok((Self::new(ours.into())?, theirs.into()))
+        let (ours, theirs) = Self::create_handle_pair()?;
+        Ok((Self::from_handle(ours)?, theirs))
+    }
+
+    /// The handles that make the transports of both ends.
+    pub fn create_handle_pair() -> io::Result<(SocketHandle, SocketHandle)> {
+        let (first, second) = UnixStream::pair()?;
+        Ok((first.into(), second.into()))
     }
 
     pub fn new(socket: OwnedFd) -> io::Result<Self> {

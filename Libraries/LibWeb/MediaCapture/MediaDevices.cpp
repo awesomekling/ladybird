@@ -4,16 +4,18 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/NeverDestroyed.h>
 #include <LibAudio/AudioDevices.h>
+#include <LibCamera/CaptureStream.h>
 #include <LibCamera/Devices.h>
 #include <LibCamera/StreamRequest.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Root.h>
-#include <LibGC/WeakInlines.h>
+#include <LibGC/Weak.h>
+#include <LibIPC/TransportHandleFFI.h>
 #include <LibWeb/HTML/Window.h>
-#include <LibWeb/MediaCapture/CameraVideoSource.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
-#include <LibWeb/MediaCapture/MediaStreamTrack.h>
+#include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWebCommon/Bindings/MediaDeviceInfo.h>
 
@@ -38,7 +40,7 @@ enum class DeviceAccess : u8 {
 
 using OnDevice = void (*)(void* devices, DeviceABI);
 using OnMicrophoneOpened = void (*)(GC::Cell* opening, DeviceAccess);
-using OnCameraOpened = void (*)(GC::Cell* opening, DeviceAccess, CameraVideoSource*, Camera::StreamRequest settings);
+using OnCameraOpened = void (*)(GC::Cell* opening, DeviceAccess, Camera::CaptureStream*, Camera::StreamRequest settings);
 
 extern "C" {
 // Defined in Bindings/Rust/src/media_capture/media_devices.rs.
@@ -60,7 +62,14 @@ bool web_media_devices_request_fresh_camera_list();
 void web_media_devices_for_each_device(Bindings::MediaDeviceKind, void* devices, OnDevice);
 void web_media_devices_start_audio_capture(TrackMedia*, HTML::Window*, FlatPtr platform_device_id, GC::Cell* opening, OnMicrophoneOpened);
 void web_media_devices_open_camera(HTML::Window*, FlatPtr platform_device_id, Camera::StreamRequest const*, GC::Cell* opening, OnCameraOpened);
-void web_media_devices_set_camera_source(TrackMedia*, CameraVideoSource*);
+
+// Called by Bindings/Rust/src/media_capture/camera_source.rs.
+void web_camera_stream_set_on_gone(Camera::CaptureStream*, void const* source, void (*on_gone)(void const* source));
+void web_camera_stream_attach_reader(Camera::CaptureStream*, LadybirdIPCTransportHandle reader);
+void web_camera_stream_release(Camera::CaptureStream*);
+
+// Called by Libraries/LibScreenCapture/Rust/src/connection.rs.
+bool screen_capture_client_connect_to_server(LadybirdIPCTransportHandle client);
 }
 
 void MediaDevices::end_tracks_without_permission()
@@ -194,21 +203,56 @@ void web_media_devices_open_camera(HTML::Window* window, FlatPtr platform_device
         .height = min(request->height, Camera::MAXIMUM_PICTURE_DIMENSION),
         .frame_rate = request->frame_rate,
     };
-    auto source = CameraVideoSource::create();
-    source->open(window->page(), device_id, stream_request,
-        [opening = GC::Root<GC::Cell>(*opening), source, on_opened](ErrorOr<void> access) {
-            Camera::StreamRequest settings {
-                .width = source->width(),
-                .height = source->height(),
-                .frame_rate = source->frame_rate(),
-            };
-            on_opened(opening.ptr(), device_access(access), source.ptr(), settings);
-        });
+    auto promise = window->page().client().create_camera_capture_stream(device_id, stream_request);
+    promise->when_resolved([opening = GC::Root<GC::Cell>(*opening), on_opened](NonnullRefPtr<Camera::CaptureStream>& stream) {
+        Camera::StreamRequest settings {
+            .width = stream->width(),
+            .height = stream->height(),
+            .frame_rate = stream->frame_rate(),
+        };
+        on_opened(opening.ptr(), DeviceAccess::Granted, &NonnullRefPtr { stream }.leak_ref(), settings);
+    });
+    promise->when_rejected([opening = GC::Root<GC::Cell>(*opening), on_opened](Error& error) {
+        on_opened(opening.ptr(), device_access(Error::copy(error)), nullptr, {});
+    });
 }
 
-void web_media_devices_set_camera_source(TrackMedia* track_media, CameraVideoSource* source)
+void web_camera_stream_set_on_gone(Camera::CaptureStream* stream, void const* source, void (*on_gone)(void const* source))
 {
-    track_media->set_video_picture_source(*source);
+    stream->on_capture_lost = [source, on_gone] { on_gone(source); };
+    stream->on_capture_ended = [source, on_gone] { on_gone(source); };
+}
+
+void web_camera_stream_attach_reader(Camera::CaptureStream* stream, LadybirdIPCTransportHandle reader)
+{
+    stream->attach_reader(IPC::ChannelEnd<PictureFeedServerEndpoint> { IPC::transport_handle_from_ffi(reader) });
+}
+
+void web_camera_stream_release(Camera::CaptureStream* stream)
+{
+    stream->on_capture_lost = nullptr;
+    stream->on_capture_ended = nullptr;
+    stream->unref();
+}
+
+using ScreenCaptureServerConnector = Function<void(IPC::ChannelEnd<ScreenCaptureServerEndpoint>)>;
+
+// A connection serves the thread that made it.
+static thread_local NeverDestroyed<ScreenCaptureServerConnector> s_screen_capture_server_connector;
+
+void set_screen_capture_server_connector(ScreenCaptureServerConnector connector)
+{
+    *s_screen_capture_server_connector = move(connector);
+}
+
+// False if this thread has no connector.
+bool screen_capture_client_connect_to_server(LadybirdIPCTransportHandle client)
+{
+    IPC::ChannelEnd<ScreenCaptureServerEndpoint> client_end { IPC::transport_handle_from_ffi(client) };
+    if (!*s_screen_capture_server_connector)
+        return false;
+    (*s_screen_capture_server_connector)(move(client_end));
+    return true;
 }
 
 }

@@ -15,6 +15,16 @@ namespace Web::WebRTC {
 static constexpr u32 AUDIO_CLOCK_RATE = 48'000;
 static constexpr u8 OPUS_PAYLOAD_TYPE = 111;
 
+extern "C" {
+// Called by Bindings/Rust/src/web_rtc/outgoing_audio.rs.
+OutgoingAudioSender* web_rtc_outgoing_audio_sender_create(u64 sender_id, MediaCapture::TrackMedia*);
+void web_rtc_outgoing_audio_sender_release(OutgoingAudioSender*);
+void web_rtc_outgoing_audio_sender_set_ssrc(OutgoingAudioSender*, u32 ssrc);
+void web_rtc_outgoing_audio_sender_set_route_for_transform(OutgoingAudioSender*, bool has_transform, RTCRtpScriptTransform*);
+void web_rtc_outgoing_audio_sender_stop(OutgoingAudioSender*);
+void web_rtc_outgoing_audio_sender_send_packet(OutgoingAudioSender*, u64 first_sample_index, ReadonlyBytes packet);
+}
+
 NonnullRefPtr<OutgoingAudioSender> OutgoingAudioSender::create(u64 sender_id, HelperConnection helper, NonnullRefPtr<MediaCapture::AudioFrameFanout const> fanout)
 {
     return adopt_ref(*new OutgoingAudioSender(sender_id, move(helper), move(fanout)));
@@ -69,6 +79,39 @@ void OutgoingAudioSender::send_to_helper(EncodedFrame const& frame)
     static constexpr u32 FRAME_DURATION_MICROS = 20'000;
     auto duration_micros = duration_since_last_sent_frame_micros(m_last_sent_rtp_timestamp, frame.rtp_timestamp, AUDIO_CLOCK_RATE, FRAME_DURATION_MICROS);
     m_helper.send_encoded_audio_frame(m_sender_id, duration_micros, frame.payload.bytes());
+}
+
+OutgoingAudioSender* web_rtc_outgoing_audio_sender_create(u64 sender_id, MediaCapture::TrackMedia* media)
+{
+    auto helper = HelperConnection::existing();
+    if (!helper.has_value())
+        return nullptr;
+    return &OutgoingAudioSender::create(sender_id, helper.release_value(), media->audio_fanout()).leak_ref();
+}
+
+void web_rtc_outgoing_audio_sender_release(OutgoingAudioSender* sender)
+{
+    sender->unref();
+}
+
+void web_rtc_outgoing_audio_sender_set_ssrc(OutgoingAudioSender* sender, u32 ssrc)
+{
+    sender->set_ssrc(ssrc);
+}
+
+void web_rtc_outgoing_audio_sender_set_route_for_transform(OutgoingAudioSender* sender, bool has_transform, RTCRtpScriptTransform* script_transform)
+{
+    sender->set_route_for_transform(has_transform, script_transform);
+}
+
+void web_rtc_outgoing_audio_sender_stop(OutgoingAudioSender* sender)
+{
+    sender->set_route(TransformedAudioSink::Nowhere {});
+}
+
+void web_rtc_outgoing_audio_sender_send_packet(OutgoingAudioSender* sender, u64 first_sample_index, ReadonlyBytes packet)
+{
+    sender->send_packet(first_sample_index, MUST(ByteBuffer::copy(packet)));
 }
 
 }

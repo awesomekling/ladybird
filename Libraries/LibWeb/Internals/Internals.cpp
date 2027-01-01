@@ -57,8 +57,7 @@
 #include <LibWeb/Layout/ForcedReadScope.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/MediaCapture/EncodedVideoSource.h>
-#include <LibWeb/MediaCapture/MediaStreamTrack.h>
+#include <LibWeb/MediaCapture/TrackMedia.h>
 #include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/EventHandler.h>
@@ -214,75 +213,6 @@ static Vector<InputTraceRecord> take_input_trace_records(HTML::Window& window)
         records.extend(compositor_context->take_input_trace_for_testing());
     records.extend(window.page().input_trace().take());
     return records;
-}
-
-namespace {
-
-// Plays the frames of a media file over and over, at the pace they were recorded at, to the tracks of a source.
-struct EncodedVideoFilePlayer final : public RefCounted<EncodedVideoFilePlayer> {
-    Vector<MediaClient::DemuxedVideoFrame> frames;
-    size_t next_frame_index { 0 };
-    // NB: The source's tracks keep the source alive, and it keeps the player alive.
-    WeakPtr<MediaCapture::EncodedVideoSource> source;
-    RefPtr<Core::Timer> timer;
-
-    void deliver_next_frame()
-    {
-        auto strong_source = source.strong_ref();
-        if (!strong_source || !strong_source->has_tracks()) {
-            timer->stop();
-            return;
-        }
-        auto const& frame = frames[next_frame_index];
-        next_frame_index = (next_frame_index + 1) % frames.size();
-        strong_source->deliver({
-            .codec_id = frame.codec_id,
-            .is_key_frame = frame.is_keyframe,
-            .captured_at = MonotonicTime::now(),
-            .data = frame.data.span(),
-        });
-        timer->restart(frame.duration);
-    }
-};
-
-}
-
-// Returns null where the media has no video track that can be read.
-static GC::Ptr<MediaCapture::MediaStreamTrack> create_encoded_video_track(ReadonlyBytes media, bool answers_key_frame_requests)
-{
-    static constexpr AK::Duration DEFAULT_FRAME_DURATION = AK::Duration::from_milliseconds(33);
-
-    auto client = MediaClient::Client::acquire();
-    if (client.is_error())
-        return nullptr;
-    auto frames = client.value()->demux_video_frames(media);
-    if (!frames.has_value())
-        return nullptr;
-
-    auto player = adopt_ref(*new EncodedVideoFilePlayer);
-    player->frames = frames.release_value();
-    for (auto& frame : player->frames) {
-        if (frame.duration <= AK::Duration::zero())
-            frame.duration = DEFAULT_FRAME_DURATION;
-    }
-    if (player->frames.is_empty() || !player->frames.first().is_keyframe)
-        return nullptr;
-
-    // Whatever starts playing the track, or a clone of it, gets the frames from a key frame on.
-    auto source = MediaCapture::EncodedVideoSource::create([player, answers_key_frame_requests] {
-        if (!answers_key_frame_requests)
-            return;
-        while (!player->frames[player->next_frame_index].is_keyframe)
-            player->next_frame_index = (player->next_frame_index + 1) % player->frames.size();
-    });
-    player->source = source;
-    auto track = MediaCapture::MediaStreamTrack::create(Bindings::MediaStreamTrackKind::Video, "Encoded video for testing"_utf16);
-    track->media().set_encoded_video_source(source);
-    player->timer = Core::Timer::create_single_shot(player->frames.first().duration, [player = player.ptr()] {
-        player->deliver_next_frame();
-    });
-    player->timer->start();
-    return track;
 }
 
 void set_echo_server_port(u16 const port)
@@ -1414,16 +1344,16 @@ void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSte
         WebDriver::lend_json_nodes(value.value(), context, steps);
 }
 
-void web_internals_deliver_audio_frames(MediaCapture::MediaStreamTrack& track, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
+void web_internals_deliver_audio_frames(MediaCapture::TrackMedia& media, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
 {
-    track.media().deliver_audio_frames(samples.data(), samples.size() / channels, static_cast<u8>(channels), sample_rate, MonotonicTime::now());
+    media.deliver_audio_frames(samples.data(), samples.size() / channels, static_cast<u8>(channels), sample_rate, MonotonicTime::now());
 }
 
-void web_internals_deliver_audio_frames_while_main_thread_is_blocked(MediaCapture::MediaStreamTrack& track, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
+void web_internals_deliver_audio_frames_while_main_thread_is_blocked(MediaCapture::TrackMedia& media, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
 {
     static constexpr u32 BLOCK_DURATION_MS = 10;
 
-    auto producer = Threading::Thread::construct("Audio Producer"sv, [samples, fanout = track.media().audio_fanout(), sample_rate, channels] -> intptr_t {
+    auto producer = Threading::Thread::construct("Audio Producer"sv, [samples, fanout = media.audio_fanout(), sample_rate, channels] -> intptr_t {
         size_t const samples_per_block = sample_rate * BLOCK_DURATION_MS / 1000 * channels;
         for (size_t offset = 0; offset < samples.size(); offset += samples_per_block) {
             auto block = samples.slice(offset, min(samples_per_block, samples.size() - offset));
@@ -1434,11 +1364,6 @@ void web_internals_deliver_audio_frames_while_main_thread_is_blocked(MediaCaptur
     });
     producer->start();
     (void)producer->join();
-}
-
-MediaCapture::MediaStreamTrack* web_internals_create_encoded_video_track(ReadonlyBytes media, bool answers_key_frame_requests)
-{
-    return create_encoded_video_track(media, answers_key_frame_requests).ptr();
 }
 }
 

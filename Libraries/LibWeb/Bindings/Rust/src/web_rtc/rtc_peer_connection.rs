@@ -27,7 +27,7 @@ use libwebrtcclient_rust::webrtc_client_server::{self, messages};
 
 use super::agent::{self, utf8_string_for_helper, utf16_string_from_helper};
 use super::peer_connection_events::HeldIceEvent;
-use super::peer_connection_media::CppPeerConnectionMedia;
+use super::peer_connection_media::PeerConnectionMedia;
 use super::rtc_data_channel::{RTCDataChannel, RTCDataChannelInit, RTCDataChannelSlots, RTCDataChannelState};
 use super::rtc_ice_candidate::RTCIceCandidateInit;
 use super::rtc_rtp_receiver::RTCRtpReceiver;
@@ -251,7 +251,7 @@ pub(crate) struct RTCPeerConnection {
     /// The ID under which the WebRTC helper knows the connection.
     #[gc(untraced)]
     pc_id: u64,
-    media: CppPeerConnectionMedia,
+    media: Gc<EmbedderCell<PeerConnectionMedia>>,
 
     // [[Configuration]]
     #[gc(untraced)]
@@ -415,12 +415,11 @@ impl RTCPeerConnection {
         }
 
         let settings_object = current_settings_object(vm);
-        let media = CppPeerConnectionMedia::create(&settings_object, pc_id);
         let connection = allocate(vm, |_| Self {
             event_target: CppEventTarget::new(),
             realm: settings_object.realm(),
             pc_id,
-            media,
+            media: PeerConnectionMedia::create(vm, settings_object, pc_id),
             configuration: RefCell::new(configuration),
             is_closed: Cell::new(false),
             signaling_state: Cell::new(RTCSignalingState::Stable),
@@ -468,8 +467,8 @@ impl RTCPeerConnection {
         self.pc_id
     }
 
-    pub(super) fn media(&self) -> &CppPeerConnectionMedia {
-        &self.media
+    pub(super) fn media(&self) -> Gc<EmbedderCell<PeerConnectionMedia>> {
+        self.media
     }
 
     pub(super) fn dispatch_event(&self, event: impl Into<AnyEvent>) {

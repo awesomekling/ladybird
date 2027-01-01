@@ -7,6 +7,7 @@
 //! The interfaces that tests reach through window.internals.
 
 pub(crate) mod byte_stream;
+mod encoded_video_player;
 mod input;
 pub(crate) mod internal_animation_timeline;
 pub(crate) mod internal_gamepad;

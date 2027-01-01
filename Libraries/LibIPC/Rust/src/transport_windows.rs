@@ -990,8 +990,14 @@ pub struct TransportWindows {
 
 impl TransportWindows {
     pub fn create_paired() -> io::Result<(Self, PipeHandle)> {
-        let (ours, theirs) = handle_broker::make_duplex_pipe()?;
-        Ok((Self::new(ours)?, theirs.into()))
+        let (ours, theirs) = Self::create_handle_pair()?;
+        Ok((Self::from_handle(ours)?, theirs))
+    }
+
+    /// The handles that make the transports of both ends.
+    pub fn create_handle_pair() -> io::Result<(PipeHandle, PipeHandle)> {
+        let (first, second) = handle_broker::make_duplex_pipe()?;
+        Ok((first.into(), second.into()))
     }
 
     pub fn new(descriptor: OwnedDescriptor) -> io::Result<Self> {
