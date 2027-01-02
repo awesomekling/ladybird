@@ -762,7 +762,7 @@ pub(super) fn has_content_attribute(main_thread: &mut MainThread<'_>, element: N
 
 #[inline(always)]
 pub(crate) fn step(main_thread: &mut MainThread<'_>, element: NodeRef, step: MediaStep) {
-    hooks::media_step(main_thread, element, step, 0.0);
+    hooks::media_step(main_thread, element, step);
 }
 
 /// Queues a media element task given `element` to fire an event of the type `event_type`, the raw word of an interned
@@ -846,7 +846,7 @@ pub(crate) fn is_delaying_the_load_event(element: NodeRef) -> bool {
 pub(crate) fn adopting_steps(tree: &mut TreeChange<'_, '_>, element: NodeRef, old_document: NodeRef) {
     // NB: The page of the old document counts the lock, and moving into a document that is not fully active pauses the
     //     element below, which releases any lock it still holds from the page of the new one.
-    release_screen_wake_lock(element, old_document);
+    release_screen_wake_lock(tree, element, old_document);
 
     // NB: Moving into a document that is not fully active stops any in-flight fetch, and moving back into a fully
     //     active document resumes it. Without the former, the latter would find a fetch controller that is still live

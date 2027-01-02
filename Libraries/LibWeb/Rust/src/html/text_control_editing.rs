@@ -19,7 +19,6 @@ use crate::dom::cssom_view::{self, LayoutMetric, ScrollBox, host_of};
 use crate::dom::dispatch;
 use crate::dom::document::{UpdateLayoutReason, update_layout_if_needed_for_node};
 use crate::dom::element_factory::create_element_in_html_namespace;
-use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::DOCUMENT_EDITING_INSIDE_SCRIPT_EDIT_ON_ITS_OWN;
@@ -63,6 +62,7 @@ use crate::html::text_control::text_control_core;
 use crate::html::text_control::text_node;
 use crate::html::window_hooks::window_inner_height;
 use crate::page;
+use crate::page::{Notice, tell_user_interface};
 use crate::painting::ffi::{TextCaretMovement, text_caret_move};
 use crate::selection::caret_navigation::SelectionAlteration;
 use crate::selection::caret_navigation::SelectionGranularity;
@@ -104,7 +104,7 @@ pub(crate) fn user_interacted_with_web_authentication_field(main_thread: &mut Ma
     if !credential_type_is_webauthn(main_thread, control) {
         return;
     }
-    hooks::did_focus_web_authentication_field(main_thread, control.document());
+    tell_user_interface(main_thread, control.document(), Notice::WebAuthenticationFieldFocused);
 }
 
 /// Notes that `control` got the focus, and whether the user gave it with the pointer or the keyboard.

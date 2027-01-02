@@ -81,6 +81,8 @@ pub(crate) struct PageState {
     pub(super) pickers: Pickers,
     pub(crate) picture_in_picture: PictureInPictureController,
     pub(crate) pointer_lock: PointerLock,
+    /// How many videos of the page hold a screen wake lock.
+    pub(crate) screen_wake_lock_count: Cell<usize>,
     pub(super) text_services: TextServices,
     pub(super) translation: Translation,
     /// The ceremonies that the documents of the page wait for.
@@ -212,6 +214,7 @@ pub extern "C" fn web_page_state_create(
         pickers: Pickers::default(),
         picture_in_picture: PictureInPictureController::default(),
         pointer_lock: PointerLock::default(),
+        screen_wake_lock_count: Cell::default(),
         text_services: TextServices::default(),
         translation: Translation::default(),
         web_authentication_ceremonies: GcRefCell::default(),

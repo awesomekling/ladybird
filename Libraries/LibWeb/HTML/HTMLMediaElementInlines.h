@@ -43,6 +43,6 @@ CORSSettingAttribute media_cors_setting(HTMLMediaElement const&);
 bool media_data_is_cors_cross_origin(HTMLMediaElement const&);
 
 // NB: libweb_rust calls these, see Rust/src/dom/hooks.rs.
-void run_media_step(DOM::Node*, DOM::RustFFI::MediaStep, double argument);
+void run_media_step(DOM::Node*, DOM::RustFFI::MediaStep);
 
 }

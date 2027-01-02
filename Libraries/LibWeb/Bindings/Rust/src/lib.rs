@@ -276,6 +276,7 @@ mod ipc_types {
         DebuggerPauseReason as WebView_DebuggerPauseReason, DebuggerResumeMode as WebView_DebuggerResumeMode,
     };
     use crate::page::media_context_menu::MediaContextMenuAction as Web_MediaContextMenuAction;
+    use crate::page::notices::ScreenWakeLockState as Web_ScreenWakeLockState;
     use crate::page::pickers::ColorPickerUpdateState as Web_HTML_ColorPickerUpdateState;
     use crate::page::text_services::TextReplacement as Web_TextReplacement;
     use crate::page::translation::{

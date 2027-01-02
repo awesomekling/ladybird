@@ -7,6 +7,7 @@
 //! How a media element shows its playback: the video sink that holds its frames, whether that sink ticks, what its box
 //! paints of them, whether it keeps the screen awake, and whether it counts as playing audio.
 
+use crate::page::{Notice, tell_user_interface};
 use core::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -53,8 +54,6 @@ unsafe extern "C" {
     #[expect(improper_ctypes, reason = "C++ holds the connection opaque, by pointer")]
     pub(super) fn web_dom_node_compositor_connection(node: RawNodeRef) -> *const CompositorConnection;
     fn web_html_window_in_test_mode() -> bool;
-    /// Counts one more or one fewer screen wake lock that the page of the document holds.
-    fn web_dom_document_hold_screen_wake_lock(document: RawNodeRef, holds: bool);
 }
 
 /// Whether the windows of this process are those of tests.
@@ -181,7 +180,7 @@ fn take_active_video_sink(main_thread: &mut MainThread<'_>, element: NodeRef) ->
 
 /// Lets go of what `element` shows its playback with, as it is finalized.
 pub(super) fn finalize(main_thread: &mut MainThread<'_>, element: NodeRef) {
-    release_screen_wake_lock(element, element.document());
+    release_screen_wake_lock(main_thread, element, element.document());
     take_active_video_sink(main_thread, element);
 }
 
@@ -442,26 +441,24 @@ fn should_hold_screen_wake_lock(element: NodeRef) -> bool {
 }
 
 /// Takes or releases the screen wake lock of `element` as it now needs.
-pub(crate) fn update_screen_wake_lock(_: &mut MainThread<'_>, element: NodeRef) {
+pub(crate) fn update_screen_wake_lock(main_thread: &mut MainThread<'_>, element: NodeRef) {
     if !should_hold_screen_wake_lock(element) {
-        release_screen_wake_lock(element, element.document());
+        release_screen_wake_lock(main_thread, element, element.document());
         return;
     }
     let core = media_core(&element);
     if !core.has(MEDIA_HOLDS_SCREEN_WAKE_LOCK) {
         core.set(MEDIA_HOLDS_SCREEN_WAKE_LOCK, true);
-        // SAFETY: The document is live.
-        unsafe { web_dom_document_hold_screen_wake_lock(element.document(), true) };
+        tell_user_interface(main_thread, element.document(), Notice::HoldsScreenWakeLock(true));
     }
 }
 
 /// Releases the screen wake lock of `element`, if it holds one, which the page of `document` counts.
-pub(super) fn release_screen_wake_lock(element: NodeRef, document: NodeRef) {
+pub(super) fn release_screen_wake_lock(main_thread: &MainThread<'_>, element: NodeRef, document: NodeRef) {
     let core = media_core(&element);
     if core.has(MEDIA_HOLDS_SCREEN_WAKE_LOCK) {
         core.set(MEDIA_HOLDS_SCREEN_WAKE_LOCK, false);
-        // SAFETY: The document is live.
-        unsafe { web_dom_document_hold_screen_wake_lock(document, false) };
+        tell_user_interface(main_thread, document, Notice::HoldsScreenWakeLock(false));
     }
 }
 

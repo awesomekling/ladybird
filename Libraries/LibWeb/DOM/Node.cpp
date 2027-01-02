@@ -308,19 +308,6 @@ public:
             page.client().page_did_mutate_dom(*target, mutation_for_devtools(*target, *facts, added_nodes, removed_nodes));
     }
 
-    static void document_title_changed(Node* document_node)
-    {
-        auto& document = as<Document>(*document_node);
-        auto navigable = document.navigable();
-        if (navigable && navigable->is_traversable())
-            navigable->page().client().page_did_change_title(document.title());
-    }
-
-    static void theme_color_changed(Node* document, u32 color)
-    {
-        document->document().page().client().page_did_change_theme_color(Color::from_bgra(color));
-    }
-
     static void set_referrer_policy(Node* document, u8 policy)
     {
         as<Document>(*document).policy_container()->referrer_policy = static_cast<ReferrerPolicy::ReferrerPolicy>(policy);
@@ -438,12 +425,9 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     .document_element_leaves = RustDOMHooks::document_element_leaves,
     .mutation_side_effects = RustDOMHooks::mutation_side_effects,
     .element_steps = {
-        .document_title_changed = RustDOMHooks::document_title_changed,
-        .theme_color_changed = RustDOMHooks::theme_color_changed,
         .set_referrer_policy = RustDOMHooks::set_referrer_policy,
         .enforce_meta_content_security_policy = RustDOMHooks::enforce_meta_content_security_policy,
         .format_date_time_parts = HTML::format_date_time_parts,
-        .did_focus_web_authentication_field = [](Node* document) { document->document().page().client().page_did_focus_web_authentication_field(document->document().id()); },
         .show_validation_message = RustDOMHooks::show_validation_message,
         .plan_form_navigation = RustDOMHooks::plan_form_navigation,
         .focus_action = RustDOMHooks::focus_action,
@@ -456,7 +440,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .scripting_is_disabled = RustDOMHooks::scripting_is_disabled,
     },
     .editing = {
-        .editing_history_state_changed = [](Node* document, bool can_undo, bool can_redo) { document->document().page().client().page_did_update_editing_history_state(can_undo, can_redo); },
         .had_user_edits_changed = [](Node* document) {
             if (auto navigable = document->document().navigable())
                 navigable->page().update_had_user_edits(); },

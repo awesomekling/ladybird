@@ -210,9 +210,6 @@ private:
     void report_first_paints();
     virtual void set_manual_rendering_opportunities(bool enabled) override;
     virtual void inject_rendering_opportunity(double frame_time, Optional<double> cadence, bool is_display_tick) override;
-    virtual void page_did_change_title(Utf16String const&) override;
-    virtual void page_did_update_editing_history_state(bool can_undo, bool can_redo) override;
-    virtual void page_did_set_text_fragment_indication_visibility(bool) override;
     virtual void page_did_request_certificate_warning(Web::HTML::CrossProcessId document_state_id) override;
     virtual void page_did_request_resize_window(Gfx::IntSize, Function<void()> on_complete) override;
     virtual void page_did_request_reposition_window(Gfx::IntPoint, Function<void()> on_complete) override;
@@ -220,9 +217,6 @@ private:
     virtual void page_did_request_maximize_window(Function<void()> on_complete) override;
     virtual void page_did_request_minimize_window() override;
     virtual void page_did_stop_middle_button_scroll(u64 input_event_id) override;
-    virtual void page_did_change_picture_in_picture_player_controls_visibility(bool shown) override;
-    virtual void page_did_enter_tooltip_area(ByteString const&) override;
-    virtual void page_did_leave_tooltip_area() override;
     virtual void page_did_click_link(Web::HTML::PreparedNavigationDescriptor, ByteString const& target, unsigned modifiers) override;
     virtual void page_did_middle_click_link(Web::HTML::PreparedNavigationDescriptor, ByteString const& target, unsigned modifiers) override;
     virtual void page_did_request_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint, Web::ContextMenuForInputEventsTarget, Optional<Utf16String> misspelled_word, GC::Ptr<Web::DOM::Range> selected_text_range, String extension_options) override;
@@ -280,14 +274,11 @@ private:
     virtual Optional<Web::Permissions::PermissionSnapshot> page_did_advance_permission_clock_for_testing(u64 milliseconds) override;
     virtual void set_browser_zoom_for_testing(double factor) override;
     virtual void set_device_pixel_ratio_for_testing(double ratio) override;
-    virtual void page_did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id) override;
-    virtual void page_did_change_theme_color(Gfx::Color color) override;
     virtual void page_did_change_background_color(Gfx::Color color) override;
     virtual void page_did_set_site_compatibility_data_for_testing(JsonValue const&) override;
     virtual void page_did_request_primary_paste() override;
     virtual void page_did_change_input_method_context() override;
     virtual Audio::PlaybackGroupId audio_playback_group() override;
-    virtual void page_did_change_screen_wake_lock_state(Web::ScreenWakeLockState) override;
     virtual void pump_gamepad_events() override;
     virtual Web::PageClient::StartedWorkerAgent start_worker_agent(Web::HTML::WorkerAgentStartRequest&&) override;
     virtual RefPtr<Web::HTML::DedicatedWorkerThreadLink> start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&&, Optional<Web::CompositorContextId> display_tick_context_id) override;

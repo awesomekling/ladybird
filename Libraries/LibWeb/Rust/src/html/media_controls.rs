@@ -10,6 +10,7 @@
 //! The controls live in the shadow tree of their host, and play the media of their media element. The two are one
 //! element unless the host shows another element's media, as the player of a Picture-in-Picture window does.
 
+use crate::page::{Notice, tell_user_interface};
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ptr::NonNull;
 use std::rc::Rc;
@@ -29,7 +30,7 @@ use crate::dom::element::{set_class, set_inline_style_property};
 use crate::dom::element_factory::{CreatedElementName, create_html_element};
 use crate::dom::event::EventRef;
 use crate::dom::fullscreen::{fullscreen_flag, toggle_fullscreen};
-use crate::dom::hooks::{self, MediaStep};
+use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
@@ -932,13 +933,8 @@ impl Controls {
 
         // The browser and player controls in a Picture-in-Picture window fade together.
         if self.is_picture_in_picture_player() {
-            let is_shown = f64::from(u8::from(shown));
-            hooks::media_step(
-                main_thread,
-                self.host,
-                MediaStep::PictureInPicturePlayerControlsVisibilityChanged,
-                is_shown,
-            );
+            let notice = Notice::PictureInPicturePlayerControlsVisibility(shown);
+            tell_user_interface(main_thread, self.host.document(), notice);
         }
     }
 

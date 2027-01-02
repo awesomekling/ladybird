@@ -7,10 +7,12 @@
 //! What the page, which the Rust bindings implement, does for its documents and their nodes.
 
 use ak::Utf16String;
+use libgfx_rust::Color;
 
 use crate::bindings_hooks::bindings_hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
+use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use crate::stage::ScriptHook;
 
@@ -50,8 +52,34 @@ pub struct SelectPickerItem {
 }
 
 // NB: None of these run script or change the tree.
+/// What the page tells the user interface of a document.
+pub enum Notice {
+    /// The title of the top-level document.
+    Title(Utf16String),
+    ThemeColor(Color),
+    EditingHistoryState {
+        can_undo: bool,
+        can_redo: bool,
+    },
+    /// The user interacted with a field with the "webauthn" autofill token, which offers the credentials of a request
+    /// with conditional mediation.
+    WebAuthenticationFieldFocused,
+    /// The pointer is over an element with the advisory information.
+    AdvisoryInformation(Utf16String),
+    NoAdvisoryInformation,
+    /// Whether the page indicates the text that the text directives of the top-level document found.
+    /// https://wicg.github.io/scroll-to-text-fragment/#urls-in-ua-features
+    TextFragmentIndicationVisibility(bool),
+    /// Whether the controls of the player in the Picture-in-Picture window show.
+    PictureInPicturePlayerControlsVisibility(bool),
+    /// A video takes or releases a screen wake lock, which the page counts.
+    HoldsScreenWakeLock(bool),
+}
+
 /// Only a ScriptHook can run script, or update style or layout.
 pub struct PageHooks {
+    /// See [`tell_user_interface`].
+    pub tell_user_interface: fn(document: &NodeCell, Notice),
     /// https://w3c.github.io/webdriver/#dfn-webdriver-active-flag
     pub is_webdriver_active: fn(document: &NodeCell) -> bool,
     /// Shows the picker for the input element. Answers whether it shows, which it does not while another picker does.
@@ -105,6 +133,13 @@ pub struct PageHooks {
 
 pub(crate) fn hooks() -> &'static PageHooks {
     &bindings_hooks().page
+}
+
+/// Tells the user interface of the page of `document` something about the document.
+///
+/// Runs no script, and leaves the tree as it is.
+pub(crate) fn tell_user_interface(_: &MainThread<'_>, document: NodeRef, notice: Notice) {
+    (hooks().tell_user_interface)(document.cell(), notice);
 }
 
 /// Has the search of the page of `document`, if there is one, have no active match.

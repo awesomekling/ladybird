@@ -74,18 +74,14 @@ impl MouseContext<'_> {
     fn report_hovered_node(&self, vm: &Vm, document: DomNode, target: Option<DomNode>, report: HoverReport) {
         let cx = on_main_thread(vm);
         let input_event_id = self.input_event_id_or_last_handled(vm, document);
-        // SAFETY: C++ lends the live PageClient of the page.
-        unsafe {
-            report_hovered_node(
-                cx,
-                self.hover_link,
-                self.page_client.as_ptr(),
-                document.cell(),
-                target.as_ref().map(DomNode::cell),
-                input_event_id,
-                report,
-            );
-        }
+        report_hovered_node(
+            cx,
+            self.hover_link,
+            document.cell(),
+            target.as_ref().map(DomNode::cell),
+            input_event_id,
+            report,
+        );
     }
 }
 

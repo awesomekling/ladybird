@@ -128,13 +128,13 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_request_hyperlink_download(Web::PageId page_id, Web::HTML::SerializedEnvironmentSettingsObject fetch_client, URL::URL url, Optional<ByteString> proposed_filename, Web::ReferrerPolicy::ReferrerPolicy referrer_policy) =|
     did_request_certificate_warning(Web::PageId page_id, Web::HTML::CrossProcessId document_state_id) =|
     did_request_cursor_change(Web::PageId page_id, Gfx::Cursor cursor) =|
-    did_change_title(Web::PageId page_id, Utf16String title) =|
+    [RustSender] did_change_title(Web::PageId page_id, Utf16String title) =|
     did_change_preferred_size(Web::PageId page_id, Gfx::IntSize size, Web::DevicePixelSize viewport_size) =|
     did_first_paint(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool is_contentful, u64 frame_generation) =|
-    did_update_editing_history_state(Web::PageId page_id, bool can_undo, bool can_redo) =|
-    did_set_text_fragment_indication_visibility(Web::PageId page_id, bool visible) =|
-    did_enter_tooltip_area(Web::PageId page_id, ByteString title) =|
-    did_leave_tooltip_area(Web::PageId page_id) =|
+    [RustSender] did_update_editing_history_state(Web::PageId page_id, bool can_undo, bool can_redo) =|
+    [RustSender] did_set_text_fragment_indication_visibility(Web::PageId page_id, bool visible) =|
+    [RustSender] did_enter_tooltip_area(Web::PageId page_id, ByteString title) =|
+    [RustSender] did_leave_tooltip_area(Web::PageId page_id) =|
     did_hover_link(Web::PageId page_id, URL::URL url) =|
     did_unhover_link(Web::PageId page_id) =|
     did_click_link(Web::PageId page_id, Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers) =|
@@ -241,7 +241,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     [RustSender] did_release_pointer_lock(Web::PageId page_id, bool released_by_document) =|
     [RustSender] did_exit_picture_in_picture(Web::PageId page_id) =|
     [RustSender] did_change_picture_in_picture_video_size(Web::PageId page_id, Gfx::IntSize video_size) =|
-    did_change_picture_in_picture_player_controls_visibility(Web::PageId page_id, bool shown) =|
+    [RustSender] did_change_picture_in_picture_player_controls_visibility(Web::PageId page_id, bool shown) =|
     did_request_file(Web::PageId page_id, ByteString path) => async (i32 error, Optional<IPC::File> file)
     did_request_extension_resource(Web::PageId page_id, URL::URL url, ByteString method, Optional<Web::HTML::CrossProcessId> client_document_id, bool has_origin_of_url_unlike_client, Optional<URL::URL> document_url, Optional<URL::URL> url_that_redirected, ByteString web_request_type) => async (Optional<ByteBuffer> data, Vector<HTTP::Header> response_headers)
     [NotRouted] did_request_extension_frame_info(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) => (Optional<u64> frame_id, Web::HTML::CrossProcessId document_id)
@@ -278,7 +278,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     [RustSender] did_request_fail_held_notification_show_for_testing(Web::PageId page_id) =|
     [RustSender] did_request_make_credential(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Web::WebAuthentication::MakeCredentialRequest request) => async (Web::WebAuthentication::MakeCredentialResult result)
     [RustSender] did_request_get_assertion(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Web::WebAuthentication::GetAssertionRequest request) => async (Web::WebAuthentication::GetAssertionResult result)
-    did_focus_web_authentication_field(Web::PageId page_id, Web::HTML::CrossProcessId document_id) =|
+    [RustSender] did_focus_web_authentication_field(Web::PageId page_id, Web::HTML::CrossProcessId document_id) =|
     [NotRouted, RustSender] did_request_is_user_verifying_platform_authenticator_available(Web::PageId page_id) => (bool is_available)
     [NotRouted, RustSender] did_request_virtual_authenticator_command_for_testing(Web::PageId page_id, String command, String parameters) => (String result)
     [RustSender] did_request_file_picker(Web::PageId page_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) => async (Vector<Web::HTML::SelectedFile> selected_files)
@@ -287,7 +287,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     [RustSender] did_update_select_dropdown(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items) =|
     did_finish_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_result, Optional<Web::HTML::CrossProcessId> scrolling_navigable_id) =|
     [RustSender] did_update_input_method_state(Web::PageId page_id, Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, bool is_sensitive, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor, Web::HTML::InputMode input_mode) =|
-    did_change_theme_color(Web::PageId page_id, Gfx::Color color) =|
+    [RustSender] did_change_theme_color(Web::PageId page_id, Gfx::Color color) =|
     did_change_background_color(Web::PageId page_id, Gfx::Color color) =|
 
     [RustSender] did_insert_clipboard_item(Web::PageId page_id, Web::Clipboard::SystemClipboardItem item, String presentation_style, Optional<Web::HTML::CrossProcessId> writing_document_id) =|
@@ -331,7 +331,7 @@ endpoint WebContentClient routed by Web::PageId page_id
 
     [RustSender] did_change_media_session_state(Web::PageId page_id, Optional<Web::MediaSession::MediaSessionState> state) =|
 
-    did_change_screen_wake_lock_state(Web::PageId page_id, Web::ScreenWakeLockState wake_lock_state) =|
+    [RustSender] did_change_screen_wake_lock_state(Web::PageId page_id, Web::ScreenWakeLockState wake_lock_state) =|
 
     [RustSender] did_start_using_gamepads(Web::PageId page_id) =|
     [RustSender] gamepad_play_effect(Web::Gamepad::GamepadHandle handle, Web::Gamepad::GamepadEffect effect) =|

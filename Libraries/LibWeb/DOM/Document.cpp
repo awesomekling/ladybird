@@ -781,16 +781,6 @@ void RustFFI::web_html_document_input_method_context_changed(Node* document)
     as<Document>(*document).page().client().page_did_change_input_method_context();
 }
 
-// https://wicg.github.io/scroll-to-text-fragment/#urls-in-ua-features
-void RustFFI::web_dom_document_update_text_fragment_indication_visibility(Node* node, bool visible)
-{
-    auto& document = as<Document>(*node);
-    auto navigable = document.navigable();
-    if (!navigable || !navigable->is_top_level_traversable() || !document.is_fully_active())
-        return;
-    document.page().client().page_did_set_text_fragment_indication_visibility(visible);
-}
-
 Optional<URL::URL> Document::generate_text_fragment_url(Range const& range) const
 {
     URL::URL url;

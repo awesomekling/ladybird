@@ -92,7 +92,6 @@
 #include <LibWebCommon/Page/PageId.h>
 #include <LibWebCommon/Page/PendingDialog.h>
 #include <LibWebCommon/Page/QueuedInputEvent.h>
-#include <LibWebCommon/Page/ScreenWakeLockState.h>
 #include <LibWebCommon/Page/TextEditingCommand.h>
 #include <LibWebCommon/Page/ViewportIsFullscreen.h>
 #include <LibWebCommon/Permissions/Permissions.h>
@@ -146,8 +145,6 @@ public:
     PageClient& client() { return m_client; }
     PageClient const& client() const { return m_client; }
     // Counts one more or one fewer screen wake lock that the elements of the page hold.
-    void hold_screen_wake_lock(bool holds);
-    bool is_screen_wake_lock_active() const { return m_active_screen_wake_lock_count > 0; }
     bool has_compositor_host() const;
     void ensure_compositor_host();
     void retire_page_compositor_context(OwnPtr<Compositor::CompositorContextHandle>);
@@ -598,7 +595,6 @@ private:
     Optional<ContextMenuRequest> m_context_menu_request;
     InputTraceRecorder m_input_trace;
 
-    size_t m_active_screen_wake_lock_count { 0 };
 
     Optional<Utf16String> m_user_style_sheet_source;
 
@@ -706,9 +702,6 @@ public:
     virtual void did_finish_rendering_update() { }
     virtual void set_manual_rendering_opportunities([[maybe_unused]] bool enabled) { }
     virtual void inject_rendering_opportunity([[maybe_unused]] double frame_time, [[maybe_unused]] Optional<double> cadence, [[maybe_unused]] bool is_display_tick) { }
-    virtual void page_did_change_title(Utf16String const&) { }
-    virtual void page_did_update_editing_history_state(bool, bool) { }
-    virtual void page_did_set_text_fragment_indication_visibility(bool) { }
     virtual void page_did_request_certificate_warning(HTML::CrossProcessId) { }
     virtual void page_did_request_resize_window(Gfx::IntSize, Function<void()>) { }
     virtual void page_did_request_reposition_window(Gfx::IntPoint, Function<void()>) { }
@@ -716,7 +709,6 @@ public:
     virtual void page_did_request_maximize_window(Function<void()>) { }
     virtual void page_did_request_minimize_window() { }
     virtual void page_did_stop_middle_button_scroll(u64) { }
-    virtual void page_did_change_picture_in_picture_player_controls_visibility(bool) { }
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) { }
     virtual void page_did_finish_loading(HTML::CrossProcessId, HTML::CrossProcessId) { }
     virtual void page_did_request_hyperlink_download(HTML::SerializedEnvironmentSettingsObject const&, URL::URL const&, Optional<ByteString> const&, ReferrerPolicy::ReferrerPolicy) { }
@@ -726,8 +718,6 @@ public:
     virtual void page_did_request_media_context_menu([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, CSSPixelPoint, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers, Page::MediaContextMenu const&, Optional<HTML::PreparedNavigationDescriptor>, [[maybe_unused]] HTML::ResourceRequestSettings const&, String) { }
     virtual void page_did_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
     virtual void page_did_middle_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
-    virtual void page_did_enter_tooltip_area(ByteString const&) { }
-    virtual void page_did_leave_tooltip_area() { }
     virtual void page_did_request_alert(HTML::CrossProcessId, Utf16String const&, GC::Ref<GC::Function<void()>> callback) { callback->function()(); }
     virtual void page_did_request_before_unload(HTML::CrossProcessId, String const&, GC::Ref<GC::Function<void(bool)>> callback) { callback->function()(true); }
     virtual void page_did_request_confirm(HTML::CrossProcessId, Utf16String const&, GC::Ref<GC::Function<void(bool)>> callback) { callback->function()(false); }
@@ -803,10 +793,8 @@ public:
     virtual void set_device_pixel_ratio_for_testing([[maybe_unused]] double ratio) { }
     virtual Optional<Web::Permissions::PermissionSnapshot> page_did_advance_permission_clock_for_testing([[maybe_unused]] u64 milliseconds) { return {}; }
 
-    virtual void page_did_focus_web_authentication_field([[maybe_unused]] HTML::CrossProcessId document_id) { }
 
 
-    virtual void page_did_change_theme_color(Gfx::Color) { }
     virtual void page_did_change_background_color(Gfx::Color) { }
 
     virtual void page_did_set_site_compatibility_data_for_testing(JsonValue const&) { }
@@ -817,7 +805,6 @@ public:
     // The group that the sound of this page plays in.
     virtual Audio::PlaybackGroupId audio_playback_group();
     // Every microphone track captures through its own, for this page.
-    virtual void page_did_change_screen_wake_lock_state(ScreenWakeLockState) { }
 
     virtual void pump_gamepad_events() { }
 

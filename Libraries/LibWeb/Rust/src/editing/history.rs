@@ -40,6 +40,7 @@
 
 use crate::dom::bindings::{OnMainThread, may_run_script_and_node};
 use crate::dom::node::NodeCell;
+use crate::page::{Notice, tell_user_interface};
 use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
@@ -53,7 +54,7 @@ use crate::dom::clone::{Cloning, clone_a_node};
 use crate::dom::dispatch::{PlatformInputEvent, create_beforeinput_event, fire_input_event, fire_user_input_event};
 use crate::dom::editability::is_editable_or_editing_host;
 use crate::dom::element::set_inline_style_property;
-use crate::dom::hooks::{self, HookException};
+use crate::dom::hooks::HookException;
 use crate::dom::insert::insert;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::{DOCUMENT_HAS_EDITING_HISTORY, NodeMember, NodeType};
@@ -1131,7 +1132,11 @@ impl EditingHistory {
             state.last_notified_can_redo = can_redo;
             (can_undo, can_redo)
         };
-        hooks::editing_history_state_changed(main_thread, document, can_undo, can_redo);
+        tell_user_interface(
+            main_thread,
+            document,
+            Notice::EditingHistoryState { can_undo, can_redo },
+        );
     }
 
     /// Forgets the undo and redo steps of an editing host, e.g. when a script sets the value of a text control.
