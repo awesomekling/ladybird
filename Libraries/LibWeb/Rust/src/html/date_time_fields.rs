@@ -23,7 +23,7 @@ use crate::html::input_state::set_is_open;
 use core::cell::Cell;
 use core::cell::OnceCell;
 use core::cell::RefCell;
-use libsnapshot_rust::SnapshotInParts;
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 
 use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_DATE;
@@ -45,6 +45,7 @@ use crate::dom::node_core::NodeMember;
 use crate::dom::node_interface::replace_all_data;
 use crate::dom::node_objects::create_text;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedDateTimeFields;
 use crate::dom::pre_insert::append;
 use crate::dom::rare_extras::ensure_rare_extras;
 use crate::dom::rare_extras::rare_extras;
@@ -81,15 +82,23 @@ const SIZER_STYLE: &str = "display: block; height: 0; overflow: hidden; visibili
 const SIZER_FIELD_STYLE: &str = "display: inline-flex; flex-direction: column; font-variant-numeric: tabular-nums;";
 
 /// The component of the value of a date and time input that a field holds.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum FieldKind {
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Snapshot)]
+pub(crate) enum FieldKind {
+    #[snapshot("year")]
     Year,
+    #[snapshot("month")]
     Month,
+    #[snapshot("day")]
     Day,
+    #[snapshot("week")]
     Week,
+    #[snapshot("hour")]
     Hour,
+    #[snapshot("minute")]
     Minute,
+    #[snapshot("second")]
     Second,
+    #[snapshot("day period")]
     DayPeriod,
 }
 
@@ -101,25 +110,30 @@ struct Field {
 }
 
 /// The fields of a date and time input. No borrow of a RefCell here lasts across a DOM mutation, a hook or script.
-#[derive(Default)]
+#[derive(Default, SnapshotInParts)]
 pub(crate) struct DateTimeFields {
     /// The element of the shadow tree of the input that holds the fields.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     container: NodeMember,
+    #[snapshot(in_part = SavedDateTimeFields::numbers)]
     fields: RefCell<Vec<Field>>,
     /// The names of the two day periods, for a morning and an afternoon hour, which a 12-hour clock shows.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     day_period_names: RefCell<Vec<ak::Utf16String>>,
     /// The value the fields show, or none where they must show the value of the input again.
+    #[snapshot(made_again = "from the value")]
     shown_value: RefCell<Option<ak::Utf16String>>,
+    #[snapshot(in_part = SavedDateTimeFields::active_field)]
     active_field: Cell<usize>,
+    #[snapshot(in_part = SavedDateTimeFields::typed_digits)]
     typed_digits: Cell<u8>,
+    #[snapshot(in_part = SavedDateTimeFields::show_seconds)]
     show_seconds: Cell<bool>,
 }
 
 /// The fields of a date and time input, which an input that never showed any keeps none of.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct DateTimeFieldsField(
-    #[snapshot(refused = "the state of an input element")] OnceCell<Box<DateTimeFields>>,
-);
+pub(crate) struct DateTimeFieldsField(#[snapshot(in_parts)] OnceCell<Box<DateTimeFields>>);
 
 // SAFETY: Visits the container in place, in memory that the input owns, which only this module writes while it lives,
 //         never a finalizer or sweep callback.
@@ -216,6 +230,48 @@ pub(crate) fn describe_bad_input(input: NodeRef) -> bool {
         return false;
     };
     text_control_core(&input).value().is_empty() && state.fields.borrow().iter().any(|field| field.value.is_some())
+}
+
+/// What the user has typed into the fields of `input` so far. None where its value says all that they show, and typing
+/// starts at the first one.
+pub(crate) fn saved_fields(main_thread: &MainThread<'_>, input: NodeRef) -> Option<SavedDateTimeFields> {
+    container(input)?;
+    let state = state(input)?;
+    let (active_field, typed_digits) = (state.active_field.get(), state.typed_digits.get());
+    let show_seconds = state.show_seconds.get();
+    let show_what_value_lacks = describe_bad_input(input) || show_seconds != want_seconds(main_thread, input);
+    let fields = state.fields.borrow();
+    let numbers = fields.iter().filter_map(|field| Some((field.kind, field.value?)));
+    (show_what_value_lacks || active_field != 0 || typed_digits != 0).then(|| SavedDateTimeFields {
+        numbers: numbers.filter(|_| show_what_value_lacks).collect(),
+        active_field,
+        typed_digits,
+        show_seconds,
+    })
+}
+
+/// NB: In another language or with another clock, the fields can be others. The user then types into those again.
+pub(crate) fn restore_fields(main_thread: &mut MayRunScript<'_>, input: NodeRef, saved: &SavedDateTimeFields) {
+    let Some(state) = state(input).filter(|_| container(input).is_some()) else {
+        return;
+    };
+    if saved.show_seconds != state.show_seconds.get() {
+        build(main_thread, input, saved.show_seconds);
+        *state.shown_value.borrow_mut() = Some(text_control_core(&input).value());
+    }
+    for &(kind, number) in &saved.numbers {
+        let index = state.fields.borrow().iter().position(|field| field.kind == kind);
+        if let Some(index) = index
+            && (field_minimum(state, kind)..=field_maximum(state, kind)).contains(&number)
+        {
+            set_field_value(state, index, Some(number));
+        }
+    }
+    if saved.active_field < field_count(state) {
+        state.active_field.set(saved.active_field);
+        state.typed_digits.set(saved.typed_digits);
+    }
+    update_elements(main_thread, input);
 }
 
 fn field_minimum(state: &DateTimeFields, kind: FieldKind) -> i32 {
@@ -421,6 +477,13 @@ pub(crate) fn format_value(main_thread: &mut MainThread<'_>, input: NodeRef, mil
 
 /// Builds the fields of `input` in its container again, for its type and its value.
 fn create(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
+    let show_seconds = want_seconds(main_thread, input);
+    build(main_thread, input, show_seconds);
+    update(main_thread, input);
+}
+
+/// Builds the fields of `input` in its container again, without any numbers.
+fn build(main_thread: &mut MayRunScript<'_>, input: NodeRef, show_seconds: bool) {
     let state = state(input).expect("an input with a container of date and time fields keeps them");
     let container = container(input).expect("an input building date and time fields has a container for them");
     remove_all_children(main_thread, container, false);
@@ -428,7 +491,7 @@ fn create(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
     state.day_period_names.borrow_mut().clear();
     state.active_field.set(0);
     state.typed_digits.set(0);
-    state.show_seconds.set(want_seconds(main_thread, input));
+    state.show_seconds.set(show_seconds);
 
     let mut parts = Vec::new();
 
@@ -439,7 +502,7 @@ fn create(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
         parts.push(Part::Literal(ak::Utf16String::from_ascii(b", ")));
         parts.push(Part::Field(FieldKind::Year));
     } else {
-        let pattern = field_pattern(type_state, state.show_seconds.get());
+        let pattern = field_pattern(type_state, show_seconds);
 
         // NB: The names of the two day periods, as the formatter writes them for a morning and an afternoon hour.
         let samples: &[f64] = if pattern & DATE_TIME_PATTERN_HOUR != 0 {
@@ -505,7 +568,6 @@ fn create(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
     append(main_thread, container, sizer);
 
     *state.shown_value.borrow_mut() = None;
-    update(main_thread, input);
 }
 
 /// Has the fields of `input` show its value, where it changed since they last showed it.

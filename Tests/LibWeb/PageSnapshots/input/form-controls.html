@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Form controls</title>
+    </head>
+    <body>
+        <form id="form">
+            <input id="byScript" name="byScript" value="default" />
+            <input id="untouched" name="untouched" value="default" />
+            <input id="secret" name="secret" type="password" maxlength="9" />
+            <input id="box" name="box" type="checkbox" />
+            <input id="first" name="radio" type="radio" value="first" checked />
+            <input id="second" name="radio" type="radio" value="second" />
+            <textarea id="text" name="text">default</textarea>
+            <input id="level" name="level" type="range" min="10" max="50" />
+            <input id="date" name="date" type="date" />
+            <output id="sum">1</output>
+            <fieldset disabled>
+                <legend><input id="inLegend" name="inLegend" value="sent" /></legend>
+                <input name="disabled" value="not sent" />
+            </fieldset>
+            <label id="label">of a <button id="button" type="button">button</button></label>
+        </form>
+        <input id="outside" name="outside" value="sent" form="form" />
+        <script>
+            // What the user and script did with form controls is another state than what the attributes say.
+            function beforeSave() {
+                byScript.value = "by script";
+                secret.value = "secret";
+                box.checked = true;
+                box.indeterminate = true;
+                second.checked = true;
+                text.value = "line one\r\nline two";
+                text.setSelectionRange(5, 8, "backward");
+                level.value = 40;
+                date.valueAsDate = new Date(0);
+                byScript.setCustomValidity("not this");
+                sum.value = 2;
+            }
+            const values = () => Object.fromEntries(new FormData(form));
+            function afterLoad() {
+                const before = values(),
+                    states = {
+                        box: [box.checked, box.indeterminate, box.defaultChecked, box.matches(":indeterminate")],
+                        radio: [first.checked, second.checked, form.elements.radio.value],
+                        selection: [text.selectionStart, text.selectionEnd, text.selectionDirection],
+                        text: [text.value, text.textLength],
+                        range: [level.value, level.matches(":in-range")],
+                        validity: [byScript.validity.customError, byScript.validationMessage, form.checkValidity()],
+                        output: [sum.value, sum.defaultValue],
+                        label: label.control === button,
+                    };
+                // The value of a control that nobody changed follows its attribute, that of another one does not.
+                for (const control of [byScript, untouched]) control.setAttribute("value", "attribute");
+                first.defaultChecked = false;
+                first.defaultChecked = true;
+                const radioAfterDefaultChange = second.checked;
+                first.checked = true;
+                const attributes = [byScript.value, untouched.value];
+                byScript.setCustomValidity("");
+                form.reset();
+                return {
+                    before,
+                    ...states,
+                    attributes,
+                    radioAfterDefaultChange,
+                    radioAfterChange: second.checked,
+                    afterReset: values(),
+                    outputAfterReset: sum.value,
+                };
+            }
+        </script>
+    </body>
+</html>

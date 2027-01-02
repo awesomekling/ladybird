@@ -1,0 +1,14 @@
+afterLoad, before: {"byScript":"by script","untouched":"default","secret":"secret","box":"on","radio":"second","text":"line one\nline two","level":"40","date":"1970-01-01","inLegend":"sent","outside":"sent"}
+afterLoad, box: [true,true,false,true]
+afterLoad, radio: [false,true,"second"]
+afterLoad, selection: [5,8,"backward"]
+afterLoad, text: ["line one\nline two",17]
+afterLoad, range: ["40",true]
+afterLoad, validity: [true,"not this",false]
+afterLoad, output: ["2","1"]
+afterLoad, label: true
+afterLoad, attributes: ["by script","attribute"]
+afterLoad, radioAfterDefaultChange: true
+afterLoad, radioAfterChange: false
+afterLoad, afterReset: {"byScript":"attribute","untouched":"attribute","secret":"","radio":"first","text":"default","level":"30","date":"","inLegend":"sent","outside":"sent"}
+afterLoad, outputAfterReset: "1"

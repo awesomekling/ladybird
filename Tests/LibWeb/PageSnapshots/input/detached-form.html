@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Form in no document</title>
+    </head>
+    <body>
+        <script>
+            const form = document.createElement("form");
+            form.innerHTML = `<input name="text" value="typed" /><select name="choice"><option>a</option></select>`;
+
+            function afterLoad() {
+                return {
+                    controls: form.elements.length,
+                    ownerOfInput: form.querySelector("input").form === form,
+                    data: [...new FormData(form)],
+                };
+            }
+        </script>
+    </body>
+</html>

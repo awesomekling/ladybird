@@ -38,6 +38,7 @@ use super::node_core::CPP_NODE_STYLE_ARRIVAL_PENDING;
 use super::node_core::NodeType;
 use super::node_ref::NodeRef;
 use super::node_ref::RawNodeRef;
+use super::page_snapshot::is_in_shadow_tree_of_user_agent;
 use super::pre_insert::can_still_insert;
 use super::range::{ReferenceChildIndex, adjust_live_ranges_for_insertion};
 use super::remove::remove_all_children;
@@ -891,6 +892,10 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
         //               awaits its connection steps is connected, and the insertion steps of a connected node always
         //               have something to do.
         if !connects && insertion_steps_do_nothing(inclusive_descendant) {
+            return;
+        }
+        // NB: The steps of an element of a loaded page can have made it a shadow tree by now, whose nodes are new.
+        if !connects && I::KIND == InsertionKind::LoadedPage && is_in_shadow_tree_of_user_agent(inclusive_descendant) {
             return;
         }
         // OPTIMIZATION: The cores also tell which Text nodes below the root of a subtree that connects inside the scope

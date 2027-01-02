@@ -27,6 +27,7 @@ use crate::html::text_control::reveal_cursor_in_control_if_pending;
 use ak::Utf16StringUnits;
 use core::mem::offset_of;
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 use libwebcommon_rust::infra::strings::normalize_newlines;
 
 use crate::dom::character_data;
@@ -49,6 +50,7 @@ use crate::dom::node_core::NodeMember;
 use crate::dom::node_interface::string_replace_all;
 use crate::dom::node_objects::create_text;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedTextArea;
 use crate::dom::pre_insert::append;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::queries::child_text_content;
@@ -89,10 +91,12 @@ use crate::selection::core::remove_all_ranges_of;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct TextAreaPayload {
+    #[snapshot(in_parts)]
     control: TextControlCore,
+    #[snapshot(in_parts)]
     area: TextAreaCore,
 }
 
@@ -127,22 +131,27 @@ impl RustPayload for TextAreaPayload {
 
 pub(crate) static PAYLOAD: PayloadClass = payload_class::<TextAreaPayload>();
 
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 struct TextAreaCore {
     /// The API value of the element where it differs from its raw value, which TEXT_AREA_API_VALUE_DIFFERS tells, and
     /// the empty string otherwise.
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-api-value
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(made_again = "from the raw value")]
     api_value: StringField,
     /// The API value of the element before the first user edit that no change event has committed yet, where
     /// TEXT_AREA_HAS_UNCOMMITTED_USER_EDIT tells that there is one, and the empty string otherwise.
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(in_part = SavedTextArea::value_before_first_user_edit)]
     value_before_first_user_edit: StringField,
     /// The parts of the shadow tree of the element: the element that holds its text node, and the element and the text
     /// node that show its placeholder.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     inner_text_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     placeholder_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     placeholder_text_node: NodeMember,
 }
 
@@ -179,6 +188,16 @@ fn take_value_before_first_user_edit(text_area: NodeRef) -> Option<ak::Utf16Stri
     }
     core.set(TEXT_AREA_HAS_UNCOMMITTED_USER_EDIT, false);
     Some(text_area_core(&text_area).replace_value_before_first_user_edit(ak::Utf16String::default()))
+}
+
+/// The value of `text_area` before the first user edit that no change event has committed yet, if it has such an edit.
+pub(crate) fn value_before_first_user_edit(text_area: NodeRef) -> Option<ak::Utf16String> {
+    let has_edit = text_control_core(&text_area).has(TEXT_AREA_HAS_UNCOMMITTED_USER_EDIT);
+    has_edit.then(|| {
+        text_area_core(&text_area)
+            .value_before_first_user_edit
+            .to_utf16_string()
+    })
 }
 
 /// Drops the user edit of `text_area` that no change event has committed yet, if any.
@@ -367,6 +386,25 @@ fn hold_carriage_return(units: &ak::Utf16StringUnits<'_>) -> bool {
     }
 }
 
+/// The API value of a textarea element with the raw value `raw_value`, or none where it is the same.
+/// https://html.spec.whatwg.org/multipage/form-elements.html#concept-textarea-api-value
+fn api_value_that_differs(raw_value: &ak::Utf16String) -> Option<ak::Utf16String> {
+    let units = raw_value.as_units();
+    hold_carriage_return(&units).then(|| match units {
+        ak::Utf16StringUnits::Utf16(units) => normalize_newlines(units),
+        ak::Utf16StringUnits::Ascii(_) | ak::Utf16StringUnits::Latin1(_) => normalize_newlines(&raw_value.to_utf16()),
+    })
+}
+
+/// Gives `text_area`, which is new, its raw value without telling anybody.
+pub(crate) fn restore_raw_value(text_area: NodeRef, raw_value: ak::Utf16String) {
+    let core = text_control_core(&text_area);
+    let api_value = api_value_that_differs(&raw_value);
+    core.replace_value(raw_value);
+    core.set(TEXT_AREA_API_VALUE_DIFFERS, api_value.is_some());
+    text_area_core(&text_area).replace_api_value(api_value.unwrap_or_default());
+}
+
 /// Sets the raw value of `text_area` to `value`.
 /// https://html.spec.whatwg.org/multipage/form-elements.html#concept-textarea-raw-value
 fn set_raw_value(
@@ -382,13 +420,9 @@ fn set_raw_value(
         return;
     }
     debug_assert!(carriage_returns == CarriageReturns::Possible || !hold_carriage_return(&value.as_units()));
-    let api_value = if carriage_returns == CarriageReturns::Possible && hold_carriage_return(&value.as_units()) {
-        Some(match value.as_units() {
-            ak::Utf16StringUnits::Utf16(units) => normalize_newlines(units),
-            ak::Utf16StringUnits::Ascii(_) | ak::Utf16StringUnits::Latin1(_) => normalize_newlines(&value.to_utf16()),
-        })
-    } else {
-        None
+    let api_value = match carriage_returns {
+        CarriageReturns::Possible => api_value_that_differs(&value),
+        CarriageReturns::Absent => None,
     };
     let old_value = core.replace_value(value);
     core.set(TEXT_AREA_API_VALUE_DIFFERS, api_value.is_some());

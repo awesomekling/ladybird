@@ -18,6 +18,7 @@ use core::cell::Cell;
 use core::ptr::NonNull;
 
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::css::style::language_inputs;
 use crate::dom::character_data;
@@ -30,6 +31,7 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::DOCUMENT_STYLE_EDITING_FOLLOWS_CARET;
 use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::{SavedInput, SavedTextControl};
 use crate::dom::selectionchange_event_dispatching::schedule_a_selectionchange_event;
 use crate::dom::strings::StringField;
 use crate::dom::strings::units_equal;
@@ -52,39 +54,48 @@ use crate::page;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct TextControlCore {
     /// The value of an input element, or the raw value of a textarea element.
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-fe-value
     /// https://html.spec.whatwg.org/multipage/form-elements.html#concept-textarea-raw-value
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(in_part = SavedTextControl::value)]
     pub value: StringField,
     /// The TEXT_CONTROL_*, INPUT_* and TEXT_AREA_* flags of the element.
     #[gc(untraced = "flags hold no cells")]
+    #[snapshot(in_part = SavedInput::flags)]
     pub flags: Cell<u16>,
     /// The direction of the selection, a SELECTION_DIRECTION_*.
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#selection-direction
     #[gc(untraced = "a direction holds no cells")]
+    #[snapshot(in_part = SavedTextControl::selection_direction)]
     pub selection_direction: Cell<u8>,
     /// Which visual line the selection end renders on when it sits at a soft wrap boundary, a TEXT_AFFINITY_*.
     #[gc(untraced = "an affinity holds no cells")]
+    #[snapshot(in_part = SavedTextControl::selection_end_affinity)]
     pub selection_end_affinity: Cell<u8>,
     /// The anchor and the focus of the selection, as code unit offsets into the relevant value. The focus of a backward
     /// selection is its start, so that the user extends it from there; without a selection, both are the text entry
     /// cursor position.
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-textarea/input-selection
     #[gc(untraced = "an offset holds no cells")]
+    #[snapshot(in_part = SavedTextControl::selection_start)]
     pub selection_start: Cell<u32>,
     #[gc(untraced = "an offset holds no cells")]
+    #[snapshot(in_part = SavedTextControl::selection_end)]
     pub selection_end: Cell<u32>,
     /// The raw CSSPixels of the inline coordinate that consecutive moves of the selection end to other lines keep, until
     /// the selection changes another way, where TEXT_CONTROL_HAS_LINE_MOVE_INLINE_COORDINATE says there is one.
     #[gc(untraced = "a coordinate holds no cells")]
+    #[snapshot(in_part = SavedTextControl::line_move_inline_coordinate)]
     pub line_move_inline_coordinate: Cell<i32>,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub text_node: NodeMember,
     /// https://w3c.github.io/selection-api/#dfn-has-scheduled-selectionchange-event
     #[gc(untraced = "a flag holds no cells")]
+    #[snapshot(waits_for = "a selectionchange event")]
     pub(crate) has_scheduled_selectionchange_event: Cell<bool>,
 }
 
@@ -140,6 +151,8 @@ pub const SELECTION_DIRECTION_NONE: u8 = 2;
 
 /// The affinity of a selection end that renders on the edge of the text that follows it.
 pub const TEXT_AFFINITY_DOWNSTREAM: u8 = 0;
+/// The affinity of a selection end that renders on the edge of the text that comes before it.
+pub const TEXT_AFFINITY_UPSTREAM: u8 = 1;
 
 pub(crate) const TEXT_CONTROL_CORE_OFFSET: usize = HTML_ELEMENT_PAYLOAD_OFFSET;
 

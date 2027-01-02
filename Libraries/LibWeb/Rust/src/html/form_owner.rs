@@ -20,7 +20,6 @@
 //!     vector of the listed elements on the form.
 
 use crate::dom::attributes::literal_name_filter_bit;
-use crate::dom::page_snapshot::is_none;
 use core::cell::Cell;
 use core::ptr::NonNull;
 
@@ -28,6 +27,7 @@ use ak::Utf16StringUnits;
 use hashbrown::HashSet;
 use libgc_api::Trace;
 use libgc_api::WeakImpl;
+use libsnapshot_rust::{SnapshotFlags, SnapshotInParts};
 use smallvec::SmallVec;
 
 use crate::dom::collection::CollectionAttributeType;
@@ -41,6 +41,7 @@ use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
 use crate::dom::queries::is_before;
 use crate::dom::queries::is_shadow_including_inclusive_descendant_of;
 use crate::dom::rare_extras::ensure_rare_extras;
@@ -65,19 +66,26 @@ const FORM_ASSOCIATION_IN_ASSOCIATED_ELEMENTS_LIST: u8 = 1 << 1;
 /// form_controls.rs.
 const FORM_ASSOCIATION_FACE_DISABLED_STATE: u8 = 1 << 2;
 
-/// The state of a form-associated element that its form owner decides.
-#[derive(Default)]
-pub(crate) struct FormAssociation {
-    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-owner
-    form_owner: Cell<Option<WeakImpl>>,
-    /// The FORM_ASSOCIATION_* flags.
-    flags: Cell<u8>,
+#[derive(SnapshotFlags)]
+#[repr(u8)]
+enum FormAssociationFlags {
+    #[snapshot(in_part = SavedFormControl::form_owner_given_by_parser)]
+    ParserInserted = FORM_ASSOCIATION_PARSER_INSERTED,
+    #[snapshot(made_again = "as the nodes are inserted")]
+    InAssociatedElementsList = FORM_ASSOCIATION_IN_ASSOCIATED_ELEMENTS_LIST,
+    #[snapshot(refused = "a custom element")]
+    FaceDisabledState = FORM_ASSOCIATION_FACE_DISABLED_STATE,
 }
 
-impl libsnapshot_rust::field::AtRest for FormAssociation {
-    fn is_at_rest(&self) -> bool {
-        is_none(&self.form_owner) && self.flags.get() == 0
-    }
+/// The state of a form-associated element that its form owner decides.
+#[derive(Default, SnapshotInParts)]
+pub(crate) struct FormAssociation {
+    /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-owner
+    #[snapshot(in_part = SavedFormControl::form_owner_given_by_parser)]
+    form_owner: Cell<Option<WeakImpl>>,
+    /// The FORM_ASSOCIATION_* flags.
+    #[snapshot(flags = FormAssociationFlags)]
+    flags: Cell<u8>,
 }
 
 impl FormAssociation {
@@ -753,5 +761,23 @@ pub(crate) fn reset_form_owners_after_subtree_move(
 /// https://html.spec.whatwg.org/multipage/parsing.html#create-an-element-for-the-token
 pub(crate) fn associate_with_parser_form(main_thread: &mut MainThread<'_>, element: NodeRef, form: NodeRef) {
     associate(main_thread, element, Some(form));
+    set_parser_inserted_flag(main_thread, element, true);
+}
+
+/// The form owner of `element` where the parser gave it that one, or none, which the algorithm does not always find again:
+/// the form can have ended before the control that it owns.
+pub(crate) fn form_owner_given_by_parser(element: NodeRef) -> Option<Option<NodeRef>> {
+    let association = association(element)?;
+    let was_given_by_parser = association.has_flag(FORM_ASSOCIATION_PARSER_INSERTED);
+    was_given_by_parser.then(|| association.form_owner())
+}
+
+/// Gives `element`, which is new and in no tree, the form owner that the parser gave it.
+pub(crate) fn restore_form_owner_given_by_parser(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    form: Option<NodeRef>,
+) {
+    associate(main_thread, element, form);
     set_parser_inserted_flag(main_thread, element, true);
 }

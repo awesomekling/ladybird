@@ -14,11 +14,12 @@ use crate::css::state_invalidation::invalidate_after_validity_change;
 use crate::dom::bindings;
 use crate::dom::dispatch::{EVENT_INIT_CANCELABLE, INVALID, fire_an_event};
 use crate::dom::entry_node::EntryNode;
-use crate::dom::page_snapshot::is_none;
+use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
 use core::cell::Cell;
 use core::ptr::NonNull;
 
 use libgc_api::WeakImpl;
+use libsnapshot_rust::SnapshotInParts;
 use libwebcommon_rust::infra::strings::normalize_newlines;
 
 use crate::dom::element::Element;
@@ -88,26 +89,21 @@ pub const VALIDITY_ALL: u16 = (1 << 10) - 1;
 pub const VALIDITY_STOP_AT_FIRST: u16 = 1 << 15;
 
 /// The constraint validation state of an element, in its rarer extras.
-#[derive(Default)]
+#[derive(Default, SnapshotInParts)]
 pub(crate) struct ConstraintValidationState {
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#custom-validity-error-message
+    #[snapshot(in_part = SavedFormControl::custom_validity_error_message)]
     custom_validity_error_message: Cell<Option<ak::Utf16String>>,
     /// The validity flags of a form-associated custom element, as VALIDITY_* bits.
     /// https://html.spec.whatwg.org/multipage/custom-elements.html#face-validity-flags
+    #[snapshot(refused = "the validity of a custom element")]
     face_validity_flags: Cell<u16>,
     /// https://html.spec.whatwg.org/multipage/custom-elements.html#face-validation-message
+    #[snapshot(made_again = "with the flags, which refuse the page")]
     face_validation_message: Cell<Option<ak::Utf16String>>,
     /// https://html.spec.whatwg.org/multipage/custom-elements.html#face-validation-anchor
+    #[snapshot(made_again = "with the flags, which refuse the page")]
     face_validation_anchor: Cell<Option<WeakImpl>>,
-}
-
-impl libsnapshot_rust::field::AtRest for ConstraintValidationState {
-    fn is_at_rest(&self) -> bool {
-        is_none(&self.custom_validity_error_message)
-            && self.face_validity_flags.get() == 0
-            && is_none(&self.face_validation_message)
-            && is_none(&self.face_validation_anchor)
-    }
 }
 
 /// A copy of the string in `cell`, which stays there.
@@ -133,7 +129,7 @@ fn ensure_state<'a>(main_thread: &mut MainThread<'_>, element: NodeRef) -> &'a C
 
 /// The custom validity error message of `element`, which is empty unless it was set.
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#custom-validity-error-message
-fn custom_validity_error_message(element: NodeRef) -> Option<ak::Utf16String> {
+pub(crate) fn custom_validity_error_message(element: NodeRef) -> Option<ak::Utf16String> {
     peek_string(&state(element)?.custom_validity_error_message)
 }
 

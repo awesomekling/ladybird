@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Radio buttons whose form the parser had closed before them</title>
+    </head>
+    <body>
+        <div id="place"></div>
+        <script>
+            // A form in a table is empty, but the parser still gives it the controls up to its end tag.
+            const row = (form, checked) => `
+                <form id="${form}">
+                    <tr>
+                        <td>
+                            <input type="radio" name="choice" value="1" id="${form}-1" ${checked === 1 ? "checked" : ""} required>
+                            <input type="radio" name="choice" value="2" id="${form}-2" ${checked === 2 ? "checked" : ""}>
+                            <input type="radio" name="choice" value="3" id="${form}-3">
+                            <input name="text" value="of ${form}">
+                            <button id="${form}-button">send</button>
+                        </td>
+                    </tr>
+                </form>`;
+        </script>
+        <script>
+            document.write(`<table>${row("first", 1)}${row("second", 2)}${row("third", 0)}</table>`);
+            document.write(`<input type="radio" name="choice" value="1" id="loose" checked>`);
+
+            const pick = id => document.getElementById(id);
+            const forms = ["first", "second", "third"];
+            const describe = () => ({
+                owners: forms.map(form => pick(`${form}-1`).form?.id ?? null),
+                sent: forms.map(form => new URLSearchParams(new FormData(pick(form))).toString()),
+                loose: pick("loose").checked,
+                valid: forms.map(form => pick(form).checkValidity()),
+                elements: forms.map(form => pick(form).elements.length),
+                defaultButtons: forms.filter(form => pick(`${form}-button`).matches(":default")),
+            });
+
+            window.afterLoad = describe;
+            window.later = () => {
+                pick("first-2").checked = true;
+                pick("second-3").click();
+                return describe();
+            };
+            window.evenLater = () => {
+                pick("third-1").checked = true;
+                pick("first").reset();
+                return describe();
+            };
+        </script>
+    </body>
+</html>

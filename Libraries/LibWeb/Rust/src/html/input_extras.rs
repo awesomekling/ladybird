@@ -24,25 +24,31 @@ use crate::html::input_shadow_tree::InputShadowParts;
 use crate::stage::MainThread;
 
 /// The state of an input element that only inputs of some types keep.
-#[derive(Default)]
+#[derive(Default, SnapshotInParts)]
 pub(crate) struct InputExtras {
     /// https://html.spec.whatwg.org/multipage/input.html#concept-input-type-image-coordinate
+    #[snapshot(made_again = "only an image button has one, which refuses its page")]
     pub(crate) selected_coordinate: Cell<(i32, i32)>,
     /// The positions of the ticks that a range input shows for the suggestions of its suggestions source element, as
     /// percentages of its range.
+    #[snapshot(made_again = "from the datalist element")]
     pub(crate) slider_tick_positions: RefCell<Vec<f64>>,
+    #[snapshot(made_again = "only an image button has one, which refuses its page")]
     pub(crate) image_button: ImageButtonState,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) shadow_parts: InputShadowParts,
+    #[snapshot(made_again = "as the user asks for suggestions again")]
     pub(crate) shown_suggestions: ShownSuggestions,
     /// The FileList of the selected files, or null while nothing has needed one.
     /// https://html.spec.whatwg.org/multipage/input.html#concept-input-type-file-selected
+    #[snapshot(refused = "files that the user has chosen")]
     pub(crate) selected_files: InterfaceObjectMember,
 }
 
 /// The state of an input element that only inputs of some types keep, which an input that never needed any keeps none
 /// of.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct InputExtrasField(#[snapshot(refused = "the state of an input element")] OnceCell<Box<InputExtras>>);
+pub(crate) struct InputExtrasField(#[snapshot(in_parts)] OnceCell<Box<InputExtras>>);
 
 // SAFETY: Visits the state of an image button, the parts of the shadow tree and the selected files in place, in memory
 //         that the input owns until it is destroyed. The other fields hold no cells.

@@ -25,7 +25,9 @@ use libweb_rust::dom::page_snapshot::saved_node::objects_of_attributes;
 use super::event_targets::is_event_target;
 use super::interfaces::interface_of;
 use super::{PageLoader, PageWriter, UNKNOWN, is_cpp_cell, kind_to_be_written, name_of_cell, nodes, write_reference};
-use crate::bindings::interface::{InterfaceCell, implementation_if_wrapper};
+use crate::bindings::interface::{
+    Interface, InterfaceCell, Ref, implementation_of as implementation_of_wrapper, is_exact_wrapper,
+};
 use crate::bindings::world::on_main_thread;
 use crate::bindings::wrapper::{main_world_wrapper, wrap_wrappable_in_realm, wrapped_cell, wrapper_is_preserved};
 use crate::css::css_style_properties::CSSStyleProperties;
@@ -35,6 +37,8 @@ use crate::dom::html_collection::HTMLCollection;
 use crate::dom::named_node_map::NamedNodeMap;
 use crate::dom::node_list::NodeList;
 use crate::html::dom_string_map::DOMStringMap;
+use crate::html::html_form_controls_collection::HTMLFormControlsCollection;
+use crate::html::html_options_collection::HTMLOptionsCollection;
 
 pub(super) fn rule_of(page: &PageWriter<'_>, object: Gc<Object>) -> Rule {
     if object.shape().realm() != page.realm {
@@ -223,8 +227,21 @@ mod choice_of_subject {
 
 const ATTRIBUTES_OF_TYPE_DOM_TOKEN_LIST: &[&str] = &["classList", "relList", "part", "blocking", "sizes"];
 const ATTRIBUTES_OF_TYPE_HTML_COLLECTION: &[&str] = &[
-    "children", "rows", "cells", "tBodies", "areas", "forms", "images", "links", "scripts", "anchors", "embeds",
+    "children",
+    "rows",
+    "cells",
+    "tBodies",
+    "areas",
+    "forms",
+    "images",
+    "links",
+    "scripts",
+    "anchors",
+    "embeds",
     "applets",
+    "elements",
+    "options",
+    "selectedOptions",
 ];
 const ATTRIBUTES_OF_TYPE_NODE_LIST: &[&str] = &["childNodes", "labels"];
 const ATTRIBUTES_OF_NODES: &[&[&str]] = &[
@@ -237,29 +254,39 @@ const ATTRIBUTES_OF_NODES: &[&[&str]] = &[
     &["style"],
 ];
 
+fn implementation_if_exactly<T: Interface>(object: Gc<Object>) -> Option<Ref<T>> {
+    is_exact_wrapper::<T>(object).then(|| implementation_of_wrapper(object))
+}
+
 /// The node of an object that only shows something of one, and the attributes of nodes that can return such an object.
 fn node_shown_by(object: Gc<Object>) -> Option<(NodeRef, &'static [&'static str])> {
     let node_of = |node: &NodeCell| nodes::as_node(nodes::cell_of(node));
-    if let Some(list) = implementation_if_wrapper::<DOMTokenList>(object) {
+    if let Some(list) = implementation_if_exactly::<DOMTokenList>(object) {
         return Some((node_of(list.element())?, ATTRIBUTES_OF_TYPE_DOM_TOKEN_LIST));
     }
-    if let Some(collection) = implementation_if_wrapper::<HTMLCollection>(object) {
+    if let Some(collection) = implementation_if_exactly::<HTMLCollection>(object) {
         let root = collection.collection().root_unless_static()?;
         return Some((root, ATTRIBUTES_OF_TYPE_HTML_COLLECTION));
     }
-    if let Some(attributes) = implementation_if_wrapper::<NamedNodeMap>(object) {
+    if let Some(collection) = implementation_if_exactly::<HTMLFormControlsCollection>(object) {
+        return Some((collection.collection().root_unless_static()?, &["elements"]));
+    }
+    if let Some(collection) = implementation_if_exactly::<HTMLOptionsCollection>(object) {
+        return Some((collection.collection().root_unless_static()?, &["options"]));
+    }
+    if let Some(attributes) = implementation_if_exactly::<NamedNodeMap>(object) {
         return Some((node_of(attributes.element())?, &["attributes"]));
     }
-    if let Some(list) = implementation_if_wrapper::<NodeList>(object) {
+    if let Some(list) = implementation_if_exactly::<NodeList>(object) {
         return Some((list.collection().root_unless_static()?, ATTRIBUTES_OF_TYPE_NODE_LIST));
     }
-    if let Some(map) = implementation_if_wrapper::<DOMStringMap>(object) {
+    if let Some(map) = implementation_if_exactly::<DOMStringMap>(object) {
         return Some((node_of(map.element())?, &["dataset"]));
     }
-    if let Some(implementation) = implementation_if_wrapper::<DOMImplementation>(object) {
+    if let Some(implementation) = implementation_if_exactly::<DOMImplementation>(object) {
         return Some((node_of(implementation.document().cell())?, &["implementation"]));
     }
-    let style = implementation_if_wrapper::<CSSStyleProperties>(object)?;
+    let style = implementation_if_exactly::<CSSStyleProperties>(object)?;
     Some((node_of(style.declared()?.owner_node()?)?, &["style"]))
 }
 

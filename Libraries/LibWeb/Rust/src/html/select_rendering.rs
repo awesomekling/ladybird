@@ -555,6 +555,23 @@ fn list_box_index(index: Option<usize>) -> u32 {
         .unwrap_or(NO_LIST_BOX_INDEX)
 }
 
+/// The anchor and the focus of the list box of `select` once its rows are built for the options that it has now.
+pub(crate) fn anchor_and_focus_index_in_updated_list_box(select: NodeRef) -> (u32, u32) {
+    let core = select_core(&select);
+    let index_once_updated = |index: u32| {
+        let option = index_of(index)
+            .filter(|&index| index < core.list_box_options.len())
+            .map(|index| core.list_box_options.get(index))?;
+        select::list_of_options(select)
+            .iter()
+            .position(|&other| other == option)
+    };
+    (
+        list_box_index(index_once_updated(core.list_box_anchor_index.get())),
+        list_box_index(index_once_updated(core.list_box_focus_index.get())),
+    )
+}
+
 pub(crate) fn update_list_box_if_needed(main_thread: &mut MayRunScript<'_>, select: NodeRef) {
     if select::has_flag(select, SELECT_LIST_BOX_UPDATE_QUEUED) {
         update_list_box(main_thread, select);

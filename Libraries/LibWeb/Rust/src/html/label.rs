@@ -34,7 +34,7 @@ use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 
 /// The bit of the class state of a label element that is set while its activation behavior clicks its labeled control.
-const LABEL_CLICK_IN_PROGRESS: u8 = 1 << 0;
+pub(crate) const LABEL_CLICK_IN_PROGRESS: u8 = 1 << 0;
 
 /// Whether `element` is labelable.
 /// https://html.spec.whatwg.org/multipage/forms.html#category-label

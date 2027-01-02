@@ -581,7 +581,7 @@ fn assigned_slot_changed(
 }
 
 /// https://dom.spec.whatwg.org/#slottable-manual-slot-assignment
-fn manual_slot_assignment(slottable: NodeRef) -> Option<NodeRef> {
+pub(super) fn manual_slot_assignment(slottable: NodeRef) -> Option<NodeRef> {
     let slot = rare_extras(slottable)?.rarer()?.manual_slot_assignment.get()?;
     // SAFETY: The extras of the slottable keep the slot alive.
     Some(unsafe { NodeRef::from_pointer(slot) })
@@ -1074,6 +1074,12 @@ fn slot_assignment_changed(main_thread: &mut MainThread<'_>, slot: NodeRef) {
 
 /// https://dom.spec.whatwg.org/#signal-a-slot-change
 fn signal_a_slot_change(slot: NodeRef) {
+    // NB: The slotchange event does not leave the shadow tree of the slot, and nobody listens for it in one that the user
+    //     agent made.
+    if slot.root().is_user_agent_internal_shadow_root() {
+        return;
+    }
+
     // To signal a slot change, for a slot slot:
     // 1. Append slot to slot's relevant agent's signal slots.
     // 2. Queue a mutation observer microtask.

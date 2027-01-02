@@ -23,6 +23,7 @@ use core::sync::atomic::Ordering;
 
 use ak::Utf16StringUnits;
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::css::state_invalidation::invalidate_after_validity_change;
 use crate::css::style::dom_inputs::record_element_state_changed;
@@ -44,6 +45,7 @@ use crate::dom::node_core::NodeMember;
 use crate::dom::node_core::NodeType;
 use crate::dom::node_interface::string_replace_all;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedOption;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::rooted_nodes::with_rooted_node_list;
 use crate::dom::strings::BorrowedString;
@@ -61,17 +63,20 @@ use crate::stage::TreeChange;
 use libwebcommon_rust::infra::character_types::is_ascii_whitespace;
 
 /// The state of an option element, which C++ reads in place, see HTML/HTMLOptionElementInlines.h.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct OptionCore {
     /// https://html.spec.whatwg.org/multipage/form-elements.html#cached-nearest-ancestor-select-element
+    #[snapshot(made_again = "as the nodes are inserted")]
     pub cached_nearest_ancestor_select: NodeMember,
     /// The Text node of the option's row in the label sizer of its select element, which sizes the select element to
     /// fit its widest option, see select_rendering.rs.
+    #[snapshot(made_again = "with the shadow tree of the select element")]
     pub label_sizer_text: NodeMember,
     /// When the option's selectedness was last set to true, as a count of all such settings, which the selectedness
     /// setting algorithm keeps the most recent of.
     #[gc(untraced = "a count holds no cells")]
+    #[snapshot(in_part = SavedOption::selectedness_update_index)]
     selectedness_update_index: Cell<u64>,
 }
 
@@ -150,6 +155,17 @@ pub(crate) fn set_selectedness(main_thread: &mut MainThread<'_>, option: NodeRef
             .selectedness_update_index
             .set(SELECTEDNESS_UPDATES.fetch_add(1, Ordering::Relaxed));
     }
+}
+
+/// Gives `option`, which is new and in no tree, its selectedness, its dirtiness, and when it was selected last. Whatever
+/// is selected from now on is selected later.
+pub(crate) fn restore_state(option: NodeRef, state: u8, selectedness_update_index: u64) {
+    set_class_state_bit(option, OPTION_SELECTEDNESS, state & OPTION_SELECTEDNESS != 0);
+    set_class_state_bit(option, OPTION_DIRTINESS, state & OPTION_DIRTINESS != 0);
+    option_core(&option)
+        .selectedness_update_index
+        .set(selectedness_update_index);
+    SELECTEDNESS_UPDATES.fetch_max(selectedness_update_index.saturating_add(1), Ordering::Relaxed);
 }
 
 /// When the selectedness of `option` was last set to true, see `selectedness_update_index`.
@@ -632,6 +648,13 @@ pub(crate) fn insertion_steps(main_thread: &mut MayRunScript<'_>, inserted_optio
     }
     for select in [change.old_select, change.new_select].into_iter().flatten() {
         select::update_selectedness(main_thread, select);
+    }
+}
+
+/// What the insertion steps come to in a page that is loaded from a file, whose options are selected or not already.
+pub(crate) fn insertion_steps_in_loaded_page(main_thread: &mut MayRunScript<'_>, option: NodeRef) {
+    if update_an_options_nearest_ancestor_select(main_thread, option).rows_need_move {
+        select_rendering::option_select_changed(main_thread, option);
     }
 }
 

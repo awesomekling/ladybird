@@ -1456,7 +1456,7 @@ pub struct ElementCore {
     /// element, a selectedcontent element, a dialog element, see DIALOG_IS_MODAL, or an SVG element, see
     /// svg::style_references, which Rust keeps.
     #[snapshot(
-        made_again = "as an SVG element gets its style, and refuse_elements_that_files_lack() refuses any other"
+        made_again = "as refuse_class_state_that_files_lack() says, and that of an SVG element as it gets its style"
     )]
     class_state: Cell<u8>,
     /// https://dom.spec.whatwg.org/#concept-element-shadow-root
@@ -1475,7 +1475,7 @@ pub struct ElementCore {
     #[snapshot(made_again = "a cache")]
     child_index_of_type: Cell<u32>,
     /// https://dom.spec.whatwg.org/#slotable-assigned-slot
-    #[snapshot(refused = "an element in a shadow host")]
+    #[snapshot(made_again = "as the shadow tree of a control is, and the host of any other refuses the page")]
     assigned_slot: ElementMember,
     /// The ELEMENT_STYLE_* flags.
     #[snapshot(made_again = "as style runs again")]

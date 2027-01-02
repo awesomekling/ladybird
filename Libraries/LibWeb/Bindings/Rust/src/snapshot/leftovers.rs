@@ -15,6 +15,8 @@ use libgc_api::walk::{for_each_cell, for_each_edge_of, for_each_explicit_root};
 use libjs_rust::api::snapshot::{RealmWriter, collect_garbage_before_writing, header};
 use libjs_rust::api::{CellHeader, Gc, Object, Promise, PromiseCapability, PromiseState, Vm};
 use libsnapshot_rust::Writer;
+use libweb_rust::dom::bindings::event_target_of_node;
+use libweb_rust::dom::page_snapshot::saved_listeners::event_listener_list;
 use libweb_rust::dom::page_snapshot::saved_node::objects_of_attributes;
 use libweb_rust::dom::page_snapshot::{is_in_shadow_tree_of_user_agent, refuse_what_user_agent_does_not_make_again};
 
@@ -144,7 +146,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
     for cell in cells_of_libweb {
         let name = name_of_cell(cell);
         let is_in = |names: &[&str]| names.contains(&name.as_str());
-        if !is_in(HAVE_OBJECTS_THAT_SCRIPT_HAS_NOT_SEEN) {
+        if !is_in(HAVE_OBJECTS_THAT_SCRIPT_HAS_NOT_SEEN) && !are_in_shadow_trees_of_user_agent.contains(&cell) {
             have_what_script_has_seen.push(cell);
         }
         let is_decided_about = is_in(AROUND_THE_PAGE)
@@ -208,6 +210,16 @@ fn cells_of_shadow_trees_of_user_agent(page: &PageWriter<'_>, writer: &mut Write
                 .into_iter()
                 .map(header),
         );
+        for listener in event_listener_list(on_main_thread(page.vm), event_target_of_node(node.cell())) {
+            let listener = header(listener.listener.cell());
+            cells.insert(listener);
+            // SAFETY: The listener is live, and on the thread of its heap.
+            unsafe {
+                for_each_edge_of(listener.as_non_null().cast(), |held| {
+                    cells.extend(Some(header(held)).filter(|&held| name_of_cell(held) == "CallbackType"));
+                });
+            }
+        }
     }
     cells
 }

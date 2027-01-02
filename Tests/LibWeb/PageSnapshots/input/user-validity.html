@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>A form that the user tried to send</title>
+    </head>
+    <body>
+        <form id="form">
+            <input id="text" name="old" required />
+            <select id="select" required>
+                <option value="">nothing</option>
+                <option>something</option>
+            </select>
+        </form>
+        <script>
+            // A form remembers that the user tried to send it, and the names that its controls had.
+            const states = () => [text, select].map(control => control.matches(":user-invalid"));
+            function beforeSave() {
+                form.addEventListener("invalid", event => event.preventDefault(), true);
+                form.requestSubmit();
+                void form.old;
+                text.name = "new";
+            }
+            function afterLoad() {
+                const found = { invalid: states(), byName: [form.old === text, form.new === text] };
+                select.value = "something";
+                return { ...found, valid: [select.matches(":user-valid"), ...states()] };
+            }
+        </script>
+    </body>
+</html>

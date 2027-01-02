@@ -1,0 +1,3 @@
+afterLoad, controls: 2
+afterLoad, ownerOfInput: true
+afterLoad, data: [["text","typed"],["choice","a"]]

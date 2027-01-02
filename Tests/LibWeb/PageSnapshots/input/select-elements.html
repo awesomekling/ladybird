@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Select elements</title>
+    </head>
+    <body>
+        <select id="several" multiple size="3">
+            <option value="1">one</option>
+            <option value="2" selected>two</option>
+            <option value="3">three</option>
+        </select>
+        <select id="one">
+            <optgroup label="first">
+                <option>a</option>
+                <option selected>b</option>
+            </optgroup>
+            <option>c</option>
+        </select>
+        <select id="none">
+            <option>a</option>
+        </select>
+        <select id="customized">
+            <button><selectedcontent id="content"></selectedcontent></button>
+            <option><i>a</i></option>
+            <option><b>b</b></option>
+        </select>
+        <select id="selectedEarlier">
+            <option>earlier</option>
+        </select>
+        <select id="selectedLater">
+            <option>later</option>
+        </select>
+        <script>
+            function beforeSave() {
+                several.options[0].selected = true;
+                several.options[2].selected = true;
+                several.add(new Option("added", "4", false, true));
+                one.selectedIndex = 2;
+                none.selectedIndex = -1;
+                customized.selectedIndex = 1;
+                selectedEarlier.selectedIndex = 0;
+                selectedLater.selectedIndex = 0;
+                // What the user agent copied is a part of the page from then on.
+                content.firstChild.textContent = "changed";
+            }
+            const selected = select => [...select.selectedOptions].map(({ value }) => value);
+            const shown = select =>
+                internals
+                    .getShadowRoot(select)
+                    .firstElementChild.firstElementChild.firstElementChild.textContent.replace("\u200b", "nothing");
+            const describe = () => ({
+                selected: [several, one, none, customized, selectedEarlier, selectedLater].map(selected),
+                shown: [one, none, customized].map(shown),
+                content: content.innerHTML,
+            });
+            function afterLoad() {
+                const before = describe();
+                several.multiple = false;
+                one.options[2].remove();
+                customized.selectedIndex = 0;
+                // Of the two options that are selected then, the one that was selected last stays so.
+                selectedLater.moveBefore(selectedEarlier.options[0], selectedLater.options[0]);
+                return { ...before, lengths: [several.length, one.length] };
+            }
+            function later() {
+                return describe();
+            }
+        </script>
+    </body>
+</html>

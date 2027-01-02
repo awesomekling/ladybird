@@ -1,0 +1,7 @@
+afterLoad, selected: [["1","2","3","4"],["c"],[],["b"],["earlier"],["later"]]
+afterLoad, shown: ["c","nothing","b"]
+afterLoad, content: "<b>changed</b>"
+afterLoad, lengths: [4,2]
+later, selected: [["1"],["a"],[],["a"],[],["later"]]
+later, shown: ["a","nothing","a"]
+later, content: "<i>a</i>"

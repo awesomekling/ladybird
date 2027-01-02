@@ -50,6 +50,7 @@ use crate::html::text_control::SELECTION_DIRECTION_FORWARD;
 use crate::html::text_control::SELECTION_DIRECTION_NONE;
 use crate::html::text_control::SelectionSource;
 use crate::html::text_control::TEXT_AFFINITY_DOWNSTREAM;
+use crate::html::text_control::TEXT_AFFINITY_UPSTREAM;
 use crate::html::text_control::TEXT_CONTROL_CURSOR_REVEAL_IN_NEXT_RENDERING_UPDATE;
 use crate::html::text_control::TEXT_CONTROL_DIRTY_VALUE;
 use crate::html::text_control::TEXT_CONTROL_HAS_LINE_MOVE_INLINE_COORDINATE;
@@ -535,9 +536,6 @@ pub(crate) fn edit_text_control(
 
     text_control_core(&control).set(TEXT_CONTROL_CURSOR_REVEAL_IN_NEXT_RENDERING_UPDATE, false);
 }
-
-/// The affinity of a selection end that renders on the edge of the text that comes before it.
-const TEXT_AFFINITY_UPSTREAM: u8 = 1;
 
 /// Moves the selection end of `control` to `offset`, with the affinity `affinity`, a TEXT_AFFINITY_*, and its start
 /// along with it where `collapse` says so.

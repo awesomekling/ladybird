@@ -576,10 +576,10 @@ impl StyleEngineHostField {
 ///               lives in the extras of the node, see rare_extras.rs, and every Text node is a smaller cell.
 #[derive(Default, Trace, SnapshotInParts)]
 pub(super) struct TextCore {
-    #[snapshot(refused = "a node in a shadow host")]
+    #[snapshot(made_again = "as the shadow tree of a control is, and the host of any other refuses the page")]
     assigned_slot: ElementMember,
     /// The maximum length of the text of the form control whose value the node holds, if it has one.
-    #[snapshot(refused = "the text of a text control")]
+    #[snapshot(made_again = "with the shadow tree of the control")]
     max_length: Cell<Option<u32>>,
     // NB: Whether the node holds the value of a password input is NODE_IS_PASSWORD_INPUT_TEXT.
 }

@@ -8,6 +8,7 @@
 
 pub mod reference_to_node;
 pub mod saved_document;
+pub mod saved_form_controls;
 pub mod saved_inline_style;
 pub mod saved_link_element;
 pub mod saved_listeners;
@@ -32,7 +33,7 @@ use super::prefix::{
     TextPrefix, prefix_of,
 };
 use super::range::page_snapshot::has_range_of_selection;
-use super::slots::NodeListField;
+use super::slots::{NodeListField, manual_slot_assignment};
 use super::strings::{FlyStringField, OptionalStringField, StringField};
 use super::trace::{ForeignCellMember, InterfaceObjectMember, WrappableMember};
 use super::weak_cells::WeakCoreListField;
@@ -49,7 +50,7 @@ pub unsafe fn node_of_cell(cell: NonNull<c_void>, foreign_type: *const c_void) -
     is_node.then(|| unsafe { NodeRef::from_cell_unchecked(cell.cast()) })
 }
 
-/// Whether the user agent made `node` for the shadow tree of an element, as it makes the bar of a meter element.
+/// Whether the user agent made `node` for the shadow tree of an element, as it makes the text of a text control.
 pub fn is_in_shadow_tree_of_user_agent(node: NodeRef) -> bool {
     node.root().is_user_agent_internal_shadow_root()
 }
@@ -65,6 +66,9 @@ pub fn refuse_what_user_agent_does_not_make_again(node: NodeRef, writer: &mut Wr
 /// of one is forgotten: each field of the prefix of its class says what becomes of it.
 pub fn refuse_what_files_lack_of_node(node: NodeRef, writer: &mut Writer<'_>) {
     refuse_what_files_lack_of_prefix(node, writer);
+    if manual_slot_assignment(node).is_some_and(|slot| !is_in_shadow_tree_of_user_agent(slot)) {
+        writer.refuse("a node that script has assigned to a slot");
+    }
     if node.is_element() {
         // SAFETY: Nodes are only written on the main thread.
         unsafe { saved_node::refuse_elements_that_files_lack(node, writer) };

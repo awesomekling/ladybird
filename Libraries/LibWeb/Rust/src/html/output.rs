@@ -10,6 +10,7 @@
 use core::cell::UnsafeCell;
 
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::dom::element_objects::PayloadClass;
 use crate::dom::element_objects::RustPayload;
@@ -18,6 +19,7 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_interface::string_replace_all;
 use crate::dom::node_object_hooks;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::queries::descendant_text_content;
 use crate::dom::rooted_nodes::with_rooted_node_list;
@@ -28,14 +30,16 @@ use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 
 /// The state of an output element.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct OutputCore {
     /// The DOMTokenList that the htmlFor IDL attribute returns, which reflects the for content attribute, from the
     /// first time it is asked for.
+    #[snapshot(made_again = "by its attribute, see objects_of_attributes()")]
     html_for: InterfaceObjectMember,
     /// https://html.spec.whatwg.org/multipage/form-elements.html#concept-output-default-value-override
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(in_part = SavedFormControl::default_value_override_of_output)]
     default_value_override: UnsafeCell<Option<ak::Utf16String>>,
 }
 
@@ -69,14 +73,19 @@ fn output_core(output: &NodeRef) -> &OutputCore {
     unsafe { output.payload::<OutputCore>() }
 }
 
+/// The DOMTokenList of the htmlFor attribute of `output`, if it was asked for it.
+pub(crate) fn html_for_if_any(output: NodeRef) -> Option<InterfaceObjectRef> {
+    output_core(&output).html_for.get()
+}
+
 /// The default value override of `output`, as a reference of its own to the string, if it is not null.
-fn default_value_override(output: NodeRef) -> Option<ak::Utf16String> {
+pub(crate) fn default_value_override(output: NodeRef) -> Option<ak::Utf16String> {
     // SAFETY: Nothing writes the default value override while it is read.
     unsafe { (*output_core(&output).default_value_override.get()).clone() }
 }
 
 /// Sets the default value override of `output` to `value`.
-fn set_default_value_override(output: NodeRef, value: Option<ak::Utf16String>) {
+pub(crate) fn set_default_value_override(output: NodeRef, value: Option<ak::Utf16String>) {
     // SAFETY: Nothing borrows the default value override across a change to it.
     let old_value = unsafe { core::ptr::replace(output_core(&output).default_value_override.get(), value) };
     drop(old_value);

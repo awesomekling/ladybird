@@ -15,6 +15,7 @@ use core::cell::Cell;
 
 use ak::Utf16StringUnits;
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::css::state_invalidation::invalidate_after_validity_change;
 use crate::dom::attributes::set_an_attribute_value;
@@ -25,6 +26,7 @@ use crate::dom::element_objects::payload_class;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedSelect;
 use crate::dom::prefix::HTMLElementPrefix;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::slots::NodeListField;
@@ -55,35 +57,47 @@ pub(crate) const SELECT_PICKER_UPDATE_QUEUED: u8 = 1 << 4;
 pub(crate) const NO_LIST_BOX_INDEX: u32 = u32::MAX;
 
 /// The state of a select element.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct SelectCore {
     /// The number of options whose cached nearest ancestor select element is the select element, and whose selectedness
     /// is true.
     #[gc(untraced = "a count holds no cells")]
+    #[snapshot(made_again = "as the nodes are inserted")]
     pub(crate) number_of_selected_options: Cell<u32>,
     /// The index in `list_box_options` of the option that a range of options chosen with Shift starts at, or
     /// NO_LIST_BOX_INDEX.
     #[gc(untraced = "an index holds no cells")]
+    #[snapshot(in_part = SavedSelect::list_box_anchor_index)]
     pub(crate) list_box_anchor_index: Cell<u32>,
     /// The index in `list_box_options` of the option that was chosen last, or NO_LIST_BOX_INDEX.
     #[gc(untraced = "an index holds no cells")]
+    #[snapshot(in_part = SavedSelect::list_box_focus_index)]
     pub(crate) list_box_focus_index: Cell<u32>,
     /// The SELECT_* flags.
     #[gc(untraced = "flags hold no cells")]
+    #[snapshot(in_part = SavedSelect::flags)]
     pub flags: Cell<u8>,
     /// The elements of the shadow tree of a drop-down box: the box that holds the label, the label of the selected
     /// option, the label sizer, and the chevron icon.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) inner_text_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) selected_label_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) label_sizer_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) chevron_icon_element: NodeMember,
     /// The elements of the shadow tree of a list box: the box, and the slot that takes the children of the element.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) list_box_element: NodeMember,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) list_box_slot: NodeMember,
     /// The options of the items of the drop-down box that the page shows, by the id of each item less one.
+    #[snapshot(made_again = "with the picker, which is waited for")]
     pub(crate) picker_options: NodeListField,
     /// The options that have a row in the list box, in tree order.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) list_box_options: NodeListField,
 }
 

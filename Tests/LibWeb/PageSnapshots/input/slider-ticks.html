@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Slider with ticks</title>
+    </head>
+    <body>
+        <input id="slider" type="range" list="stops" />
+        <datalist id="stops">
+            <option>10</option>
+            <option>50</option>
+        </datalist>
+        <script>
+            const ticks = () =>
+                [...internals.getShadowRoot(slider).querySelectorAll("div")].filter(
+                    ({ style }) => style.inlineSize === "1px"
+                ).length;
+
+            function afterLoad() {
+                const before = ticks();
+                stops.append(new Option("90"));
+                return { ticks: before };
+            }
+
+            function later() {
+                return { ticks: ticks() };
+            }
+        </script>
+    </body>
+</html>

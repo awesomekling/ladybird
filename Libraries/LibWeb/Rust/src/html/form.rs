@@ -19,6 +19,7 @@ use std::time::Instant;
 
 use libgc_api::Trace;
 use libgc_api::WeakImpl;
+use libsnapshot_rust::SnapshotInParts;
 use libwebcommon_rust::html::sandboxing_flag_set::SandboxingFlagSet;
 
 use crate::css::state_invalidation::invalidate_after_default_state_change;
@@ -54,6 +55,7 @@ use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_object_hooks;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::rooted_nodes::RootedNodes;
 use crate::dom::rooted_nodes::with_rooted_node_list;
@@ -79,6 +81,7 @@ use crate::html::hyperlink::cannot_navigate;
 use crate::html::input_state;
 use crate::html::navigable::UserNavigationInvolvement;
 use crate::html::option::first_ancestor_of_class;
+use crate::html::output::html_for_if_any;
 use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::reflected_token_lists::TokenListAttribute;
@@ -152,22 +155,27 @@ impl PastNamesField {
 }
 
 /// The state of a form element.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct FormCore {
     /// The DOMTokenList of the relList IDL attribute, from the first time it is read.
+    #[snapshot(made_again = "by its attribute, see objects_of_attributes()")]
     rel_list: InterfaceObjectMember,
     /// Whether default_button_for_style was set yet.
     #[gc(untraced = "a flag holds no cells")]
+    #[snapshot(made_again = "as the nodes are inserted")]
     default_button_for_style_initialized: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/forms.html#past-names-map
+    #[snapshot(in_part = SavedFormControl::past_names_of_form)]
     past_names: PastNamesField,
     /// The default button whose :default style is current, so that the old one is restyled once it changes.
     #[gc(untraced = "a weak reference keeps no cell alive")]
+    #[snapshot(made_again = "as the nodes are inserted")]
     default_button_for_style: Cell<Option<WeakImpl>>,
     /// The task of the planned navigation, as the id of the task in its task queue, or 0 where it is null.
     /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#planned-navigation
     #[gc(untraced = "a task id holds no cells")]
+    #[snapshot(waits_for = "a form that is submitted")]
     planned_navigation: Cell<u64>,
 }
 
@@ -1074,6 +1082,42 @@ pub(crate) fn named_item(main_thread: &MainThread<'_>, form: NodeRef, name: &ak:
 
     // 6. Return the node in candidates.
     NamedItem::One(first_candidate)
+}
+
+/// The entries of the past names map of `form`, oldest first.
+pub(crate) fn past_names(form: NodeRef) -> Vec<(ak::Utf16FlyString, NodeRef)> {
+    let past_names = form_core(form).past_names.get().into_iter();
+    past_names
+        .flat_map(|past_names| {
+            let names = past_names.names.iter().enumerate();
+            names.map(|(index, (name, _))| (name.clone(), past_names.elements.get(index)))
+        })
+        .collect()
+}
+
+/// Fills the past names map of `form`, which has no entries, with `entries`, oldest first. Answers false where the form
+/// is not the form owner of one of them, which no form can have.
+#[must_use]
+pub(crate) fn restore_past_names(form: NodeRef, entries: Vec<(ak::Utf16FlyString, NodeRef)>) -> bool {
+    if !entries.iter().all(|&(_, element)| form_owner(element) == Some(form)) {
+        return false;
+    }
+    let past_names = form_core(form).past_names.ensure();
+    for (name, element) in entries {
+        past_names.names.push((name, Instant::now()));
+        past_names.elements.push(element);
+    }
+    true
+}
+
+/// The DOMTokenList of the relList attribute of a form element or the htmlFor attribute of an output element, if `node`
+/// is one that was asked for it.
+pub(crate) fn token_list_of_form_or_output_if_any(node: NodeRef) -> Option<InterfaceObjectRef> {
+    match node.class_id() {
+        NodeClassId::HTMLFormElement => form_core(node).rel_list.get(),
+        NodeClassId::HTMLOutputElement => html_for_if_any(node),
+        _ => None,
+    }
 }
 
 /// Removes the entries of `element` from the past names map of `form`, whose form owner `element` was.

@@ -619,7 +619,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .ignoring_id_and_class()
             .with_activation_behavior(button::activation_behavior)
             .with_form_value(button::optional_value)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported),
+            .in_loaded_page(ClassStepsInLoadedPage::Nothing),
     ),
     (
         NodeClassId::HTMLCanvasElement,
@@ -635,7 +635,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
         ElementSteps::NONE
             .with_attribute_change_steps(data_list::attribute_change_steps)
             .with_insertion_steps(data_list::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::Nothing)
             .with_removing_steps(data_list::removing_steps)
             .with_children_changed_steps(data_list::children_changed_steps),
     ),
@@ -665,7 +665,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_attribute_change_steps(field_set::attribute_change_steps)
             .ignoring_id_and_class()
             .with_insertion_steps(field_set::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::InsertionSteps)
             .with_children_changed_steps(field_set::children_changed_steps),
     ),
     (NodeClassId::HTMLFontElement, html::FONT),
@@ -809,7 +809,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_payload(&option::PAYLOAD)
             .with_attribute_change_steps(option::attribute_change_steps)
             .with_insertion_steps(option::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::Instead(option::insertion_steps_in_loaded_page))
             .with_removing_steps(option::removing_steps)
             .with_moving_steps(option::moving_steps)
             .with_children_changed_steps(option::children_changed_steps)
@@ -823,7 +823,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .ignoring_id_and_class()
             .with_reset_algorithm(output::reset_algorithm)
             .with_clear_algorithm(output::clear_algorithm)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported),
+            .in_loaded_page(ClassStepsInLoadedPage::Nothing),
     ),
     (NodeClassId::HTMLParagraphElement, html::DIV_OR_PARAGRAPH),
     (NodeClassId::HTMLPreElement, html::PRE),
@@ -854,7 +854,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_attribute_change_steps(select::attribute_change_steps)
             .ignoring_id_and_class()
             .with_insertion_steps(select_rendering::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::InsertionSteps)
             .with_removing_steps(select_rendering::removing_steps)
             .with_children_changed_steps(select_rendering::children_changed_steps)
             .with_focus_change_steps(select_rendering::focus_change_steps)
@@ -868,7 +868,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
         ElementSteps::NONE
             .with_removing_steps(selected_content::removing_steps)
             .with_post_connection_steps(selected_content::post_connection_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported),
+            .in_loaded_page(ClassStepsInLoadedPage::Nothing),
     ),
     (
         NodeClassId::HTMLSlotElement,
@@ -942,7 +942,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_payload(&html_input_element::PAYLOAD)
             .with_creation_steps(html_input_element::creation_steps)
             .with_insertion_steps(html_input_element::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::InsertionSteps)
             .with_removing_steps(html_input_element::removing_steps)
             .with_moving_steps(html_input_element::moving_steps)
             .with_focus_change_steps(html_input_element::focus_change_steps)
@@ -973,7 +973,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_attribute_change_steps(html_text_area_element::attribute_change_steps)
             .ignoring_id_and_class()
             .with_insertion_steps(html_text_area_element::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::InsertionSteps)
             .with_children_changed_steps(html_text_area_element::children_changed_steps)
             .with_reset_algorithm(html_text_area_element::reset_algorithm)
             .with_clear_algorithm(html_text_area_element::clear_algorithm)

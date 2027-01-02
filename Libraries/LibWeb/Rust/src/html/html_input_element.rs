@@ -16,6 +16,7 @@
 use core::mem::offset_of;
 
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::css::state_invalidation::record_current_state;
 use crate::css::style::input_types::StateFact;
@@ -56,11 +57,14 @@ use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use crate::stage::TreeChange;
 
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub(crate) struct InputPayload {
+    #[snapshot(in_parts)]
     control: TextControlCore,
+    #[snapshot(made_again = "as the nodes are inserted")]
     pub(crate) radio_button_group_membership: RadioButtonGroupMembership,
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(crate) text_input_parts: TextInputParts,
 }
 

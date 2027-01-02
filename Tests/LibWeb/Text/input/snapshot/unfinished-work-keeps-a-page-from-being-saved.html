@@ -52,6 +52,14 @@
             let audio = new Audio();
             return () => (audio = null);
         },
+        "files that the user has chosen": () => {
+            const input = document.body.appendChild(document.createElement("input"));
+            input.type = "file";
+            const chosen = new DataTransfer();
+            chosen.items.add(new File(["text"], "file.txt"));
+            input.files = chosen.files;
+            return () => input.remove();
+        },
         "a PerformanceObserver": () => {
             const observer = new PerformanceObserver(() => {});
             observer.observe({ entryTypes: ["mark"] });

@@ -28,16 +28,23 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::*;
 use crate::dom::node_objects;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::{SavedFormControl, refuse_class_state_that_files_lack};
 use crate::dom::page_snapshot::saved_inline_style::SavedInlineStyle;
 use crate::dom::page_snapshot::saved_link_element::SavedLinkElement;
 use crate::dom::page_snapshot::saved_script_element::SavedScriptElement;
 use crate::dom::page_snapshot::saved_style_element::SavedStyleSheet;
 use crate::dom::prefix::*;
 use crate::dom::rare_extras::rare_extras;
+use crate::html::form::{FormCore, token_list_of_form_or_output_if_any};
 use crate::html::gauges::{MeterCore, ProgressCore, has_fill_of_earlier_range};
+use crate::html::html_input_element::InputPayload;
+use crate::html::html_text_area_element::TextAreaPayload;
 use crate::html::hyperlink::{AnchorCore, AreaCore, rel_list_if_any};
 use crate::html::link::LinkCore;
+use crate::html::option::OptionCore;
+use crate::html::output::OutputCore;
 use crate::html::script::ScriptCore;
+use crate::html::select::SelectCore;
 use crate::html::style_element::StyleCore;
 use crate::namespace;
 use crate::stage::{MainThread, OnMainThread};
@@ -70,6 +77,8 @@ pub enum NodeToMake {
 pub struct SavedElement {
     #[snapshot("attributes")]
     pub attributes: Vec<SavedAttribute>,
+    #[snapshot("form control")]
+    pub form_control: Option<SavedFormControl>,
     #[snapshot("inline style")]
     pub inline_style: Option<SavedInlineStyle>,
     /// Whether a policy that the page gets before the element is inserted can block its style attribute, which was not
@@ -96,14 +105,19 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLBRElement,
     NodeClassId::HTMLBaseElement,
     NodeClassId::HTMLBodyElement,
+    NodeClassId::HTMLButtonElement,
     NodeClassId::HTMLDListElement,
     NodeClassId::HTMLDataElement,
+    NodeClassId::HTMLDataListElement,
     NodeClassId::HTMLDivElement,
+    NodeClassId::HTMLFieldSetElement,
     NodeClassId::HTMLFontElement,
+    NodeClassId::HTMLFormElement,
     NodeClassId::HTMLHRElement,
     NodeClassId::HTMLHeadElement,
     NodeClassId::HTMLHeadingElement,
     NodeClassId::HTMLHtmlElement,
+    NodeClassId::HTMLInputElement,
     NodeClassId::HTMLLIElement,
     NodeClassId::HTMLLabelElement,
     NodeClassId::HTMLLegendElement,
@@ -114,11 +128,16 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLMeterElement,
     NodeClassId::HTMLModElement,
     NodeClassId::HTMLOListElement,
+    NodeClassId::HTMLOptGroupElement,
+    NodeClassId::HTMLOptionElement,
+    NodeClassId::HTMLOutputElement,
     NodeClassId::HTMLParagraphElement,
     NodeClassId::HTMLPreElement,
     NodeClassId::HTMLProgressElement,
     NodeClassId::HTMLQuoteElement,
     NodeClassId::HTMLScriptElement,
+    NodeClassId::HTMLSelectElement,
+    NodeClassId::HTMLSelectedContentElement,
     NodeClassId::HTMLSpanElement,
     NodeClassId::HTMLStyleElement,
     NodeClassId::HTMLTableCaptionElement,
@@ -127,6 +146,7 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLTableElement,
     NodeClassId::HTMLTableRowElement,
     NodeClassId::HTMLTableSectionElement,
+    NodeClassId::HTMLTextAreaElement,
     NodeClassId::HTMLTimeElement,
     NodeClassId::HTMLTitleElement,
     NodeClassId::HTMLUListElement,
@@ -167,11 +187,17 @@ pub(super) unsafe fn refuse_elements_that_files_lack(element: NodeRef, writer: &
         match class {
             NodeClassId::HTMLAnchorElement => element.payload::<AnchorCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLAreaElement => element.payload::<AreaCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLFormElement => element.payload::<FormCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLInputElement => element.payload::<InputPayload>().refuse_what_files_lack(writer),
             NodeClassId::HTMLLinkElement => element.payload::<LinkCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLMeterElement => element.payload::<MeterCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLOptionElement => element.payload::<OptionCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLOutputElement => element.payload::<OutputCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLProgressElement => element.payload::<ProgressCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLScriptElement => element.payload::<ScriptCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLSelectElement => element.payload::<SelectCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLStyleElement => element.payload::<StyleCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLTextAreaElement => element.payload::<TextAreaPayload>().refuse_what_files_lack(writer),
             _ if payload_class(class).is_some() => writer.refuse("an element whose state no file has"),
             _ => {}
         }
@@ -185,8 +211,8 @@ pub(super) unsafe fn refuse_elements_that_files_lack(element: NodeRef, writer: &
     }
     if let Some(svg_element) = element.svg_element_state() {
         svg_element.refuse_what_files_lack(writer);
-    } else if core.class_state() != 0 {
-        writer.refuse("a state that only some classes of elements have");
+    } else {
+        refuse_class_state_that_files_lack(element, writer);
     }
     if core.custom_element_state() != CUSTOM_ELEMENT_STATE_UNCUSTOMIZED {
         writer.refuse("an element that awaits its definition as a custom element");
@@ -237,6 +263,7 @@ pub fn objects_of_attributes(cx: impl OnMainThread, node: &NodeCell) -> Vec<NonN
     objects.extend(inline_style.map(|style| style.cell()));
     objects.extend(node.attribute_map_cell().map(NonNull::cast));
     objects.extend(rel_list_if_any(node).map(|list| list.cell()));
+    objects.extend(token_list_of_form_or_output_if_any(node).map(|list| list.cell()));
     objects
 }
 
@@ -345,6 +372,7 @@ impl SavedElement {
         });
         Some(Self {
             attributes: attributes.collect(),
+            form_control: SavedFormControl::of(&main_thread, element),
             inline_style: SavedInlineStyle::of(&mut main_thread, element),
             style_attribute_awaits_check: core
                 .has_state_flag(ELEMENT_STATE_STYLE_ATTRIBUTE_AWAITS_CONTENT_SECURITY_POLICY_CHECK),
@@ -369,7 +397,7 @@ pub(in crate::dom) enum NodeFlags {
     IsClosedShadowRoot = NODE_IS_CLOSED_SHADOW_ROOT,
     #[snapshot(waits_for = "steps that insert nodes")]
     AwaitsConnectionSteps = NODE_AWAITS_CONNECTION_STEPS,
-    #[snapshot(refused = "the text of a password")]
+    #[snapshot(made_again = "with the shadow tree of the element")]
     IsPasswordInputText = NODE_IS_PASSWORD_INPUT_TEXT,
     #[snapshot(refused = "a picture element")]
     IsSourceInPicture = NODE_IS_SOURCE_IN_PICTURE,

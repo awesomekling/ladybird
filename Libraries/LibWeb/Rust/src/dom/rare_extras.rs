@@ -155,7 +155,7 @@ pub(crate) struct RareExtras {
     #[snapshot(made_again = "by the collections that script holds")]
     pub(super) collections_by_tag_name: OnceCell<Box<CollectionsByTagName>>,
     /// The form owner of a form-associated element, and its flags.
-    #[snapshot(refused = "a form control")]
+    #[snapshot(in_parts)]
     pub(crate) form_association: FormAssociation,
     /// The lists of a form element, or of a document.
     #[snapshot(made_again = "as the nodes are inserted")]
@@ -215,7 +215,7 @@ pub(crate) struct RarerExtras {
     pub(crate) pending_fullscreen_events: PendingFullscreenEventsField,
     /// The custom validity error message of a submittable element, and the validity flags, the validation message and
     /// the validation anchor of a form-associated custom element.
-    #[snapshot(refused = "a message about the validity of a form control")]
+    #[snapshot(in_parts)]
     pub(crate) constraint_validation: ConstraintValidationState,
     /// The submission value and the state of a form-associated custom element.
     #[snapshot(in_parts)]
@@ -295,7 +295,7 @@ pub(crate) struct RarerExtras {
     pub(super) segmenters: SegmentersField,
     /// The manual slot assignment of a slottable.
     /// https://dom.spec.whatwg.org/#slottable-manual-slot-assignment
-    #[snapshot(refused = "a node in a shadow host")]
+    #[snapshot(made_again = "by the user agent, and a slot of script refuses the page, see page_snapshot.rs")]
     pub(super) manual_slot_assignment: ElementMember,
     /// The CONTENT_VISIBILITY_AUTO_* flags of an element, see element_visibility.rs.
     #[snapshot(refused = "an element with content-visibility: auto")]

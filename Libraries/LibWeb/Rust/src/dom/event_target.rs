@@ -61,7 +61,7 @@ impl Drop for EventTargetDataField {
 /// sees as an opaque type.
 #[derive(Default, SnapshotInParts)]
 pub struct EventTargetData {
-    #[snapshot(in_parts)]
+    #[snapshot(made_again = "from SavedListeners, where the callback of a listener of the engine refuses the page")]
     pub(super) listener_list: EventListenerList,
     // A listener registered with addEventListener() needs neither the main
     // world's event handler map nor those of the other worlds.

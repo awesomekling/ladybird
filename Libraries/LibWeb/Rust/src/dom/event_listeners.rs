@@ -32,7 +32,6 @@ use core::ptr::NonNull;
 
 use ak::fly_string_raw;
 use libgc_api::member::store_member;
-use libsnapshot_rust::{SnapshotInParts, Writer};
 use smallvec::SmallVec;
 
 use super::blocking_wheel_handlers;
@@ -257,15 +256,6 @@ impl EventListenerRef {
 /// Keep the first four listeners in the target's data. Each takes one compressed pointer.
 #[derive(Default)]
 pub(super) struct EventListenerList(UnsafeCell<SmallVec<[EventListenerMember; 4]>>);
-
-/// The record of the target has the listeners that script added, see SavedListeners in the bindings.
-impl SnapshotInParts for EventListenerList {
-    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
-        if (0..self.len()).any(|index| self.get(index).fields().callback_cell.get() != 0) {
-            writer.refuse("an event listener of the engine");
-        }
-    }
-}
 
 /// A field that holds a listener.
 #[repr(transparent)]

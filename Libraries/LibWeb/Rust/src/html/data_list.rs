@@ -130,7 +130,9 @@ pub(crate) fn attribute_change_steps(
 ) {
     // NB: An input whose suggestions source element was this datalist, under an id it no longer has, shows the
     //     suggestions of whatever element its list attribute now names.
-    if value_changed && matches!(name.local_name().units(), Utf16StringUnits::Ascii(b"id")) {
+    // OPTIMIZATION: A new datalist, which is in no tree yet, was nobody's suggestions source element.
+    let is_alone = data_list.parent().is_none() && data_list.first_child().is_none();
+    if value_changed && !is_alone && matches!(name.local_name().units(), Utf16StringUnits::Ascii(b"id")) {
         queue_notification_of_inputs_with_a_list(main_thread, data_list.root());
     }
 }

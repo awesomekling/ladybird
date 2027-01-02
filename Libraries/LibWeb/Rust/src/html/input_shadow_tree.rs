@@ -402,6 +402,24 @@ fn set_value_text(main_thread: &mut MayRunScript<'_>, input: NodeRef, value: &ak
     }
 }
 
+/// The text that the user sees and edits in `input` where it is not the value, as text that is no number in an input for
+/// numbers.
+pub(crate) fn text_beside_value(main_thread: &MainThread<'_>, input: NodeRef) -> Option<ak::Utf16String> {
+    part(&text_input_parts(&input).inner_text_element)?;
+    let text = text_node(&input)?.read(main_thread).data().to_utf16_string();
+    (text != text_control_core(&input).value()).then_some(text)
+}
+
+/// Has `input` of a loaded page show a text that is not its value.
+pub(crate) fn restore_text_beside_value(main_thread: &mut MayRunScript<'_>, input: NodeRef, text: &ak::Utf16String) {
+    create_shadow_tree_if_needed(main_thread, input);
+    if let Some(text_node) = ensure_text_node(main_thread, input) {
+        set_text_node_data(main_thread, text_node, text);
+        update_shadow_tree(main_thread, input);
+        invalidate_after_validity_change(main_thread, input);
+    }
+}
+
 /// Has `input`, whose value a script just set, show it: its text node, its selection and its shadow tree.
 /// `value_changed` says whether the value changed.
 pub(crate) fn show_value_set_by_script(main_thread: &mut MayRunScript<'_>, input: NodeRef, value_changed: bool) {
