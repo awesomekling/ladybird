@@ -1,0 +1,44 @@
+<!doctype html>
+<script src="../include.js"></script>
+<body></body>
+<script>
+    // The navigation API knows no entries of an opaque origin, so each step makes the entry it goes to anew. That one still
+    // is of the same document, and going to it does not scroll to its fragment, which would take the focus.
+    promiseTest(async () => {
+        const nextMessage = () =>
+            new Promise(resolve => addEventListener("message", ({ data }) => resolve(data), { once: true }));
+        const frame = document.createElement("iframe");
+        frame.sandbox = "allow-scripts";
+        frame.srcdoc = `
+            <input>
+            <p id="first">First</p>
+            <p id="second">Second</p>
+            <script>
+                const tell = what => parent.postMessage(what, "*");
+                const nextTask = () => new Promise(resolve => setTimeout(resolve));
+                onload = async () => {
+                    await nextTask();
+                    for (const fragment of ["first", "second"]) {
+                        location.hash = fragment;
+                        await nextTask();
+                    }
+                    const field = document.querySelector("input");
+                    field.focus();
+                    field.onblur = () => tell("FAIL: The field lost the focus");
+                    onpopstate = async () => {
+                        await nextTask();
+                        tell((location.hash || "no fragment") + ": " + document.activeElement.localName + " has the focus");
+                    };
+                    tell("ready");
+                };
+            <\/script>
+        `;
+        document.body.append(frame);
+        await nextMessage();
+        for (const delta of [-1, -1, 1]) {
+            const message = nextMessage();
+            history.go(delta);
+            println(await message);
+        }
+    });
+</script>

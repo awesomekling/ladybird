@@ -456,6 +456,20 @@ static Vector<NonnullRefPtr<SessionHistoryEntry>> retained_session_history_entri
     return entries;
 }
 
+// Entries made from descriptors share the document states and directive states of the ones that this process has.
+static SessionHistoryEntryReconstructionState reconstruction_state_with(RefPtr<SessionHistoryEntry> active_entry, Vector<NonnullRefPtr<SessionHistoryEntry>> const& retained_entries)
+{
+    SessionHistoryEntryReconstructionState reconstruction_state { .active_entry = move(active_entry), .document_states = {}, .directive_states = {} };
+    for (auto const& retained_entry : retained_entries) {
+        if (auto document_state = retained_entry->document_state())
+            reconstruction_state.document_states.set(document_state->cross_process_id(), document_state);
+        auto directive_state = retained_entry->directive_state();
+        if (auto id = directive_state->optional_cross_process_id(); id.has_value())
+            reconstruction_state.directive_states.set(*id, directive_state);
+    }
+    return reconstruction_state;
+}
+
 NonnullRefPtr<SessionHistoryEntry> LocalNavigable::resolve_local_session_history_entry(SessionHistoryEntryDescriptor entry_descriptor)
 {
     auto retained_entries = retained_session_history_entries(*this);
@@ -468,13 +482,7 @@ NonnullRefPtr<SessionHistoryEntry> LocalNavigable::resolve_local_session_history
         }
     }
 
-    SessionHistoryEntryReconstructionState reconstruction_state { .active_entry = active_session_history_entry(), .document_states = {}, .directive_states = {} };
-    for (auto const& retained_entry : retained_entries) {
-        auto document_state = retained_entry->document_state();
-        if (document_state)
-            reconstruction_state.document_states.set(document_state->cross_process_id(), document_state);
-    }
-
+    auto reconstruction_state = reconstruction_state_with(active_session_history_entry(), retained_entries);
     return create_session_history_entry_from_ui_process(move(entry_descriptor), reconstruction_state);
 }
 
@@ -486,13 +494,7 @@ Vector<NonnullRefPtr<SessionHistoryEntry>> LocalNavigable::session_history_entri
     if (retained_entries.find_if([&](auto const& entry) { return entry.ptr() == target_entry.ptr(); }) == retained_entries.end())
         retained_entries.append(move(target_entry));
 
-    SessionHistoryEntryReconstructionState reconstruction_state { .active_entry = active_session_history_entry(), .document_states = {}, .directive_states = {} };
-    for (auto const& retained_entry : retained_entries) {
-        auto document_state = retained_entry->document_state();
-        if (document_state)
-            reconstruction_state.document_states.set(document_state->cross_process_id(), document_state);
-    }
-
+    auto reconstruction_state = reconstruction_state_with(active_session_history_entry(), retained_entries);
     Vector<NonnullRefPtr<SessionHistoryEntry>> entries;
     entries.ensure_capacity(entry_descriptors.size());
 
@@ -513,10 +515,7 @@ Vector<NonnullRefPtr<SessionHistoryEntry>> LocalNavigable::session_history_entri
             continue;
         }
 
-        auto entry = SessionHistoryEntry::create(DirectiveState::create(entry_descriptor.directive_state_id));
-        apply_session_history_entry_descriptor_from_ui_process(*entry, entry_descriptor, active_session_history_entry());
-        entry->set_document_state(get_or_create_document_state_from_ui_process(entry_descriptor.document_state, reconstruction_state));
-        entries.append(move(entry));
+        entries.append(create_session_history_entry_from_ui_process(move(entry_descriptor), reconstruction_state));
     }
 
     return entries;

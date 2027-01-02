@@ -1,0 +1,40 @@
+<!doctype html>
+<script src="../include.js"></script>
+<body></body>
+<script>
+    // Both entries of the frame's document are made anew once the user comes back to it. They still are of one document,
+    // and going from one to the other does not scroll to a fragment, which would take the focus.
+    promiseTest(async () => {
+        await new Promise(resolve => addEventListener("load", () => setTimeout(resolve), { once: true }));
+        const frame = document.createElement("iframe");
+        const loads = navigate =>
+            new Promise(resolve => {
+                frame.onload = () => setTimeout(resolve);
+                navigate();
+            });
+        await loads(() => {
+            frame.src = "../../data/field-above-fragments.html";
+            document.body.append(frame);
+        });
+        frame.contentWindow.location.hash = "first";
+        await new Promise(resolve => setTimeout(resolve));
+        frame.contentWindow.location.hash = "second";
+        await new Promise(resolve => setTimeout(resolve));
+        // A document of another origin keeps none of these entries.
+        await loads(() => (frame.contentWindow.location = "data:text/html,"));
+        await loads(() => history.back());
+
+        const { contentWindow } = frame;
+        const field = contentWindow.document.querySelector("input");
+        field.focus({ preventScroll: true });
+        field.onblur = () => println("FAIL: The field lost the focus");
+        contentWindow.scrollTo(0, 50);
+        for (const delta of [-1, -1, 1]) {
+            await new Promise(resolve => {
+                contentWindow.addEventListener("popstate", () => setTimeout(resolve), { once: true });
+                history.go(delta);
+            });
+            println(`${contentWindow.location.hash || "no fragment"}: ${contentWindow.document.activeElement.localName} has the focus`);
+        }
+    });
+</script>

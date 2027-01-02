@@ -1,0 +1,3 @@
+#first: input has the focus
+no fragment: input has the focus
+#first: input has the focus
