@@ -1857,13 +1857,36 @@ class StateTests(unittest.TestCase):
             output="11 true",
         )
 
+    def test_json_modules(self):
+        self.write_modules(
+            {
+                "main.mjs": """
+                    import data from "./data.json" with { type: "json" };
+                    import * as namespace from "./data.json" with { type: "json" };
+                    data.list.push(data);
+                    const importAgain = () => import("./data.json", { with: { type: "json" } });
+                    Object.assign(globalThis, { data, namespace, readData: () => data, importAgain });
+                """,
+                "data.json": '{ "list": [1] }',
+            }
+        )
+        self.save_module("main.mjs")
+        (self.directory / "data.json").unlink()
+        self.go_on(
+            "importAgain().then(module => print(module === namespace));",
+            "data.list.length === 2 && data.list[1] === data && readData() === data && namespace.default === data",
+            "Object.keys(namespace).join() === 'default'",
+            output="true",
+        )
+
     def test_modules_that_were_never_evaluated(self):
         self.write_modules(
             {
                 "throws.mjs": "import './first.mjs'; import './second.mjs';",
                 "first.mjs": "throw (globalThis.error = new Error());",
-                "second.mjs": "import { runs } from './counts.mjs'; runs();",
+                "second.mjs": "import { runs } from './counts.mjs'; import './data.json' with { type: 'json' }; runs();",
                 "counts.mjs": "globalThis.runs = (globalThis.runs ?? 0) + 1; export const runs = () => globalThis.runs;",
+                "data.json": "{}",
                 "cannot-be-linked.mjs": "import './counts-too.mjs'; import { missing } from './data-too.mjs';",
                 "counts-too.mjs": "export * from './counts.mjs';",
                 "data-too.mjs": "export const data = 1;",
@@ -1883,22 +1906,12 @@ class StateTests(unittest.TestCase):
         )
 
     def test_modules_that_cannot_be_saved(self):
-        self.write_modules(
-            {
-                "main.mjs": "import './data.json' with { type: 'json' };",
-                "data.json": "{}",
-                "waits.mjs": "await new Promise(() => {});",
-            }
-        )
-        for name, reason in (
-            ("main.mjs", r"not supported: SyntheticModule \(at module .*data\.json\)"),
-            ("waits.mjs", r"a module that is being evaluated \(at module .*waits\.mjs → \[\[Status\]\]\)"),
-        ):
-            with self.subTest(name=name):
-                result = self.run_js("--save-state", self.file, "-c", f"import('./{name}');")
-                self.assertEqual(result.returncode, REFUSED, result)
-                self.assertRegex(result.stderr.splitlines()[0], f"^Not saved: {reason}$")
-                self.assertFalse(self.file.exists())
+        self.write_modules({"waits.mjs": "await new Promise(() => {});"})
+        result = self.run_js("--save-state", self.file, "-c", "import('./waits.mjs');")
+        self.assertEqual(result.returncode, REFUSED, result)
+        reason = r"a module that is being evaluated \(at module .*waits\.mjs → \[\[Status\]\]\)"
+        self.assertRegex(result.stderr.splitlines()[0], f"^Not saved: {reason}$")
+        self.assertFalse(self.file.exists())
 
     def test_damage_in_modules(self):
         self.write_modules(self.MODULES)
@@ -1916,17 +1929,20 @@ class StateTests(unittest.TestCase):
             {
                 "main.mjs": "import './throws.mjs'; import { value } from './late.mjs'; export const read = () => value;",
                 "throws.mjs": "throw 1;",
-                "late.mjs": "export let value = 1;",
+                "late.mjs": "import data from './data.json' with { type: 'json' }; export let value = data;",
+                "data.json": "[1]",
                 "cannot-be-linked.mjs": "import { missing } from './throws.mjs';",
             }
         )
         self.check_damage_everywhere(
             "for (const name of ['main', 'cannot-be-linked']) import(`./${name}.mjs`).catch(() => {});",
             """
+            const json = { with: { type: "json" } };
             const importAll = () => [
                 import("./cannot-be-linked.mjs"),
                 import("./main.mjs"),
                 import("./late.mjs"),
+                import("./data.json", json),
             ];
             attempt(() => importAll().forEach(promise => promise.catch(() => {})));
             """,

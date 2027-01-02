@@ -6,10 +6,10 @@
 
 use ak::{ScopeGuard, Utf16FlyString};
 use libgc_api::Trace;
+use libsnapshot_rust::Snapshot;
 
 use crate::gc::class::{GcCell, define_cell};
 use crate::gc::foreign::ForeignCellSlot;
-use crate::gc::visitor::Visitor;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::ScriptOrModule;
@@ -27,40 +27,37 @@ use crate::runtime::primitive_string::PrimitiveString;
 use crate::runtime::promise_capability::{PromiseCapability, new_promise_capability};
 use crate::utf16::Utf16View;
 
-/// The [[EvaluationSteps]] of a Synthetic Module Record together with the state they capture.
-trait EvaluationSteps: Trace + 'static {
-    fn call(&self, vm: &Vm, module: &SyntheticModule) -> ThrowCompletionOr<()>;
+/// The [[EvaluationSteps]] of a Synthetic Module Record together with what they capture.
+#[derive(Trace, Snapshot)]
+enum EvaluationSteps {
+    SetDefaultExport(Value),
 }
 
-struct CapturingEvaluationSteps<C, F> {
-    captures: C,
-    steps: F,
-}
-
-// SAFETY: The steps are zero-sized, so the captures are all the cells this reaches.
-unsafe impl<C: Trace, F> Trace for CapturingEvaluationSteps<C, F> {
-    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
-        self.captures.trace(visitor);
-    }
-}
-
-impl<C, F> EvaluationSteps for CapturingEvaluationSteps<C, F>
-where
-    C: Trace + 'static,
-    F: Fn(&Vm, &SyntheticModule, &C) -> ThrowCompletionOr<()> + 'static,
-{
+impl EvaluationSteps {
     fn call(&self, vm: &Vm, module: &SyntheticModule) -> ThrowCompletionOr<()> {
-        (self.steps)(vm, module, &self.captures)
+        match self {
+            // setDefaultExport of https://tc39.es/ecma262/#sec-create-default-export-synthetic-module
+            Self::SetDefaultExport(default_export) => {
+                // a. Perform SetSyntheticModuleExport(module, "default", defaultExport).
+                module.set_synthetic_module_export(vm, &Utf16FlyString::from_utf8("default"), *default_export)?;
+
+                // b. Return NormalCompletion(UNUSED).
+                Ok(())
+            }
+        }
     }
 }
 
 // 16.2.1.8 Synthetic Module Records, https://tc39.es/ecma262/#sec-synthetic-module-records
 #[repr(C)]
-#[derive(Trace)]
+#[derive(Trace, Snapshot)]
+#[snapshot(kind = "SyntheticModule")]
 pub struct SyntheticModule {
     base: Module,
-    export_names: Vec<Utf16FlyString>,          // [[ExportNames]]
-    evaluation_steps: Box<dyn EvaluationSteps>, // [[EvaluationSteps]]
+    #[snapshot("[[ExportNames]]")]
+    export_names: Vec<Utf16FlyString>, // [[ExportNames]]
+    #[snapshot("[[EvaluationSteps]]")]
+    evaluation_steps: EvaluationSteps, // [[EvaluationSteps]]
 }
 
 define_cell!(SyntheticModule, Other, extends: [Module]);
@@ -82,36 +79,6 @@ fn as_synthetic_module(module: &Module) -> &SyntheticModule {
 }
 
 impl SyntheticModule {
-    /// A synthetic module of `realm` that exports `export_names` and evaluates with `evaluation_steps`. The steps must
-    /// not capture anything: the state they need is `captures`, which the module keeps alive.
-    pub fn create<C, F>(
-        vm: &Vm,
-        realm: Gc<Realm>,
-        export_names: Vec<Utf16FlyString>,
-        captures: C,
-        evaluation_steps: F,
-        filename: String,
-    ) -> Gc<SyntheticModule>
-    where
-        C: Trace + 'static,
-        F: Fn(&Vm, &SyntheticModule, &C) -> ThrowCompletionOr<()> + 'static,
-    {
-        const {
-            assert!(
-                size_of::<F>() == 0,
-                "the evaluation steps capture their state through their captures"
-            );
-        };
-        vm.heap().allocate(|_| SyntheticModule {
-            base: Module::new(Self::CLASS, realm, filename, ForeignCellSlot::empty()),
-            export_names,
-            evaluation_steps: Box::new(CapturingEvaluationSteps {
-                captures,
-                steps: evaluation_steps,
-            }),
-        })
-    }
-
     // 16.2.1.8.1 CreateDefaultExportSyntheticModule ( defaultExport ), https://tc39.es/ecma262/#sec-create-default-export-synthetic-module
     pub fn create_default_export_synthetic_module(
         vm: &Vm,
@@ -123,21 +90,15 @@ impl SyntheticModule {
 
         // 2. Let setDefaultExport be a new Abstract Closure with parameters (module) that captures defaultExport and
         //    performs the following steps when called:
-        // 2. Return the Synthetic Module Record { [[Realm]]: realm, [[Environment]]: empty, [[Namespace]]: empty, [[HostDefined]]: undefined, [[ExportNames]]: « "default" », [[EvaluationSteps]]: setDefaultExport }.
-        Self::create(
-            vm,
-            realm,
-            vec![Utf16FlyString::from_utf8("default")],
-            default_export,
-            |vm, module, &default_export: &Value| {
-                // a. Perform SetSyntheticModuleExport(module, "default", defaultExport).
-                module.set_synthetic_module_export(vm, &Utf16FlyString::from_utf8("default"), default_export)?;
+        // NB: EvaluationSteps::call() has the steps.
+        let set_default_export = EvaluationSteps::SetDefaultExport(default_export);
 
-                // b. Return NormalCompletion(UNUSED).
-                Ok(())
-            },
-            filename,
-        )
+        // 3. Return the Synthetic Module Record { [[Realm]]: realm, [[Environment]]: empty, [[Namespace]]: empty, [[HostDefined]]: undefined, [[ExportNames]]: « "default" », [[EvaluationSteps]]: setDefaultExport }.
+        vm.heap().allocate(|_| SyntheticModule {
+            base: Module::new(Self::CLASS, realm, filename, ForeignCellSlot::empty()),
+            export_names: vec![Utf16FlyString::from_utf8("default")],
+            evaluation_steps: set_default_export,
+        })
     }
 
     fn as_synthetic_module_gc(&self) -> Gc<SyntheticModule> {

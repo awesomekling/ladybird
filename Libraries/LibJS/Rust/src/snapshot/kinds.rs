@@ -91,6 +91,7 @@ use crate::runtime::string_iterator::StringIterator;
 use crate::runtime::string_object::StringObject;
 use crate::runtime::suppressed_error::SuppressedError;
 use crate::runtime::symbol_object::SymbolObject;
+use crate::runtime::synthetic_module::SyntheticModule;
 use crate::runtime::temporal::duration::Duration;
 use crate::runtime::temporal::instant::Instant;
 use crate::runtime::temporal::plain_date::PlainDate;
@@ -335,6 +336,7 @@ kinds! {
         ObjectEnvironment => Kind::of::<ObjectEnvironment>(make_object_environment),
         PrivateEnvironment => Kind::of::<PrivateEnvironment>(make_cell::<PrivateEnvironment>),
         Script => Kind::of::<Script>(make_cell::<Script>),
+        SyntheticModule => Kind::of::<SyntheticModule>(make_cell::<SyntheticModule>),
         ModuleNamespaceObject => object_kind::<ModuleNamespaceObject>(),
         Promise => object_kind::<Promise>(),
         PromiseCapability => Kind::of::<PromiseCapability>(make_cell::<PromiseCapability>),
