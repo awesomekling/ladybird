@@ -170,12 +170,14 @@ fn integer_arithmetic_and_logic() {
     );
 }
 
-const IMMEDIATES: [i64; 15] = [
+const IMMEDIATES: [i64; 17] = [
     0,
     1,
     -1,
     127,
     -128,
+    0xff,
+    0xffff,
     0x7fff_ffff,
     -0x8000_0000,
     0xffff_ffff,
