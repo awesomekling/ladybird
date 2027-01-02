@@ -9,6 +9,7 @@ use core::cell::Cell;
 use std::rc::Rc;
 
 use ak::Utf16String;
+use libipc_rust::wire::{Decode, Encode};
 use liburl_rust::{RustUrl, Url};
 use libwebcommon_rust::html::serialization_records::{
     storage_serialization_record_for_null, storage_serialization_record_for_undefined,
@@ -27,7 +28,7 @@ pub type OptionalCssPixelPointField = OptionalField<FfiCssPixelPoint>;
 
 /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-restoration-mode
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum ScrollRestorationMode {
     Auto = 0,
     Manual = 1,

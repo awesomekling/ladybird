@@ -657,8 +657,6 @@ public:
     virtual void request_focusing_steps_for_remote_navigable(HTML::RemoteNavigable&, HTML::FocusTrigger) { VERIFY_NOT_REACHED(); }
     virtual void request_sequential_focus_navigation_in_remote_navigable(HTML::RemoteNavigable&, bool) { VERIFY_NOT_REACHED(); }
     virtual void request_sequential_focus_navigation_in_remote_parent(HTML::LocalNavigable&, bool) { VERIFY_NOT_REACHED(); }
-    virtual void request_window_focus_of_remote_navigable(HTML::RemoteNavigable&) { VERIFY_NOT_REACHED(); }
-    virtual void request_set_opener_of_remote_navigable(HTML::RemoteNavigable&, HTML::Navigable const&) { VERIFY_NOT_REACHED(); }
     virtual void navigation_population_failed(HTML::CrossProcessId, Utf16String const&, HTML::ResponseBodyAdopted) { }
     virtual void navigation_stopped([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Utf16String const& navigation_id) { }
     virtual void page_did_create_child_frame(HTML::CrossProcessId, DOM::Document const&, HTML::CrossProcessId, HTML::ReplicatedContainerState const&, HTML::HostedNavigableState const&, HTML::PendingSessionHistoryEntryDescriptor const&, HTML::CrossProcessId, HTML::CrossProcessId) { }
@@ -693,7 +691,6 @@ public:
     virtual Queue<QueuedInputEvent>& input_event_queue() = 0;
     virtual void did_handle_input_event([[maybe_unused]] InputEvent const&) { }
     virtual void report_finished_handling_input_event(Web::PageId page_id, u64 event_id, EventResult event_was_handled) = 0;
-    virtual void forward_hover_to_remote_navigable(HTML::CrossProcessId, Optional<CSSPixelPoint>, CSSPixelPoint, u32, u32) { }
     // The event lands on content another process hosts, which handles it and finishes it.
     virtual void forward_mouse_event_to_remote_navigable([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Web::MouseEvent) { }
     virtual void forward_pinch_event_to_remote_navigable([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Web::PinchEvent) { }
@@ -776,8 +773,6 @@ public:
     };
     virtual NewWebViewResult page_did_request_new_web_view(HTML::ActivateTab, HTML::WebViewHints, [[maybe_unused]] HTML::CrossProcessId current_navigable_id, [[maybe_unused]] Utf16String const& name, [[maybe_unused]] HTML::TokenizedFeature::NoOpener no_opener, [[maybe_unused]] Optional<URL::URL> current_document_base_url) { return {}; }
     virtual void page_did_close() { }
-    virtual void page_did_update_session_history_entry_navigation_api_state([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::SessionHistoryEntryIdentity const& entry_identity, [[maybe_unused]] HTML::StorageSerializationRecord const& navigation_api_state) { }
-    virtual void page_did_update_session_history_entry_scroll_restoration_mode([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::SessionHistoryEntryIdentity const& entry_identity, [[maybe_unused]] HTML::ScrollRestorationMode scroll_restoration_mode) { }
     virtual void page_did_set_navigable_target_name([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] Utf16String const& navigable_target_name) { }
     virtual void page_did_change_focused_navigable([[maybe_unused]] HTML::CrossProcessId navigable_id) { }
     virtual void page_did_request_key_event_for_testing([[maybe_unused]] Web::KeyEvent event) { }
@@ -831,7 +826,6 @@ public:
 
     virtual void page_did_focus_web_authentication_field([[maybe_unused]] HTML::CrossProcessId document_id) { }
 
-    virtual void page_did_receive_reference_test_metadata(JsonValue) { }
 
     virtual void page_did_change_theme_color(Gfx::Color) { }
     virtual void page_did_change_background_color(Gfx::Color) { }

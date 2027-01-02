@@ -174,8 +174,6 @@ private:
     virtual void request_focusing_steps_for_remote_navigable(Web::HTML::RemoteNavigable&, Web::HTML::FocusTrigger) override;
     virtual void request_sequential_focus_navigation_in_remote_navigable(Web::HTML::RemoteNavigable&, bool forward) override;
     virtual void request_sequential_focus_navigation_in_remote_parent(Web::HTML::LocalNavigable&, bool forward) override;
-    virtual void request_window_focus_of_remote_navigable(Web::HTML::RemoteNavigable&) override;
-    virtual void request_set_opener_of_remote_navigable(Web::HTML::RemoteNavigable&, Web::HTML::Navigable const& opener) override;
     virtual void navigation_population_failed(Web::HTML::CrossProcessId, Utf16String const&, Web::HTML::ResponseBodyAdopted) override;
     virtual void navigation_stopped(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id) override;
     virtual void page_did_change_hosted_navigable_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState const&) override;
@@ -186,7 +184,6 @@ private:
     virtual void page_did_create_child_frame(Web::HTML::CrossProcessId parent_frame_id, Web::DOM::Document const& container_document, Web::HTML::CrossProcessId frame_id, Web::HTML::ReplicatedContainerState const&, Web::HTML::HostedNavigableState const&, Web::HTML::PendingSessionHistoryEntryDescriptor const& initial_history_entry, Web::HTML::CrossProcessId document_id, Web::HTML::CrossProcessId operation_id) override;
     virtual void page_did_update_child_frame_viewport(Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection) override;
     virtual void page_did_update_frame_stats_displayed(Web::HTML::CrossProcessId, bool) override;
-    virtual void forward_hover_to_remote_navigable(Web::HTML::CrossProcessId frame_id, Optional<Web::CSSPixelPoint> position, Web::CSSPixelPoint screen_position, u32 buttons, u32 modifiers) override;
     virtual void forward_mouse_event_to_remote_navigable(Web::PageId, Web::HTML::CrossProcessId navigable_id, Web::MouseEvent) override;
     virtual void forward_pinch_event_to_remote_navigable(Web::PageId, Web::HTML::CrossProcessId navigable_id, Web::PinchEvent) override;
     virtual void page_did_destroy_child_frame(Web::HTML::CrossProcessId frame_id, Optional<Web::HTML::CrossProcessId> parent_document_state_id) override;
@@ -255,8 +252,6 @@ private:
     virtual void page_did_close() override;
     virtual void page_did_change_needs_beforeunload_check(bool needs_beforeunload_check) override;
     virtual void page_did_change_had_user_edits(bool had_user_edits) override;
-    virtual void page_did_update_session_history_entry_navigation_api_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity const& entry_identity, Web::HTML::StorageSerializationRecord const& navigation_api_state) override;
-    virtual void page_did_update_session_history_entry_scroll_restoration_mode(Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity const& entry_identity, Web::HTML::ScrollRestorationMode scroll_restoration_mode) override;
     virtual void page_did_set_navigable_target_name(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id, Utf16String const& navigable_target_name) override;
     virtual void page_did_change_focused_navigable(Web::HTML::CrossProcessId) override;
     virtual void page_did_request_key_event_for_testing(Web::KeyEvent) override;
@@ -295,7 +290,6 @@ private:
     virtual void set_browser_zoom_for_testing(double factor) override;
     virtual void set_device_pixel_ratio_for_testing(double ratio) override;
     virtual void page_did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id) override;
-    virtual void page_did_receive_reference_test_metadata(JsonValue) override;
     virtual void page_did_change_theme_color(Gfx::Color color) override;
     virtual void page_did_change_background_color(Gfx::Color color) override;
     virtual void page_did_set_site_compatibility_data_for_testing(JsonValue const&) override;

@@ -36,14 +36,12 @@ void web_html_navigation_params_set_active_service_worker(NavigationParams const
 // Called by Bindings/Rust/src/html/navigable.rs.
 bool web_html_navigable_container_name_is(Navigable const&, FlatPtr name);
 void web_html_navigable_set_target_name(LocalNavigable&, FlatPtr name);
-void web_html_remote_navigable_request_set_opener(RemoteNavigable&, Navigable const& opener);
 bool web_html_navigable_is_closing(Navigable const&);
 void web_html_navigable_set_closing(Navigable&, bool);
 void web_html_local_navigable_take_held_viewport_size(LocalNavigable&);
 bool web_html_navigable_is_script_closable(Navigable&);
 bool web_html_navigable_active_document_is_completely_loaded(Navigable const&);
 void web_html_remote_navigable_request_close(RemoteNavigable&, DOM::Document& incumbent_document);
-void web_html_remote_navigable_request_window_focus(RemoteNavigable&);
 void web_html_remote_navigable_document_tree_child_navigables(RemoteNavigable const&, void* navigables, void (*on_navigable)(void*, Navigable*));
 void web_html_navigable_definitely_close(LocalNavigable&);
 void web_html_navigable_stop_loading(LocalNavigable&);
@@ -106,11 +104,6 @@ bool web_html_navigable_container_name_is(Navigable const& navigable, FlatPtr ra
     return container_name.has_value() && container_name->raw_identity() == raw_name;
 }
 
-void web_html_remote_navigable_request_set_opener(RemoteNavigable& navigable, Navigable const& opener)
-{
-    navigable.page().client().request_set_opener_of_remote_navigable(navigable, opener);
-}
-
 void web_html_navigable_set_target_name(LocalNavigable& navigable, FlatPtr raw_name)
 {
     auto name = Utf16String::from_raw(raw_name);
@@ -147,11 +140,6 @@ void web_html_remote_navigable_request_close(RemoteNavigable& navigable, DOM::Do
 {
     auto source_snapshot = create_navigation_source_snapshot(snapshot_source_snapshot_params(incumbent_document));
     navigable.page().client().request_close_of_remote_traversable(navigable, *incumbent_document.navigable(), move(source_snapshot));
-}
-
-void web_html_remote_navigable_request_window_focus(RemoteNavigable& navigable)
-{
-    navigable.page().client().request_window_focus_of_remote_navigable(navigable);
 }
 
 void web_html_remote_navigable_document_tree_child_navigables(RemoteNavigable const& navigable, void* navigables, void (*on_navigable)(void*, Navigable*))

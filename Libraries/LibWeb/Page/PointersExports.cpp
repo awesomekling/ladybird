@@ -140,12 +140,6 @@ void web_page_set_caret_hit_test_debug_rect(DOM::Document* document, CSSPixelRec
 {
     document->set_caret_hit_test_debug_rect(rect ? Optional<CSSPixelRect> { *rect } : OptionalNone {});
 }
-
-void web_page_forward_hover_to_remote_content(DOM::Node* container, CSSPixelPoint const* position, CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
-{
-    auto content_navigable = HTML::content_navigable(as<HTML::NavigableContainer>(*container));
-    container->document().page().client().forward_hover_to_remote_navigable(content_navigable->id(), position ? Optional<CSSPixelPoint> { *position } : OptionalNone {}, screen_position, buttons, modifiers);
-}
 }
 
 }

@@ -1796,8 +1796,6 @@ bool web_page_client_is_headless(PageClient const&);
 bool web_page_client_has_active_devtools_client(PageClient const&);
 void web_page_client_page_did_change_favicon(PageClient&, DOM::Document const&, URL::FFI::RustUrl const*, Gfx::DecodedImageFrame const*, HTML::FaviconChangeCause);
 void web_page_client_page_did_close_shared_worker(PageClient&);
-void web_page_client_page_did_update_session_history_entry_navigation_api_state(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&, ReadonlyBytes navigation_api_state);
-void web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&);
 void web_page_client_received_message_from_web_ui(PageClient&, FlatPtr name, void* context, WebDriver::JSONCloneSteps);
 void web_page_client_page_did_complete_container_unfullscreen(PageClient&, HTML::CrossProcessId const& requesting_navigable_id);
 void web_page_client_close_select_dropdown(DOM::Node&);
@@ -1972,16 +1970,6 @@ void web_page_client_page_did_close_shared_worker(PageClient& page_client)
     page_client.page_did_close_shared_worker();
 }
 
-void web_page_client_page_did_update_session_history_entry_navigation_api_state(PageClient& page_client, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const& entry, ReadonlyBytes navigation_api_state)
-{
-    page_client.page_did_update_session_history_entry_navigation_api_state(navigable_id, HTML::session_history_entry_identity(entry), HTML::StorageSerializationRecord { MUST(ByteBuffer::copy(navigation_api_state)) });
-}
-
-void web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(PageClient& page_client, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const& entry)
-{
-    page_client.page_did_update_session_history_entry_scroll_restoration_mode(navigable_id, HTML::session_history_entry_identity(entry), entry.scroll_restoration_mode());
-}
-
 void web_page_client_received_message_from_web_ui(PageClient& page_client, FlatPtr name, void* context, WebDriver::JSONCloneSteps steps)
 {
     auto data = WebDriver::json_clone(context, steps);
@@ -2027,6 +2015,11 @@ void web_page_client_request_date_picker(DOM::Node& input, FlatPtr input_type, F
 GC::ForeignCell* web_page_state_of_document(DOM::Document& document)
 {
     return document.page().state().ptr();
+}
+
+GC::ForeignCell* web_page_state_of_navigable(HTML::Navigable& navigable)
+{
+    return navigable.page().state().ptr();
 }
 
 HTML::Navigable* web_page_navigable_with_id(Page& page, HTML::CrossProcessId const& id)

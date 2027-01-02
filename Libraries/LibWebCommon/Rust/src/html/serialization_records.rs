@@ -31,6 +31,9 @@ const STORAGE_FORMAT_VERSION: u64 = 1;
 /// version instead.
 const STORAGE_FORMAT_FLAGS: u64 = 0;
 
+/// HTML::StorageSerializationRecord, which is nothing but its bytes.
+pub type StorageSerializationRecord = Vec<u8>;
+
 /// HTML::SerializationType, the format of a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SerializationType {

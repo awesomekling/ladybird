@@ -5809,6 +5809,11 @@ pub fn navigate_focus_sequentially_from_container(cx: impl OnMainThread, contain
     html_focus::navigate_focus_sequentially_from_container(&mut main_thread, container, forward);
 }
 
+/// The ID of the content navigable of `container`, if it has one.
+pub fn content_navigable_id(cx: impl OnMainThread, container: &NodeCell) -> Option<CrossProcessId> {
+    content_navigable(node(cx, container)).map(NavigableRef::id)
+}
+
 /// Runs the steps for `container` once its content navigable has completely finished loading in another process.
 pub fn content_navigable_completely_finished_loading(cx: impl OnMainThread, container: &NodeCell) {
     let (mut main_thread, container) = main_thread_and_node(cx, container);

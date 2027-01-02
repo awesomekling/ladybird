@@ -10,6 +10,7 @@ use core::ffi::c_void;
 
 use libcompositing_rust::css_pixels::{CssPixelPoint, FfiCssPixelPoint};
 use libjs_rust::api::Vm;
+use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::html::cursor::StandardCursor;
 use libweb_rust::html::cursor::{CursorTarget, cursor_over, forget_shown_image_cursor};
 use libweb_rust::html::pointer_input;
@@ -20,6 +21,9 @@ use super::mouse_input::MouseInput;
 use super::{NO_BUTTON, Pointers, add, subtract};
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
+use crate::dom::document::document_of;
+use crate::ipc_types::web_content_client::messages::DidForwardHoverToChildFrame;
+use crate::page::state::PageState;
 use crate::ui_events::platform_event::PointerType;
 
 /// Laid out as HoverUpdate::Cause in Page/Pointers.h.
@@ -48,15 +52,27 @@ pub(crate) struct HoverUpdate {
     hovered_node: *mut c_void,
 }
 
-unsafe extern "C" {
-    /// Tells the process that hosts the content navigable of `container` where in it the mouse is, or that it left it.
-    fn web_page_forward_hover_to_remote_content(
-        container: *mut c_void,
-        position: Option<&FfiCssPixelPoint>,
-        screen_position: FfiCssPixelPoint,
-        buttons: u32,
-        modifiers: u32,
-    );
+/// Tells the process that hosts the content navigable of `container` where in it the mouse is, or that it left it.
+fn forward_hover_to_remote_content(
+    container: DomNode,
+    position: Option<FfiCssPixelPoint>,
+    screen_position: FfiCssPixelPoint,
+    buttons: u32,
+    modifiers: u32,
+) {
+    let vm = Vm::of_this_thread();
+    let Some(frame_id) = dom_bindings::content_navigable_id(on_main_thread(vm), container.cell()) else {
+        return;
+    };
+    let page = PageState::of_document(&document_of(vm, container.cell()));
+    page.client.post_to_browser(DidForwardHoverToChildFrame {
+        page_id: page.client.id(),
+        frame_id,
+        position,
+        screen_position,
+        buttons,
+        modifiers,
+    });
 }
 
 /// Why the hover of the mouse is updated.
@@ -103,10 +119,7 @@ impl Pointers {
         if let Some(child) = content.local() {
             child.handle_mouse_leave(vm, &context.for_content(vm, previous, &content));
         } else if content.is_in_another_process() {
-            // SAFETY: The container is live.
-            unsafe {
-                web_page_forward_hover_to_remote_content(previous.as_ptr(), None, FfiCssPixelPoint::default(), 0, 0);
-            }
+            forward_hover_to_remote_content(previous, None, FfiCssPixelPoint::default(), 0, 0);
         }
     }
 
@@ -330,16 +343,13 @@ impl Pointers {
                 child.record_mouse_position(context.handles_outdated_input, &input);
                 child.hover(vm, &context, mouse_is, &input, None);
             } else if content.is_in_another_process() && mouse_is == MouseIs::Resting {
-                // SAFETY: The container is live.
-                unsafe {
-                    web_page_forward_hover_to_remote_content(
-                        container.as_ptr(),
-                        Some(&input.position),
-                        input.screen_position,
-                        input.buttons,
-                        input.modifiers,
-                    );
-                }
+                forward_hover_to_remote_content(
+                    container,
+                    Some(input.position),
+                    input.screen_position,
+                    input.buttons,
+                    input.modifiers,
+                );
             }
             self.enter_content(vm, context, Some(container));
             return;

@@ -226,6 +226,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/StyleSheetIdentifier.rs"));
     include!(concat!(env!("OUT_DIR"), "/GamepadSnapshot.rs"));
     include!(concat!(env!("OUT_DIR"), "/ScriptRegistryTypes.rs"));
+    include!(concat!(env!("OUT_DIR"), "/SessionHistoryEntryIdentity.rs"));
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
     include!(concat!(env!("OUT_DIR"), "/CacheStorageTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/ServiceWorkerTypes.rs"));
@@ -284,6 +285,7 @@ mod ipc_types {
         MakeCredentialRequest as Web_WebAuthentication_MakeCredentialRequest,
         MakeCredentialResult as Web_WebAuthentication_MakeCredentialResult,
     };
+    use libcompositing_rust::css_pixels::FfiCssPixelPoint as Web_CSSPixelPoint;
     use libcompositing_rust::ipc_types::Gfx_ShareableBitmap;
     // NB: Each of these holds nothing but a buffer, which LibWeb encodes the tree into.
     use libcore_rust::anonymous_buffer::AnonymousBuffer as Core_AnonymousBuffer;
@@ -310,8 +312,10 @@ mod ipc_types {
     use libweb_rust::editing::composition::InputMode as Web_HTML_InputMode;
     use libweb_rust::editing::spelling::SpellingError as Web_SpellingError;
     use libweb_rust::editing::writing_suggestions::Suggestion as Web_WritingSuggestion;
+    use libweb_rust::html::session_history_entry::ScrollRestorationMode as Web_HTML_ScrollRestorationMode;
     use libweb_rust::translation::Run as Web_TranslationRun;
     use libwebcommon_rust::html::cross_process_id::CrossProcessId as Web_HTML_CrossProcessId;
+    use libwebcommon_rust::html::serialization_records::StorageSerializationRecord as Web_HTML_StorageSerializationRecord;
 }
 
 // The generators of the build script, whose tests run with those of the crate.

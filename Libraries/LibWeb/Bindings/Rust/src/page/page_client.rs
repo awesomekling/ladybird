@@ -47,6 +47,7 @@ use crate::html::window::UserActivationConsumption;
 use crate::internals::internals::SpellingMenuItem;
 use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::{
+    Web_HTML_SessionHistoryEntryIdentity as SessionHistoryEntryIdentity,
     Web_NotificationsAPI_NotificationData as NotificationData, web_content_client, web_worker_client,
 };
 use crate::permissions::permissions::PermissionName;
@@ -93,19 +94,6 @@ unsafe extern "C" {
     fn web_page_client_request_frame(page_client: *mut c_void);
     fn web_page_client_is_headless(page_client: *mut c_void) -> bool;
     fn web_page_client_has_active_devtools_client(page_client: *mut c_void) -> bool;
-    #[expect(improper_ctypes, reason = "C++ reads the entry through its own declaration")]
-    fn web_page_client_page_did_update_session_history_entry_navigation_api_state(
-        page_client: *mut c_void,
-        navigable_id: &CrossProcessId,
-        entry: &SessionHistoryEntry,
-        navigation_api_state: Span<'_, u8>,
-    );
-    #[expect(improper_ctypes, reason = "C++ reads the entry through its own declaration")]
-    fn web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(
-        page_client: *mut c_void,
-        navigable_id: &CrossProcessId,
-        entry: &SessionHistoryEntry,
-    );
     fn web_page_client_page_did_change_favicon(
         page_client: *mut c_void,
         document: *mut c_void,
@@ -208,6 +196,14 @@ pub(crate) struct CppPageClient(CppCell);
 pub(crate) fn response_to<Request: SyncMessage>(connection: &CppConnection, request: Request) -> Request::Response {
     let response = connection.send_sync(request);
     response.unwrap_or_else(|| terminate_immediately(0))
+}
+
+fn identity_of(entry: &SessionHistoryEntry) -> SessionHistoryEntryIdentity {
+    let document_state = entry.document_state().expect("the entry has a document state");
+    SessionHistoryEntryIdentity {
+        document_state_id: document_state.cross_process_id(),
+        navigation_api_id: (&entry.navigation_api_id()).into(),
+    }
 }
 
 impl CppPageClient {
@@ -454,16 +450,12 @@ impl CppPageClient {
         navigable_id: CrossProcessId,
         entry: &SessionHistoryEntry,
     ) {
-        let state = entry.navigation_api_state();
-        // SAFETY: The page client is live, and the rest is lent for the call.
-        unsafe {
-            web_page_client_page_did_update_session_history_entry_navigation_api_state(
-                self.0.as_ptr(),
-                &navigable_id,
-                entry,
-                Span::new(&state),
-            );
-        }
+        self.post_to_browser(DidUpdateSessionHistoryEntryNavigationApiState {
+            page_id: self.id(),
+            navigable_id,
+            entry_identity: identity_of(entry),
+            navigation_api_state: entry.navigation_api_state().to_vec(),
+        });
     }
 
     pub(crate) fn page_did_request_storage_usage(&self, environment: &CppEnvironmentSettingsObject) -> u64 {
@@ -479,14 +471,12 @@ impl CppPageClient {
         navigable_id: CrossProcessId,
         entry: &SessionHistoryEntry,
     ) {
-        // SAFETY: The page client is live, and the rest is lent for the call.
-        unsafe {
-            web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(
-                self.0.as_ptr(),
-                &navigable_id,
-                entry,
-            );
-        }
+        self.post_to_browser(DidUpdateSessionHistoryEntryScrollRestorationMode {
+            page_id: self.id(),
+            navigable_id,
+            entry_identity: identity_of(entry),
+            scroll_restoration_mode: entry.scroll_restoration_mode(),
+        });
     }
 
     /// Shows the icon at the URL for the document, or none.

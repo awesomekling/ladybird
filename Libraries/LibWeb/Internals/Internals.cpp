@@ -769,11 +769,6 @@ void web_internals_synchronize_compositor(HTML::Window& window)
     let_compositor_take_in_every_rendered_frame(window);
 }
 
-void web_internals_did_receive_reference_test_metadata(HTML::Window& window, void* context, WebDriver::JSONCloneSteps steps)
-{
-    window.page().client().page_did_receive_reference_test_metadata(WebDriver::json_clone(context, steps).release_value());
-}
-
 void web_internals_take_input_trace(HTML::Window& window, void* context, void (*append)(void* context, InternalsInputTraceRecord const&))
 {
     for (auto const& record : take_input_trace_records(window))

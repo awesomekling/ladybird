@@ -13,7 +13,7 @@ endpoint WebContentTestClient routed by Web::PageId page_id
 {
     [RustSender] did_finish_test(Web::PageId page_id, String text) =|
     [RustSender] did_set_test_timeout(Web::PageId page_id, double milliseconds) =|
-    did_receive_reference_test_metadata(Web::PageId page_id, JsonValue result) =|
+    [RustSender] did_receive_reference_test_metadata(Web::PageId page_id, JsonValue result) =|
 
     [RustSender] did_expire_cookies_with_time_offset(String host, AK::Duration offset) => ()
     [RustSender] did_store_hsts_policy_for_testing(String domain, AK::Duration max_age, bool include_sub_domains) => ()

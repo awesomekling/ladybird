@@ -67,6 +67,10 @@ use crate::html::running_scripts::run_a_classic_script;
 use crate::html::script_fetch_options::ScriptFetchOptions;
 use crate::html::scripts::create_a_classic_script;
 use crate::html::visibility_state::VisibilityState;
+use crate::ipc_types::web_content_client::messages::{
+    DidRequestSetOpenerOfNavigable, DidRequestWindowFocusOfNavigable,
+};
+use crate::page::state::PageState;
 use crate::webdriver::bidi::navigation_event;
 use crate::xhr::form_data::FormData;
 
@@ -130,7 +134,6 @@ unsafe extern "C" {
         entry_to_replace: *const SessionHistoryEntry,
     );
     fn web_html_navigable_container_name_is(navigable: *mut c_void, name: usize) -> bool;
-    fn web_html_remote_navigable_request_set_opener(navigable: *mut c_void, opener: *mut c_void);
     fn web_html_navigable_set_target_name(navigable: *mut c_void, name: usize);
     fn web_html_local_navigable_take_held_viewport_size(navigable: *mut c_void);
     fn web_html_navigable_is_closing(navigable: *mut c_void) -> bool;
@@ -138,7 +141,6 @@ unsafe extern "C" {
     fn web_html_navigable_active_document_is_completely_loaded(navigable: *mut c_void) -> bool;
     /// Asks the Hub process to close `navigable`, a top-level traversable, for a script of `incumbent_document`.
     fn web_html_remote_navigable_request_close(navigable: *mut c_void, incumbent_document: *mut c_void);
-    fn web_html_remote_navigable_request_window_focus(navigable: *mut c_void);
     /// Calls the callback with each child navigable whose container is in a document tree, in their order.
     fn web_html_remote_navigable_document_tree_child_navigables(
         navigable: *mut c_void,
@@ -566,8 +568,12 @@ impl CppNavigable {
     /// navigable.
     // NB: The navigable must be remote.
     pub(crate) fn request_set_opener(&self, opener: &CppNavigable) {
-        // SAFETY: Both navigables are live.
-        unsafe { web_html_remote_navigable_request_set_opener(self.0.as_ptr(), opener.0.as_ptr()) };
+        let page = PageState::of_navigable(self);
+        page.client.post_to_browser(DidRequestSetOpenerOfNavigable {
+            page_id: page.client.id(),
+            navigable_id: self.id(),
+            opener_navigable_id: opener.id(),
+        });
     }
 
     /// Sets the navigable target name of the document state of the active session history entry.
@@ -602,8 +608,11 @@ impl CppNavigable {
 
     // NB: The navigable must be remote.
     pub(crate) fn request_window_focus(&self) {
-        // SAFETY: The navigable is live.
-        unsafe { web_html_remote_navigable_request_window_focus(self.0.as_ptr()) };
+        let page = PageState::of_navigable(self);
+        page.client.post_to_browser(DidRequestWindowFocusOfNavigable {
+            page_id: page.client.id(),
+            navigable_id: self.id(),
+        });
     }
 
     /// The document-tree child navigables of the active document.

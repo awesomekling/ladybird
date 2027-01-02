@@ -101,7 +101,7 @@ use crate::html::shared_resource_request::for_each_shared_resource_request_of;
 use crate::html::timers::{GlobalTimersRef, timers_of, timers_of_window_if_any, unsafe_shared_current_time};
 use crate::html::visibility_state::VisibilityState;
 use crate::html::window_proxy::{window_in_this_process, window_proxy_core};
-use crate::infra::json::{SerdeJsonValue, utf16_string_of_utf8};
+use crate::infra::json::{JsonValue, SerdeJsonValue, utf16_string_of_utf8};
 use crate::internals::byte_stream::stream_of_bytes;
 use crate::internals::encoded_video_player;
 use crate::internals::internal_animation_timeline::InternalAnimationTimeline;
@@ -147,10 +147,7 @@ use crate::web_rtc::rtc_encoded_video_frame::{self, RTCEncodedVideoFrame};
 use crate::webdriver::action_objects::ActionsOptions;
 use crate::webdriver::element_references::get_or_create_a_reference;
 use crate::webdriver::input_commands::{Completion, perform_actions, release_actions};
-use crate::webdriver::json::{
-    ErrorSlot, Json, JsonBuilder, JsonCloneSteps, JsonNode, JsonNodeSteps, JsonObject, js_value_of_json_nodes,
-    json_clone_steps, json_node_steps,
-};
+use crate::webdriver::json::{Json, JsonNode, JsonNodeSteps, JsonObject, js_value_of_json_nodes, json_node_steps};
 use crate::xhr::xml_http_request::XMLHttpRequest;
 use libweb_rust::dom::collection::has_valid_cache;
 use libweb_rust::dom::node_directory::live_node_from_unique_id;
@@ -310,11 +307,6 @@ unsafe extern "C" {
         steps: JsonNodeSteps,
     );
 
-    fn web_internals_did_receive_reference_test_metadata(
-        window: *mut c_void,
-        context: *mut c_void,
-        steps: JsonCloneSteps,
-    );
     fn web_internals_take_input_trace(
         window: *mut c_void,
         records: *mut c_void,
@@ -613,16 +605,6 @@ struct DevToolsObjects {
     object_table: OwnedObjectTable,
     /// The objects of the messages of devtoolsLog() and devtoolsLogTable(), as for a document's console.
     logged_objects: LoggedObjects,
-}
-
-/// Runs the function with the steps that append the JSON value, given their context.
-fn with_json_clone_steps<R>(json: &Json, run: impl FnOnce(*mut c_void, JsonCloneSteps) -> R) -> R {
-    let mut append = |builder: &JsonBuilder, _: &ErrorSlot| {
-        json.append_to(builder);
-        true
-    };
-    let (context, steps) = json_clone_steps(&mut append);
-    run(context, steps)
 }
 
 /// The text of the JSON value.
@@ -4036,10 +4018,13 @@ impl Internals {
         }
         metadata.set("fuzzy", Json::Array(fuzzy_configurations));
 
-        // SAFETY: The window is live, and the steps outlive the call.
-        with_json_clone_steps(&Json::Object(metadata), |context, steps| unsafe {
-            web_internals_did_receive_reference_test_metadata(self.window.as_ptr(), context, steps);
-        });
+        let client = &page(cx).client;
+        if let Some(connection) = client.test_connection() {
+            connection.post(DidReceiveReferenceTestMetadata {
+                page_id: client.id(),
+                result: JsonValue(Json::Object(metadata).into()),
+            });
+        }
         Ok(())
     }
 

@@ -281,16 +281,6 @@ void PageClient::request_sequential_focus_navigation_in_remote_parent(Web::HTML:
     client().async_did_request_sequential_focus_navigation_out_of_navigable(m_id, navigable.id(), forward);
 }
 
-void PageClient::request_window_focus_of_remote_navigable(Web::HTML::RemoteNavigable& navigable)
-{
-    client().async_did_request_window_focus_of_navigable(m_id, navigable.id());
-}
-
-void PageClient::request_set_opener_of_remote_navigable(Web::HTML::RemoteNavigable& navigable, Web::HTML::Navigable const& opener)
-{
-    client().async_did_request_set_opener_of_navigable(m_id, navigable.id(), opener.id());
-}
-
 void PageClient::deliver_posted_message(Web::HTML::CrossProcessId navigable_id, Web::HTML::MessageDescriptor message)
 {
     if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
@@ -544,11 +534,6 @@ void PageClient::report_finished_handling_input_event(Web::PageId page_id, u64 e
             scrolling_navigable_id = navigable->id();
     }
     client().async_did_finish_handling_input_event(page_id, event_id, event_was_handled, scrolling_navigable_id);
-}
-
-void PageClient::forward_hover_to_remote_navigable(Web::HTML::CrossProcessId frame_id, Optional<Web::CSSPixelPoint> position, Web::CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
-{
-    client().async_did_forward_hover_to_child_frame(m_id, frame_id, position, screen_position, buttons, modifiers);
 }
 
 void PageClient::forward_mouse_event_to_remote_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::MouseEvent event)
@@ -1120,12 +1105,6 @@ void PageClient::page_did_request_hyperlink_download(Web::HTML::SerializedEnviro
     client().async_did_request_hyperlink_download(m_id, fetch_client, url, proposed_filename, referrer_policy);
 }
 
-void PageClient::page_did_receive_reference_test_metadata(JsonValue metadata)
-{
-    if (auto* test_connection = client().test_connection())
-        test_connection->async_did_receive_reference_test_metadata(m_id, metadata);
-}
-
 Optional<u64> PageClient::prepare_text_fragment_generation(GC::Ptr<Web::DOM::Range> range)
 {
     // Only the latest context menu can request a URL; release ranges from earlier requests.
@@ -1442,16 +1421,6 @@ void PageClient::page_did_change_had_user_edits(bool had_user_edits)
 void PageClient::send_current_needs_beforeunload_check()
 {
     client().async_did_change_needs_beforeunload_check(m_id, page().needs_beforeunload_check());
-}
-
-void PageClient::page_did_update_session_history_entry_navigation_api_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity const& entry_identity, Web::HTML::StorageSerializationRecord const& navigation_api_state)
-{
-    client().async_did_update_session_history_entry_navigation_api_state(m_id, navigable_id, entry_identity, navigation_api_state);
-}
-
-void PageClient::page_did_update_session_history_entry_scroll_restoration_mode(Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity const& entry_identity, Web::HTML::ScrollRestorationMode scroll_restoration_mode)
-{
-    client().async_did_update_session_history_entry_scroll_restoration_mode(m_id, navigable_id, entry_identity, scroll_restoration_mode);
 }
 
 void PageClient::page_did_set_navigable_target_name(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id, Utf16String const& navigable_target_name)
