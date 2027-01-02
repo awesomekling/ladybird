@@ -26,6 +26,7 @@ use crate::bindings::world::on_main_thread;
 const AROUND_THE_PAGE: &[&str] = &[
     "BrowsingContext",
     "EventLoop",
+    "FindInPage",
     "GeolocationCoordinates",
     "HTMLScriptingAgentData",
     "HistoryExecutor",
