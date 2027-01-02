@@ -18,6 +18,7 @@ pub use crate::console::{
     Console, ConsoleClient, ConsoleClientMethods, Group as ConsoleGroup, PrinterArguments as ConsolePrinterArguments,
     Trace as ConsoleTrace, TraceFrame as ConsoleTraceFrame,
 };
+pub use crate::console_input::{AwaitingConsoleInput, awaiting_console_input};
 pub use crate::console_log_level::ConsoleLogLevel;
 pub use crate::debugger::{
     Debugger, FrameBinding, PauseInfo as DebuggerPauseInfo, PauseOnExceptions, PauseReason, ResumeMode,

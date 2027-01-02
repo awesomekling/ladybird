@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/Error.h>
+#include <AK/Function.h>
 #include <AK/StringView.h>
 #include <AK/Types.h>
 #include <LibWeb/Export.h>
@@ -29,8 +30,9 @@ WEB_API bool attach_devtools_console(DOM::Document&);
 //     page.
 WEB_API Optional<WebView::DebuggerValue> run_devtools_console_input(DOM::Document&, StringView source);
 // NB: The same, but an exception that the console input does not catch, or a parse error of it, is the result, and the
-//     page does not hear of it.
-WEB_API Optional<WebView::DebuggerEvaluationResult> evaluate_devtools_console_input(DOM::Document&, StringView source);
+//     page does not hear of it. Input with top-level await completes once what it awaits has settled. The callback is
+//     destroyed without a call if that never happens before the document goes away.
+WEB_API void evaluate_devtools_console_input(DOM::Document&, StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete);
 WEB_API void log_console_warning(DOM::Document&, String message);
 
 WEB_API bool devtools_console_has_object(DOM::Document&, u64 object_id);

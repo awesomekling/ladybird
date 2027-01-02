@@ -96,6 +96,8 @@ pub mod compile;
 #[cfg(not(test))]
 pub mod console;
 #[cfg(not(test))]
+pub mod console_input;
+#[cfg(not(test))]
 pub mod console_log_level;
 #[cfg(not(test))]
 pub mod contrib;

@@ -939,6 +939,12 @@ impl<'a> Identifier<'a> {
     pub fn range(&self) -> SourceRange {
         self.tree.range(self.offset)
     }
+
+    /// Where the identifier ends in the source, unless it has escapes there.
+    pub(crate) fn source_end(&self) -> Option<u32> {
+        let end = self.offset + crate::u32_from_usize(self.text().length_in_code_units());
+        (self.tree.source_units(self.offset, end) == self.text()).then_some(end)
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -2262,11 +2262,10 @@ Optional<WebView::DebuggerValue> PageClient::js_console_input(StringView js_sour
     return {};
 }
 
-Optional<WebView::DebuggerEvaluationResult> PageClient::evaluate_console_input(StringView source)
+void PageClient::evaluate_console_input(StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete)
 {
     if (auto document = m_top_level_console_document.ptr())
-        return Web::HTML::evaluate_devtools_console_input(*document, source);
-    return {};
+        Web::HTML::evaluate_devtools_console_input(*document, source, move(on_complete));
 }
 
 Optional<Web::HTML::ConsoleInputCompletion> PageClient::complete_js_console_input(StringView input)

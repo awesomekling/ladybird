@@ -8,15 +8,17 @@
 //! of the console of the realm of the document's relevant settings object, which hands what the page logs to the client
 //! of the document's page, and the $0, $_, $ and $$ helpers that console input sees through a with-scope.
 
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use std::collections::HashMap;
 
-use ak::{Span, Utf16String, Utf16StringBuilder};
+use ak::{Span, Utf16FlyString, Utf16String, Utf16StringBuilder};
 use libjs_rust::api::{
     Array, ConsoleClient, ConsoleClientMethods, ConsoleLogLevel, ConsolePrinterArguments, ConsoleTrace,
     DEFAULT_ATTRIBUTES, EmbedderCell, EmbedderClass, EmbedderValue, ErrorData, ErrorKind, ErrorType, Gc, MarkedVec,
-    NativeClosure, NativeFunction, Object, PropertyAttributes, PropertyKey, Realm, RecordedCell, ThrowCompletionOr,
-    Trace, Utf16View, Value, Vm, new_object_environment,
+    NativeClosure, NativeFunction, Object, Promise, PropertyAttributes, PropertyKey, Realm, RecordedCell, Throw,
+    ThrowCompletionOr, Trace, Utf16View, Value, Vm, awaiting_console_input, new_object_environment,
 };
 use libweb_rust::dom::bindings::{self as dom_bindings, InvalidSelectors};
 use libweb_rust::dom::devtools_requests::RequestError;
@@ -27,7 +29,7 @@ use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::dom_node::{DomNode, wrap_node_in_realm};
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::global_object::realm_window_associated_document;
-use crate::bindings::interface::with_temporary_execution_context;
+use crate::bindings::interface::{with_temporary_execution_context, with_temporary_execution_context_and_callbacks};
 use crate::bindings::world::{on_main_thread, with_call_context};
 use crate::dom::document::CppDocument;
 use crate::dom::document_or_shadow_root::invalid_selectors;
@@ -36,6 +38,7 @@ use crate::html::devtools_object_table::{
     error_summary, preview_text,
 };
 use crate::html::exception_reporting::extract_error_information;
+use crate::html::microtask_queue::perform_a_microtask_checkpoint;
 use crate::html::navigable::CppNavigable;
 use crate::html::running_scripts::run_a_classic_script;
 use crate::html::script_debugger::with_objects_of_pause;
@@ -96,6 +99,47 @@ unsafe extern "C" {
         on_text: unsafe extern "C" fn(*mut c_void, Span<'_, u8>),
     );
     fn web_html_devtools_console_inspected_node(document: *mut c_void) -> *mut c_void;
+    fn web_html_devtools_console_evaluation_value(evaluation: *mut c_void) -> *const DebuggerValue;
+    fn web_html_devtools_console_finish_evaluation(evaluation: *mut c_void, exception_message: *const usize);
+    fn web_html_devtools_console_abandon_evaluation(evaluation: *mut c_void);
+}
+
+/// An evaluation of console input that C++ waits for the result of, which hears that there will be none if this goes
+/// away before it is finished.
+struct Evaluation(NonNull<c_void>);
+
+impl Evaluation {
+    fn finish(self, vm: &Vm, console: &DevToolsConsole, result: ThrowCompletionOr<Value>) {
+        let (value, exception_message) = match result {
+            Ok(value) => {
+                console.most_recent_result.set(value);
+                (value, None)
+            }
+            Err(exception) => {
+                let information = extract_error_information(vm, exception.value());
+                (exception.value(), Some(information.message.into_raw()))
+            }
+        };
+        let evaluation = self.0.as_ptr();
+        core::mem::forget(self);
+        // SAFETY: The evaluation is live until C++ takes it back to finish it, and adopts the message then.
+        unsafe {
+            console.serialize_value_into(vm, value, &*web_html_devtools_console_evaluation_value(evaluation));
+            web_html_devtools_console_finish_evaluation(
+                evaluation,
+                exception_message
+                    .as_ref()
+                    .map_or(core::ptr::null(), core::ptr::from_ref),
+            );
+        }
+    }
+}
+
+impl Drop for Evaluation {
+    fn drop(&mut self) {
+        // SAFETY: The evaluation was not finished, so this still owns it.
+        unsafe { web_html_devtools_console_abandon_evaluation(self.0.as_ptr()) };
+    }
 }
 
 /// The DevTools console of a document, which the document holds.
@@ -112,6 +156,12 @@ pub(crate) struct DevToolsConsole {
     object_table: OwnedObjectTable,
     /// The objects of the messages that the page logged while a DevTools client was taking them.
     logged_objects: LoggedObjects,
+    /// The names that earlier input with top-level await declared, which such input may declare again.
+    #[gc(untraced = "names")]
+    declared_names: RefCell<Vec<Utf16FlyString>>,
+    /// The evaluations whose input awaits something, by the serial number of each.
+    #[gc(untraced = "what C++ owns, which has no cells")]
+    awaiting_evaluations: RefCell<HashMap<u64, Evaluation>>,
 }
 
 static DEVTOOLS_CONSOLE_CLASS: EmbedderClass<DevToolsConsole> = EmbedderClass::new("DevToolsConsole");
@@ -769,6 +819,8 @@ pub extern "C" fn web_html_devtools_console_create(
         most_recent_result: RecordedCell::new(Value::UNDEFINED),
         object_table: OwnedObjectTable::default(),
         logged_objects: LoggedObjects::default(),
+        declared_names: RefCell::default(),
+        awaiting_evaluations: RefCell::default(),
     });
 
     define_accessor(
@@ -834,15 +886,13 @@ enum UncaughtInputException {
     Return,
 }
 
-/// Runs the HTML::ClassicScript of the console input with a with-scope over the helpers, and serializes its result
-/// into `result`.
+/// Runs the HTML::ClassicScript of the console input with a with-scope over the helpers.
 fn run_input(
     vm: &Vm,
     devtools_console: &DevToolsConsole,
     script: NonNull<c_void>,
     uncaught_exception: UncaughtInputException,
-    result: &DebuggerValue,
-) -> ThrowCompletionOr<()> {
+) -> ThrowCompletionOr<Value> {
     let realm = devtools_console.binding_object.shape().realm();
     let with_scope = new_object_environment(
         vm,
@@ -850,15 +900,12 @@ fn run_input(
         true,
         Some(realm.global_environment().upcast()),
     );
-    let value = run_a_classic_script(
+    run_a_classic_script(
         vm,
         script,
         uncaught_exception == UncaughtInputException::Return,
         Some(with_scope.upcast()),
-    )?;
-    devtools_console.most_recent_result.set(value);
-    devtools_console.serialize_value_into(vm, value, result);
-    Ok(())
+    )
 }
 
 /// Runs the HTML::ClassicScript of the console input, and serializes its result into `result`. Returns whether the
@@ -876,35 +923,105 @@ pub unsafe extern "C" fn web_html_devtools_console_run_input(
     // SAFETY: Guaranteed by the caller.
     let devtools_console = unsafe { console_from_abi(console) };
     let vm = Vm::of_this_thread();
-    run_input(vm, &devtools_console, script, UncaughtInputException::Report, result).is_ok()
+    let Ok(value) = run_input(vm, &devtools_console, script, UncaughtInputException::Report) else {
+        return false;
+    };
+    devtools_console.most_recent_result.set(value);
+    devtools_console.serialize_value_into(vm, value, result);
+    true
 }
 
-/// Runs the HTML::ClassicScript of the console input, and serializes into `result` its result, or the exception it did
-/// not catch or that parsing it gave. Returns whether the script completed normally, and otherwise writes the text of
-/// the exception, which the caller adopts.
+/// Evaluates console input, and finishes the evaluation with its result, or with the exception that it did not catch or
+/// that parsing it gave. Input with top-level await finishes once what it awaits has settled. `create_script` makes an
+/// HTML::ClassicScript of the source that it borrows.
 ///
 /// # Safety
 ///
-/// `console` must be a live DevToolsConsole cell, and `exception_message` must be writable.
+/// `console` must be a live DevToolsConsole cell, `evaluation` must be one that C++ made for this call, which takes it,
+/// and `create_script` must return a live script for `context`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn web_html_devtools_console_evaluate_input(
     console: NonNull<c_void>,
-    script: NonNull<c_void>,
-    result: &DebuggerValue,
-    exception_message: *mut usize,
-) -> bool {
+    source: &Utf16String,
+    evaluation: NonNull<c_void>,
+    context: *mut c_void,
+    create_script: unsafe extern "C" fn(*mut c_void, &Utf16String) -> NonNull<c_void>,
+) {
+    let evaluation = Evaluation(evaluation);
     // SAFETY: Guaranteed by the caller.
     let devtools_console = unsafe { console_from_abi(console) };
     let vm = Vm::of_this_thread();
-    match run_input(vm, &devtools_console, script, UncaughtInputException::Return, result) {
-        Ok(()) => true,
-        Err(exception) => {
-            devtools_console.serialize_value_into(vm, exception.value(), result);
-            let information = extract_error_information(vm, exception.value());
-            // SAFETY: Guaranteed by the caller.
-            unsafe { exception_message.write(information.message.into_raw()) };
-            false
+    let awaiting_input = awaiting_console_input(source, |name| devtools_console.declared_names.borrow().contains(name));
+    let source = awaiting_input.as_ref().map_or(source, |input| &input.source);
+    // SAFETY: Guaranteed by the caller.
+    let script = unsafe { create_script(context, source) };
+    let result = run_input(vm, &devtools_console, script, UncaughtInputException::Return);
+    // NB: A script that may not run gives undefined, and declares nothing.
+    let promise = result
+        .as_ref()
+        .ok()
+        .filter(|value| value.is_object())
+        .and_then(|value| value.as_object().downcast::<Promise>());
+    let (Some(input), Some(promise)) = (awaiting_input, promise) else {
+        return evaluation.finish(vm, &devtools_console, result);
+    };
+    devtools_console
+        .declared_names
+        .borrow_mut()
+        .extend(input.declared_names);
+    finish_once_settled(vm, devtools_console, promise, evaluation);
+}
+
+/// The handler that finishes the evaluation with the serial number once the promise of its input fulfills or rejects.
+#[derive(Trace)]
+struct AwaitedInputSettled {
+    console: DevToolsConsoleRef,
+    serial: u64,
+    is_fulfilled: bool,
+}
+
+impl NativeClosure for AwaitedInputSettled {
+    fn call(&self, vm: &Vm) -> ThrowCompletionOr<Value> {
+        let value = vm.argument(0);
+        let result = if self.is_fulfilled {
+            Ok(value)
+        } else {
+            Err(Throw::new(value))
+        };
+        let evaluation = self.console.awaiting_evaluations.borrow_mut().remove(&self.serial);
+        if let Some(evaluation) = evaluation {
+            evaluation.finish(vm, &self.console, result);
         }
+        Ok(Value::UNDEFINED)
+    }
+}
+
+/// Finishes the evaluation with what the promise of its input settles to.
+fn finish_once_settled(vm: &Vm, console: DevToolsConsoleRef, promise: Gc<Promise>, evaluation: Evaluation) {
+    thread_local! {
+        static NEXT_SERIAL: Cell<u64> = const { Cell::new(1) };
+    }
+
+    let serial = NEXT_SERIAL.replace(NEXT_SERIAL.get() + 1);
+    console.awaiting_evaluations.borrow_mut().insert(serial, evaluation);
+    let realm = console.binding_object.shape().realm();
+    let handler = |is_fulfilled| {
+        let name = const { PropertyKey::from_constant_string("") };
+        let steps = AwaitedInputSettled {
+            console,
+            serial,
+            is_fulfilled,
+        };
+        Value::from_object(NativeFunction::create_closure(vm, steps, 1, &name, Some(realm), None))
+    };
+    with_temporary_execution_context_and_callbacks(realm, || {
+        // NB: This does not call the then() method of the promise, which the page may have replaced.
+        promise.perform_then(vm, handler(true), handler(false), None);
+    });
+    // NB: A promise that settled already gets its reaction in the next microtask checkpoint, which comes now rather
+    //     than after some later task.
+    if vm.running_execution_context().is_none() {
+        perform_a_microtask_checkpoint(vm);
     }
 }
 

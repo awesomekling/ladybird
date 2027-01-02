@@ -47,15 +47,27 @@ struct DevToolsConsoleStackFrame {
     bool has_column;
 };
 
+// NB: An evaluation of console input that the Rust bindings own until they finish or abandon it.
+struct DevToolsConsoleEvaluation {
+    AK_ALLOC_WITH_KMALLOC;
+
+public:
+    WebView::DebuggerEvaluationResult result;
+    Function<void(WebView::DebuggerEvaluationResult)> on_complete;
+};
+
 // NB: The console of the Rust bindings, in Bindings/Rust/src/html/devtools_console.rs.
 extern "C" {
 GC::ForeignCell* web_html_devtools_console_create(DOM::Document&, EnvironmentSettingsObject&);
 void web_html_devtools_console_attach(GC::ForeignCell&);
 bool web_html_devtools_console_run_input(GC::ForeignCell&, ClassicScript&, WebView::DebuggerValue& result);
-bool web_html_devtools_console_evaluate_input(GC::ForeignCell&, ClassicScript&, WebView::DebuggerValue& result, FlatPtr* exception_message);
+void web_html_devtools_console_evaluate_input(GC::ForeignCell&, Utf16String const& source, DevToolsConsoleEvaluation*, void* context, ClassicScript& (*create_script)(void* context, Utf16String const& source));
 bool web_html_devtools_console_has_object(GC::ForeignCell&, u64 object_id);
 PropertiesError web_html_devtools_console_object_properties(GC::ForeignCell&, u64 object_id, WebView::DebuggerObjectProperties&);
 void web_html_devtools_console_forget_logged_objects(GC::ForeignCell&);
+WebView::DebuggerValue* web_html_devtools_console_evaluation_value(DevToolsConsoleEvaluation*);
+void web_html_devtools_console_finish_evaluation(DevToolsConsoleEvaluation*, FlatPtr const* exception_message);
+void web_html_devtools_console_abandon_evaluation(DevToolsConsoleEvaluation*);
 }
 
 bool attach_devtools_console(DOM::Document& document)
@@ -84,21 +96,36 @@ Optional<WebView::DebuggerValue> run_devtools_console_input(DOM::Document& docum
     return {};
 }
 
-Optional<WebView::DebuggerEvaluationResult> evaluate_devtools_console_input(DOM::Document& document, StringView source)
+void evaluate_devtools_console_input(DOM::Document& document, StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete)
 {
     auto console = document.devtools_console();
     if (!console)
-        return {};
+        return;
 
-    auto& settings = document.relevant_settings_object();
-    auto script = ClassicScript::create("(console)", Utf16String::from_utf8(source), settings, settings.api_base_url());
+    auto evaluation = make<DevToolsConsoleEvaluation>(WebView::DebuggerEvaluationResult {}, move(on_complete));
+    web_html_devtools_console_evaluate_input(*console, Utf16String::from_utf8(source), evaluation.leak_ptr(), &document, [](void* context, Utf16String const& source) -> ClassicScript& {
+        auto& settings = static_cast<DOM::Document*>(context)->relevant_settings_object();
+        return ClassicScript::create("(console)", source, settings, settings.api_base_url());
+    });
+}
 
-    WebView::DebuggerEvaluationResult result;
-    FlatPtr exception_message = 0;
-    result.is_throw = !web_html_devtools_console_evaluate_input(*console, script, result.value, &exception_message);
-    if (result.is_throw)
-        result.exception_message = Utf16String::adopt_raw(exception_message);
-    return result;
+extern "C" WebView::DebuggerValue* web_html_devtools_console_evaluation_value(DevToolsConsoleEvaluation* evaluation)
+{
+    return &evaluation->result.value;
+}
+
+extern "C" void web_html_devtools_console_finish_evaluation(DevToolsConsoleEvaluation* evaluation_to_adopt, FlatPtr const* exception_message)
+{
+    auto evaluation = adopt_own(*evaluation_to_adopt);
+    evaluation->result.is_throw = exception_message != nullptr;
+    if (exception_message)
+        evaluation->result.exception_message = Utf16String::adopt_raw(*exception_message);
+    evaluation->on_complete(move(evaluation->result));
+}
+
+extern "C" void web_html_devtools_console_abandon_evaluation(DevToolsConsoleEvaluation* evaluation)
+{
+    delete evaluation;
 }
 
 bool devtools_console_has_object(DOM::Document& document, u64 object_id)

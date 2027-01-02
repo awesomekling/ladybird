@@ -117,7 +117,7 @@ public:
 
     void for_each_document_with_devtools_console(Function<void(Web::DOM::Document&)> const&);
     Optional<WebView::DebuggerValue> js_console_input(StringView js_source);
-    Optional<WebView::DebuggerEvaluationResult> evaluate_console_input(StringView source);
+    void evaluate_console_input(StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete);
     Optional<Web::HTML::ConsoleInputCompletion> complete_js_console_input(StringView input);
     ErrorOr<WebView::DebuggerObjectProperties> console_object_properties(u64 object_id);
     void run_javascript(StringView js_source);

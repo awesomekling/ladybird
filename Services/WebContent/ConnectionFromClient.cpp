@@ -2878,8 +2878,7 @@ void ConnectionFromClient::evaluate_console_input(Web::PageId page_id, String so
     if (!page.has_value())
         return;
 
-    if (auto result = page->evaluate_console_input(source); result.has_value())
-        reply(result.release_value());
+    page->evaluate_console_input(source, [reply = move(reply)](auto result) { reply(move(result)); });
 }
 
 void ConnectionFromClient::complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply)
