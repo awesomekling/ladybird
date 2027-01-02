@@ -14,10 +14,11 @@ use core::ptr::NonNull;
 
 use ak::Utf16String;
 use libipc_rust::cpp_connection::EncodedValue;
+use libipc_rust::url::Url as WireUrl;
 use libipc_rust::wire::Decode;
 use libjs_rust::api::{
-    Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, IntegrityLevel, MarkedVec, Must, Object, Realm,
-    Trace, Value, Vm,
+    Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, IntegrityLevel, MarkedVec, Must, Object,
+    Realm, Trace, Value, Vm,
 };
 use liburl_rust::FfiOrigin;
 use liburl_rust::origin::Origin;
@@ -44,6 +45,7 @@ use crate::html::structured_serialize::cpp::OwnedSerializedTransferRecord;
 use crate::html::structured_serialize::structured_deserialize_with_transfer;
 use crate::html::structured_serialize::transfer_record::TransferRecord;
 use crate::html::worker::WorkerType;
+use crate::page::page_client::request_from_page_or_worker;
 use crate::service_worker::service_worker::{ServiceWorker, get_the_service_worker_object};
 use crate::service_worker::service_worker_registration::{
     ServiceWorkerUpdateViaCache, get_the_service_worker_registration_object,
@@ -85,17 +87,6 @@ unsafe extern "C" {
         registration_id: u64,
     );
 
-    /// Has the Hub resolve the ready promise of the realm's settings object, which
-    /// web_rust_service_worker_ready() reports.
-    fn web_service_worker_request_ready(settings_object: *mut c_void, callback: NonNull<c_void>);
-
-    /// Has the Hub look up the registration that matches the client URL, or every registration if the URL is
-    /// empty, for the realm's settings object, which web_rust_service_worker_registration_lookup_finished() reports.
-    fn web_service_worker_request_registrations(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        client_url: ak::Span<'_, u8>,
-    );
 }
 
 // https://w3c.github.io/ServiceWorker/#dictdef-registrationoptions
@@ -240,6 +231,23 @@ fn release_request(vm: &Vm, request: PendingRequestRef) {
         .retain(|candidate| candidate.as_ptr() != request.as_ptr());
 }
 
+/// A pending request for the callback of its answer, which does not keep the promise alive.
+pub(crate) struct RequestToAnswer(GcWeak<EmbedderCell<PendingRequest>>);
+
+impl RequestToAnswer {
+    pub(crate) fn new(vm: &Vm, promise: StoredPromise, kind: ServiceWorkerRequestKind) -> Self {
+        Self(GcWeak::new(vm.heap(), add_pending_request(vm, promise, kind)))
+    }
+
+    /// The request that is answered now, or None if its realm is gone.
+    pub(crate) fn answered(&self) -> Option<(&'static Vm, PendingRequestRef)> {
+        let vm = Vm::of_this_thread();
+        let request = self.0.get()?;
+        release_request(vm, request);
+        Some((vm, request))
+    }
+}
+
 /// # Safety
 ///
 /// C++ lends the live cell that add_pending_request() returned.
@@ -361,10 +369,22 @@ impl ServiceWorkerContainer {
 
         // 3. If readyPromise is pending, run the following substeps in parallel:
         // NB: The Hub runs the substeps once for each new promise, and answers when it can resolve the promise.
-        let callback = add_pending_request(vm, ready_promise, ServiceWorkerRequestKind::Ready);
+        let request = RequestToAnswer::new(vm, ready_promise, ServiceWorkerRequestKind::Ready);
         let settings_object = settings_object_of_realm(vm, self.realm);
-        // SAFETY: The settings object is live.
-        unsafe { web_service_worker_request_ready(settings_object.as_ptr(), callback.as_non_null().cast()) };
+        request_from_page_or_worker!(
+            settings_object.page_client(),
+            DidRequestServiceWorkerReady {
+                environment_id: settings_object.id().into(),
+                creation_url: WireUrl::from_serialization(settings_object.creation_url().as_str()),
+            },
+            move |response| {
+                if let Some((vm, request)) = request.answered()
+                    && let Some(response) = response
+                {
+                    service_worker_ready(vm, request, response.registration);
+                }
+            }
+        );
 
         // 4. Return readyPromise.
         // NOTE: The returned ready promise will never reject. If it does not resolve in this algorithm, it will
@@ -483,16 +503,19 @@ impl ServiceWorkerContainer {
         //       task source, to run the following steps:
         // NB: The Hub matches the registration, and service_worker_registration_lookup_finished() queues the
         //     task.
-        let callback = add_pending_request(vm, promise, ServiceWorkerRequestKind::GetRegistration);
-        let client_url = client_url.serialize(ExcludeFragment::No);
-        // SAFETY: The realm is live, and the URL is lent for the call.
-        unsafe {
-            web_service_worker_request_registrations(
-                settings_object_of_realm(Vm::of_this_thread(), self.realm).as_ptr(),
-                callback.as_non_null().cast(),
-                ak::Span::new(client_url.as_bytes()),
-            );
-        }
+        let request = RequestToAnswer::new(vm, promise, ServiceWorkerRequestKind::GetRegistration);
+        let settings_object = settings_object_of_realm(vm, self.realm);
+        request_from_page_or_worker!(
+            settings_object.page_client(),
+            DidRequestServiceWorkerRegistration {
+                environment_id: settings_object.id().into(),
+                client_url: WireUrl::from_serialization(client_url.as_str()),
+            },
+            move |response| {
+                let registrations = response.map(|response| response.registrations);
+                service_worker_registration_lookup_finished(&request, registrations.unwrap_or_default());
+            }
+        );
 
         // 9. Return promise.
         Ok(())
@@ -512,15 +535,18 @@ impl ServiceWorkerContainer {
         // 4. Run the following steps in parallel:
         // NB: The Hub lists the registrations, and service_worker_registration_lookup_finished() queues the task
         //     of step 4.3.
-        let callback = add_pending_request(vm, promise, ServiceWorkerRequestKind::GetRegistrations);
-        // SAFETY: The realm is live.
-        unsafe {
-            web_service_worker_request_registrations(
-                settings_object_of_realm(Vm::of_this_thread(), self.realm).as_ptr(),
-                callback.as_non_null().cast(),
-                ak::Span::default(),
-            );
-        };
+        let request = RequestToAnswer::new(vm, promise, ServiceWorkerRequestKind::GetRegistrations);
+        let settings_object = settings_object_of_realm(vm, self.realm);
+        request_from_page_or_worker!(
+            settings_object.page_client(),
+            DidRequestServiceWorkerRegistrations {
+                environment_id: settings_object.id().into(),
+            },
+            move |response| {
+                let registrations = response.map(|response| response.registrations);
+                service_worker_registration_lookup_finished(&request, registrations.unwrap_or_default());
+            }
+        );
 
         // 5. Return promise.
         Ok(())
@@ -726,11 +752,13 @@ pub(crate) fn service_worker_job_settled(vm: &Vm, request: PendingRequestRef, re
     });
 }
 
-pub(crate) fn service_worker_registration_lookup_finished(
-    vm: &Vm,
-    request: PendingRequestRef,
+fn service_worker_registration_lookup_finished(
+    request: &RequestToAnswer,
     registrations: Vec<ServiceWorkerRegistrationSnapshot>,
 ) {
+    let Some((vm, request)) = request.answered() else {
+        return;
+    };
     let (promise, kind) = (request.promise, request.kind);
     let lookup = REGISTRATION_LOOKUP_CLASS.allocate(vm, |_| RegistrationLookup {
         promise,
@@ -791,11 +819,7 @@ fn resolve_registration_lookup(vm: &Vm, realm: Gc<Realm>, lookup: &RegistrationL
 }
 
 // https://w3c.github.io/ServiceWorker/#activation-algorithm
-pub(crate) fn service_worker_ready(
-    vm: &Vm,
-    request: PendingRequestRef,
-    registration: ServiceWorkerRegistrationSnapshot,
-) {
+fn service_worker_ready(vm: &Vm, request: PendingRequestRef, registration: ServiceWorkerRegistrationSnapshot) {
     let promise = request.promise;
     let lookup = REGISTRATION_LOOKUP_CLASS.allocate(vm, |_| RegistrationLookup {
         promise,

@@ -131,16 +131,6 @@ void PageHost::page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceW
     m_client.async_did_schedule_service_worker_job(request, m_client.agent_requests().track(move(on_reply)));
 }
 
-void PageHost::page_did_request_service_worker_registration(Web::HTML::EnvironmentId const& environment_id, URL::URL const& client_url, Function<void(IPC::ReplyOr<Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>>)> on_reply)
-{
-    m_client.async_did_request_service_worker_registration(environment_id, client_url, m_client.agent_requests().track(move(on_reply)));
-}
-
-void PageHost::page_did_request_service_worker_registrations(Web::HTML::EnvironmentId const& environment_id, Function<void(IPC::ReplyOr<Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>>)> on_reply)
-{
-    m_client.async_did_request_service_worker_registrations(environment_id, m_client.agent_requests().track(move(on_reply)));
-}
-
 void PageHost::request_file(Web::FileRequest request)
 {
     m_client.request_file(move(request));
@@ -246,16 +236,6 @@ void PageHost::did_fail_loading_worker_script()
     m_client.async_did_fail_loading_worker_script();
 }
 
-void PageHost::page_did_request_service_worker_ready(Web::HTML::EnvironmentId const& environment_id, URL::URL const& creation_url, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>)> on_reply)
-{
-    m_client.async_did_request_service_worker_ready(environment_id, creation_url, m_client.agent_requests().track(move(on_reply)));
-}
-
-void PageHost::page_did_call_service_worker_skip_waiting(Function<void()> on_finish)
-{
-    m_client.async_did_call_service_worker_skip_waiting(m_client.agent_requests().track([on_finish = move(on_finish)](IPC::ReplyOr<void>) { on_finish(); }));
-}
-
 void PageHost::page_did_post_message_to_service_worker(Web::ServiceWorker::ServiceWorkerClientSnapshot source, Web::ServiceWorker::ServiceWorkerId service_worker_id, Web::HTML::SerializedTransferRecord message)
 {
     m_client.async_did_post_message_to_service_worker(source, service_worker_id, move(message));
@@ -277,36 +257,12 @@ Web::HubWillReply PageHost::page_did_request_cache_storage_operation(Web::HTML::
     return Web::HubWillReply::Yes;
 }
 
-void PageHost::page_did_request_navigation_preload(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::ServiceWorkerRegistrationId registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value, Function<void(IPC::ReplyOr<Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState>>)> on_reply)
-{
-    m_client.async_did_request_navigation_preload(environment_id, registration_id, operation, header_value, m_client.agent_requests().track(move(on_reply)));
-}
-
-void PageHost::page_did_request_service_worker_clients(String client_id, bool is_get, bool include_uncontrolled, Web::Bindings::ClientType type, Function<void(IPC::ReplyOr<Vector<Web::ServiceWorker::ServiceWorkerClientSnapshot>>)> on_reply)
-{
-    m_client.async_did_request_service_worker_clients(client_id, is_get, include_uncontrolled, type, m_client.agent_requests().track(move(on_reply)));
-}
-
 Web::HubWillReply PageHost::page_did_request_service_worker_match(Web::HTML::EnvironmentId const& reserved_client, URL::URL const& url, GC::Ref<GC::Function<void(Optional<Web::ServiceWorker::ServiceWorkerControllerMatch>)>> on_match)
 {
     m_client.async_did_request_service_worker_match(reserved_client, url, m_client.agent_requests().track([on_match = GC::make_root(on_match)](IPC::ReplyOr<Optional<Web::ServiceWorker::ServiceWorkerControllerMatch>> reply) {
         on_match->function()(reply.is_error() ? Optional<Web::ServiceWorker::ServiceWorkerControllerMatch> {} : reply.release_value());
     }));
     return Web::HubWillReply::Yes;
-}
-
-void PageHost::page_did_request_service_worker_claim(Function<void(IPC::ReplyOr<bool>)> on_reply)
-{
-    m_client.async_did_request_service_worker_claim(m_client.agent_requests().track(move(on_reply)));
-}
-
-void PageHost::page_did_request_service_worker_client_navigation(String client_id, URL::URL url, Function<void(Optional<Web::ServiceWorker::ServiceWorkerJobError>, Optional<Web::ServiceWorker::ServiceWorkerClientSnapshot>)> on_reply)
-{
-    m_client.async_did_request_service_worker_client_navigation(move(client_id), move(url), m_client.agent_requests().track([on_reply = move(on_reply)](IPC::ReplyOr<Messages::WebWorkerClient::DidRequestServiceWorkerClientNavigationResponse> reply) {
-        if (reply.is_error())
-            return on_reply(Web::ServiceWorker::ServiceWorkerJobError::TypeError, {});
-        on_reply(reply.value().error(), reply.value().take_client());
-    }));
 }
 
 void PageHost::page_did_request_service_worker_fetch_channel(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId service_worker_id, Function<void(bool, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>>)> on_channel)
@@ -334,6 +290,11 @@ void PageHost::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_page);
+}
+
+void PageHost::request_from_browser(IPC::MessageBuffer& request, i32 response_message_id, IPC::ReplyScope* scope, Function<void(IPC::ReplyOr<IPC::FfiRawMessage>)> on_reply)
+{
+    m_client.send_raw_request(request, response_message_id, (scope ? *scope : m_client.agent_requests()).track(move(on_reply)));
 }
 
 void PageHost::page_did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource const& script)

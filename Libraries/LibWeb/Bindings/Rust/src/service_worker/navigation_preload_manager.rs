@@ -6,10 +6,8 @@
 
 //! NavigationPreloadManager, https://w3c.github.io/ServiceWorker/#navigationpreloadmanager
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
-
 use ak::Utf16String;
+use libipc_rust::wire::ByteString as WireByteString;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Must, PropertyKey, Realm, Trace, Value, Vm};
 
 use crate::bindings::conversions::{ByteString, ToJs};
@@ -22,31 +20,12 @@ use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
-use crate::ipc_types::Web_ServiceWorker_ServiceWorkerNavigationPreloadState as ServiceWorkerNavigationPreloadState;
-use crate::service_worker::service_worker_container::{
-    PendingRequestRef, ServiceWorkerRequestKind, add_pending_request,
+use crate::ipc_types::{
+    Web_ServiceWorker_ServiceWorkerNavigationPreloadOperation as NavigationPreloadOperation,
+    Web_ServiceWorker_ServiceWorkerNavigationPreloadState as ServiceWorkerNavigationPreloadState,
 };
-
-unsafe extern "C" {
-    /// Asks the Hub to run the operation on the registration's navigation preload state.
-    fn web_service_worker_request_navigation_preload(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        registration_id: u64,
-        operation: u8,
-        header_value: ak::Span<'_, u8>,
-    );
-}
-
-/// In the order of Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation, whose underlying value C++ takes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum NavigationPreloadOperation {
-    Enable,
-    Disable,
-    SetHeaderValue,
-    GetState,
-}
+use crate::page::page_client::request_from_page_or_worker;
+use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
 
 /// The dictionary NavigationPreloadState of ServiceWorker/NavigationPreloadManager.idl, whose members the bindings
 /// convert.
@@ -90,17 +69,22 @@ impl NavigationPreloadManager {
         } else {
             ServiceWorkerRequestKind::NavigationPreloadUpdate
         };
-        let callback = add_pending_request(vm, promise, kind);
-        // SAFETY: The realm is live, and the header value is lent for the call.
-        unsafe {
-            web_service_worker_request_navigation_preload(
-                settings_object_of_realm(Vm::of_this_thread(), self.realm).as_ptr(),
-                callback.as_non_null().cast(),
-                self.registration_id,
-                operation as u8,
-                ak::Span::new(header_value),
-            );
-        }
+        let request = RequestToAnswer::new(vm, promise, kind);
+        let settings_object = settings_object_of_realm(vm, self.realm);
+        request_from_page_or_worker!(
+            settings_object.page_client(),
+            DidRequestNavigationPreload {
+                environment_id: settings_object.id().into(),
+                registration_id: self.registration_id,
+                operation,
+                header_value: WireByteString(header_value.to_vec()),
+            },
+            move |response| {
+                if let Some((vm, request)) = request.answered() {
+                    navigation_preload_settled(vm, request, response.and_then(|response| response.state));
+                }
+            }
+        );
 
         // 3. Return promise.
         promise
@@ -180,11 +164,7 @@ impl EmbedderValue for NavigationPreloadAnswer {
     const CLASS: &'static EmbedderClass<Self> = &NAVIGATION_PRELOAD_ANSWER_CLASS;
 }
 
-pub(crate) fn navigation_preload_settled(
-    vm: &Vm,
-    request: PendingRequestRef,
-    state: Option<ServiceWorkerNavigationPreloadState>,
-) {
+fn navigation_preload_settled(vm: &Vm, request: PendingRequestRef, state: Option<ServiceWorkerNavigationPreloadState>) {
     let is_state_request = request.kind() == ServiceWorkerRequestKind::NavigationPreloadState;
     let promise = request.promise;
     let answer = NAVIGATION_PRELOAD_ANSWER_CLASS.allocate(vm, |_| NavigationPreloadAnswer {

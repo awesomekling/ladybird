@@ -41,11 +41,10 @@ use crate::html::window_or_worker_global_scope::{
     global_scope_cell, relevant_settings_object_of, wrapped_global_scope_object,
 };
 use crate::html::worker_global_scope::WorkerGlobalScopeRef;
+use crate::ipc_types::web_worker_client::messages::DidCallServiceWorkerSkipWaiting;
 use crate::service_worker::clients::Clients;
 use crate::service_worker::service_worker::{ServiceWorkerState, get_the_service_worker_object};
-use crate::service_worker::service_worker_container::{
-    PendingRequestRef, ServiceWorkerRequestKind, add_pending_request,
-};
+use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
 use crate::service_worker::service_worker_registration::{
     ServiceWorkerRegistrationSlot, ServiceWorkerUpdateViaCache, get_the_service_worker_registration_object,
 };
@@ -54,9 +53,6 @@ use crate::service_worker::{ServiceWorkerDescriptor, ServiceWorkerRegistrationSn
 unsafe extern "C" {
     /// The HTML::PerformTheFetchHook that runs web_service_worker_global_scope_import_scripts_perform_the_fetch_hook().
     fn web_service_worker_create_import_scripts_perform_the_fetch_hook(global_scope: NonNull<c_void>) -> *mut c_void;
-
-    /// Tells the Hub that skipWaiting() was called.
-    fn web_service_worker_skip_waiting(settings_object: *mut c_void, callback: NonNull<c_void>);
 
     /// Runs an HTML::ProcessCustomFetchResponse with the response, and with the body or null.
     fn web_service_worker_run_process_custom_fetch_response(
@@ -520,16 +516,20 @@ pub(crate) fn skip_waiting<'w>(
     //    1. Set service worker's skip waiting flag.
     //    2. Invoke Try Activate with service worker's containing service worker registration.
     // NB: The Hub runs the substeps, and service_worker_skip_waiting_finished() resolves the promise.
-    let callback = add_pending_request(cx.vm(), promise, ServiceWorkerRequestKind::SkipWaiting);
-    // SAFETY: The settings object and the callback are live.
-    unsafe { web_service_worker_skip_waiting(settings_object.as_ptr(), callback.as_non_null().cast()) };
+    let request = RequestToAnswer::new(cx.vm(), promise, ServiceWorkerRequestKind::SkipWaiting);
+    let client = settings_object.page_client();
+    client.request_from_browser_as_worker(DidCallServiceWorkerSkipWaiting {}, move |_| {
+        if let Some((vm, request)) = request.answered() {
+            service_worker_skip_waiting_finished(vm, request);
+        }
+    });
 
     // 3. Return promise.
     Ok(promise.load(cx))
 }
 
 // https://w3c.github.io/ServiceWorker/#dom-serviceworkerglobalscope-skipwaiting
-pub(crate) fn service_worker_skip_waiting_finished(vm: &Vm, request: PendingRequestRef) {
+fn service_worker_skip_waiting_finished(vm: &Vm, request: PendingRequestRef) {
     // 2.3. Queue a task on service worker's responsible event loop, to resolve promise with undefined.
     let promise = request.promise;
     queue_a_global_task(

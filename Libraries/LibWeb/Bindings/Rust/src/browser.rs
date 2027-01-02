@@ -41,6 +41,10 @@ pub(crate) fn connection_to_browser() -> Option<ConnectionToBrowser> {
     CONNECTION.try_with(|connection| connection.borrow().clone()).ok()?
 }
 
+pub(crate) fn this_thread_is_a_worker() -> bool {
+    matches!(connection_to_browser(), Some(ConnectionToBrowser::OfWorker(_)))
+}
+
 /// Receives the messages about no page.
 struct Process;
 

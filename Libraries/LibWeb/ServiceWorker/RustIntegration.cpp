@@ -35,24 +35,15 @@ extern "C" {
 void web_service_worker_service_worker_client(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_client)(void*, ReadonlyBytes, URL::FFI::FfiOrigin const*));
 void web_service_worker_active_service_worker(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_service_worker)(void*, ReadonlyBytes service_worker));
 void web_service_worker_schedule_job(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, u8 job_type, ReadonlyBytes scope_url, ReadonlyBytes script_url, u8 worker_type, u8 update_via_cache, bool has_registration_id, u64 registration_id);
-void web_service_worker_request_registrations(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_url);
-void web_service_worker_request_ready(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback);
 void web_service_worker_post_message_to_service_worker(HTML::EnvironmentSettingsObject* settings_object, u64 service_worker_id, HTML::SerializedTransferRecord* record);
 void web_service_worker_post_message_to_client(HTML::EnvironmentSettingsObject* settings_object, ReadonlyBytes client_id, HTML::SerializedTransferRecord* record);
-void web_service_worker_request_navigation_preload(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, u64 registration_id, u8 operation, ReadonlyBytes header_value);
-void web_service_worker_request_clients(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_id, bool is_get, bool include_uncontrolled, u8 type);
-void web_service_worker_claim(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback);
-void web_service_worker_skip_waiting(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback);
-void web_service_worker_navigate_client(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_id, ReadonlyBytes url);
 
 // Defined on the Rust side.
 void web_rust_service_worker_job_settled(GC::Cell& callback, ReadonlyBytes result);
-void web_rust_service_worker_registration_lookup_finished(GC::Cell& callback, ReadonlyBytes registrations);
 void web_rust_service_worker_registration_state_changed(u64 registration_id, ServiceWorkerRegistrationSlot target, ReadonlyBytes worker);
 void web_rust_service_worker_state_changed(ReadonlyBytes worker);
 void web_rust_service_worker_update_found(u64 registration_id);
 void web_rust_service_worker_registration_update_via_cache_changed(u64 registration_id, ServiceWorkerUpdateViaCache);
-void web_rust_service_worker_ready(GC::Cell& callback, ReadonlyBytes registration);
 void web_rust_service_worker_message_to_client(HTML::EnvironmentSettingsObject&, ReadonlyBytes source, ReadonlyBytes origin, HTML::SerializedTransferRecord* record);
 void web_rust_service_worker_enable_client_message_queue(HTML::EnvironmentSettingsObject&);
 void web_rust_service_worker_notify_controller_change(HTML::EnvironmentSettingsObject&);
@@ -63,11 +54,6 @@ u64 web_rust_service_worker_dispatch_fetch_event(HTML::EnvironmentSettingsObject
 void web_rust_service_worker_time_out_extended_event(u64 event_id);
 void web_rust_service_worker_set_on_extended_event_left_set(void* ctx, void (*on_extended_event_left_set)(void*, u64 event_id));
 u64 web_rust_service_worker_id(ServiceWorker const*);
-void web_rust_service_worker_navigation_preload_settled(GC::Cell& callback, ReadonlyBytes state);
-void web_rust_service_worker_clients_matched(GC::Cell& callback, ReadonlyBytes clients);
-void web_rust_service_worker_claim_finished(GC::Cell& callback, bool succeeded);
-void web_rust_service_worker_skip_waiting_finished(GC::Cell& callback);
-void web_rust_service_worker_client_navigated(GC::Cell& callback, ReadonlyBytes error, ReadonlyBytes client);
 }
 
 static Page& page_of(HTML::EnvironmentSettingsObject& settings)
@@ -121,30 +107,6 @@ void web_service_worker_schedule_job(HTML::EnvironmentSettingsObject* settings_o
         if (callback)
             web_rust_service_worker_job_settled(*callback, IPC::encode_for_rust(result.is_error() ? ServiceWorkerJobResult { ServiceWorkerJobError::TypeError } : result.release_value()).data());
     });
-}
-
-void web_service_worker_request_ready(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback)
-{
-    auto& settings = *settings_object;
-    page_of(*settings_object).client().page_did_request_service_worker_ready(settings.id(), settings.creation_url(), [callback = GC::Weak { callback }](auto registration) {
-        if (callback)
-            web_rust_service_worker_ready(*callback, IPC::encode_for_rust(registration.is_error() ? Optional<ServiceWorkerRegistrationSnapshot> {} : registration.release_value()).data());
-    });
-}
-
-void web_service_worker_request_registrations(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_url)
-{
-    auto& settings = *settings_object;
-    auto& client = page_of(*settings_object).client();
-    auto on_lookup = [callback = GC::Weak { callback }](auto registrations) {
-        if (callback)
-            web_rust_service_worker_registration_lookup_finished(*callback, IPC::encode_for_rust(registrations.is_error() ? Vector<ServiceWorkerRegistrationSnapshot> {} : registrations.release_value()).data());
-    };
-    if (client_url.is_empty()) {
-        client.page_did_request_service_worker_registrations(settings.id(), move(on_lookup));
-        return;
-    }
-    client.page_did_request_service_worker_registration(settings.id(), URL::Parser::basic_parse(StringView { client_url }).release_value(), move(on_lookup));
 }
 
 // https://w3c.github.io/ServiceWorker/#get-frametype-algorithm
@@ -210,49 +172,6 @@ void web_service_worker_post_message_to_client(HTML::EnvironmentSettingsObject* 
 {
     auto message = adopt_own(*record);
     page_of(*settings_object).client().page_did_post_message_to_service_worker_client(String::from_utf8_without_validation(client_id), move(*message));
-}
-
-void web_service_worker_request_navigation_preload(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, u64 registration_id, u8 operation, ReadonlyBytes header_value)
-{
-    auto& settings = *settings_object;
-    page_of(*settings_object).client().page_did_request_navigation_preload(settings.id(), registration_id, static_cast<ServiceWorkerNavigationPreloadOperation>(operation), ByteString { header_value }, [callback = GC::Weak { callback }](auto state) {
-        if (callback)
-            web_rust_service_worker_navigation_preload_settled(*callback, IPC::encode_for_rust(state.is_error() ? Optional<ServiceWorkerNavigationPreloadState> {} : state.release_value()).data());
-    });
-}
-
-void web_service_worker_request_clients(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_id, bool is_get, bool include_uncontrolled, u8 type)
-{
-    page_of(*settings_object).client().page_did_request_service_worker_clients(String::from_utf8_without_validation(client_id), is_get, include_uncontrolled, static_cast<Bindings::ClientType>(type), [callback = GC::Weak { callback }](auto clients) {
-        if (callback)
-            web_rust_service_worker_clients_matched(*callback, IPC::encode_for_rust(clients.is_error() ? Vector<ServiceWorkerClientSnapshot> {} : clients.release_value()).data());
-    });
-}
-
-void web_service_worker_claim(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback)
-{
-    page_of(*settings_object).client().page_did_request_service_worker_claim([callback = GC::Weak { callback }](auto claimed) {
-        if (callback)
-            web_rust_service_worker_claim_finished(*callback, !claimed.is_error() && claimed.value());
-    });
-}
-
-void web_service_worker_skip_waiting(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback)
-{
-    page_of(*settings_object).client().page_did_call_service_worker_skip_waiting([callback = GC::Weak { callback }] {
-        if (callback)
-            web_rust_service_worker_skip_waiting_finished(*callback);
-    });
-}
-
-void web_service_worker_navigate_client(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, ReadonlyBytes client_id, ReadonlyBytes url)
-{
-    auto parsed_url = URL::Parser::basic_parse(StringView { url });
-    VERIFY(parsed_url.has_value());
-    page_of(*settings_object).client().page_did_request_service_worker_client_navigation(String::from_utf8_without_validation(client_id), parsed_url.release_value(), [callback = GC::Weak { callback }](auto error, auto client) {
-        if (callback)
-            web_rust_service_worker_client_navigated(*callback, IPC::encode_for_rust(error).data(), IPC::encode_for_rust(client).data());
-    });
 }
 
 // The steps that the Hub asks a process to queue a task for run in the order the process is told of them.

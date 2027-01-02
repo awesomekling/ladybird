@@ -136,6 +136,23 @@ unsafe extern "C" {
     );
 }
 
+/// Sends a request that pages and workers both have from the environment of a page client: The one of a page also names
+/// the page. The closure gets the response, or None once the sender or the Browser is gone.
+macro_rules! request_from_page_or_worker {
+    ($client:expr, $request:ident { $($fields:tt)* }, $on_reply:expr) => {{
+        let client = $client;
+        if $crate::browser::this_thread_is_a_worker() {
+            let request = $crate::ipc_types::web_worker_client::messages::$request { $($fields)* };
+            client.request_from_browser_as_worker(request, $on_reply);
+        } else {
+            let page_id = client.id();
+            let request = $crate::ipc_types::web_content_client::messages::$request { page_id, $($fields)* };
+            client.request_from_browser(request, $on_reply);
+        }
+    }};
+}
+pub(crate) use request_from_page_or_worker;
+
 /// Ends the requests that were sent in it as it is dropped: Their callbacks are dropped without a call, and the Browser
 /// hears that the requests it did not answer yet are cancelled.
 pub(crate) struct RequestScope(NonNull<c_void>);
@@ -306,14 +323,25 @@ impl CppPageClient {
         self.request_in_scope(request, None, on_reply);
     }
 
-    /// The same for a request that ends with the scope, if there is one.
+    /// The same for the client of a worker, which does not belong to a page.
+    pub(crate) fn request_from_browser_as_worker<Request>(
+        &self,
+        request: Request,
+        on_reply: impl FnOnce(Option<Request::Response>) + 'static,
+    ) where
+        Request: AsyncMessage<Endpoint = web_worker_client::Endpoint>,
+    {
+        self.request_in_scope(request, None, on_reply);
+    }
+
+    /// Sends a request that ends with the scope, if there is one.
     fn request_in_scope<Request>(
         &self,
         request: Request,
         scope: Option<&RequestScope>,
         on_reply: impl FnOnce(Option<Request::Response>) + 'static,
     ) where
-        Request: AsyncMessage<Endpoint = web_content_client::Endpoint>,
+        Request: AsyncMessage,
     {
         let context: Box<OnReply<Request::Response>> = Box::new(Some(Box::new(on_reply)));
         let (bytes, attachments) = request.encode_message().expect("the requests of a page encode");

@@ -203,13 +203,13 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_post_broadcast_channel_message(Web::PageId page_id, Web::HTML::PostedBroadcastChannelMessage message) =|
     [RustSender] did_issue_web_lock_command(Web::PageId page_id, Web::WebLocks::LockCommand command) =|
     did_schedule_service_worker_job(Web::PageId page_id, Web::ServiceWorker::ServiceWorkerJobRequest request) => async (Web::ServiceWorker::ServiceWorkerJobResult result)
-    did_request_service_worker_registration(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL client_url) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
-    did_request_service_worker_registrations(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
+    [RustSender] did_request_service_worker_registration(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL client_url) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
+    [RustSender] did_request_service_worker_registrations(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
     did_dispatch_dom_content_loaded_for_service_worker_jobs(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
     did_set_execution_ready_flag(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
-    did_request_service_worker_ready(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL creation_url) => async (Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration)
+    [RustSender] did_request_service_worker_ready(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL creation_url) => async (Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration)
     did_post_message_to_service_worker(Web::PageId page_id, Web::ServiceWorker::ServiceWorkerClientSnapshot source, u64 service_worker_id, Web::HTML::SerializedTransferRecord message) =|
-    did_request_navigation_preload(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value) => async (Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState> state)
+    [RustSender] did_request_navigation_preload(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value) => async (Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState> state)
     did_request_cache_storage_operation(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Web::ServiceWorker::CacheStorageRequest request) => async (Web::ServiceWorker::CacheStorageResult result)
     did_release_cache_objects(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Vector<u64> cache_ids) =|
     did_request_service_worker_fetch_channel(Web::PageId page_id, Web::HTML::EnvironmentId client_id, u64 service_worker_id) => async (bool should_skip_fetch_events, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>> handle)

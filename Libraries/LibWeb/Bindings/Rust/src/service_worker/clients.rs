@@ -6,9 +6,6 @@
 
 //! Clients, https://w3c.github.io/ServiceWorker/#clients-interface
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
-
 use ak::Utf16String;
 use libjs_rust::api::{
     Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, IntegrityLevel, MarkedVec, Must, Object, Realm, Trace,
@@ -22,26 +19,10 @@ use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
+use crate::ipc_types::web_worker_client::messages::{DidRequestServiceWorkerClaim, DidRequestServiceWorkerClients};
 use crate::service_worker::client::{AnyClient, Client, ServiceWorkerClientSnapshot};
-use crate::service_worker::service_worker_container::{
-    PendingRequestRef, ServiceWorkerRequestKind, add_pending_request,
-};
+use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
 use crate::service_worker::window_client::WindowClient;
-
-unsafe extern "C" {
-    /// Asks the Hub for the service worker client with the id, or for the clients of the type.
-    fn web_service_worker_request_clients(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        client_id: ak::Span<'_, u8>,
-        is_get: bool,
-        include_uncontrolled: bool,
-        client_type: u8,
-    );
-
-    /// Asks the Hub to claim the service worker clients for the service worker of the realm's global object.
-    fn web_service_worker_claim(settings_object: *mut c_void, callback: NonNull<c_void>);
-}
 
 // https://w3c.github.io/ServiceWorker/#enumdef-clienttype
 pub(crate) use crate::ipc_types::Web_Bindings_ClientType as ClientType;
@@ -77,18 +58,20 @@ impl Clients {
         options: ClientQueryOptions,
     ) -> StoredPromise {
         let promise = StoredPromise::create(vm, self.realm);
-        let callback = add_pending_request(vm, promise, kind);
-        // SAFETY: The realm is live, and the id is lent for the call.
-        unsafe {
-            web_service_worker_request_clients(
-                settings_object_of_realm(Vm::of_this_thread(), self.realm).as_ptr(),
-                callback.as_non_null().cast(),
-                ak::Span::new(client_id.as_bytes()),
-                kind == ServiceWorkerRequestKind::ClientsGet,
-                options.include_uncontrolled,
-                options.r#type as u8,
-            );
-        }
+        let request = RequestToAnswer::new(vm, promise, kind);
+        let message = DidRequestServiceWorkerClients {
+            client_id: client_id.into(),
+            is_get: kind == ServiceWorkerRequestKind::ClientsGet,
+            include_uncontrolled: options.include_uncontrolled,
+            r#type: options.r#type,
+        };
+        let client = settings_object_of_realm(vm, self.realm).page_client();
+        client.request_from_browser_as_worker(message, move |response| {
+            if let Some((vm, request)) = request.answered() {
+                let clients = response.map(|response| response.clients);
+                service_worker_clients_matched(vm, request, clients.unwrap_or_default());
+            }
+        });
         promise
     }
 
@@ -155,17 +138,16 @@ impl Clients {
 
         // 2. Let promise be a new promise.
         let promise = StoredPromise::create(vm, self.realm);
-        let callback = add_pending_request(vm, promise, ServiceWorkerRequestKind::ClientsClaim);
+        let request = RequestToAnswer::new(vm, promise, ServiceWorkerRequestKind::ClientsClaim);
 
         // 3. Run the following substeps in parallel:
         // NB: The Hub runs the substeps, and service_worker_claim_finished() resolves the promise.
-        // SAFETY: The realm is live.
-        unsafe {
-            web_service_worker_claim(
-                settings_object_of_realm(vm, self.realm).as_ptr(),
-                callback.as_non_null().cast(),
-            );
-        }
+        let client = settings_object_of_realm(vm, self.realm).page_client();
+        client.request_from_browser_as_worker(DidRequestServiceWorkerClaim {}, move |response| {
+            if let Some((vm, request)) = request.answered() {
+                service_worker_claim_finished(vm, request, response.is_some_and(|response| response.succeeded));
+            }
+        });
 
         // 4. Return promise.
         Ok(promise.load(cx))
@@ -185,7 +167,7 @@ impl EmbedderValue for ClaimAnswer {
     const CLASS: &'static EmbedderClass<Self> = &CLAIM_ANSWER_CLASS;
 }
 
-pub(crate) fn service_worker_claim_finished(vm: &Vm, request: PendingRequestRef, succeeded: bool) {
+fn service_worker_claim_finished(vm: &Vm, request: PendingRequestRef, succeeded: bool) {
     let answer = CLAIM_ANSWER_CLASS.allocate(vm, |_| ClaimAnswer {
         promise: request.promise,
         succeeded,
@@ -247,11 +229,7 @@ fn wrap_client(cx: &BrandedCallContext<'_>, client: AnyClient) -> Gc<Object> {
     }
 }
 
-pub(crate) fn service_worker_clients_matched(
-    vm: &Vm,
-    request: PendingRequestRef,
-    clients: Vec<ServiceWorkerClientSnapshot>,
-) {
+fn service_worker_clients_matched(vm: &Vm, request: PendingRequestRef, clients: Vec<ServiceWorkerClientSnapshot>) {
     let is_get = request.kind() == ServiceWorkerRequestKind::ClientsGet;
     let promise = request.promise;
     let matched = MATCHED_CLIENTS_CLASS.allocate(vm, |_| MatchedClients {

@@ -6,11 +6,9 @@
 
 //! WindowClient, https://w3c.github.io/ServiceWorker/#windowclient
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
-
+use libipc_rust::url::Url as WireUrl;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Realm, Trace, Value, Vm};
-use liburl_rust::url::{ExcludeFragment, Url};
+use liburl_rust::url::Url;
 
 use crate::bindings::conversions::{FrozenArray, UsvString, WorldArrays};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
@@ -22,20 +20,12 @@ use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::document::DocumentVisibilityState;
+use crate::ipc_types::web_worker_client::messages::DidRequestServiceWorkerClientNavigation;
 use crate::service_worker::ServiceWorkerJobError;
 use crate::service_worker::client::{Client, ServiceWorkerClientSnapshot};
 use crate::service_worker::service_worker_container::{
-    PendingRequestRef, ServiceWorkerRequestKind, add_pending_request, parse_with_base, service_worker_client,
+    PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind, parse_with_base, service_worker_client,
 };
-
-unsafe extern "C" {
-    fn web_service_worker_navigate_client(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        client_id: ak::Span<'_, u8>,
-        url: ak::Span<'_, u8>,
-    );
-}
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#matches-about:blank
 fn matches_about_blank(url: &Url) -> bool {
@@ -158,21 +148,24 @@ impl WindowClient {
         // 5. Let serviceWorkerEventLoop be the current global object's event loop.
         // 6. Let promise be a new promise.
         let promise = StoredPromise::create(vm, realm);
-        let callback = add_pending_request(vm, promise, ServiceWorkerRequestKind::ClientNavigate);
+        let request = RequestToAnswer::new(vm, promise, ServiceWorkerRequestKind::ClientNavigate);
 
         // 7. Queue a task to run the following steps on this's associated service worker client's responsible event
         //    loop using the user interaction task source:
         // NB: The client's process runs the steps, and service_worker_client_navigated() settles the promise.
-        let client_id = self.client.id_string();
-        // SAFETY: The realm is live, and the strings are lent for the call.
-        unsafe {
-            web_service_worker_navigate_client(
-                settings_object_of_realm(Vm::of_this_thread(), realm).as_ptr(),
-                callback.as_non_null().cast(),
-                ak::Span::new(client_id.as_bytes()),
-                ak::Span::new(url.serialize(ExcludeFragment::No).as_bytes()),
-            );
-        }
+        let message = DidRequestServiceWorkerClientNavigation {
+            client_id: self.client.id_string().into(),
+            url: WireUrl::from_serialization(url.as_str()),
+        };
+        let client = settings_object_of_realm(vm, realm).page_client();
+        client.request_from_browser_as_worker(message, move |response| {
+            if let Some((vm, request)) = request.answered() {
+                let outcome = response.map_or(Err(ServiceWorkerJobError::TypeError), |response| {
+                    response.error.map_or(Ok(response.client), Err)
+                });
+                service_worker_client_navigated(vm, request, outcome);
+            }
+        });
 
         // 8. Return promise.
         Ok(promise.load(cx))
@@ -180,7 +173,7 @@ impl WindowClient {
 }
 
 /// The window client that was navigated, if the service worker may know it.
-pub(crate) type ClientNavigationOutcome = Result<Option<ServiceWorkerClientSnapshot>, ServiceWorkerJobError>;
+type ClientNavigationOutcome = Result<Option<ServiceWorkerClientSnapshot>, ServiceWorkerJobError>;
 
 #[derive(Trace)]
 struct ClientNavigationResult {
@@ -196,7 +189,7 @@ impl EmbedderValue for ClientNavigationResult {
     const CLASS: &'static EmbedderClass<Self> = &CLIENT_NAVIGATION_RESULT_CLASS;
 }
 
-pub(crate) fn service_worker_client_navigated(vm: &Vm, request: PendingRequestRef, outcome: ClientNavigationOutcome) {
+fn service_worker_client_navigated(vm: &Vm, request: PendingRequestRef, outcome: ClientNavigationOutcome) {
     let result = CLIENT_NAVIGATION_RESULT_CLASS.allocate(vm, |_| ClientNavigationResult {
         promise: request.promise,
         outcome,
