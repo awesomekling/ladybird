@@ -13,6 +13,7 @@ use ak::ZoneVec;
 use super::Codegen;
 use super::Register;
 use super::RegisterList;
+use super::lowering_info::LoweringInfo;
 use super::lowering_info::lowering_info;
 use super::register_of;
 use crate::CompileFailure;
@@ -336,8 +337,8 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
 
     /// Whether the code of `node` uses the saves area (see `LoweringInfo::uses_saves_area`), or publishes frames,
     /// which uses it too.
-    pub(super) fn uses_saves_area(&self, node: NodeId) -> bool {
-        lowering_info(self.graph.node(node)).uses_saves_area || self.publishes_frames(node)
+    pub(super) fn uses_saves_area(&self, node: NodeId, info: &LoweringInfo) -> bool {
+        info.uses_saves_area || self.publishes_frames(node)
     }
 
     /// A `SlowPathOutput` node: output `index` of the `CallSlowPath` node
