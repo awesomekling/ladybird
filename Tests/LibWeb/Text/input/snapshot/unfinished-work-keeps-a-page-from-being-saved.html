@@ -73,6 +73,11 @@
                 await transition.finished;
             };
         },
+        "a listener for changes of cookies": () => {
+            const listener = () => {};
+            cookieStore.addEventListener("change", listener);
+            return () => cookieStore.removeEventListener("change", listener);
+        },
         "a rejected promise that script can still handle": async () => {
             const isReported = eventOnce("unhandledrejection");
             const promise = Promise.reject();

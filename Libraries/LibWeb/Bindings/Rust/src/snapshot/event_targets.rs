@@ -127,8 +127,15 @@ impl SavedCell for SavedEventTarget {
         cell.cast()
     }
 
-    fn refuse_what_files_lack(cell: NonNull<c_void>, _: &PageWriter<'_>, writer: &mut Writer<'_>) {
-        event_target_at(cell).refuse_what_files_with_listeners_lack(writer);
+    fn refuse_what_files_lack(cell: NonNull<c_void>, page: &PageWriter<'_>, writer: &mut Writer<'_>) {
+        let event_target = event_target_at(cell);
+        event_target.refuse_what_files_with_listeners_lack(writer);
+        // NB: Nothing tells a page that is not there of the cookies that change meanwhile.
+        if matches!(Origin::of(&event_target, page), Origin::ObjectOfWindow("cookieStore"))
+            && event_target.has_event_listener("change")
+        {
+            writer.refuse("a listener for changes of cookies");
+        }
     }
 
     fn of(cell: NonNull<c_void>, page: &PageWriter<'_>) -> Self {
