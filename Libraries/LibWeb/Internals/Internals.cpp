@@ -1183,12 +1183,6 @@ FlatPtr web_internals_decoded_image_frame_size(GC::Cell& image)
 {
     return Utf16String::from_utf8(decoded_image_frame_size(as<DOM::Element>(image))).into_raw();
 }
-
-void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSteps steps)
-{
-    if (auto value = JsonValue::from_string(Utf16String::from_raw(text).to_utf8()); !value.is_error())
-        WebDriver::lend_json_nodes(value.value(), context, steps);
-}
 }
 
 }
