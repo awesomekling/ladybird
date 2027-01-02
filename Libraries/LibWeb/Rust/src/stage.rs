@@ -603,7 +603,6 @@ ffi_entry!(crate::html::parser::MainThreadFfiEntry);
 ffi_entry!(crate::html::navigable::MainThreadFfiEntry);
 ffi_entry!(crate::html::select_rendering::MainThreadFfiEntry);
 ffi_entry!(crate::html::unloading_check::MainThreadFfiEntry);
-ffi_entry!(crate::dom::qualified_name::MainThreadFfiEntry);
 ffi_entry!(crate::dom::element_core::MainThreadFfiEntry);
 ffi_entry!(crate::dom::attr::MainThreadFfiEntry);
 ffi_entry!(crate::dom::node_objects::MainThreadFfiEntry);

@@ -1616,7 +1616,7 @@ impl ElementCore {
     pub(super) unsafe fn release(&self, main_thread: &mut MainThread<'_>) {
         // SAFETY: Guaranteed by the caller.
         unsafe {
-            self.qualified_name.release_leaving_null(main_thread);
+            qualified_name::release(main_thread, self.qualified_name.take());
             self.data.destroy(main_thread);
             drop(self.lang_value.replace(None));
             self.installed_style.clear();

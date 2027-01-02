@@ -8,9 +8,8 @@
 //! https://dom.spec.whatwg.org/#concept-element-qualified-name
 //!
 //! Names that are equal in every part share one [`QualifiedNameImpl`], so a name is told apart from another by its
-//! address. The parts count the references to them, which C++'s DOM::QualifiedName takes and drops inline, and the last
-//! one to go frees them through [`rust_dom_qualified_name_free`], whichever side drops it. Only the main thread makes,
-//! counts and frees names.
+//! address. The parts count the references to them, and the last one to go frees them, see [`release`]. Only the main
+//! thread makes, counts and frees names.
 
 use core::cell::UnsafeCell;
 use core::mem::offset_of;
@@ -31,12 +30,9 @@ use libwebcommon_rust::infra::character_types::is_ascii_whitespace;
 
 super::trace::fields_without_cells!(QualifiedNameField);
 
-crate::stage::main_thread_ffi_entries!(without_host);
-
-/// The interned parts of a qualified name, which C++ reads as DOM::QualifiedName::Impl. Rust makes, interns and frees
-/// them, and C++ only counts the references to them, and fills in the uppercased name as it first asks for it.
+/// The interned parts of a qualified name, which C++ reads as DOM::QualifiedName::Impl.
 ///
-/// NB: QualifiedName.cpp asserts the same layout.
+/// NB: QualifiedName.h asserts the same layout.
 #[repr(C)]
 pub struct QualifiedNameImpl {
     reference_count: UnsafeCell<u32>,
@@ -189,8 +185,7 @@ impl QualifiedNameImpl {
         &self.as_string
     }
 
-    /// The qualified name, ASCII uppercased, which the parts keep once it is first asked for, as
-    /// DOM::QualifiedName::ascii_uppercased_as_string() does.
+    /// The qualified name, ASCII uppercased, which the parts keep once it is first asked for.
     pub(super) fn ascii_uppercased_as_string(&self) -> ak::Utf16FlyString {
         if let Some(uppercased) = self.ascii_uppercased_as_string.get() {
             return uppercased.to_fly_string();
@@ -463,37 +458,6 @@ unsafe fn free(main_thread: &mut MainThread<'_>, parts: NonNull<QualifiedNameImp
     drop(unsafe { Box::from_raw(parts.as_ptr()) });
 }
 
-/// The parts of the name whose local name, prefix and namespace are the strings whose raw words are `local_name`,
-/// `prefix` and `namespace` (0 for null), with a reference of the caller's own to them, for DOM::QualifiedName.
-///
-/// # Safety
-///
-/// The strings must be live interned strings, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_qualified_name_ensure(
-    local_name: usize,
-    prefix: usize,
-    namespace: usize,
-) -> NonNull<QualifiedNameImpl> {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: Guaranteed by the caller.
-    unsafe { ensure(&mut main_thread, local_name, prefix, namespace) }
-}
-
-/// Frees the parts of a name, for DOM::QualifiedName as it drops the last reference to them.
-///
-/// # Safety
-///
-/// No one may hold a reference to the parts, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_qualified_name_free(parts: NonNull<QualifiedNameImpl>) {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: Guaranteed by the caller.
-    unsafe { free(&mut main_thread, parts) }
-}
-
 /// https://dom.spec.whatwg.org/#valid-namespace-prefix
 pub fn is_valid_namespace_prefix(prefix: Utf16StringUnits<'_>) -> bool {
     // A string is a valid namespace prefix if its length is at least 1 and it does not contain ASCII whitespace, U+0000
@@ -747,7 +711,7 @@ pub(crate) unsafe fn validate_and_extract(
 }
 
 /// A field that holds a qualified name, laid out as C++'s DOM::QualifiedName, which is what C++ sees it as: a reference
-/// to the name's interned parts, which C++ takes and drops as it constructs, assigns and destroys the field.
+/// to the name's interned parts.
 #[repr(transparent)]
 pub struct QualifiedNameField(UnsafeCell<NonNull<QualifiedNameImpl>>);
 
@@ -768,22 +732,6 @@ impl QualifiedNameField {
     pub(super) unsafe fn take(&self) -> NonNull<QualifiedNameImpl> {
         // SAFETY: Guaranteed by the caller.
         unsafe { *self.0.get() }
-    }
-
-    /// Drops the field's reference to the parts it names, as the object that holds the field is destroyed, and leaves
-    /// the field null, which is what C++'s destructor of DOM::QualifiedName takes as a name that holds no reference.
-    ///
-    /// # Safety
-    ///
-    /// Nothing but that destructor may read the field after this.
-    #[inline(always)]
-    pub(super) unsafe fn release_leaving_null(&self, main_thread: &mut MainThread<'_>) {
-        // SAFETY: Guaranteed by the caller. The field holds a reference to the parts, which passes to the release. The
-        //         null that replaces it is written as a raw pointer, and never read as the field's type.
-        unsafe {
-            let parts = core::ptr::replace(self.0.get().cast::<*const QualifiedNameImpl>(), core::ptr::null());
-            release(main_thread, NonNull::new_unchecked(parts.cast_mut()));
-        }
     }
 
     /// Gives the name the prefix `prefix`.
@@ -809,7 +757,7 @@ impl QualifiedNameField {
 
     #[inline(always)]
     pub fn parts(&self) -> &QualifiedNameImpl {
-        // SAFETY: C++ does not write the field while Rust borrows it, and the parts it names live as long as it does.
+        // SAFETY: Nothing writes the field while it is borrowed, and the parts it names live as long as it does.
         unsafe { (*self.0.get()).as_ref() }
     }
 
@@ -843,7 +791,7 @@ impl QualifiedNameField {
     /// The word that names the name, which is the same for every field holding a name equal in every part.
     #[inline(always)]
     pub fn identity(&self) -> usize {
-        // SAFETY: C++ does not write the field while Rust borrows it.
+        // SAFETY: Nothing writes the field while it is borrowed.
         unsafe { (*self.0.get()).as_ptr() as usize }
     }
 }

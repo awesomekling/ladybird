@@ -8,45 +8,20 @@
 
 #pragma once
 
+#include <AK/Noncopyable.h>
 #include <AK/Optional.h>
-#include <AK/StdLibExtras.h>
 #include <AK/Utf16FlyString.h>
-#include <LibWeb/Export.h>
 
 namespace Web::DOM {
 
-class WEB_API QualifiedName {
+// The name of an element or an attribute, which only libweb_rust makes, interns and frees, and whose layout it defines,
+// see Rust/src/dom/qualified_name.rs. C++ only reads it.
+class QualifiedName {
+    AK_MAKE_NONCOPYABLE(QualifiedName);
+    AK_MAKE_NONMOVABLE(QualifiedName);
+
 public:
-    QualifiedName(Utf16FlyString const& local_name, Optional<Utf16FlyString> const& prefix, Optional<Utf16FlyString> const& namespace_);
-
-    QualifiedName(QualifiedName const& other)
-        : m_impl(other.m_impl)
-    {
-        ++m_impl->reference_count;
-    }
-
-    QualifiedName(QualifiedName&& other)
-        : m_impl(exchange(other.m_impl, nullptr))
-    {
-    }
-
-    QualifiedName& operator=(QualifiedName const& other)
-    {
-        if (this != &other) {
-            ++other.m_impl->reference_count;
-            release(exchange(m_impl, other.m_impl));
-        }
-        return *this;
-    }
-
-    QualifiedName& operator=(QualifiedName&& other)
-    {
-        if (this != &other)
-            release(exchange(m_impl, exchange(other.m_impl, nullptr)));
-        return *this;
-    }
-
-    ~QualifiedName() { release(m_impl); }
+    QualifiedName() = delete;
 
     Utf16FlyString const& local_name() const { return m_impl->local_name; }
     Optional<Utf16FlyString> const& prefix() const { return m_impl->prefix; }
@@ -56,9 +31,7 @@ public:
 
     Utf16FlyString const& as_string() const { return m_impl->as_string; }
 
-    // The interned parts of a name, which libweb_rust allocates, interns and frees, and whose layout it defines (see
-    // Rust/src/dom/qualified_name.rs). C++ never constructs or destroys one: it only counts its references, and frees
-    // it through Rust as it drops the last of them.
+private:
     struct Impl {
         Impl() = delete;
         ~Impl() = delete;
@@ -74,38 +47,19 @@ public:
         Optional<Utf16FlyString> prefix;
         Optional<Utf16FlyString> namespace_;
         Utf16FlyString as_string;
-        mutable Optional<Utf16FlyString> ascii_uppercased_as_string;
+        Optional<Utf16FlyString> ascii_uppercased_as_string;
     };
 
-    // Names that are equal in every part share their Impl, so this tells them apart in one comparison.
-    // A name whose parts are these, which libweb_rust holds a reference to (see Rust/src/dom/qualified_name.rs).
-    explicit QualifiedName(Impl& impl)
-        : m_impl(&impl)
-    {
-        ++impl.reference_count;
-    }
+    static_assert(sizeof(Impl) == 56 && alignof(Impl) == 8);
+    static_assert(offsetof(Impl, local_name) == 8);
+    static_assert(offsetof(Impl, lowercased_local_name) == 16);
+    static_assert(offsetof(Impl, prefix) == 24);
+    static_assert(offsetof(Impl, namespace_) == 32);
+    static_assert(offsetof(Impl, as_string) == 40);
 
-    Impl const* identity() const { return m_impl; }
-
-private:
-    static void release(Impl*);
-
-    Impl* m_impl { nullptr };
+    Impl const* m_impl;
 };
 
-// The interning of qualified names, which libweb_rust does (see Rust/src/dom/qualified_name.rs).
-extern "C" {
-// The parts of the name whose local name, prefix and namespace are the strings whose raw words are local_name, prefix
-// and namespace_ (0 for null), with a reference of the caller's own to them.
-QualifiedName::Impl* rust_dom_qualified_name_ensure(size_t local_name, size_t prefix, size_t namespace_);
-// Frees the parts of a name, which no one holds a reference to any longer.
-void rust_dom_qualified_name_free(QualifiedName::Impl*);
-}
-
-inline void QualifiedName::release(Impl* impl)
-{
-    if (impl && --impl->reference_count == 0)
-        rust_dom_qualified_name_free(impl);
-}
+static_assert(sizeof(QualifiedName) == sizeof(void*));
 
 }

@@ -28,7 +28,6 @@ set(SOURCES
     DOM/EventTarget.cpp
     DOM/Node.cpp
     DOM/NodeObjects.cpp
-    DOM/QualifiedName.cpp
     DOM/RootedNodeList.cpp
     DOMURL/DOMURL.cpp
     Dump.cpp
