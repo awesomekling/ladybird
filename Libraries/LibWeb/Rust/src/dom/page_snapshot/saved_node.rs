@@ -28,6 +28,7 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::*;
 use crate::dom::node_objects;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_dialog::SavedDialog;
 use crate::dom::page_snapshot::saved_form_controls::{SavedFormControl, refuse_class_state_that_files_lack};
 use crate::dom::page_snapshot::saved_inline_style::SavedInlineStyle;
 use crate::dom::page_snapshot::saved_link_element::SavedLinkElement;
@@ -36,6 +37,8 @@ use crate::dom::page_snapshot::saved_scrolling::SavedScrollPosition;
 use crate::dom::page_snapshot::saved_style_element::SavedStyleSheet;
 use crate::dom::prefix::*;
 use crate::dom::rare_extras::rare_extras;
+use crate::html::details::DetailsCore;
+use crate::html::dialog::DialogCore;
 use crate::html::form::{FormCore, token_list_of_form_or_output_if_any};
 use crate::html::gauges::{MeterCore, ProgressCore, has_fill_of_earlier_range};
 use crate::html::html_input_element::InputPayload;
@@ -78,6 +81,8 @@ pub enum NodeToMake {
 pub struct SavedElement {
     #[snapshot("attributes")]
     pub attributes: Vec<SavedAttribute>,
+    #[snapshot("dialog")]
+    pub dialog: Option<SavedDialog>,
     #[snapshot("form control")]
     pub form_control: Option<SavedFormControl>,
     #[snapshot("inline style")]
@@ -112,6 +117,8 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLDListElement,
     NodeClassId::HTMLDataElement,
     NodeClassId::HTMLDataListElement,
+    NodeClassId::HTMLDetailsElement,
+    NodeClassId::HTMLDialogElement,
     NodeClassId::HTMLDivElement,
     NodeClassId::HTMLFieldSetElement,
     NodeClassId::HTMLFontElement,
@@ -143,6 +150,7 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLSelectedContentElement,
     NodeClassId::HTMLSpanElement,
     NodeClassId::HTMLStyleElement,
+    NodeClassId::HTMLSummaryElement,
     NodeClassId::HTMLTableCaptionElement,
     NodeClassId::HTMLTableCellElement,
     NodeClassId::HTMLTableColElement,
@@ -190,6 +198,8 @@ pub(super) unsafe fn refuse_elements_that_files_lack(element: NodeRef, writer: &
         match class {
             NodeClassId::HTMLAnchorElement => element.payload::<AnchorCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLAreaElement => element.payload::<AreaCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLDetailsElement => element.payload::<DetailsCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLDialogElement => element.payload::<DialogCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLFormElement => element.payload::<FormCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLInputElement => element.payload::<InputPayload>().refuse_what_files_lack(writer),
             NodeClassId::HTMLLinkElement => element.payload::<LinkCore>().refuse_what_files_lack(writer),
@@ -375,6 +385,7 @@ impl SavedElement {
         });
         Some(Self {
             attributes: attributes.collect(),
+            dialog: SavedDialog::of(element),
             form_control: SavedFormControl::of(&main_thread, element),
             inline_style: SavedInlineStyle::of(&mut main_thread, element),
             style_attribute_awaits_check: core

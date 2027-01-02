@@ -27,8 +27,7 @@ use core::cell::Cell;
 use core::cell::UnsafeCell;
 
 use libgc_api::Trace;
-use libsnapshot_rust::field::AtRest;
-use libsnapshot_rust::{Snapshot, SnapshotInParts};
+use libsnapshot_rust::{Refusal, Snapshot, SnapshotInParts, Writer};
 
 use crate::dom::bindings::event_target_is_window;
 use crate::dom::dispatch::{CANCEL, EVENT_INIT_CANCELABLE, fire_an_event};
@@ -37,6 +36,8 @@ use crate::dom::event_target::EventTargetCell;
 use crate::dom::event_target::EventTargetRef;
 use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::reference_to_node::ReferenceToNode;
+use crate::dom::page_snapshot::saved_dialog::is_dialog;
 use crate::dom::rooted_nodes::with_rooted_node_list;
 use crate::dom::trace::{InterfaceObjectMember, InterfaceObjectRef};
 use crate::html::dialog;
@@ -108,6 +109,9 @@ struct CloseWatcher {
 /// What the file of a page has of its close watcher manager.
 #[derive(Snapshot)]
 pub struct SavedCloseWatcherManager {
+    /// The dialogs that the close watchers are of.
+    #[snapshot("groups")]
+    groups: Vec<Vec<ReferenceToNode>>,
     #[snapshot("allowed number of groups")]
     allowed_number_of_groups: u32,
     #[snapshot("next user interaction allows a new group")]
@@ -118,7 +122,7 @@ pub struct SavedCloseWatcherManager {
 #[derive(SnapshotInParts)]
 pub struct CloseWatcherManager {
     /// https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-manager-groups
-    #[snapshot(refused = "a close watcher")]
+    #[snapshot(in_parts)]
     groups: CloseWatcherGroups,
     /// https://html.spec.whatwg.org/multipage/interaction.html#allowed-number-of-groups
     #[snapshot(in_part = SavedCloseWatcherManager::allowed_number_of_groups)]
@@ -133,10 +137,17 @@ pub struct CloseWatcherManager {
 
 struct CloseWatcherGroups(UnsafeCell<Vec<Vec<CloseWatcher>>>);
 
-impl AtRest for CloseWatcherGroups {
-    fn is_at_rest(&self) -> bool {
+impl SnapshotInParts for CloseWatcherGroups {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
         // SAFETY: Nothing changes the groups meanwhile.
-        unsafe { (*self.0.get()).is_empty() }
+        for close_watcher in unsafe { &*self.0.get() }.iter().flatten() {
+            if !matches!(close_watcher.action, CloseWatcherAction::Dialog(_)) {
+                writer.refuse("a close watcher of a popover or of script");
+            }
+            if close_watcher.is_running_cancel_action.get() {
+                writer.refuse_for_now("a close watcher that is asked to close");
+            }
+        }
     }
 }
 
@@ -156,16 +167,47 @@ impl Default for CloseWatcherManager {
 
 impl CloseWatcherManager {
     pub fn saved(&self) -> SavedCloseWatcherManager {
+        let dialog_of = |close_watcher: &CloseWatcher| match close_watcher.action.hold() {
+            HeldAction::Dialog(dialog) => Some(ReferenceToNode(dialog)),
+            HeldAction::Popover(_) | HeldAction::Script(_) => None,
+        };
+        let groups = self.groups().iter();
         SavedCloseWatcherManager {
+            groups: groups
+                .map(|group| group.iter().filter_map(dialog_of).collect())
+                .collect(),
             allowed_number_of_groups: self.allowed_number_of_groups.get(),
             next_user_interaction_allows_a_new_group: self.next_user_interaction_allows_a_new_group.get(),
         }
     }
 
-    pub fn restore(&self, saved: &SavedCloseWatcherManager) {
+    pub fn restore(&self, saved: SavedCloseWatcherManager) -> Result<(), Refusal> {
+        if !saved.groups.iter().flatten().all(is_dialog) {
+            return Err(Refusal::damaged("a close watcher of something that is no dialog"));
+        }
+        let close_watcher_of = |ReferenceToNode(dialog): ReferenceToNode| {
+            let action = CloseWatcherAction::Dialog(NodeMember::null());
+            if let CloseWatcherAction::Dialog(member) = &action {
+                member.set(Some(dialog.pointer()));
+            }
+            CloseWatcher {
+                id: self.next_id(),
+                action,
+                is_running_cancel_action: Cell::new(false),
+            }
+        };
+        let groups = saved.groups.into_iter();
+        *self.groups_mut() = groups
+            .map(|group| group.into_iter().map(close_watcher_of).collect())
+            .collect();
         self.allowed_number_of_groups.set(saved.allowed_number_of_groups);
         self.next_user_interaction_allows_a_new_group
             .set(saved.next_user_interaction_allows_a_new_group);
+        Ok(())
+    }
+
+    fn next_id(&self) -> CloseWatcherId {
+        CloseWatcherId(self.next_id.replace(self.next_id.get() + 1))
     }
 
     /// https://html.spec.whatwg.org/multipage/interaction.html#notify-the-close-watcher-manager-about-user-activation
@@ -324,8 +366,7 @@ fn establish_a_close_watcher(
     //    get enabled state: getEnabledState
     // 3. Let manager be window's close watcher manager.
     let manager = manager_of(main_thread, window);
-    let id = CloseWatcherId(manager.next_id.get());
-    manager.next_id.set(id.0 + 1);
+    let id = manager.next_id();
     let close_watcher = CloseWatcher {
         id,
         action,

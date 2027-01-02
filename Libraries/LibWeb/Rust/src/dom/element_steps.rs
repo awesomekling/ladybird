@@ -644,7 +644,9 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
         ElementSteps::NONE
             .with_payload(&details::PAYLOAD)
             .with_insertion_steps(details::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::Instead(
+                details::make_internal_shadow_tree_if_needed,
+            ))
             .with_attribute_change_steps(details::attribute_change_steps)
             .with_children_changed_steps(details::children_changed_steps),
     ),
@@ -653,7 +655,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
         ElementSteps::NONE
             .with_payload(&dialog::PAYLOAD)
             .with_insertion_steps(dialog::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::Nothing)
             .with_removing_steps(dialog::removing_steps)
             .with_attribute_change_steps(dialog::attribute_change_steps)
             .ignoring_id_and_class(),

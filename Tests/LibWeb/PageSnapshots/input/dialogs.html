@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Dialogs and disclosure</title>
+    </head>
+    <body>
+        <button id="hadFocusBefore">had the focus before the dialog</button>
+        <dialog id="dialog"><input id="field" autofocus /></dialog>
+        <dialog id="shut">shut</dialog>
+        <dialog id="closedByClick" closedby="any">closed by a click beside it</dialog>
+        <details id="one" name="group">
+            <summary>one</summary>
+            first
+        </details>
+        <details id="two" name="group">
+            <summary>two</summary>
+            second
+        </details>
+        <script>
+            // A dialog that is open comes back open, and closes as before.
+            const heard = [];
+            for (const type of ["close", "cancel", "toggle", "beforetoggle"])
+                for (const element of [dialog, shut, closedByClick, one, two])
+                    element.addEventListener(type, ({ newState }) => heard.push([element.id, type, newState ?? null]));
+            function beforeSave() {
+                shut.show();
+                shut.close("closed before");
+                dialog.returnValue = "from before";
+                closedByClick.show();
+                hadFocusBefore.focus();
+                dialog.show();
+                one.open = true;
+            }
+            function isReadyFor(step) {
+                if (step === "save") return heard.filter(([, type]) => type !== "beforetoggle").length >= 4;
+                return (
+                    step !== "later" ||
+                    (heard.filter(([, type]) => type === "close").length === 2 && heard.some(([id]) => id === "two"))
+                );
+            }
+            function afterLoad() {
+                heard.length = 0;
+                const found = {
+                    dialog: [dialog.open, dialog.returnValue, dialog.matches(":open"), dialog.matches(":modal")],
+                    shut: [shut.open, shut.returnValue],
+                    focused: document.activeElement.id,
+                    details: [one.open, two.open],
+                };
+                dialog.close();
+                found.focusedOnceClosed = document.activeElement.id;
+                internals.click(innerWidth - 5, innerHeight - 5);
+                two.open = true;
+                return found;
+            }
+            function later() {
+                return {
+                    heard,
+                    open: [dialog.open, closedByClick.open, one.open, two.open],
+                    returnValue: dialog.returnValue,
+                };
+            }
+        </script>
+    </body>
+</html>

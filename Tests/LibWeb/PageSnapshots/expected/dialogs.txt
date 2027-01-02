@@ -1,0 +1,8 @@
+afterLoad, dialog: [true,"from before",true,false]
+afterLoad, shut: [false,"closed before"]
+afterLoad, focused: "field"
+afterLoad, details: [true,false]
+afterLoad, focusedOnceClosed: "hadFocusBefore"
+later, heard: [["dialog","beforetoggle","closed"],["closedByClick","cancel",null],["closedByClick","beforetoggle","closed"],["dialog","toggle","closed"],["dialog","close",null],["closedByClick","toggle","closed"],["closedByClick","close",null],["two","toggle","open"],["one","toggle","closed"]]
+later, open: [false,false,false,true]
+later, returnValue: "from before"

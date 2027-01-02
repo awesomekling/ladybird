@@ -17,6 +17,7 @@ use crate::dom::pseudo_element::set_associated_shadow_host_pseudo_element;
 use crate::dom::shadow_root::create_user_agent_shadow_root;
 
 use libgc_api::Trace;
+use libsnapshot_rust::SnapshotInParts;
 
 use crate::css::style::dom_inputs::record_element_state_changed;
 use crate::css::style::input_types::StateFact;
@@ -50,16 +51,19 @@ use crate::stage::MayRunScript;
 const OPEN: BorrowedString<'static> = BorrowedString::constant("open");
 
 /// The state of a details element.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct DetailsCore {
     /// The slot of the internal shadow tree that takes the first summary element child of the element, from the first
     /// time the element is inserted.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     summary_slot: NodeMember,
     /// The slot of the internal shadow tree that takes the other children of the element.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     descendants_slot: NodeMember,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#details-toggle-task-tracker
     #[gc(untraced = "a task id and a flag hold no cells")]
+    #[snapshot(in_parts)]
     toggle_task_tracker: ToggleTaskTracker,
 }
 
@@ -260,7 +264,12 @@ pub(crate) fn insertion_steps(main_thread: &mut MayRunScript<'_>, inserted_node:
     // 1. Ensure details exclusivity by closing the given element if needed given insertedNode.
     ensure_details_exclusivity_by_closing_the_given_element_if_needed(main_thread, inserted_node);
 
-    // https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements
+    make_internal_shadow_tree_if_needed(main_thread, inserted_node);
+}
+
+/// Makes the internal shadow tree of a details element that is connected, and assigns its slots.
+/// https://html.spec.whatwg.org/multipage/rendering.html#the-details-and-summary-elements
+pub(crate) fn make_internal_shadow_tree_if_needed(main_thread: &mut MayRunScript<'_>, inserted_node: NodeRef) {
     // The details element is expected to have an internal shadow tree with three child elements:
     // OPTIMIZATION: Only a connected element is rendered, so the tree is made as the element connects, which runs these
     //               steps again. An element in the contents of a template, or in a fragment it never left, has none.

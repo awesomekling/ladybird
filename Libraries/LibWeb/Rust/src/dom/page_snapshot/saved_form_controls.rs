@@ -18,6 +18,10 @@ use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::page_snapshot::reference_to_node::ReferenceToNode;
+use crate::dom::page_snapshot::saved_dialog::DialogFlags;
+use crate::html::attr_associated::{
+    ReflectedElementAttribute, ReflectedTarget, explicitly_set_attr_element, set_explicitly_set_attr_element,
+};
 use crate::html::constraint_validation::{custom_validity_error_message, set_custom_validity_error_message};
 use crate::html::date_time_fields::{self, FieldKind};
 use crate::html::form;
@@ -44,6 +48,12 @@ pub struct SavedFormControl {
     pub(crate) form_owner_given_by_parser: Option<Option<ReferenceToNode>>,
     #[snapshot("custom validity error message")]
     pub(crate) custom_validity_error_message: Option<Utf16String>,
+    /// Of a button, where script has set it to an element.
+    #[snapshot("popoverTargetElement")]
+    pub(crate) popover_target_element: Option<ReferenceToNode>,
+    /// Of a button, where script has set it to an element.
+    #[snapshot("commandForElement")]
+    pub(crate) command_for_element: Option<ReferenceToNode>,
     #[snapshot("default value override of an output element")]
     pub(crate) default_value_override_of_output: Option<Utf16String>,
     /// Oldest first.
@@ -262,6 +272,7 @@ pub(super) fn refuse_class_state_that_files_lack(element: NodeRef, writer: &mut 
         // NB: This is the state of the type attribute.
         NodeClassId::HTMLButtonElement => {}
         NodeClassId::HTMLDataListElement => refuse_flags_that_files_lack::<DataListFlags>(class_state, writer),
+        NodeClassId::HTMLDialogElement => refuse_flags_that_files_lack::<DialogFlags>(class_state, writer),
         NodeClassId::HTMLFormElement => refuse_flags_that_files_lack::<FormFlags>(class_state, writer),
         // NB: So is this.
         NodeClassId::HTMLInputElement if class_state == INPUT_TYPE_STATE_IMAGE_BUTTON => {
@@ -287,10 +298,14 @@ impl SavedFormControl {
             return None;
         }
         let is = |other: NodeClassId| class == other;
+        let set_by_script =
+            |attribute| explicitly_set_attr_element(element, ReflectedTarget::Element, attribute).map(ReferenceToNode);
         let past_names = is_form.then(|| form::past_names(element)).into_iter().flatten();
         Some(Self {
             form_owner_given_by_parser: form_owner_given_by_parser(element).map(|form| form.map(ReferenceToNode)),
             custom_validity_error_message: custom_validity_error_message(element),
+            popover_target_element: set_by_script(ReflectedElementAttribute::PopoverTarget),
+            command_for_element: set_by_script(ReflectedElementAttribute::CommandFor),
             default_value_override_of_output: is(NodeClassId::HTMLOutputElement)
                 .then(|| output::default_value_override(element))
                 .flatten(),
@@ -329,6 +344,15 @@ impl SavedFormControl {
         }
         if let Some(message) = &self.custom_validity_error_message {
             set_custom_validity_error_message(main_thread, element, message.clone());
+        }
+        for (attribute, target) in [
+            (ReflectedElementAttribute::PopoverTarget, self.popover_target_element),
+            (ReflectedElementAttribute::CommandFor, self.command_for_element),
+        ] {
+            if let Some(ReferenceToNode(target)) = target {
+                let button = ReflectedTarget::Element;
+                set_explicitly_set_attr_element(main_thread, element, button, attribute, target);
+            }
         }
         if let Some(value) = &self.default_value_override_of_output {
             output::set_default_value_override(element, Some(value.clone()));

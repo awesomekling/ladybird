@@ -8,6 +8,8 @@
 
 use core::cell::Cell;
 
+use libsnapshot_rust::SnapshotInParts;
+
 use super::event_loop::task::{TaskSource, queue_an_element_task_with_another_node};
 use crate::dom::dispatch::fire_toggle_event;
 use crate::dom::hooks;
@@ -15,13 +17,15 @@ use crate::dom::node_ref::NodeRef;
 use crate::stage::MainThread;
 
 /// A toggle task tracker or null, initially null.
-#[derive(Default)]
+#[derive(Default, SnapshotInParts)]
 pub(crate) struct ToggleTaskTracker {
     /// The task, as the id of the task in its task queue, or 0 where the tracker is null.
     /// https://html.spec.whatwg.org/multipage/interaction.html#toggle-task-task
+    #[snapshot(waits_for = "a toggle event that is due")]
     task_id: Cell<u64>,
     /// Whether the old state is "open", rather than "closed".
     /// https://html.spec.whatwg.org/multipage/interaction.html#toggle-task-old-state
+    #[snapshot(made_again = "as the next task is queued")]
     old_state_is_open: Cell<bool>,
 }
 

@@ -7,6 +7,7 @@
 //! The DOM as the file of a saved page has it, see crate::snapshot of the bindings.
 
 pub mod reference_to_node;
+pub mod saved_dialog;
 pub mod saved_document;
 pub mod saved_editing;
 pub mod saved_focus;
@@ -27,7 +28,9 @@ use core::ptr::NonNull;
 use libsnapshot_rust::field::AtRest;
 use libsnapshot_rust::{Loader, Refusal, SnapshotField, SnapshotInParts, Wire, Writer};
 
+use super::bindings::may_run_script_and_node;
 use super::event_target::{EventTargetCell, EventTargetMember};
+use super::node::NodeCell;
 use super::node_class::NodeClassId;
 use super::node_core::{ElementMember, NodeMember, OptionalSharedField, ShadowRootMember};
 use super::node_objects::node_objects;
@@ -38,9 +41,11 @@ use super::prefix::{
 };
 use super::slots::{NodeListField, manual_slot_assignment};
 use super::strings::{FlyStringField, OptionalStringField, StringField};
+use super::top_layer::process_top_layer_removals_without_rendering_update;
 use super::trace::{ForeignCellMember, InterfaceObjectMember, WrappableMember};
 use super::weak_cells::WeakCoreListField;
 use crate::css::scroll_state::refuse_snapped_pseudo_elements;
+use crate::stage::OnMainThread;
 use reference_to_node::{KIND_OF_DOCUMENT, KIND_OF_OTHER_NODES};
 
 /// The node that the cell is, if it is one. `foreign_type` is what its block says about the type of its cells.
@@ -67,6 +72,12 @@ pub fn refuse_what_user_agent_does_not_make_again(node: NodeRef, writer: &mut Wr
     if node.is_element() {
         saved_scrolling::refuse_scrolled_part_of_element(node, writer);
     }
+}
+
+/// See top_layer::process_top_layer_removals_without_rendering_update().
+pub fn process_top_layer_removals_before_saving(cx: impl OnMainThread, document: &NodeCell) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
+    process_top_layer_removals_without_rendering_update(&mut main_thread, document);
 }
 
 /// Refuses the page for everything about the node that no file has. This is the only way to write a node, so that no part

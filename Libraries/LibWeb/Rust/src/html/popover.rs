@@ -104,25 +104,31 @@ enum OpenedInPopoverMode {
 }
 
 /// The state of an HTML element that was shown as a popover, which its rarer extras keep from then on.
+#[derive(SnapshotInParts)]
 struct PopoverExtras {
     /// https://html.spec.whatwg.org/multipage/popover.html#popover-trigger
+    #[snapshot(refused = "a popover that is open")]
     trigger: NodeMember,
     /// Whether the popover close watcher is not null. The close watcher itself is the one of the element in the close
     /// watcher manager of its window, see html/close_watcher.rs.
     /// https://html.spec.whatwg.org/multipage/popover.html#popover-close-watcher
+    #[snapshot(refused = "a popover that is open")]
     has_close_watcher: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#previously-focused-element
+    #[snapshot(refused = "a popover that is open")]
     previously_focused_element: NodeMember,
     /// https://html.spec.whatwg.org/multipage/popover.html#the-popover-attribute:toggle-task-tracker
+    #[snapshot(in_parts)]
     toggle_task_tracker: ToggleTaskTracker,
     /// https://html.spec.whatwg.org/multipage/popover.html#opened-in-popover-mode
+    #[snapshot(refused = "a popover that is open")]
     opened_in_popover_mode: Cell<Option<OpenedInPopoverMode>>,
 }
 
 /// The field of the rarer extras of an HTML element that holds its PopoverExtras, from the first time it is shown as a
 /// popover.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct PopoverField(#[snapshot(refused = "a popover")] OnceCell<Box<PopoverExtras>>);
+pub(crate) struct PopoverField(#[snapshot(in_parts)] OnceCell<Box<PopoverExtras>>);
 
 // SAFETY: Visits the nodes in place, in memory that the node owns, which only the popover
 //         algorithms write while it lives, never a finalizer or sweep callback.
@@ -174,19 +180,26 @@ fn opened_in_popover_mode(element: NodeRef) -> Option<OpenedInPopoverMode> {
 
 /// The showing popover lists of a document, which its rarer extras keep from the first time a popover of the document
 /// is shown.
+#[derive(SnapshotInParts)]
 struct PopoverLists {
     /// https://html.spec.whatwg.org/multipage/popover.html#showing-auto-popover-list
+    #[snapshot(refused = "a popover that is open")]
     showing_auto_popover_list: NodeListField,
     /// https://html.spec.whatwg.org/multipage/popover.html#showing-hint-popover-list
+    #[snapshot(refused = "a popover that is open")]
     showing_hint_popover_list: NodeListField,
     /// https://html.spec.whatwg.org/multipage/popover.html#popover-pointerdown-target
+    #[snapshot(made_again = "as the next click starts")]
     popover_pointerdown_target: NodeMember,
     /// https://html.spec.whatwg.org/multipage/popover.html#hint-stack-parent
     /// Every Document has a hint stack parent, which is an HTML element or null, initially null.
+    #[snapshot(refused = "a popover that is open")]
     hint_stack_parent: NodeMember,
     /// https://html.spec.whatwg.org/multipage/popover.html#showing-popover
+    #[snapshot(waits_for = "a popover that opens or closes")]
     showing_popover: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/popover.html#hiding-popover-nesting-count
+    #[snapshot(waits_for = "a popover that opens or closes")]
     hiding_popover_nesting_count: Cell<u32>,
 }
 
@@ -199,7 +212,7 @@ impl Drop for PopoverLists {
 
 /// The field of the rarer extras of a document that holds its PopoverLists.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct PopoverListsField(#[snapshot(refused = "a popover")] OnceCell<Box<PopoverLists>>);
+pub(crate) struct PopoverListsField(#[snapshot(in_parts)] OnceCell<Box<PopoverLists>>);
 
 // SAFETY: Visits the elements of the lists in place, in memory that the document owns, which only the popover
 //         algorithms grow, write and free while it lives, never a finalizer or sweep callback.

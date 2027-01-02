@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Popovers and modal dialogs that were open</title>
+    </head>
+    <body>
+        <button id="button">button</button>
+        <button id="modalButton" command="show-modal">button for a dialog</button>
+        <div id="auto" popover>popover</div>
+        <div id="manual" popover="manual">popover</div>
+        <dialog id="modal">dialog</dialog>
+        <script>
+            // All of them are closed again, and the buttons whose targets script has set open them once more.
+            button.popoverTargetElement = auto;
+            modalButton.commandForElement = modal;
+            const heard = [];
+            for (const element of [auto, manual, modal]) element.ontoggle = ({ newState }) => heard.push([element.id, newState]);
+            const areOpen = () => [auto.matches(":popover-open"), manual.matches(":popover-open"), modal.matches(":modal")];
+            function beforeSave() {
+                manual.showPopover();
+                modalButton.click();
+                auto.showPopover();
+            }
+            function isReadyFor(step) {
+                if (step === "save") return heard.length === 3;
+                return step !== "later" || heard.length === 2;
+            }
+            function rightBeforeSave() {
+                auto.hidePopover();
+                manual.hidePopover();
+                modal.close("closed");
+            }
+            function afterLoad() {
+                const found = { open: areOpen(), returnValue: modal.returnValue };
+                heard.length = 0;
+                button.click();
+                found.withPopover = areOpen();
+                modalButton.click();
+                found.withDialog = areOpen();
+                return found;
+            }
+            function later() {
+                return { heard };
+            }
+        </script>
+    </body>
+</html>

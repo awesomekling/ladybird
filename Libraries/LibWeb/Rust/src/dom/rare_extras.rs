@@ -187,7 +187,7 @@ pub(crate) struct RarerExtras {
     #[snapshot(in_parts)]
     pub(crate) hyperlink_url: HyperlinkUrlField,
     /// The explicitly set attr-elements of an element.
-    #[snapshot(refused = "popoverTargetElement or commandForElement that is set to an element")]
+    #[snapshot(in_parts)]
     pub(crate) explicitly_set_attr_elements: ExplicitlySetAttrElements,
     /// The elements that the ARIA attributes of an element and of its ElementInternals refer to, and the internal
     /// content attribute map of an element.

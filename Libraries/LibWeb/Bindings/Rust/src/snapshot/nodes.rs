@@ -152,6 +152,9 @@ impl SavedCell for SavedNode {
                     script.restore(on_main_thread(page.vm), node.cell())
                 });
             }
+            if let Some(dialog) = element.dialog {
+                dialog.restore(on_main_thread(page.vm), node.cell())?;
+            }
             if let Some(form_control) = element.form_control {
                 page.in_stage(Stage::Attributes, move |page| {
                     form_control.restore_before_insertion(on_main_thread(page.vm), node.cell())?;

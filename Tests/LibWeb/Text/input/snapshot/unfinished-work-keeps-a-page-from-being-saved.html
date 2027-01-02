@@ -86,6 +86,17 @@
                 await transition.finished;
             };
         },
+        "a popover that is open": () => {
+            const popover = document.body.appendChild(document.createElement("div"));
+            popover.popover = "manual";
+            popover.showPopover();
+            return () => popover.remove();
+        },
+        "a modal dialog that is open": () => {
+            const dialog = document.body.appendChild(document.createElement("dialog"));
+            dialog.showModal();
+            return () => dialog.remove();
+        },
         "a listener for changes of cookies": () => {
             const listener = () => {};
             cookieStore.addEventListener("change", listener);

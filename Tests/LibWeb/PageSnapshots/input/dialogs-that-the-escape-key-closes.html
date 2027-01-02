@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Dialogs that the Escape key closes</title>
+    </head>
+    <body>
+        <dialog id="first" closedby="closerequest">first</dialog>
+        <dialog id="second" closedby="closerequest">second</dialog>
+        <script>
+            // The Escape key closes the dialog that was opened last, also where the page was saved in between.
+            const heard = [];
+            for (const dialog of [first, second])
+                for (const type of ["cancel", "close"]) dialog.addEventListener(type, () => heard.push(`${dialog.id} ${type}`));
+            const pressEscape = () => internals.sendKey(document.body, "Escape");
+            function beforeSave() {
+                internals.click(innerWidth - 5, innerHeight - 5);
+                first.show();
+                internals.click(innerWidth - 5, innerHeight - 5);
+                second.show();
+            }
+            function isReadyFor(step) {
+                const closed = { later: 1, evenLater: 2 }[step] ?? 0;
+                return heard.filter(event => event.endsWith("close")).length === closed;
+            }
+            function afterLoad() {
+                const open = [first.open, second.open];
+                pressEscape();
+                return { open };
+            }
+            function later() {
+                const open = [first.open, second.open];
+                pressEscape();
+                return { open };
+            }
+            function evenLater() {
+                return { open: [first.open, second.open], heard };
+            }
+        </script>
+    </body>
+</html>

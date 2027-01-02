@@ -17,7 +17,6 @@ use core::cell::OnceCell;
 use core::cell::RefCell;
 use core::ptr::NonNull;
 
-use crate::dom::page_snapshot::is_none;
 use libgc_api::WeakImpl;
 use libsnapshot_rust::SnapshotInParts;
 use libwebcommon_rust::infra::strings::split_on_ascii_whitespace;
@@ -27,6 +26,7 @@ use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::element::as_element;
 use crate::dom::id_map::get_an_element_by_id;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
 use crate::dom::queries::is_shadow_including_inclusive_descendant_of;
 use crate::dom::rare_extras::RarerExtras;
 use crate::dom::rare_extras::ensure_rare_extras;
@@ -153,16 +153,12 @@ impl WeakElement {
 
 /// The explicitly set attr-elements of an element for the attributes that few elements but buttons have, by the content
 /// attribute they are for.
-#[derive(Default)]
+#[derive(Default, SnapshotInParts)]
 pub(crate) struct ExplicitlySetAttrElements {
+    #[snapshot(in_part = SavedFormControl::popover_target_element)]
     popover_target: WeakElement,
+    #[snapshot(in_part = SavedFormControl::command_for_element)]
     command_for: WeakElement,
-}
-
-impl libsnapshot_rust::field::AtRest for ExplicitlySetAttrElements {
-    fn is_at_rest(&self) -> bool {
-        is_none(&self.popover_target.0) && is_none(&self.command_for.0)
-    }
 }
 
 /// The explicitly set attr-elements that a reflected target keeps for the attributes of ARIAMixin.
@@ -218,7 +214,7 @@ fn rarer_extras<'a>(element: NodeRef) -> Option<&'a RarerExtras> {
 }
 
 /// The explicitly set attr-element of `target` for `attribute`, if it is not null and its element lives.
-fn explicitly_set_attr_element(
+pub(crate) fn explicitly_set_attr_element(
     element: NodeRef,
     target: ReflectedTarget,
     attribute: ReflectedElementAttribute,
@@ -491,6 +487,16 @@ pub(crate) fn set_the_attr_associated_element(
     set_the_content_attribute_to_the_empty_string(main_thread, element, target, attribute.local_name());
 
     // 3. Set this's explicitly set attr-element to a weak reference to the given value.
+    set_explicitly_set_attr_element(main_thread, element, target, attribute, value);
+}
+
+pub(crate) fn set_explicitly_set_attr_element(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    target: ReflectedTarget,
+    attribute: ReflectedElementAttribute,
+    value: NodeRef,
+) {
     let extras = ensure_rare_extras(main_thread, element).ensure_rarer();
     match attribute {
         ReflectedElementAttribute::PopoverTarget => &extras.explicitly_set_attr_elements.popover_target,

@@ -169,7 +169,7 @@ impl SavedCell for SavedWindow {
         self.session_history.restore(page);
         window.state().restore_user_activation(self.user_activation);
         let state = window.state();
-        state.close_watcher_manager().restore(&self.close_watcher_manager);
+        state.close_watcher_manager().restore(self.close_watcher_manager)?;
         Ok(())
     }
 }

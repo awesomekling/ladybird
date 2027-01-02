@@ -33,6 +33,7 @@ use super::event_handlers::is_event_handler_content_attribute;
 use super::insert::insert_children_of_loaded_page;
 use super::links;
 use super::node::NodeCell;
+use super::node_class::NodeClassId;
 use super::node_core::NodeType;
 use super::node_ref::NodeRef;
 use super::pre_insert::ChildrenToExclude;
@@ -95,8 +96,16 @@ fn can_have_node(node: NodeRef) -> bool {
     !node.is_shadow_root() && !has_shadow_tree_of_page && is_supported_in_loaded_page(node.class_id())
 }
 
-/// Gives `element`, which is new and not custom yet, its attributes. Those that are event handler content attributes set
-/// no event handler: script can have set others since, so the file has the event handlers of the element.
+/// Whether the steps of an attribute do what the file has the outcome of. Event handler content attributes set event
+/// handlers, and script can have set others since. That a details element opens is an event, which the page has heard.
+fn file_has_outcome_of_change_steps(element: NodeRef, attribute: &SavedAttribute) -> bool {
+    attribute.is_named_as_event_handler_content_attribute()
+        || element.class_id() == NodeClassId::HTMLDetailsElement
+            && attribute.namespace.is_none()
+            && attribute.local_name.raw_identity() == ak::fly_string_raw!("open")
+}
+
+/// Gives `element`, which is new and not custom yet, its attributes.
 #[must_use]
 pub fn append_attributes(cx: impl OnMainThread, element: &NodeCell, attributes: &[SavedAttribute]) -> bool {
     let (mut main_thread, element) = may_run_script_and_node(cx, element);
@@ -125,10 +134,10 @@ pub fn append_attributes(cx: impl OnMainThread, element: &NodeCell, attributes: 
     if has_attribute_map
         || attributes
             .iter()
-            .any(SavedAttribute::is_named_as_event_handler_content_attribute)
+            .any(|attribute| file_has_outcome_of_change_steps(element, attribute))
     {
         for (saved, attribute) in attributes.iter().zip(&with_interned_names) {
-            let skip_change_steps = saved.is_named_as_event_handler_content_attribute();
+            let skip_change_steps = file_has_outcome_of_change_steps(element, saved);
             append_an_attribute_to_new_element(main_thread, element, attribute, skip_change_steps);
         }
     } else {

@@ -36,6 +36,8 @@ use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::reference_to_node::ReferenceToNode;
+use crate::dom::page_snapshot::saved_dialog::{SavedDialog, SavedOpenDialogs};
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::dom::queries::flat_tree_ancestor_html_element;
 use crate::dom::queries::flat_tree_parent;
@@ -67,31 +69,39 @@ use crate::stage::TreeChange;
 const OPEN: BorrowedString<'static> = BorrowedString::constant("open");
 
 /// The state of a dialog element, but for its is modal flag, which is in the class state of its core.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct DialogCore {
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-request-close-source-element
+    #[snapshot(in_part = SavedDialog::request_close_source_element)]
     request_close_source_element: NodeMember,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#previously-focused-element
+    #[snapshot(in_part = SavedDialog::previously_focused_element)]
     previously_focused_element: NodeMember,
     /// Whether the close watcher is not null. The close watcher itself is the one of the element in the close watcher
     /// manager of its window, see html/close_watcher.rs.
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-close-watcher
     #[gc(untraced = "a flag holds no cells")]
+    #[snapshot(in_part = SavedDialog::has_close_watcher)]
     has_close_watcher: Cell<bool>,
     #[gc(untraced = "a flag holds no cells")]
+    #[snapshot(made_again = "as style runs again")]
     hidden_by_content_blocker: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#enable-close-watcher-for-requestclose()
     #[gc(untraced = "a flag holds no cells")]
+    #[snapshot(waits_for = "a dialog that is asked to close")]
     enable_close_watcher_for_request_close: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dom-dialog-returnvalue
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(in_part = SavedDialog::return_value)]
     return_value: UnsafeCell<ak::Utf16String>,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-request-close-return-value
     #[gc(untraced = "a string holds no cells")]
+    #[snapshot(in_part = SavedDialog::request_close_return_value)]
     request_close_return_value: UnsafeCell<Option<ak::Utf16String>>,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-toggle-task-tracker
     #[gc(untraced = "a task id and a flag hold no cells")]
+    #[snapshot(in_parts)]
     toggle_task_tracker: ToggleTaskTracker,
 }
 
@@ -149,10 +159,13 @@ fn has_open_attribute(main_thread: &MainThread<'_>, dialog: NodeRef) -> bool {
 
 /// The open dialogs list and the dialog pointerdown target of a document, which its rarer extras keep from the first
 /// time a dialog of the document is opened.
+#[derive(SnapshotInParts)]
 struct DialogLists {
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#open-dialogs-list
+    #[snapshot(in_part = SavedOpenDialogs::list)]
     open_dialogs_list: NodeListField,
     /// https://html.spec.whatwg.org/multipage/interactive-elements.html#dialog-pointerdown-target
+    #[snapshot(made_again = "as the next click starts")]
     dialog_pointerdown_target: NodeMember,
 }
 
@@ -164,7 +177,7 @@ impl Drop for DialogLists {
 
 /// The field of the rarer extras of a document that holds its DialogLists.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct DialogListsField(#[snapshot(refused = "a dialog")] OnceCell<Box<DialogLists>>);
+pub(crate) struct DialogListsField(#[snapshot(in_parts)] OnceCell<Box<DialogLists>>);
 
 // SAFETY: Visits the elements of the list and the target in place, in memory that the document owns, which only the
 //         dialog algorithms grow, write and free while it lives, never a finalizer or sweep callback.
@@ -205,6 +218,51 @@ fn ensure_dialog_lists<'a>(main_thread: &mut MainThread<'_>, document: NodeRef) 
                 dialog_pointerdown_target: NodeMember::null(),
             })
         })
+}
+
+pub(crate) fn saved_dialog(dialog: NodeRef) -> SavedDialog {
+    let core = dialog_core(&dialog);
+    // SAFETY: The element keeps its nodes alive, and nothing changes its strings meanwhile.
+    unsafe {
+        SavedDialog {
+            return_value: (*core.return_value.get()).clone(),
+            request_close_return_value: (*core.request_close_return_value.get()).clone(),
+            request_close_source_element: NodeRef::from_member(&core.request_close_source_element).map(ReferenceToNode),
+            previously_focused_element: NodeRef::from_member(&core.previously_focused_element).map(ReferenceToNode),
+            has_close_watcher: core.has_close_watcher.get(),
+        }
+    }
+}
+
+pub(crate) fn restore_dialog(dialog: NodeRef, saved: SavedDialog) {
+    let core = dialog_core(&dialog);
+    let pointer_of = |node: Option<ReferenceToNode>| node.map(|node| node.0.pointer());
+    core.request_close_source_element
+        .set(pointer_of(saved.request_close_source_element));
+    core.previously_focused_element
+        .set(pointer_of(saved.previously_focused_element));
+    core.has_close_watcher.set(saved.has_close_watcher);
+    set_return_value(dialog, saved.return_value);
+    set_request_close_return_value(core, saved.request_close_return_value);
+}
+
+pub(crate) fn open_dialogs(document: NodeRef) -> Vec<NodeRef> {
+    dialog_lists(document).map_or_else(Vec::new, |DialogLists { open_dialogs_list, .. }| {
+        (0..open_dialogs_list.len())
+            .map(|index| open_dialogs_list.get(index))
+            .collect()
+    })
+}
+
+pub(crate) fn restore_open_dialogs(
+    main_thread: &mut MainThread<'_>,
+    document: NodeRef,
+    open_dialogs: impl ExactSizeIterator<Item = NodeRef>,
+) {
+    if open_dialogs.len() != 0 {
+        let lists = ensure_dialog_lists(main_thread, document);
+        open_dialogs.for_each(|dialog| lists.open_dialogs_list.push(dialog));
+    }
 }
 
 /// The is modal flag of `dialog`, a dialog element.

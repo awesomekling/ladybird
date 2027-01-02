@@ -1,0 +1,4 @@
+afterLoad, open: [true,true]
+later, open: [true,false]
+evenLater, open: [false,false]
+evenLater, heard: ["second cancel","second close","first cancel","first close"]

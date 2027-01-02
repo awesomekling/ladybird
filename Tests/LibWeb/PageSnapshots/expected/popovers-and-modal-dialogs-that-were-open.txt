@@ -1,0 +1,5 @@
+afterLoad, open: [false,false,false]
+afterLoad, returnValue: "closed"
+afterLoad, withPopover: [true,false,false]
+afterLoad, withDialog: [false,false,true]
+later, heard: [["modal","open"],["auto","closed"]]

@@ -42,16 +42,21 @@ use super::slots::NodeListField;
 use crate::css::element_states::{is_being_activated, set_node_and_ancestors_being_activated};
 use crate::css::state_invalidation::invalidate_after_subtree_place_changed;
 use crate::css::style::element_facts;
+use crate::css::style::style_update::update_style;
 use crate::dom::queries::flat_tree_parent;
 use crate::html::offset_parent::flat_tree_parent_element;
-use crate::stage::MainThread;
+use crate::stage::{MainThread, MayRunScript};
 
 /// The top layer, the pending top layer removals and the pending membership changes of a document.
+#[derive(SnapshotInParts)]
 struct TopLayerLists {
     /// https://drafts.csswg.org/css-position-4/#document-top-layer
+    #[snapshot(refused = "an element in the top layer")]
     top_layer: NodeListField,
     /// https://drafts.csswg.org/css-position-4/#pending-top-layer-removals
+    #[snapshot(waits_for = "an element that leaves the top layer")]
     pending_top_layer_removals: NodeListField,
+    #[snapshot(made_again = "as the layout tree is built")]
     pending_membership_changes: NodeListField,
 }
 
@@ -65,7 +70,7 @@ impl Drop for TopLayerLists {
 
 /// The field of the rarer extras of a document that holds its TopLayerLists.
 #[derive(Default, SnapshotInParts)]
-pub(crate) struct TopLayerField(#[snapshot(refused = "an element in the top layer")] OnceCell<Box<TopLayerLists>>);
+pub(crate) struct TopLayerField(#[snapshot(in_parts)] OnceCell<Box<TopLayerLists>>);
 
 // SAFETY: Visits the elements of the lists in place, in memory that the document owns, which only the top layer
 //         algorithms grow, write and free while it lives, never a finalizer or sweep callback.
@@ -320,6 +325,19 @@ pub(crate) fn remove_an_element_from_the_top_layer_immediately(main_thread: &mut
     note_membership_change(main_thread, element);
     crate::css::style::arrival_walk::record_top_layer_changed(document);
     crate::dom::element_visibility::update_relevance_to_the_user_around(main_thread, document, [element]);
+}
+
+/// Lets the elements that are to leave the top layer do so in a document that has no rendering update, as it is hidden
+/// or frozen.
+pub(super) fn process_top_layer_removals_without_rendering_update(
+    main_thread: &mut MayRunScript<'_>,
+    document: NodeRef,
+) {
+    let is_any_pending = top_layer_lists(document).is_some_and(|lists| !lists.pending_top_layer_removals.is_empty());
+    if is_any_pending {
+        update_style(main_thread, document);
+        process_top_layer_removals(main_thread, document);
+    }
 }
 
 /// https://drafts.csswg.org/css-position-4/#process-top-layer-removals

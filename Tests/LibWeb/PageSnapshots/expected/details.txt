@@ -1,0 +1,5 @@
+afterLoad, open: [true,true,false]
+afterLoad, high: [true,true,false]
+later, heardWithoutClick: []
+evenLater, open: [false,true,false]
+evenLater, heard: [["opened","closed"]]

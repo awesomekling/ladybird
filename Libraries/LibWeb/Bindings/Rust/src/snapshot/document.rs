@@ -16,6 +16,7 @@ use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_ref::NodeRef;
 use libweb_rust::dom::page_snapshot::reference_to_node::KIND_OF_DOCUMENT;
 use libweb_rust::dom::page_snapshot::refuse_what_files_lack_of_node;
+use libweb_rust::dom::page_snapshot::saved_dialog::SavedOpenDialogs;
 use libweb_rust::dom::page_snapshot::saved_document::{
     DocumentHead, DocumentTimes, MonotonicClock, has_box_at_fallback_position, has_last_remembered_size,
     has_random_style, lay_out_loaded_page,
@@ -77,6 +78,8 @@ struct SavedDocument {
     selection: Option<(Ref<Range>, SavedSelection)>,
     #[snapshot("focus")]
     focus: SavedFocus,
+    #[snapshot("open dialogs")]
+    open_dialogs: SavedOpenDialogs,
     #[snapshot("scrolling")]
     scrolling: SavedScrolling,
     #[snapshot("listeners")]
@@ -152,6 +155,7 @@ impl SavedCell for SavedDocument {
             selection: SavedSelection::of(on_main_thread(page.vm), document)
                 .map(|(range, selection)| (object_of_range(unsafe { range.as_ref() }), selection)),
             focus: SavedFocus::of(document),
+            open_dialogs: SavedOpenDialogs::of(document),
             scrolling: SavedScrolling::of(on_main_thread(page.vm), document, window_of(page.realm).core()),
             listeners: SavedListeners::of(NonNull::from(document.cell()).cast()),
             registered_observers: SavedRegisteredObservers::of(page, document.cell()),
@@ -171,6 +175,7 @@ impl SavedCell for SavedDocument {
             editing,
             selection,
             focus,
+            open_dialogs,
             scrolling,
             ..
         } = self;
@@ -194,6 +199,7 @@ impl SavedCell for SavedDocument {
                     selection.restore(cx, document, cell_of_range(&range))?;
                 }
                 focus.restore(cx, document);
+                open_dialogs.restore(cx, document)?;
                 editing.restore_command_overrides(cx, document);
                 scrolling.restore(cx, document, window_of(page.realm).core())
             });

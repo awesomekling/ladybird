@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Details elements</title>
+    </head>
+    <body>
+        <details id="opened">
+            <summary id="summary">opened by the user</summary>
+            first
+        </details>
+        <details id="withoutSummary" open>second</details>
+        <details id="shut">
+            <summary>shut</summary>
+            third
+        </details>
+        <script>
+            // What is open shows its contents. Nobody hears that it opens as the page is loaded.
+            const all = [opened, withoutSummary, shut];
+            const heard = [];
+            for (const details of all) details.ontoggle = ({ newState }) => heard.push([details.id, newState]);
+            const clickSummary = () => {
+                const { x, y } = summary.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+            };
+            function beforeSave() {
+                clickSummary();
+            }
+            function isReadyFor(step) {
+                if (step === "save") return heard.length === 2;
+                return step !== "evenLater" || heard.length > 0;
+            }
+            function afterLoad() {
+                heard.length = 0;
+                const isHigh = ({ offsetHeight }) => offsetHeight > 1.5 * shut.offsetHeight;
+                return { open: all.map(({ open }) => open), high: all.map(isHigh) };
+            }
+            function later() {
+                const heardWithoutClick = [...heard];
+                clickSummary();
+                return { heardWithoutClick };
+            }
+            function evenLater() {
+                return { open: all.map(({ open }) => open), heard };
+            }
+        </script>
+    </body>
+</html>
