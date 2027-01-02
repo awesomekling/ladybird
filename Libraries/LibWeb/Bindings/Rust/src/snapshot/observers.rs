@@ -31,7 +31,7 @@ use crate::css::document_media_query_lists::{add_media_query_list, live_media_qu
 use crate::css::media_query_list::MediaQueryList;
 use crate::dom::document::{CppDocument, WeakCppDocument};
 use crate::dom::mutation_observer::{MutationObserver, note_creation_index_of_loaded_observer, registered_observer_of};
-use crate::intersection_observer::document_intersection_observers::live_intersection_observers_of;
+use crate::intersection_observer::document_intersection_observers::live_intersection_observers_of_scripts;
 use crate::intersection_observer::intersection_observer::{
     IntersectionObserver, ObservationTarget, first_rendering_update,
 };
@@ -117,7 +117,7 @@ impl SavedObserversOfDocument {
     pub(super) fn of(page: &PageWriter<'_>) -> Self {
         let (vm, document) = (page.vm, &page.document);
         Self {
-            intersection_observers: live_intersection_observers_of(vm, document).to_vec(),
+            intersection_observers: live_intersection_observers_of_scripts(vm, document).to_vec(),
             resize_observers: live_resize_observers_of(vm, document).to_vec(),
             media_query_lists: live_media_query_lists_of(vm, document).to_vec(),
         }

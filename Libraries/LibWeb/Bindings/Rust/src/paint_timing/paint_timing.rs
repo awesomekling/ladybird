@@ -90,7 +90,7 @@ pub(crate) struct DocumentPaintTimingState {
     reported_first_contentful_paint: Cell<bool>,
     /// https://w3c.github.io/paint-timing/#images-pending-rendering
     /// Each Document has an images pending rendering, which is a list of pending image records, initially empty.
-    #[snapshot(waits_for = "an image that is to be painted")]
+    #[snapshot(made_again = "never, as a loaded page reports no more of these")]
     images_pending_rendering: GcRefCell<Vec<PendingImageRecord>>,
     /// https://w3c.github.io/largest-contentful-paint/#current-largest-contentful-paint-candidate
     /// A current largest contentful paint candidate, a largest contentful paint candidate or null, initially null.

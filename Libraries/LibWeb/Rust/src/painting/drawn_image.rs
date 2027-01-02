@@ -125,6 +125,10 @@ impl EncodedImageHandle {
         self.0.encoded_data.size() as usize
     }
 
+    pub(crate) fn can_decode_at_reduced_sizes(&self) -> bool {
+        self.0.can_decode_at_reduced_sizes
+    }
+
     pub(crate) fn to_message(&self) -> Compositing_EncodedImageResource {
         Compositing_EncodedImageResource {
             id: self.resource_id(),
@@ -161,6 +165,12 @@ impl EncodedImageHandle {
 
     pub(crate) fn is_animated(&self) -> bool {
         lock(&self.0.animation).is_some()
+    }
+
+    pub(crate) fn frame_durations_and_loop_count(&self) -> (Vec<u32>, u32) {
+        lock(&self.0.animation).as_ref().map_or((Vec::new(), 0), |animation| {
+            (animation.frame_durations_in_milliseconds.clone(), animation.loop_count)
+        })
     }
 
     pub(crate) fn frame_count_and_loop_count(&self) -> (usize, u32) {

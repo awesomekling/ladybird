@@ -337,6 +337,10 @@ impl IntersectionObserver {
             .retain(|observed_target| observed_target.target.get().is_some());
     }
 
+    pub(crate) fn callback(&self) -> &CallbackFunction {
+        &self.callback
+    }
+
     /// Whether the last update of intersection observations found the target intersecting, or nothing if no update has
     /// observed it yet.
     pub(crate) fn target_is_intersecting(&self, target: *mut c_void) -> Option<bool> {

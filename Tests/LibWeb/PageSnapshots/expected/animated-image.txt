@@ -1,0 +1,4 @@
+later, frameCount: 3
+later, loopCount: 0
+later, isAnimating: true
+later, naturalSize: [2,2]

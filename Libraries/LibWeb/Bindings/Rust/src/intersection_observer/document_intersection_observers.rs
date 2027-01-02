@@ -81,7 +81,7 @@ pub(crate) struct DocumentIntersectionObservers {
     // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-load-intersection-observer
     // Each Document has a lazy load intersection observer, initially set to null but can be set to an
     // IntersectionObserver instance.
-    #[snapshot(refused = "an element that loads once it is near the viewport")]
+    #[snapshot(made_again = "as lazy images wait again")]
     pub(super) lazy_load_intersection_observer: GcRefCell<Option<Ref<IntersectionObserver>>>,
     /// Observes which videos are in or near the viewport.
     #[snapshot(refused = "a video")]
@@ -118,7 +118,24 @@ pub(crate) fn refuse_what_files_lack_of_intersection_observers(document: &CppDoc
     }
 }
 
-pub(crate) fn live_intersection_observers_of<'vm>(
+/// Those that a file has, which scripts have made.
+pub(crate) fn live_intersection_observers_of_scripts<'vm>(
+    vm: &'vm Vm,
+    document: &CppDocument,
+) -> MarkedVec<'vm, Ref<IntersectionObserver>> {
+    let for_lazy_loading_elements =
+        intersection_observers_of(document).and_then(|own| *own.lazy_load_intersection_observer.borrow());
+    let live = live_intersection_observers_of(vm, document);
+    let of_scripts = MarkedVec::new(vm);
+    for &observer in live.values().iter() {
+        if Some(observer) != for_lazy_loading_elements {
+            of_scripts.push(observer);
+        }
+    }
+    of_scripts
+}
+
+fn live_intersection_observers_of<'vm>(
     vm: &'vm Vm,
     document: &CppDocument,
 ) -> MarkedVec<'vm, Ref<IntersectionObserver>> {

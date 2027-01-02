@@ -703,7 +703,7 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
             .with_payload(&image::PAYLOAD)
             .with_creation_steps(html_image_element::creation_steps)
             .with_insertion_steps(html_image_element::insertion_steps)
-            .in_loaded_page(ClassStepsInLoadedPage::Unsupported)
+            .in_loaded_page(ClassStepsInLoadedPage::InsertionSteps)
             .with_removing_steps(html_image_element::removing_steps)
             .with_moving_steps(html_image_element::moving_steps)
             .with_attribute_change_steps(image::attribute_change_steps)

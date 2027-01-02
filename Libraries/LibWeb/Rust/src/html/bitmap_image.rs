@@ -560,6 +560,20 @@ impl BitmapImage {
         Some((alpha << 24) | unpremultiplied(16) | unpremultiplied(8) | unpremultiplied(0))
     }
 
+    /// A copy of the file of the image, or none without memory for it.
+    pub fn file(&self) -> Option<Vec<u8>> {
+        match (&self.still_image, &self.small_image_bytes) {
+            (Some(still_image), _) => still_image.encoded_data().map_read_only().ok()?.try_to_vec().ok(),
+            (None, Some(bytes)) => Some(bytes.to_vec()),
+            (None, None) => None,
+        }
+    }
+
+    pub fn can_decode_at_reduced_sizes(&self) -> bool {
+        let still_image = self.still_image.as_ref();
+        still_image.is_some_and(EncodedImageHandle::can_decode_at_reduced_sizes)
+    }
+
     pub fn external_memory_size(&self) -> usize {
         let encoded = self
             .still_image
@@ -720,14 +734,14 @@ pub fn create(
     let keeps_encoded_data =
         frame.is_none() || frame_is_reduced || natural_size_in_bytes >= MINIMUM_DISCARDABLE_FRAME_SIZE;
     let opaque = frame.as_ref().filter(|_| !keeps_encoded_data).map(is_opaque);
-    let small_image_bytes = if opaque == Some(false) {
+    let small_image_bytes = if keeps_encoded_data {
+        None
+    } else {
         encoded_data
             .map_read_only()
             .ok()
             .and_then(|mapping| mapping.try_to_vec().ok())
             .map(Vec::into_boxed_slice)
-    } else {
-        None
     };
     let still_image =
         keeps_encoded_data.then(|| EncodedImageHandle::new(natural_size, can_decode_at_reduced_sizes, encoded_data));

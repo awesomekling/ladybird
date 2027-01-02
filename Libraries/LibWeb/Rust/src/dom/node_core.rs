@@ -46,6 +46,7 @@ use super::page_snapshot::saved_document::{
 };
 use super::page_snapshot::saved_editing::SavedEditing;
 use super::page_snapshot::saved_focus::SavedFocus;
+use super::page_snapshot::saved_images::SavedListOfAvailableImages;
 use super::page_snapshot::saved_node::NodeFlags;
 use super::selector_query::SelectorQueryCacheField;
 use super::slots::NodeListField;
@@ -1235,7 +1236,7 @@ pub struct DocumentCore {
     #[snapshot(refused = "an image that a style sheet names")]
     css_image_resources: ForeignCellMember,
     /// See Bindings/Rust/src/html/shared_resource_request.rs.
-    #[snapshot(refused = "an image")]
+    #[snapshot(made_again = "by the bindings, which have the requests in the record of the document")]
     shared_resource_requests: ForeignCellMember,
     /// See Bindings/Rust/src/svg/resource_document.rs.
     #[snapshot(refused = "a file with SVG resources")]
@@ -1362,7 +1363,7 @@ pub struct DocumentCore {
     #[snapshot(refused = "adopted style sheets")]
     adopted_style_sheets: WrappableMember,
     /// https://html.spec.whatwg.org/multipage/images.html#list-of-available-images
-    #[snapshot(made_again = "the image loads again")]
+    #[snapshot(in_part = SavedListOfAvailableImages::images)]
     available_images: AvailableImagesField,
     /// The shadow roots of the document, see document_shadow_roots.rs.
     #[gc(untraced = "the document holds its shadow roots weakly")]

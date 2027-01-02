@@ -1,0 +1,16 @@
+afterLoad, isAsBefore: true
+afterLoad, large: {"complete":true,"naturalSize":[120,120],"currentSrc":"120.png","size":[120,120]}
+afterLoad, withColorSpace: {"complete":true,"naturalSize":[1,1],"currentSrc":"display-p3-bb0000.png","size":[1,1]}
+afterLoad, opaque: {"complete":true,"naturalSize":[8,8],"currentSrc":"data:","size":[8,8],"pixels":["1 128 3 255","200 100 0 255"]}
+afterLoad, transparent: {"complete":true,"naturalSize":[8,8],"currentSrc":"data:","size":[8,8],"pixels":["0 0 255 128","0 0 0 0"]}
+afterLoad, lossy: {"complete":true,"naturalSize":[8,8],"currentSrc":"data:","size":[8,8]}
+afterLoad, ofHighDensity: {"complete":true,"naturalSize":[12,8],"currentSrc":"dot.png?high","size":[12,8]}
+afterLoad, ofWidth: {"complete":true,"naturalSize":[48,32],"currentSrc":"dot.png?width","size":[48,32]}
+afterLoad, resized: {"complete":true,"naturalSize":[24,16],"currentSrc":"dot.png","size":[30,10]}
+afterLoad, withoutSource: {"complete":true,"naturalSize":[0,0],"currentSrc":"","size":[0,0]}
+afterLoad, withEmptySource: {"complete":true,"naturalSize":[0,0],"currentSrc":"","size":[0,0]}
+afterLoad, heldByScript: {"complete":true,"naturalSize":[24,16],"currentSrc":"dot.png?held","size":[0,0]}
+afterLoad, failed: [true,0,"nowhere.png"]
+later, heard: []
+later, isAvailable: true
+evenLater: ["failed: error","resized: load","withoutSource: load"]

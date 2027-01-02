@@ -55,6 +55,14 @@ impl AnimatedImage {
         self.image.as_raw()
     }
 
+    pub fn encoded_data(&self) -> AnonymousBuffer {
+        self.image.encoded_data()
+    }
+
+    pub fn frame_durations_and_loop_count(&self) -> (Vec<u32>, u32) {
+        self.image.frame_durations_and_loop_count()
+    }
+
     pub fn frame_count_and_loop_count(&self) -> (usize, u32) {
         self.image.frame_count_and_loop_count()
     }

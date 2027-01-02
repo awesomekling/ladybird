@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Lazy images</title>
+    </head>
+    <body>
+        <img id="inView" loading="lazy" src="../data/dot.png?in-view" />
+        <div style="height: 20000px"></div>
+        <img id="farAway" loading="lazy" src="../data/dot.png?far-away" />
+        <img id="withDensity" loading="lazy" srcset="../data/dot.png?with-density 2x" />
+        <img id="becomesEager" loading="lazy" src="../data/dot.png?becomes-eager" />
+        <script>
+            // What is far away is not loaded until the user comes near, or until it is no longer lazy.
+            const images = [...document.images];
+            const heard = [];
+            let numberOfEvents = 0;
+            for (const image of images) {
+                image.onload = image.onerror = ({ type }) => {
+                    heard.push(`${image.id}: ${type}`);
+                    ++numberOfEvents;
+                };
+            }
+            // NB: The browser has an observer for lazy images, which is not the one of the page.
+            const sights = [];
+            new IntersectionObserver(entries => sights.push(...entries.map(entry => entry.isIntersecting))).observe(
+                farAway
+            );
+            const describe = () => ({
+                heard: heard.splice(0).sort(),
+                loaded: images.filter(image => image.naturalWidth).map(image => image.id),
+            });
+
+            function isReadyFor(step) {
+                const numberOfSights = { save: 1, evenLater: 2 }[step] ?? 0;
+                return (
+                    numberOfEvents >= ({ save: 1, later: 2, evenLater: 4 }[step] ?? 0) &&
+                    sights.length >= numberOfSights
+                );
+            }
+            let before;
+            function rightBeforeSave() {
+                before = describe();
+            }
+            function afterLoad() {
+                const result = { before, ...describe() };
+                becomesEager.loading = "eager";
+                return result;
+            }
+            function later() {
+                const result = describe();
+                farAway.scrollIntoView();
+                return result;
+            }
+            function evenLater() {
+                return { ...describe(), width: withDensity.naturalWidth, sights };
+            }
+        </script>
+    </body>
+</html>

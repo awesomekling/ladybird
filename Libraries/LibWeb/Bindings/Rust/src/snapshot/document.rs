@@ -23,9 +23,11 @@ use libweb_rust::dom::page_snapshot::saved_document::{
 };
 use libweb_rust::dom::page_snapshot::saved_editing::SavedEditing;
 use libweb_rust::dom::page_snapshot::saved_focus::SavedFocus;
+use libweb_rust::dom::page_snapshot::saved_images::SavedListOfAvailableImages;
 use libweb_rust::dom::page_snapshot::saved_scrolling::SavedScrolling;
 use libweb_rust::dom::page_snapshot::saved_selection::SavedSelection;
 use libweb_rust::dom::page_snapshot::saved_style_element::refuse_style_sheets_without_their_text;
+use libweb_rust::html::image_provider::SharedResourceRequestRef;
 use libweb_rust::html::meta::referrer_policy_follows_from_meta_elements;
 
 use super::listeners::SavedListeners;
@@ -41,6 +43,7 @@ use crate::dom::range::Range;
 use crate::html::custom_element_registry::registry_of;
 use crate::html::navigable_scrolling::page_snapshot::refuse_scrolls_under_way;
 use crate::html::preload_entry::refuse_preloaded_resources;
+use crate::html::shared_resource_request::{requests_to_save, restore_requests};
 use crate::html::shared_responses::refuse_responses_that_requests_wait_for;
 use crate::html::timers::unsafe_shared_current_time;
 use crate::intersection_observer::document_intersection_observers::refuse_what_files_lack_of_intersection_observers;
@@ -69,6 +72,10 @@ struct SavedDocument {
     had_system_focus: bool,
     #[snapshot("policies")]
     policies: Vec<SavedPolicy>,
+    #[snapshot("requests for images")]
+    requests_for_images: Vec<SharedResourceRequestRef>,
+    #[snapshot("list of available images")]
+    available_images: SavedListOfAvailableImages,
     #[snapshot("tree")]
     tree: SavedTree,
     #[snapshot("editing")]
@@ -149,6 +156,8 @@ impl SavedCell for SavedDocument {
             times: DocumentTimes::of(on_main_thread(page.vm), document.cell(), clock()),
             had_system_focus: page.document.page().had_system_focus_when_frozen(),
             policies: policies_of(&page.document),
+            requests_for_images: requests_to_save(&page.document),
+            available_images: SavedListOfAvailableImages::of(on_main_thread(page.vm), document.cell()),
             tree: SavedTree::of(document),
             editing: SavedEditing::of(on_main_thread(page.vm), document),
             // SAFETY: The selection keeps its range alive.
@@ -172,6 +181,8 @@ impl SavedCell for SavedDocument {
         let Self {
             head,
             times,
+            requests_for_images,
+            available_images,
             editing,
             selection,
             focus,
@@ -192,6 +203,8 @@ impl SavedCell for SavedDocument {
             let (cx, document) = (on_main_thread(page.vm), page.document.cell());
             head.restore(cx, document)?;
             times.restore(cx, document, clock())?;
+            restore_requests(page.vm, &page.document, requests_for_images)?;
+            available_images.restore(cx, document);
             editing.restore_before_insertion(cx, document);
             page.in_stage(Stage::Interaction, move |page| {
                 let (cx, document) = (on_main_thread(page.vm), page.document.cell());

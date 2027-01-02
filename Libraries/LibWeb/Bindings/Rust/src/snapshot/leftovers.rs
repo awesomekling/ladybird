@@ -25,6 +25,7 @@ use libweb_rust::dom::page_snapshot::{is_in_shadow_tree_of_user_agent, refuse_wh
 use super::{EMBEDDER, PageWriter, name_of_cell, nodes, objects_of_window, wrappers};
 use crate::bindings::intrinsics::names_of_changed_unforgeable_functions;
 use crate::bindings::world::on_main_thread;
+use crate::intersection_observer::observers_of_documents::observer_for_lazy_loading_elements;
 
 /// The classes of the browser around the page, which the loaded page has one of its own of. What the page has under way
 /// there is unfinished work.
@@ -70,6 +71,7 @@ const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "HTMLTimerTask",
     "Internals",
     "LargestContentfulPaint",
+    "LazyLoadResumptionSteps",
     "MapOfPreloadedResources",
     "PerformanceNavigationTiming",
     "PerformancePaintTiming",
@@ -78,6 +80,7 @@ const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "RealmData",
     "RealmExecutionContext",
     "Selection",
+    "SharedResourceRequests",
     "SharedResponses",
     "VisibilityStateEntry",
     "WindowEnvironmentSettingsObject",
@@ -145,6 +148,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
         .collect();
 
     let kept_by_nodes_without_an_object = page.kept_by_nodes_without_an_object.borrow();
+    let are_for_lazy_loading_elements: HashSet<_> = observer_for_lazy_loading_elements(&page.document).collect();
     let objects_of_window: HashSet<_> = objects_of_window::implementations(page).collect();
     let mut lost = BTreeSet::new();
     let mut have_what_script_has_seen = Vec::new();
@@ -152,6 +156,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
         let name = name_of_cell(cell);
         let is_in = |names: &[&str]| names.contains(&name.as_str());
         if !is_in(HAVE_OBJECTS_THAT_SCRIPT_HAS_NOT_SEEN)
+            && !are_for_lazy_loading_elements.contains(&cell)
             && !are_only_there_to_undo_edits.contains(&cell)
             && !are_in_shadow_trees_of_user_agent.contains(&cell)
         {
@@ -163,6 +168,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
             || kept_by_nodes_without_an_object.contains(&cell)
             || are_in_shadow_trees_of_user_agent.contains(&cell)
             || objects_of_window.contains(&cell)
+            || are_for_lazy_loading_elements.contains(&cell)
             || are_only_there_to_undo_edits.contains(&cell)
             || range_that_script_does_not_see == Some(cell);
         if !is_decided_about && !was_met(cell) && !have_met_wrappers.contains(&cell) {

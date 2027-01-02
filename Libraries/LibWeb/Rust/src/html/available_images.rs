@@ -17,6 +17,7 @@ use libgc_api::{Trace, Visitor};
 use super::decoded_image::DecodedImageDataRef;
 use crate::dom::entry_node::EntryNode;
 use crate::dom::node::NodeCell;
+use crate::dom::page_snapshot::saved_images::SavedAvailableImage;
 use crate::stage::OnMainThread;
 
 thread_local! {
@@ -84,6 +85,18 @@ impl AvailableImages {
             entry.cache_touch_serial = next_cache_touch_serial();
             entry.image_data
         })
+    }
+
+    pub(crate) fn in_order_of_last_use(&self) -> Vec<SavedAvailableImage> {
+        let mut images: Vec<_> = self.images.iter().collect();
+        images.sort_by_key(|(_, entry)| entry.cache_touch_serial);
+        let saved = images.into_iter().map(|(key, entry)| SavedAvailableImage {
+            url: key.url.clone(),
+            cors_setting: key.mode,
+            image_data: entry.image_data,
+            ignores_higher_layer_caching: entry.ignore_higher_layer_caching,
+        });
+        saved.collect()
     }
 
     /// Adds `image_data` under `key`, replacing what the list had for it.

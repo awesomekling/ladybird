@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Many elements with one image</title>
+    </head>
+    <body>
+        <script>
+            // Whatever shows an image shares its frame, also after loading.
+            for (let index = 0; index < 300; ++index) {
+                const image = document.body.appendChild(new Image());
+                image.src = `../../Assets/120.png`;
+            }
+            const images = [...document.images];
+            const canvas = () => document.createElement("canvas").getContext("2d");
+
+            function afterLoad() {
+                for (const image of images) canvas().drawImage(image, 0, 0);
+                return {
+                    complete: images.filter(image => image.complete && image.naturalWidth === 120).length,
+                    // NB: The compositor can have a frame of its own, and so can other pages of the process.
+                    shareTheirFrame: internals.discardDecodedImageFrames() < images.length,
+                };
+            }
+        </script>
+    </body>
+</html>

@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Images</title>
+    </head>
+    <body>
+        <img id="large" src="../../Assets/120.png" />
+        <img id="withColorSpace" src="../../Assets/display-p3-bb0000.png" />
+        <img id="opaque" />
+        <img id="transparent" />
+        <img id="lossy" />
+        <img id="ofHighDensity" srcset="../data/dot.png?low 0.5x, ../data/dot.png?high 2x" />
+        <img id="ofWidth" sizes="96px" srcset="../data/dot.png?width 48w" />
+        <img id="resized" width="30" height="10" src="../data/dot.png" />
+        <img id="failed" src="nowhere.png" alt="A picture that is not there" />
+        <img id="withoutSource" alt="" />
+        <img id="withEmptySource" src="" />
+        <script>
+            // Each image comes back with its pixels and with what script sees of its state, and no event says so.
+            const heldByScript = new Image();
+            heldByScript.id = "heldByScript";
+            heldByScript.src = "../data/dot.png?held";
+            const images = [...document.images, heldByScript];
+            const events = [];
+            for (const image of images)
+                image.onload = image.onerror = ({ type }) => events.push(`${image.id}: ${type}`);
+
+            const fileOfPixels = (type, ...colors) => {
+                const canvas = document.createElement("canvas");
+                canvas.width = canvas.height = 8;
+                const context = canvas.getContext("2d");
+                colors.forEach((color, index) => {
+                    context.fillStyle = color;
+                    context.fillRect(0, index * 4, 8, 4);
+                });
+                return canvas.toDataURL(type);
+            };
+            opaque.src = fileOfPixels("image/png", "rgb(1, 128, 3)", "rgb(200, 100, 0)");
+            transparent.src = fileOfPixels("image/png", "rgba(0, 0, 255, 0.5)");
+            lossy.src = fileOfPixels("image/jpeg", "rgb(10, 20, 30)", "rgb(200, 210, 220)");
+
+            const pixelsOf = image => {
+                const canvas = document.createElement("canvas");
+                const context = canvas.getContext("2d");
+                context.drawImage(image, 0, 0, 8, 8);
+                return [1, 6].map(y => [...context.getImageData(1, y, 1, 1).data].join(" "));
+            };
+            const describe = image => {
+                const { width, height } = image.getBoundingClientRect();
+                return {
+                    complete: image.complete,
+                    naturalSize: [image.naturalWidth, image.naturalHeight],
+                    currentSrc: image.currentSrc.startsWith("data:") ? "data:" : image.currentSrc.split("/").pop(),
+                    size: [width, height],
+                    pixels: image.currentSrc.startsWith("data:") ? pixelsOf(image) : undefined,
+                };
+            };
+            const describeAll = () => JSON.stringify(images.map(describe));
+
+            let before;
+            function rightBeforeSave() {
+                before = describeAll();
+                events.length = 0;
+            }
+            function isReadyFor(step) {
+                return events.length >= ({ save: 11, evenLater: 3 }[step] ?? 0);
+            }
+            function afterLoad() {
+                const result = { isAsBefore: describeAll() === before };
+                // NB: The size of its alternative text depends on the font.
+                for (const image of images.filter(image => image !== failed)) result[image.id] = describe(image);
+                // NB: A lossy file has other colors than were put in, by a little.
+                delete result.lossy.pixels;
+                result.failed = [failed.complete, failed.naturalWidth, failed.currentSrc.split("/").pop()];
+                return result;
+            }
+            function later() {
+                const heard = events.splice(0);
+                // The document still has its list of available images, and an image that failed is tried again.
+                resized.src = resized.src;
+                failed.src = "nowhere-else.png";
+                withoutSource.src = ofWidth.currentSrc;
+                return { heard, isAvailable: withoutSource.complete };
+            }
+            function evenLater() {
+                return events.sort();
+            }
+        </script>
+    </body>
+</html>

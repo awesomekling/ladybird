@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>An animated image</title>
+    </head>
+    <body>
+        <img id="image" src="../../Text/data/animated-image-loops-forever.gif" />
+        <script>
+            const state = () => internals.imageAnimationStateForURL(image.src);
+
+            function isReadyFor() {
+                return state()?.isAnimating;
+            }
+            function later() {
+                const { frameCount, loopCount, isAnimating } = state();
+                return { frameCount, loopCount, isAnimating, naturalSize: [image.naturalWidth, image.naturalHeight] };
+            }
+        </script>
+    </body>
+</html>

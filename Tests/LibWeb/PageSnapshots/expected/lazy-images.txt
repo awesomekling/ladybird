@@ -1,0 +1,9 @@
+afterLoad, before: {"heard":["inView: load"],"loaded":["inView"]}
+afterLoad, heard: []
+afterLoad, loaded: ["inView"]
+later, heard: ["becomesEager: load"]
+later, loaded: ["inView","becomesEager"]
+evenLater, heard: ["farAway: load","withDensity: load"]
+evenLater, loaded: ["inView","farAway","withDensity","becomesEager"]
+evenLater, width: 12
+evenLater, sights: [false,true]

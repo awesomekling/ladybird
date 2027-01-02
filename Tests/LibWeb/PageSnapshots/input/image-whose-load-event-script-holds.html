@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Image whose load event script holds</title>
+    </head>
+    <body>
+        <img id="shown" />
+        <script>
+            // Each event still leads to its image, one of which is in no tree, and both images can load another file.
+            const notShown = new Image();
+            const images = [shown, notShown];
+            const events = new Map(images.map(image => [image, []]));
+            for (const image of images) image.addEventListener("load", event => events.get(image).push(event));
+            shown.src = "../data/dot.png?shown";
+            notShown.src = "../../Assets/120.png";
+
+            let timesBefore;
+            let isDecoded = false;
+            function rightBeforeSave() {
+                timesBefore = images.map(image => events.get(image)[0].timeStamp);
+            }
+            function isReadyFor(step) {
+                const numberOfEvents = { save: 1, evenLater: 2 }[step] ?? 0;
+                return (
+                    images.every(image => events.get(image).length >= numberOfEvents) && (step !== "later" || isDecoded)
+                );
+            }
+            const describe = image => {
+                const [first, ...others] = events.get(image);
+                return {
+                    first: [first.type, first.isTrusted, first.target === image, first.target.naturalWidth],
+                    isFirstAsBefore: first.timeStamp === timesBefore[images.indexOf(image)],
+                    others: others.map(event => [event !== first, event.target === image]),
+                    file: image.currentSrc.split("/").at(-1),
+                };
+            };
+            function afterLoad() {
+                notShown.decode().then(() => (isDecoded = true));
+                return { shown: describe(shown), notShown: describe(notShown) };
+            }
+            function later() {
+                shown.src = notShown.src;
+                notShown.src = "../data/dot.png?not-shown";
+                return { isDecoded };
+            }
+            function evenLater() {
+                return { shown: describe(shown), notShown: describe(notShown) };
+            }
+        </script>
+    </body>
+</html>

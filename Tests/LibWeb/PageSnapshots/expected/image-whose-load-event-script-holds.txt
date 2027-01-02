@@ -1,0 +1,5 @@
+afterLoad, shown: {"first":["load",true,true,24],"isFirstAsBefore":true,"others":[],"file":"dot.png?shown"}
+afterLoad, notShown: {"first":["load",true,true,120],"isFirstAsBefore":true,"others":[],"file":"120.png"}
+later, isDecoded: true
+evenLater, shown: {"first":["load",true,true,120],"isFirstAsBefore":true,"others":[[true,true]],"file":"120.png"}
+evenLater, notShown: {"first":["load",true,true,24],"isFirstAsBefore":true,"others":[[true,true]],"file":"dot.png?not-shown"}

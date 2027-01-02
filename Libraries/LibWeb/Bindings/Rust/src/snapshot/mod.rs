@@ -20,6 +20,7 @@
 //! - `performance_timeline` has the performance entries of the window.
 //! - `waiting_callbacks` has the callbacks that wait for a frame or for an idle period.
 //! - `session_history` has what script sees of the session history.
+//! - `images` has the decoded images, and the requests that got them.
 //! - `scripts` has the scripts whose code runs on, and `job_callbacks` what LibWeb keeps with the callbacks of jobs.
 //! - `leftovers` finds what is alive, but that nothing in the file leads to.
 //! - `callbacks` has the functions that scripts have given to the page to call them.
@@ -41,6 +42,7 @@ mod callbacks;
 mod document;
 mod event_targets;
 pub(crate) mod fields;
+pub(crate) mod images;
 mod interfaces;
 pub(crate) mod job_callbacks;
 mod leftovers;
@@ -207,6 +209,8 @@ impl<'a> PageLoader<'a> {
 /// The kinds of cells of LibWeb, which the loader makes in this order.
 static EMBEDDER: Embedder = Embedder {
     kinds_with_heads: &[
+        images::IMAGE_DATA_WITH_HEAD,
+        images::IMAGE_REQUEST_WITH_HEAD,
         nodes::NODE_WITH_HEAD,
         event_targets::EVENT_TARGET_WITH_HEAD,
         wrappers::WRAPPER_WITH_HEAD,
@@ -259,6 +263,9 @@ fn rule_of(writer: &RealmWriter<'_>, cell: Gc<CellHeader>) -> Rule {
         return wrappers::rule_of(page, object);
     }
     if let Some(rule) = interfaces::rule_of(page, cell) {
+        return rule;
+    }
+    if let Some(rule) = images::rule_of(page, cell) {
         return rule;
     }
     match job_callbacks::is_host_defined(cell) {

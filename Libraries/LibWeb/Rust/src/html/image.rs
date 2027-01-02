@@ -14,6 +14,8 @@
 //! later, in a microtask, a task or once a fetch finishes, it names the point to continue at with an ImageContinuation,
 //! and the Rust bindings keep what it continues with until they call continue_image().
 
+pub mod saved_image_element;
+
 use crate::css::style::replaced_content::record_replaced_content_input;
 use crate::dom::bindings::main_thread_and_node;
 use crate::dom::dispatch::{ERROR, LOAD, fire_an_event};
@@ -29,6 +31,7 @@ use std::rc::Rc;
 
 use ak::Utf16StringUnits;
 use libgc_api::{Trace, Visitor};
+use libsnapshot_rust::SnapshotInParts;
 use liburl_rust::Url;
 use liburl_rust::origin::Origin;
 
@@ -86,61 +89,86 @@ use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use core::ptr::NonNull;
 use libwebcommon_rust::referrer_policy::ReferrerPolicy;
+use saved_image_element::{SavedImageElement, SavedImageRequest};
 
-pub(super) struct ImageCore {
+#[derive(SnapshotInParts)]
+pub(crate) struct ImageCore {
     /// The number of times "update the image data" started for the img element, which tells an instance of it whether
     /// another one started after it.
+    #[snapshot(made_again = "tells the updates of one element from each other, and none is under way")]
     update_the_image_data_count: Cell<u64>,
     /// The count of the update of the image data whose task is to fire an error event, or zero.
+    #[snapshot(made_again = "only asked by the task of an update")]
     update_that_owes_error_event: Cell<u64>,
     /// https://html.spec.whatwg.org/multipage/images.html#last-selected-source
+    #[snapshot(in_part = SavedImageElement::last_selected_source)]
     last_selected_source: RefCell<Option<ak::Utf16String>>,
     /// The current request, or none before the img element has one.
     /// https://html.spec.whatwg.org/multipage/images.html#current-request
+    #[snapshot(in_part = SavedImageElement::current_request)]
     current_request: RefCell<Option<Rc<ImageRequest>>>,
     /// https://html.spec.whatwg.org/multipage/images.html#pending-request
+    #[snapshot(in_part = SavedImageElement::pending_request)]
     pending_request: RefCell<Option<Rc<ImageRequest>>>,
     /// The serial of the image request the core made last.
+    #[snapshot(made_again = "as the requests are")]
     request_serial: GenerationCounter,
     /// The state of the crossorigin attribute, as C++'s HTML::CORSSettingAttribute has it.
+    #[snapshot(made_again = "from the crossorigin attribute")]
     cors_setting: Cell<u8>,
     /// The IMAGE_* flags of the img element.
+    #[snapshot(in_part = SavedImageElement::flags)]
     flags: Cell<u8>,
     /// The ElementBoxKind last published for the img element, which its box was built with unless it is marked to be
     /// built again.
+    #[snapshot(made_again = "as the element gets its requests")]
     pub(super) recorded_box_kind: Cell<u8>,
     /// The map element the img element was found to be associated with, or null, as of the DOM tree version one less
     /// than `associated_map_dom_tree_version`.
+    #[snapshot(made_again = "a cache")]
     associated_map: NodeMember,
     /// One more than the DOM tree version as of which `associated_map` was found, or 0 where nothing was found.
+    #[snapshot(made_again = "a cache")]
     associated_map_dom_tree_version: Cell<u64>,
     /// The raw GC::WeakImpl of the decoded image data that the img element registered with as a client, or 0.
+    #[snapshot(made_again = "as the element gets its requests")]
     registered_image_data: Cell<usize>,
     /// The cell of the lazy load resumption steps, or null.
     /// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-load-resumption-steps
+    #[snapshot(in_part = SavedImageElement::waits_to_come_into_view)]
     lazy_load_resumption_steps: WrappableMember,
     /// The decode() calls on a deferred lazy image, which wait until its lazy load resumption steps run. Each is a cell
     /// of the Rust bindings.
+    #[snapshot(refused = "a call of decode() for an image that is not in view")]
     decodes_waiting_for_lazy_load: RefCell<VecDeque<NonNull<c_void>>>,
+    #[snapshot(waits_for = "an image that loads")]
     load_event_delayer: RefCell<Option<DocumentLoadEventDelayer>>,
     /// The flags of the last "update the image data", if it waits until the node document is fully active.
+    #[snapshot(waits_for = "an image that is to load")]
     flags_of_waiting_update: Cell<Option<u8>>,
     /// The source element whose width and height attributes the img element maps, or null for the img element itself.
     /// https://html.spec.whatwg.org/multipage/embedded-content.html#concept-img-dimension-attribute-source
+    #[snapshot(made_again = "as the element is inserted")]
     pub(super) dimension_attribute_source: NodeMember,
     /// https://html.spec.whatwg.org/multipage/images.html#last-auto-sizes-width
+    #[snapshot(in_part = SavedImageElement::last_auto_sizes_width)]
     pub(super) last_auto_sizes_width: Cell<Option<CssPixels>>,
     /// The Text node of the shadow tree that shows the alternative text of the img element, or null where it has none.
+    #[snapshot(made_again = "with the shadow tree of the element")]
     pub(super) alt_text_node: NodeMember,
     /// The size of the viewport that the img element last selected an image source for.
+    #[snapshot(made_again = "as the loaded element looks at its environment")]
     pub(super) last_seen_viewport_size: Cell<FfiCssPixelSize>,
     /// Whether the environment changed while the img element had a pending request, which it reacts to after that.
+    #[snapshot(waits_for = "an image that loads")]
     environment_changed_while_pending: Cell<bool>,
     /// The zoom level of the page that the img element of an image document fits the viewport at, or 0 for any other img
     /// element.
+    #[snapshot(made_again = "zero, as the document of an image is not saved")]
     pub(super) image_document_zoom_level: Cell<f64>,
     /// The shared resource request that the next update of the image data presents instead of fetching the image, or
     /// null.
+    #[snapshot(made_again = "null, as the document of an image is not saved")]
     pub(super) resource_from_navigation_response: SharedResourceRequestMember,
 }
 
@@ -224,29 +252,42 @@ pub(super) const IMAGE_IS_CHILD_OF_PICTURE: u8 = 1 << 4;
 pub const CORS_SETTING_NO_CORS: u8 = 0;
 pub const CORS_SETTING_ANONYMOUS: u8 = 1;
 
+/// The element is a new one of a page that is loaded from a file, which gives it its requests once it has its attributes
+/// and is in its tree. Nothing that it gets until then updates its image data.
+const IMAGE_IS_TO_GET_REQUESTS_FROM_FILE: u8 = 1 << 5;
+
 /// https://html.spec.whatwg.org/multipage/images.html#image-request
+#[derive(SnapshotInParts)]
 pub(super) struct ImageRequest {
     /// Tells the request apart from the other requests of its img element, for what waits for it to change.
+    #[snapshot(made_again = "as the request is made")]
     serial: Generation,
     /// https://html.spec.whatwg.org/multipage/images.html#img-req-state
     /// An image request's state is initially unavailable. An IMAGE_REQUEST_STATE_*.
+    #[snapshot(in_part = SavedImageRequest::state)]
     state: Cell<u8>,
     /// https://html.spec.whatwg.org/multipage/images.html#img-req-url
     /// An image request's current URL is initially the empty string.
+    #[snapshot(in_part = SavedImageRequest::current_url)]
     current_url: RefCell<ak::Utf16String>,
     /// https://html.spec.whatwg.org/multipage/images.html#img-req-data
     /// The decoded image data, which the img element of the request traces.
+    #[snapshot(in_part = SavedImageRequest::image_data)]
     image_data: Cell<Option<DecodedImageDataRef>>,
     /// https://html.spec.whatwg.org/multipage/images.html#current-pixel-density
     /// Each image request has a current pixel density, which must initially be 1.
+    #[snapshot(in_part = SavedImageRequest::current_pixel_density)]
     current_pixel_density: Cell<f32>,
     /// What fetches the image, which the img element of the request traces.
+    #[snapshot(in_part = SavedImageRequest::shared_resource_request)]
     shared_resource_request: Cell<Option<SharedResourceRequestRef>>,
     // NB: Set when "abort the image request" is performed on this image request. Since our fetches happen through a
     //     SharedResourceRequest that may be used by others, we don't abort the fetch itself; instead, fetch callbacks
     //     use this flag to discard their work for aborted requests.
+    #[snapshot(in_part = SavedImageRequest::was_aborted)]
     was_aborted: Cell<bool>,
     /// The ids of the callbacks that the request waits for the fetch of its shared resource request with.
+    #[snapshot(made_again = "stale once the fetch has ended, and one that has not is waited for")]
     shared_resource_request_callbacks_ids: RefCell<Vec<u64>>,
 }
 
@@ -561,20 +602,6 @@ impl Image<'_> {
         fire_an_event(main_thread, self.img, LOAD, 0);
     }
 
-    /// The key of the image of `url` fetched with the crossorigin attribute state `mode` in the list of available images
-    /// of a document whose origin is that of `document`.
-    fn available_image_key(self, url: ak::Utf16String, mode: u8, document: NodeRef) -> AvailableImageKey {
-        let origin = (mode != CORS_SETTING_NO_CORS).then(|| {
-            // NB: Two origins serialize the same exactly where they are same origin, but for opaque origins, which are
-            //     told apart by their nonce.
-            match &*document.document_core().origin.get() {
-                Origin::Opaque { nonce, .. } => format!("null {nonce:?}"),
-                origin => origin.serialize(),
-            }
-        });
-        AvailableImageKey { url, mode, origin }
-    }
-
     /// https://html.spec.whatwg.org/multipage/rendering.html#restart-the-animation
     fn restart_the_animation(self, main_thread: &mut MainThread<'_>) {
         let Some(image_data) = current_image_data(self.img).0 else {
@@ -611,6 +638,20 @@ impl Image<'_> {
                 .push(id);
         }
     }
+}
+
+/// The key of the image of `url` fetched with the crossorigin attribute state `mode` in the list of available images of a
+/// document whose origin is that of `document`.
+pub(crate) fn available_image_key(url: ak::Utf16String, mode: u8, document: NodeRef) -> AvailableImageKey {
+    let origin = (mode != CORS_SETTING_NO_CORS).then(|| {
+        // NB: Two origins serialize the same exactly where they are same origin, but for opaque origins, which are told
+        //     apart by their nonce.
+        match &*document.document_core().origin.get() {
+            Origin::Opaque { nonce, .. } => format!("null {nonce:?}"),
+            origin => origin.serialize(),
+        }
+    });
+    AvailableImageKey { url, mode, origin }
 }
 
 fn element_has_attribute(main_thread: &MainThread<'_>, img: NodeRef, name: usize) -> bool {
@@ -1272,7 +1313,7 @@ fn fetch_succeeded(main_thread: &mut MayRunScript<'_>, image: Image<'_>, state: 
         let image_data = shared_resource_request
             .image_data()
             .expect("an available image has image data");
-        let key = image.available_image_key(state.url.clone(), state.cors_setting, originating_document);
+        let key = available_image_key(state.url.clone(), state.cors_setting, originating_document);
         originating_document.document_core().available_images().with(|images| {
             images.add(key, image_data, true);
         });
@@ -1389,7 +1430,7 @@ fn use_available_image(
 ) -> bool {
     // 1. Set the ignore higher-layer caching flag for that entry.
     let document = image.img.document();
-    let key = image.available_image_key(url_string.clone(), image.core.cors_setting.get(), document);
+    let key = available_image_key(url_string.clone(), image.core.cors_setting.get(), document);
     let Some(image_data) = document
         .document_core()
         .available_images()
@@ -1504,7 +1545,7 @@ fn react_to_changes_in_the_environment(main_thread: &mut MayRunScript<'_>, image
     // 17. If the list of available images contains an entry for key:
     //     1. Set image request's image data to that of the entry.
     let document = image.img.document();
-    let key = image.available_image_key(url_string, cors_attribute_state, document);
+    let key = available_image_key(url_string, cors_attribute_state, document);
     let image_data = document
         .document_core()
         .available_images()
@@ -1613,7 +1654,7 @@ fn environment_image_task(main_thread: &mut MayRunScript<'_>, image: Image<'_>, 
     // 4. Add the image to the list of available images using the key key, with the ignore higher-layer caching flag
     //    set.
     let document = image.img.document();
-    let key = image.available_image_key(
+    let key = available_image_key(
         state.url.clone(),
         state.cors_setting,
         state.document.expect("an environment change has its document"),
@@ -1931,7 +1972,7 @@ fn image_of(img: NodeRef) -> Image<'static> {
 }
 
 #[inline(always)]
-pub(super) fn image_core(img: &NodeRef) -> &ImageCore {
+pub(crate) fn image_core(img: &NodeRef) -> &ImageCore {
     assert_eq!(img.class_id(), NodeClassId::HTMLImageElement);
     // SAFETY: The payload of an img element is an ImageCore.
     unsafe { img.payload::<ImageCore>() }
@@ -1975,6 +2016,9 @@ pub fn referrer_policy_attribute_state(value: Option<Utf16StringUnits<'_>>) -> u
 /// IMAGE_CONTINUATION_* `flags`.
 /// https://html.spec.whatwg.org/multipage/images.html#relevant-mutations
 pub(super) fn update_the_image_data_for_relevant_mutation(main_thread: &mut MayRunScript<'_>, img: NodeRef, flags: u8) {
+    if image_core(&img).has(IMAGE_IS_TO_GET_REQUESTS_FROM_FILE) {
+        return;
+    }
     // NB: Step 2 waits for a fully active document, but dimension hints follow DOM changes right away.
     flush_deferred_style_change_event(main_thread, img.document());
     update_dimension_attribute_source(main_thread, img);

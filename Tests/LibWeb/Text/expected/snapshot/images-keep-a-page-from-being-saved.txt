@@ -1,0 +1,6 @@
+without an image: 
+an image that loads: keeps the page from being saved
+a picture element: keeps the page from being saved
+a call of decode() for an image that is not in view: keeps the page from being saved
+an image button: keeps the page from being saved
+the element image: keeps the page from being saved

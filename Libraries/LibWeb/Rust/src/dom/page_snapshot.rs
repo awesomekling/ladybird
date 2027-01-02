@@ -12,6 +12,7 @@ pub mod saved_document;
 pub mod saved_editing;
 pub mod saved_focus;
 pub mod saved_form_controls;
+pub mod saved_images;
 pub mod saved_inline_style;
 pub mod saved_link_element;
 pub mod saved_listeners;

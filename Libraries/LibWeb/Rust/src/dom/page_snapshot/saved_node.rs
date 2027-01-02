@@ -44,6 +44,8 @@ use crate::html::gauges::{MeterCore, ProgressCore, has_fill_of_earlier_range};
 use crate::html::html_input_element::InputPayload;
 use crate::html::html_text_area_element::TextAreaPayload;
 use crate::html::hyperlink::{AnchorCore, AreaCore, rel_list_if_any};
+use crate::html::image::ImageCore;
+use crate::html::image::saved_image_element::SavedImageElement;
 use crate::html::link::LinkCore;
 use crate::html::option::OptionCore;
 use crate::html::output::OutputCore;
@@ -85,6 +87,8 @@ pub struct SavedElement {
     pub dialog: Option<SavedDialog>,
     #[snapshot("form control")]
     pub form_control: Option<SavedFormControl>,
+    #[snapshot("image")]
+    pub image: Option<SavedImageElement>,
     #[snapshot("inline style")]
     pub inline_style: Option<SavedInlineStyle>,
     /// Whether a policy that the page gets before the element is inserted can block its style attribute, which was not
@@ -127,6 +131,7 @@ const CLASSES_OF_SAVED_ELEMENTS: &[NodeClassId] = &[
     NodeClassId::HTMLHeadElement,
     NodeClassId::HTMLHeadingElement,
     NodeClassId::HTMLHtmlElement,
+    NodeClassId::HTMLImageElement,
     NodeClassId::HTMLInputElement,
     NodeClassId::HTMLLIElement,
     NodeClassId::HTMLLabelElement,
@@ -201,6 +206,7 @@ pub(super) unsafe fn refuse_elements_that_files_lack(element: NodeRef, writer: &
             NodeClassId::HTMLDetailsElement => element.payload::<DetailsCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLDialogElement => element.payload::<DialogCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLFormElement => element.payload::<FormCore>().refuse_what_files_lack(writer),
+            NodeClassId::HTMLImageElement => element.payload::<ImageCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLInputElement => element.payload::<InputPayload>().refuse_what_files_lack(writer),
             NodeClassId::HTMLLinkElement => element.payload::<LinkCore>().refuse_what_files_lack(writer),
             NodeClassId::HTMLMeterElement => element.payload::<MeterCore>().refuse_what_files_lack(writer),
@@ -387,6 +393,7 @@ impl SavedElement {
             attributes: attributes.collect(),
             dialog: SavedDialog::of(element),
             form_control: SavedFormControl::of(&main_thread, element),
+            image: SavedImageElement::of(element),
             inline_style: SavedInlineStyle::of(&mut main_thread, element),
             style_attribute_awaits_check: core
                 .has_state_flag(ELEMENT_STATE_STYLE_ATTRIBUTE_AWAITS_CONTENT_SECURITY_POLICY_CHECK),

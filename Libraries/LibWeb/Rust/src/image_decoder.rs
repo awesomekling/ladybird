@@ -237,7 +237,7 @@ pub fn decode_image(
 
 /// Decodes the first frame of an image at its full size while the caller waits, for one that needs the pixels of an image it
 /// does not have, or not at that size.
-pub(crate) fn decode_first_frame_synchronously(
+pub fn decode_first_frame_synchronously(
     encoded_data: AnonymousBuffer,
     premultiply_alpha: bool,
 ) -> Result<DecodedImageFrame, DecodeFailure> {

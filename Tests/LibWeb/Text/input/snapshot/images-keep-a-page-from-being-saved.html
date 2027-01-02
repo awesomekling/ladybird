@@ -1,0 +1,52 @@
+<!doctype html>
+<body>
+    <script src="../include.js"></script>
+    <script src="why-page-cannot-be-saved.js"></script>
+    <script>
+        // NB: A page that has made a name from random numbers can't be saved.
+        const server = httpTestServer().withEchoScope(`images-${internals.webContentProcessId()}-${Date.now()}`);
+        const imageURL = "../../../PageSnapshots/data/dot.png";
+
+        function show(html) {
+            document.body.insertAdjacentHTML("beforeend", html);
+            return document.body.lastElementChild;
+        }
+
+        // Each shows something that no file has, under the name that the browser gives it.
+        const images = {
+            "an image that loads": async () => {
+                const url = await server.createEcho("GET", "/slow", { status: 200, headers: {}, delay_ms: 60000 });
+                return show(`<img src="${url}">`);
+            },
+            "a picture element": () =>
+                show(`<picture><source srcset="${imageURL}?source"><img src="${imageURL}"></picture>`),
+            "a call of decode() for an image that is not in view": () => {
+                const place = show(
+                    `<div><p style="height: 20000px"></p><img loading="lazy" src="${imageURL}?lazy"></div>`
+                );
+                place.lastElementChild.decode().catch(() => {});
+                return place;
+            },
+            "an image button": () => show(`<input type="image" src="${imageURL}">`),
+            "the element image": () => show(`<svg><image href="${imageURL}" /></svg>`),
+        };
+
+        promiseTest(async () => {
+            if (document.readyState !== "complete")
+                await new Promise(resolve => addEventListener("load", () => resolve()));
+            println(`without an image: ${await whyPageCannotBeSaved()}`);
+            for (const [name, show] of Object.entries(images)) {
+                const shown = await show();
+                await new Promise(requestAnimationFrame);
+                // NB: On a busy machine, the page may not have come to rest by the end of a short limit.
+                let reasons;
+                for (const limit of [500, 2000, 8000]) {
+                    reasons = await whyPageCannotBeSaved(limit);
+                    if (reasons.includes(name)) break;
+                }
+                println(`${name}: ${reasons.includes(name) ? "keeps the page from being saved" : `FAIL, ${reasons}`}`);
+                shown.remove();
+            }
+        });
+    </script>
+</body>

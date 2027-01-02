@@ -8,7 +8,7 @@
 
 use ak::Utf16String;
 use libjs_rust::api::{
-    GcRefCell, Must, NativeClosure, NativeFunction, PropertyKey, ThrowCompletionOr, Trace, Value, Vm,
+    CellHeader, Gc, GcRefCell, Must, NativeClosure, NativeFunction, PropertyKey, ThrowCompletionOr, Trace, Value, Vm,
     length_of_array_like,
 };
 use libweb_rust::dom::bindings::ScriptHook;
@@ -62,6 +62,13 @@ pub(crate) const HOOKS: IntersectionObserverHooks = IntersectionObserverHooks {
 fn any_observer(document: &NodeCell, predicate: impl Fn(&IntersectionObserver) -> bool) -> bool {
     intersection_observers_of(&document_of(Vm::of_this_thread(), document))
         .is_some_and(|observers| observers.any_observer(predicate))
+}
+
+/// The observer for lazy loading elements with its callback, which a loaded page makes again as it observes those.
+pub(crate) fn observer_for_lazy_loading_elements(document: &CppDocument) -> impl Iterator<Item = Gc<CellHeader>> {
+    let observer = own_observer(document, |observers| &observers.lazy_load_intersection_observer);
+    let cells = observer.map(|observer| [observer.upcast(), observer.callback().cell().upcast()]);
+    cells.into_iter().flatten()
 }
 
 /// Which of its own observers a document observes with.

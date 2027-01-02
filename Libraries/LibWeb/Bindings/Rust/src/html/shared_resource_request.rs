@@ -23,10 +23,12 @@ use libfetch_rust::infrastructure::http::request::{CredentialsMode, Mode, Servic
 use libimagedecoderclient_rust::client::{DecodeFailure, DecodedImage, share_encoded_data};
 use libimagedecoderclient_rust::image::IntSize;
 use libjs_rust::api::{
-    CellRoot, EmbedderCell, EmbedderClass, EmbedderValue, ForeignCellSlot, Gc, GcRefCell, GcWeak, Trace, Value,
-    Visitor, Vm,
+    CellHeader, CellRoot, EmbedderCell, EmbedderClass, EmbedderValue, ForeignCellSlot, Gc, GcRefCell, GcWeak, Trace,
+    Value, Visitor, Vm,
 };
-use liburl_rust::url::percent_decode_bytes;
+use libsnapshot_rust::stream::{ByteReader, ByteWriter};
+use libsnapshot_rust::{Refusal, Snapshot, SnapshotInParts};
+use liburl_rust::url::{BasicParseOptions, basic_parse, percent_decode_bytes};
 use liburl_rust::{RustUrl, Url};
 use libwebcommon_rust::fetch::mime::extract_mime_type;
 use libwebcommon_rust::mime_sniff::resource::{SniffingContext, sniff};
@@ -69,6 +71,7 @@ use crate::html::cors_setting_attribute::CORSSettingAttribute;
 use crate::html::decoded_image_data::{create_from_decoded_image, decode_svg_image};
 use crate::html::fetch_client::FetchClient;
 use crate::html::fetching::create_a_potential_cors_request;
+use crate::snapshot::images::SavedSharedResourceRequest;
 
 unsafe extern "C" {
     /// Begins the rendering pending operation of the decode of the image of the request.
@@ -109,21 +112,29 @@ impl Key {
 }
 
 /// The state of a request.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Snapshot)]
 #[repr(u8)]
-enum State {
+pub(crate) enum State {
+    #[snapshot("new")]
     New = SHARED_RESOURCE_REQUEST_STATE_NEW,
+    #[snapshot("fetching")]
     Fetching = SHARED_RESOURCE_REQUEST_STATE_FETCHING,
+    #[snapshot("finished")]
     Finished,
+    #[snapshot("failed")]
     Failed,
+    #[snapshot("stopped")]
     Stopped,
 }
 
 /// What libweb_rust reads of a request, at the start of it: see SharedResourceRequestRef.
+#[derive(SnapshotInParts)]
 #[repr(C)]
 struct SharedResourceRequestFacts {
     /// The HTML::DecodedImageData of the resource, once it is decoded.
+    #[snapshot(in_part = SavedSharedResourceRequest::image_data)]
     image_data: ForeignCellSlot,
+    #[snapshot(in_part = SavedSharedResourceRequest::state)]
     state: Cell<State>,
 }
 
@@ -158,24 +169,35 @@ struct Callbacks {
     on_stop: Option<OnceSteps>,
 }
 
+#[derive(SnapshotInParts)]
 #[repr(C)]
 pub(crate) struct SharedResourceRequest {
     // NB: The first field, at SHARED_RESOURCE_REQUEST_FACTS_OFFSET, so that libweb_rust reads it.
+    #[snapshot(in_parts)]
     facts: SharedResourceRequestFacts,
+    #[snapshot(made_again = "the request is of the document of the page")]
     document: CppDocument,
+    #[snapshot(made_again = "from the head of the request, see write_key()")]
     key: Rc<Key>,
     /// The essence of the MIME type of the image, once it is known.
+    #[snapshot(in_part = SavedSharedResourceRequest::image_mime_type)]
     image_mime_type: RefCell<Option<String>>,
     /// The serial of the last use of the request, which tells which request the document used least recently.
+    #[snapshot(made_again = "as the document gets its requests, in the order of their last use")]
     cache_touch_serial: Cell<u64>,
+    #[snapshot(waits_for = "an image that loads")]
     fetch_controller: GcRefCell<Option<CppFetchController>>,
+    #[snapshot(waits_for = "an image that loads")]
     callbacks: GcRefCell<Vec<Callbacks>>,
+    #[snapshot(made_again = "nothing has such an id any more")]
     next_callbacks_id: Cell<u64>,
     /// Set once a user waits for the fetch without callbacks.
+    #[snapshot(made_again = "only asked while the request fetches")]
     fetch_has_user_without_callbacks: Cell<bool>,
     /// Released as the request is destroyed, after the collector cleared the weak pointer of the delayer to its
     /// document if the document died with the request. While the request is in the shared resource requests of
     /// its document, the document keeps it alive, so the document may be finalized already as the request is.
+    #[snapshot(waits_for = "an image that loads")]
     load_event_delayer: RefCell<Option<DocumentLoadEventDelayer>>,
 }
 
@@ -338,7 +360,132 @@ fn prune_image_caches_of(document: &NodeCell) {
     prune_image_caches(vm, &document_of(vm, document));
 }
 
+/// The requests of the document, in the order of their last use.
+pub(crate) fn requests_to_save(document: &CppDocument) -> Vec<SharedResourceRequestRef> {
+    let mut requests = Vec::new();
+    for_each_shared_resource_request_of(document, |request| {
+        requests.push((request.cache_touch_serial.get(), ref_to_request(request)));
+    });
+    requests.sort_by_key(|&(last_use, _)| last_use);
+    requests.into_iter().map(|(_, request)| request).collect()
+}
+
+/// Gives a document without requests those that requests_to_save() returned.
+pub(crate) fn restore_requests(
+    vm: &Vm,
+    document: &CppDocument,
+    saved: Vec<SharedResourceRequestRef>,
+) -> Result<(), Refusal> {
+    if saved.is_empty() {
+        return Ok(());
+    }
+    let requests = ensure_requests_of(vm, document);
+    for request in saved.into_iter().map(request_from_ref) {
+        request.cache_touch_serial.set(next_cache_touch_serial());
+        let other = requests.0.borrow_mut(vm).0.insert(request.key.clone(), request);
+        if other.is_some() {
+            return Err(Refusal::damaged("a document has two requests for an image"));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn as_shared_resource_request(cell: Gc<CellHeader>) -> Option<RequestRef> {
+    // SAFETY: The cell is live.
+    unsafe { SHARED_RESOURCE_REQUEST_CLASS.downcast(cell.as_non_null().cast()) }
+}
+
+const MODES_IN_FILES: &[Mode] = &[
+    Mode::SameOrigin,
+    Mode::Cors,
+    Mode::NoCors,
+    Mode::Navigate,
+    Mode::WebSocket,
+];
+const CREDENTIALS_MODES_IN_FILES: &[CredentialsMode] = &[
+    CredentialsMode::Omit,
+    CredentialsMode::SameOrigin,
+    CredentialsMode::Include,
+];
+const REFERRER_POLICIES_IN_FILES: &[ReferrerPolicy] = &[
+    ReferrerPolicy::EmptyString,
+    ReferrerPolicy::NoReferrer,
+    ReferrerPolicy::NoReferrerWhenDowngrade,
+    ReferrerPolicy::SameOrigin,
+    ReferrerPolicy::Origin,
+    ReferrerPolicy::StrictOrigin,
+    ReferrerPolicy::OriginWhenCrossOrigin,
+    ReferrerPolicy::StrictOriginWhenCrossOrigin,
+    ReferrerPolicy::UnsafeUrl,
+];
+
+fn write_choice<T: PartialEq>(choices: &[T], choice: &T, output: &mut ByteWriter) {
+    let index = choices.iter().position(|other| other == choice);
+    output.unsigned(index.expect("the list has all of them") as u64);
+}
+
+fn read_choice<T: Copy>(choices: &[T], input: &mut ByteReader<'_>) -> Result<T, Refusal> {
+    let choice = choices.get(input.index()? as usize).copied();
+    choice.ok_or_else(Refusal::unknown_choice)
+}
+
+impl SavedSharedResourceRequest {
+    pub(crate) fn of(request: RequestRef) -> Self {
+        let image_mime_type = request.image_mime_type.borrow();
+        Self {
+            state: request.state(),
+            image_data: request.image_data(),
+            image_mime_type: image_mime_type.as_deref().map(Utf16String::from_utf8),
+        }
+    }
+
+    pub(crate) fn restore(self, request: RequestRef) -> Result<(), Refusal> {
+        if self.state == State::Fetching || self.image_data.is_some() != (self.state == State::Finished) {
+            return Err(Refusal::damaged("a request for an image has no such state"));
+        }
+        request.facts.state.set(self.state);
+        // SAFETY: The image data is live.
+        unsafe {
+            request
+                .facts
+                .image_data
+                .set(self.image_data.map(DecodedImageDataRef::cell));
+        };
+        *request.image_mime_type.borrow_mut() = self.image_mime_type.map(|essence| essence.to_utf8());
+        Ok(())
+    }
+}
+
 impl SharedResourceRequest {
+    pub(crate) fn document(&self) -> &CppDocument {
+        &self.document
+    }
+
+    pub(crate) fn write_key(&self, output: &mut ByteWriter) {
+        output.name(self.key.url.as_str());
+        write_choice(MODES_IN_FILES, &self.key.mode, output);
+        write_choice(CREDENTIALS_MODES_IN_FILES, &self.key.credentials_mode, output);
+        output.text(self.key.integrity_metadata.as_units());
+        write_choice(REFERRER_POLICIES_IN_FILES, &self.key.referrer_policy, output);
+    }
+
+    /// A new request with the key that write_key() wrote. The document does not have it yet.
+    pub(crate) fn create_with_key_from(
+        vm: &Vm,
+        document: &CppDocument,
+        input: &mut ByteReader<'_>,
+    ) -> Result<RequestRef, Refusal> {
+        let url = basic_parse(input.name()?, BasicParseOptions::new());
+        let key = Key {
+            url: url.ok_or_else(|| Refusal::damaged("the URL of an image is none"))?,
+            mode: read_choice(MODES_IN_FILES, input)?,
+            credentials_mode: read_choice(CREDENTIALS_MODES_IN_FILES, input)?,
+            integrity_metadata: input.text()?,
+            referrer_policy: read_choice(REFERRER_POLICIES_IN_FILES, input)?,
+        };
+        Ok(Self::create(vm, document, Rc::new(key)))
+    }
+
     fn create(vm: &Vm, document: &CppDocument, key: Rc<Key>) -> RequestRef {
         SHARED_RESOURCE_REQUEST_CLASS.allocate(vm, |_| Self {
             facts: SharedResourceRequestFacts {
@@ -665,7 +812,7 @@ impl SharedResourceRequest {
     }
 }
 
-fn viewport_size_of(document: &CppDocument) -> Option<IntSize> {
+pub(crate) fn viewport_size_of(document: &CppDocument) -> Option<IntSize> {
     let mut size = IntSize::default();
     // SAFETY: The document is live.
     let has_size = unsafe { web_html_document_viewport_size_in_device_pixels(document.as_ptr(), &mut size) };

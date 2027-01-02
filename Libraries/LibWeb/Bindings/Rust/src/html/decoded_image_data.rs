@@ -27,9 +27,11 @@ use libcore_rust::anonymous_buffer::AnonymousBuffer;
 use libgc_api::WeakImpl;
 use libgc_api::capi::GCWeakImpl;
 use libgfx_rust::image_frame::ImageFrameHandle;
-use libimagedecoderclient_rust::client::DecodedImage;
+use libimagedecoderclient_rust::client::{DecodedImage, share_encoded_data};
 use libimagedecoderclient_rust::image::IntSize;
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, ExternalMemorySize, Gc, Trace, Visitor, Vm};
+use libjs_rust::api::{
+    CellHeader, EmbedderCell, EmbedderClass, EmbedderValue, ExternalMemorySize, Gc, Trace, Visitor, Vm,
+};
 use liburl_rust::{RustUrl, Url};
 use libweb_rust::compositor::connection::CompositorConnection;
 use libweb_rust::dom::bindings::{
@@ -44,11 +46,13 @@ use libweb_rust::html::decoded_image::{
     DecodedImageKind, ImageClients,
 };
 use libweb_rust::html::image_hooks::{FfiNaturalSize, FfiVectorImageKey};
+use libweb_rust::image_decoder::decode_first_frame_synchronously;
 
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::promise::deferred_invoke;
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::CppDocument;
+use crate::html::shared_resource_request::viewport_size_of;
 use crate::html::visibility_state::VisibilityState;
 
 unsafe extern "C" {
@@ -456,6 +460,106 @@ pub(crate) fn vector_image_natural_size(image_data: DecodedImageDataRef) -> FfiN
 /// See ImageHooks::render_vector_image.
 pub(crate) fn render_vector_image(image_data: DecodedImageDataRef, &key: &FfiVectorImageKey) -> *const c_void {
     data_from_ref(image_data).vector().render_at_scale(key)
+}
+
+/// An image as a saved page has it: the file that it is decoded from, and what was found out about it once.
+pub(crate) enum ImageToDecode {
+    Still {
+        file: Vec<u8>,
+        natural_size: (i32, i32),
+        can_decode_at_reduced_sizes: bool,
+    },
+    Animated {
+        file: Vec<u8>,
+        /// In milliseconds.
+        frame_durations: Vec<u32>,
+        loop_count: u32,
+    },
+}
+
+pub(crate) fn as_image_data(cell: Gc<CellHeader>) -> Option<DataRef> {
+    // SAFETY: The cell is live.
+    unsafe { DECODED_IMAGE_DATA_CLASS.downcast(cell.as_non_null().cast()) }
+}
+
+fn bytes_of(file: &AnonymousBuffer) -> Option<Vec<u8>> {
+    file.map_read_only().ok()?.try_to_vec().ok()
+}
+
+impl DecodedImageData {
+    pub(crate) fn is_svg_image(&self) -> bool {
+        matches!(self.content, Content::Vector(_))
+    }
+
+    pub(crate) fn is_cors_cross_origin(&self) -> bool {
+        self.facts.is_cors_cross_origin.get()
+    }
+
+    pub(crate) fn set_is_cors_cross_origin(&self, is_cors_cross_origin: bool) {
+        self.facts.is_cors_cross_origin.set(is_cors_cross_origin);
+    }
+
+    /// None for an SVG image, or if nothing is left that the image can be decoded from.
+    pub(crate) fn image_to_decode(&self) -> Option<ImageToDecode> {
+        match &self.content {
+            Content::Bitmap(image) => Some(ImageToDecode::Still {
+                file: image.file()?,
+                natural_size: (self.facts.natural_width, self.facts.natural_height),
+                can_decode_at_reduced_sizes: image.can_decode_at_reduced_sizes(),
+            }),
+            Content::AnimatedBitmap(animated) => {
+                let (frame_durations, loop_count) = animated.image.frame_durations_and_loop_count();
+                Some(ImageToDecode::Animated {
+                    file: bytes_of(&animated.image.encoded_data())?,
+                    frame_durations,
+                    loop_count,
+                })
+            }
+            Content::Vector(_) => None,
+        }
+    }
+}
+
+impl ImageToDecode {
+    /// New image data in the heap of `document`. A still image is decoded once something draws it.
+    pub(crate) fn decode(self, vm: &Vm, document: &CppDocument) -> Option<DecodedImageDataRef> {
+        let (image, file) = match self {
+            Self::Still {
+                file,
+                natural_size: (width, height),
+                can_decode_at_reduced_sizes,
+            } => {
+                let image = DecodedImage {
+                    natural_size: IntSize { width, height },
+                    can_decode_at_reduced_sizes,
+                    frame_durations: Vec::new(),
+                    loop_count: 0,
+                    first_frame: None,
+                };
+                (image, share_encoded_data(&file))
+            }
+            Self::Animated {
+                file,
+                frame_durations,
+                loop_count,
+            } => {
+                let file = share_encoded_data(&file);
+                let first_frame = decode_first_frame_synchronously(file.share(), true).ok()?;
+                let image = DecodedImage {
+                    natural_size: first_frame.pixels.size,
+                    can_decode_at_reduced_sizes: false,
+                    frame_durations,
+                    loop_count,
+                    first_frame: Some(first_frame),
+                };
+                (image, file)
+            }
+        };
+        if file.size() == 0 {
+            return None;
+        }
+        create_from_decoded_image(vm, document, image, file, viewport_size_of(document))
+    }
 }
 
 fn ref_to(data: DataRef) -> DecodedImageDataRef {

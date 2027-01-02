@@ -23,6 +23,9 @@ use libweb_rust::dom::node_ref::NodeRef;
 use libweb_rust::dom::page_snapshot::reference_to_node::{KIND_OF_OTHER_NODES, ReferenceToNode};
 use libweb_rust::dom::page_snapshot::saved_node::{NodeToMake, SavedElement};
 use libweb_rust::dom::page_snapshot::{node_of_cell, refuse_what_files_lack_of_node};
+use libweb_rust::html::image::saved_image_element::{
+    SavedImageElement, expect_requests_from_file, go_on_after_loading_page,
+};
 
 use super::document::DOCUMENT;
 use super::listeners::SavedListeners;
@@ -142,6 +145,9 @@ impl SavedCell for SavedNode {
                     inline_style.restore(on_main_thread(page.vm), node.cell())
                 });
             }
+            if let Some(image) = element.image {
+                restore_image(page, node, image);
+            }
             if let Some(link) = element.link {
                 page.in_stage(Stage::StyleSheets, move |page| {
                     link.restore(on_main_thread(page.vm), node.cell())
@@ -187,6 +193,19 @@ impl SavedCell for SavedNode {
         self.registered_observers.restore(page, node);
         Ok(())
     }
+}
+
+fn restore_image(page: &PageLoader<'_>, element: NodeRef, image: SavedImageElement) {
+    page.in_stage(Stage::BeforeInsertion, move |page| {
+        expect_requests_from_file(on_main_thread(page.vm), element.cell())
+    });
+    let waits_to_come_into_view = image.waits_to_come_into_view();
+    page.in_stage(Stage::Elements, move |page| {
+        image.restore(on_main_thread(page.vm), element.cell())
+    });
+    page.in_stage(Stage::OnceLoaded, move |page| {
+        go_on_after_loading_page(on_main_thread(page.vm), element.cell(), waits_to_come_into_view)
+    });
 }
 
 #[derive(Snapshot)]
