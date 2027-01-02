@@ -219,7 +219,7 @@ void NetworkBodyPump::finalize_cache_entry()
             ? m_cache_body.release_value()
             : Core::ImmutableBytes::adopt(move(m_cache_buffer)));
     auto url = request->current_url().serialize(URL::ExcludeFragment::Yes);
-    RustFFI::fetch_http_cache_finalize_entry(exchange(m_http_cache, nullptr), url.bytes(), request->method().bytes(), lend_to_ffi(request->header_list()).span(), m_response->status(), lend_to_ffi(m_response->header_list()).span(), response_body, response_body->size(), response_body->is_file_backed() || response_body->is_readonly_mapped());
+    RustFFI::fetch_http_cache_finalize_entry(exchange(m_http_cache, nullptr), url.bytes(), request->method().bytes(), lend_to_ffi(request->header_list()).span(), m_response->status(), lend_to_ffi(m_response->header_list()).span(), response_body, response_body->size(), response_body->is_file_backed());
     evict_http_memory_cache_entries_over_limits();
 
     m_cache_body.clear();

@@ -23,7 +23,6 @@ TEST_CASE(adopt_anonymous_buffer_views_its_bytes)
     auto bytes = Core::ImmutableBytes::adopt_anonymous_buffer(buffer);
     EXPECT(bytes.is_valid());
     EXPECT(!bytes.is_file_backed());
-    EXPECT(!bytes.is_readonly_mapped());
     EXPECT_EQ(bytes.size(), buffer.size());
     EXPECT_EQ(bytes.bytes().data(), buffer.bytes().data());
     EXPECT_EQ(bytes.bytes().slice(0, payload.length()), payload.bytes());
@@ -103,7 +102,6 @@ TEST_CASE(slice_of_a_mapped_file_is_file_backed)
 
         auto slice = bytes.slice(7, 6);
         EXPECT(slice.is_file_backed());
-        EXPECT(!slice.is_readonly_mapped());
         EXPECT_EQ(slice.bytes(), "from a"sv.bytes());
     }
 

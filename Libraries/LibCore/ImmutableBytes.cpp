@@ -6,7 +6,6 @@
 
 #include <AK/ScopeGuard.h>
 #include <LibCore/ImmutableBytes.h>
-#include <LibCore/System.h>
 
 namespace Core {
 
@@ -30,6 +29,11 @@ ImmutableBytes ImmutableBytes::adopt_anonymous_buffer(AnonymousBuffer buffer)
     return ImmutableBytes { adopt_ref(*new Impl(move(buffer))) };
 }
 
+ImmutableBytes ImmutableBytes::adopt_foreign(ReadonlyBytes bytes, ForeignCallbackContext owner)
+{
+    return ImmutableBytes { adopt_ref(*new Impl(Impl::ForeignBytes { bytes, move(owner) })) };
+}
+
 #if !defined(AK_OS_WINDOWS)
 ErrorOr<ImmutableBytes> ImmutableBytes::map_from_fd_range_and_close(int fd, StringView path, off_t offset, size_t size)
 {
@@ -45,11 +49,6 @@ ErrorOr<ImmutableBytes> ImmutableBytes::map_from_handle_range(Handle handle, Str
 bool ImmutableBytes::is_file_backed() const
 {
     return m_impl && m_impl->is_file_backed();
-}
-
-bool ImmutableBytes::is_readonly_mapped() const
-{
-    return m_impl && m_impl->is_readonly_mapped();
 }
 
 size_t ImmutableBytes::holder_count() const
@@ -94,8 +93,8 @@ ImmutableBytes::Impl::Impl(NonnullOwnPtr<MappedFile> mapped_file)
 {
 }
 
-ImmutableBytes::Impl::Impl(ReadonlyMapping mapping)
-    : m_storage(move(mapping))
+ImmutableBytes::Impl::Impl(ForeignBytes bytes)
+    : m_storage(move(bytes))
 {
 }
 
@@ -104,20 +103,9 @@ ImmutableBytes::Impl::Impl(AnonymousBuffer buffer)
 {
 }
 
-ImmutableBytes::Impl::ReadonlyMapping::~ReadonlyMapping()
-{
-    if (data)
-        MUST(Core::System::release_address_space(data, size));
-}
-
 bool ImmutableBytes::Impl::is_file_backed() const
 {
     return m_storage.has<NonnullOwnPtr<MappedFile>>();
-}
-
-bool ImmutableBytes::Impl::is_readonly_mapped() const
-{
-    return m_storage.has<ReadonlyMapping>();
 }
 
 ReadonlyBytes ImmutableBytes::Impl::bytes() const
@@ -129,8 +117,8 @@ ReadonlyBytes ImmutableBytes::Impl::bytes() const
         [](NonnullOwnPtr<MappedFile> const& mapped_file) -> ReadonlyBytes {
             return mapped_file->bytes();
         },
-        [](ReadonlyMapping const& mapping) -> ReadonlyBytes {
-            return { mapping.data, mapping.size };
+        [](ForeignBytes const& foreign) -> ReadonlyBytes {
+            return foreign.bytes;
         },
         [](AnonymousBuffer const& buffer) -> ReadonlyBytes {
             return buffer.bytes();
