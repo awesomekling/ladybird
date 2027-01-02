@@ -232,6 +232,7 @@ mod ipc_types {
 
     use crate::bindings::interface::NavigatorCompatibilityMode as Web_NavigatorCompatibilityMode;
     use crate::clipboard::system_clipboard::Item as Web_Clipboard_SystemClipboardItem;
+    use crate::html::favicon::FaviconChangeCause as Web_HTML_FaviconChangeCause;
     use crate::html::selected_file::{
         AllowMultipleFiles as Web_HTML_AllowMultipleFiles, SelectedFile as Web_HTML_SelectedFile,
     };

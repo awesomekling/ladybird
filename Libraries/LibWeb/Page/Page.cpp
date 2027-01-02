@@ -1794,7 +1794,6 @@ u8 web_page_preferred_color_scheme(Page const&);
 void web_page_client_request_frame(PageClient&);
 bool web_page_client_is_headless(PageClient const&);
 bool web_page_client_has_active_devtools_client(PageClient const&);
-void web_page_client_page_did_change_favicon(PageClient&, DOM::Document const&, URL::FFI::RustUrl const*, Gfx::DecodedImageFrame const*, HTML::FaviconChangeCause);
 void web_page_client_page_did_close_shared_worker(PageClient&);
 void web_page_client_page_did_update_session_history_entry_navigation_api_state(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&, ReadonlyBytes navigation_api_state);
 void web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&);
@@ -1973,17 +1972,6 @@ bool web_page_client_is_headless(PageClient const& page_client)
 bool web_page_client_has_active_devtools_client(PageClient const& page_client)
 {
     return page_client.has_active_devtools_client();
-}
-
-void web_page_client_page_did_change_favicon(PageClient& page_client, DOM::Document const& document, URL::FFI::RustUrl const* rust_url, Gfx::DecodedImageFrame const* frame, HTML::FaviconChangeCause cause)
-{
-    if (!frame) {
-        page_client.page_did_change_favicon(document.id(), {}, {}, cause);
-        return;
-    }
-    URL::URL url;
-    url.set_from_rust(*rust_url);
-    page_client.page_did_change_favicon(document.id(), url, *frame->bitmap_sharing_pixels(), cause);
 }
 
 void web_page_client_page_did_close_shared_worker(PageClient& page_client)

@@ -112,13 +112,6 @@ unsafe extern "C" {
         navigable_id: &CrossProcessId,
         entry: &SessionHistoryEntry,
     );
-    fn web_page_client_page_did_change_favicon(
-        page_client: *mut c_void,
-        document: *mut c_void,
-        url: Option<&RustUrl>,
-        frame: *const c_void,
-        cause: FaviconChangeCause,
-    );
     fn web_page_client_page_did_close_shared_worker(page_client: *mut c_void);
     fn web_page_client_page_did_import_service_worker_script(
         page_client: *mut c_void,
@@ -479,12 +472,13 @@ impl CppPageClient {
         icon: Option<(&Url, &ImageFrameHandle)>,
         cause: FaviconChangeCause,
     ) {
-        let url = icon.map(|(url, _)| RustUrl::from_url(url));
-        let frame = icon.map_or(core::ptr::null(), |(_, frame)| frame.as_raw());
-        // SAFETY: The page client and the document are live, and the URL and the frame are lent for the call.
-        unsafe {
-            web_page_client_page_did_change_favicon(self.0.as_ptr(), document.as_ptr(), url.as_ref(), frame, cause);
-        }
+        self.post_to_browser(DidChangeFavicon {
+            page_id: self.id(),
+            document_id: document.cross_process_id(),
+            icon_url: icon.map(|(url, _)| WireUrl::from_serialization(url.as_str())),
+            favicon: icon.map(|(_, frame)| shareable_copy(frame)),
+            cause,
+        });
     }
 
     pub(crate) fn page_did_close_shared_worker(&self) {

@@ -268,7 +268,6 @@ private:
     virtual void page_did_request_set_prompt_text(Utf16String const&) override;
     virtual void page_did_request_accept_dialog() override;
     virtual void page_did_request_dismiss_dialog() override;
-    virtual void page_did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> const& icon_url, Optional<Gfx::Bitmap const&>, Web::HTML::FaviconChangeCause) override;
     virtual Vector<HTTP::Cookie::Cookie> page_did_request_all_cookies_webdriver(URL::URL const&, Optional<HTTP::Cookie::PartitionContext> const& partition_context = {}) override;
     virtual Optional<HTTP::Cookie::Cookie> page_did_request_named_cookie(URL::URL const&, String const&) override;
     virtual void page_did_set_cookie_webdriver(URL::URL const&, HTTP::Cookie::ParsedCookie const&) override;

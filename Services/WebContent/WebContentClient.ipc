@@ -165,7 +165,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     // The page can already be gone when the process receives the request.
     did_cancel_screenshot(Compositing::ScreenshotRequestId request_id) =|
 
-    did_change_favicon(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Optional<Gfx::ShareableBitmap> favicon, Web::HTML::FaviconChangeCause cause) =|
+    [RustSender] did_change_favicon(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Optional<Gfx::ShareableBitmap> favicon, Web::HTML::FaviconChangeCause cause) =|
 
     did_request_all_cookies_webdriver(URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context) => (Vector<HTTP::Cookie::Cookie> cookies)
     [NotRouted, RustSender] did_request_all_cookies_cookiestore(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL url) => (Vector<HTTP::Cookie::Cookie> cookies)

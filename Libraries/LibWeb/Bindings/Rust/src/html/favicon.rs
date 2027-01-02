@@ -14,6 +14,7 @@ use ak::Utf16String;
 use libfetch_rust::infrastructure::http::request::{CredentialsMode, Destination};
 use libgfx_rust::image_frame::ImageFrameHandle;
 use libimagedecoderclient_rust::client::share_encoded_data;
+use libipc_rust::wire::{Decode, Encode};
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Value, Vm};
 use libsnapshot_rust::field::SavedBytes;
 use libsnapshot_rust::{Refusal, Snapshot, Writer};
@@ -50,7 +51,7 @@ const FAVICON_SIZE: (i32, i32) = (32, 32);
 
 /// HTML::FaviconChangeCause.
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub(crate) enum FaviconChangeCause {
     Page,
     MediaQuery,
