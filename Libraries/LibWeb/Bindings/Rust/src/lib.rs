@@ -254,6 +254,7 @@ mod ipc_types {
     use crate::clipboard::system_clipboard::Item as Web_Clipboard_SystemClipboardItem;
     use crate::css::devtools_inspection::InspectedProperties as WebView_DOMNodeProperties_Type;
     use crate::html::devtools_object_table::DebuggerValueType as WebView_DebuggerValueType;
+    use crate::html::favicon::FaviconChangeCause as Web_HTML_FaviconChangeCause;
     use crate::html::script_debugger::EnvironmentType as WebView_DebuggerEnvironmentType;
     use crate::html::selected_file::{
         AllowMultipleFiles as Web_HTML_AllowMultipleFiles, SelectedFile as Web_HTML_SelectedFile,

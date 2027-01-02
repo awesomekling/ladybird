@@ -1273,11 +1273,6 @@ void PageClient::page_did_request_dismiss_dialog()
     client().async_did_request_dismiss_dialog(m_id);
 }
 
-void PageClient::page_did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> const& icon_url, Optional<Gfx::Bitmap const&> favicon, Web::HTML::FaviconChangeCause cause)
-{
-    client().async_did_change_favicon(m_id, document_id, icon_url, favicon.map([](auto const& bitmap) { return bitmap.to_shareable_bitmap(); }), cause);
-}
-
 Vector<HTTP::Cookie::Cookie> PageClient::page_did_request_all_cookies_webdriver(URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context)
 {
     return client().did_request_all_cookies_webdriver(url, partition_context);
