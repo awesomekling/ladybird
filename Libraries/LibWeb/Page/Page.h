@@ -647,8 +647,6 @@ public:
     virtual void page_did_create_child_frame(HTML::CrossProcessId, DOM::Document const&, HTML::CrossProcessId, HTML::ReplicatedContainerState const&, HTML::HostedNavigableState const&, HTML::PendingSessionHistoryEntryDescriptor const&, HTML::CrossProcessId, HTML::CrossProcessId) { }
     virtual void page_did_change_hosted_navigable_state([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::HostedNavigableState const& state) { }
     virtual void page_did_set_opener_browsing_context([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Optional<HTML::CrossProcessId> opener_navigable_id) { }
-    virtual void page_did_completely_finish_loading([[maybe_unused]] HTML::CrossProcessId navigable_id, DOM::Document const&) { }
-    virtual void page_did_dispatch_dom_content_loaded([[maybe_unused]] HTML::CrossProcessId navigable_id, DOM::Document const&) { }
     virtual void page_did_change_navigable_container_state([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::ReplicatedContainerState const& state) { }
     virtual void page_did_update_child_frame_viewport(HTML::CrossProcessId, [[maybe_unused]] DevicePixelRect viewport_rect, [[maybe_unused]] DevicePixelRect viewport_intersection) { }
     virtual void page_did_update_frame_stats_displayed(HTML::CrossProcessId, bool) { }
@@ -819,9 +817,6 @@ public:
     // A navigation whose source another process hosts violated the policy at policy_index in the source's CSP list.
     virtual void page_did_post_broadcast_channel_message([[maybe_unused]] HTML::PostedBroadcastChannelMessage const& message) { }
     virtual void page_did_schedule_service_worker_job([[maybe_unused]] ServiceWorker::ServiceWorkerJobRequest const& request, Function<void(IPC::ReplyOr<ServiceWorker::ServiceWorkerJobResult>)>) { }
-    virtual void page_did_dispatch_dom_content_loaded_for_service_worker_jobs([[maybe_unused]] HTML::EnvironmentId const& environment_id) { }
-    // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-execution-ready-flag
-    virtual void page_did_set_execution_ready_flag([[maybe_unused]] HTML::EnvironmentId const& environment_id) { }
     virtual void page_did_post_message_to_service_worker([[maybe_unused]] ServiceWorker::ServiceWorkerClientSnapshot source, [[maybe_unused]] ServiceWorker::ServiceWorkerId service_worker_id, [[maybe_unused]] HTML::SerializedTransferRecord message) { }
     virtual void page_did_post_message_to_service_worker_client([[maybe_unused]] String client_id, [[maybe_unused]] HTML::SerializedTransferRecord message) { }
     virtual HubWillReply page_did_request_service_worker_match([[maybe_unused]] HTML::EnvironmentId const& reserved_client, [[maybe_unused]] URL::URL const& url, GC::Ref<GC::Function<void(Optional<ServiceWorker::ServiceWorkerControllerMatch>)>>) { return HubWillReply::No; }

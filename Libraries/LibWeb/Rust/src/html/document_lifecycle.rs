@@ -88,13 +88,11 @@ use DocumentLifecycleQuery as Query;
 pub enum DocumentLifecycleOperation {
     // Making active.
     TellBrowserDocumentIsActiveInNavigable,
-    SetExecutionReadyFlag,
     ReportDeferredFinishedLoading,
 
     // Completely finishing loading.
     ForgetNavigationFetch,
     ReportHostedNavigableState,
-    ReportCompletelyFinishedLoading,
     TellObserversDocumentCompletelyLoaded,
 
     // Unloading.
@@ -140,6 +138,8 @@ pub fn termination_nesting_level() -> u32 {
 ///
 /// Only a ScriptHook can run script, or update style or layout.
 pub struct DocumentLifecycleHooks {
+    /// Sets the execution ready flag of the relevant settings object of the document's Window, and tells the browser.
+    pub set_execution_ready_flag: fn(document: &NodeCell),
     /// Has the page translate a nested document that completely finished loading, if the page is being translated.
     pub did_completely_finish_loading: fn(document: &NodeCell),
     /// Has the media elements of the document, which stops being active, leave the media session of the page.

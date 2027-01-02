@@ -30,7 +30,7 @@ use crate::bindings::interface::{
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::{CppDocument, document_of};
 use crate::html::navigable::CppNavigable;
-use crate::ipc_types::web_content_client::messages::RequestNavigableDocumentAbort;
+use crate::ipc_types::web_content_client::messages::{DidSetExecutionReadyFlag, RequestNavigableDocumentAbort};
 use crate::media_session::active_media_session;
 use crate::page::state::PageState;
 use crate::page::{find_in_page, inspector, notifications, translation};
@@ -47,6 +47,16 @@ unsafe extern "C" {
 }
 
 pub(crate) const HOOKS: DocumentLifecycleHooks = DocumentLifecycleHooks {
+    set_execution_ready_flag: |document| {
+        let settings = settings_object_of_node_document(document);
+        if settings.core().set_execution_ready_flag() {
+            let page = PageState::of_document(&document_of(Vm::of_this_thread(), document));
+            page.client.post_to_browser(DidSetExecutionReadyFlag {
+                page_id: page.client.id(),
+                environment_id: settings.id().into(),
+            });
+        }
+    },
     did_completely_finish_loading: |document| {
         let vm = Vm::of_this_thread();
         translation::did_completely_load_document(vm, &document_of(vm, document));

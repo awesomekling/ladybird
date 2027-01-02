@@ -115,8 +115,8 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_create_child_frame(Web::PageId page_id, Web::HTML::CrossProcessId parent_frame_id, Web::HTML::CrossProcessId container_document_id, Web::HTML::CrossProcessId frame_id, Web::HTML::ReplicatedContainerState container, Web::HTML::HostedNavigableState hosted_state, Web::HTML::PendingSessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId document_id, Web::HTML::CrossProcessId operation_id) =|
     did_change_hosted_navigable_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState state) =|
     did_set_opener_browsing_context(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Optional<Web::HTML::CrossProcessId> opener_navigable_id) =|
-    did_completely_finish_loading(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id) =|
-    did_dispatch_dom_content_loaded(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id) =|
+    [RustSender] did_completely_finish_loading(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id) =|
+    [RustSender] did_dispatch_dom_content_loaded(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id) =|
     did_change_navigable_container_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState state) =|
     did_update_frame_stats_displayed(Web::PageId page_id, Web::HTML::CrossProcessId frame_id, bool displayed) =|
     did_update_child_frame_viewport(Web::PageId page_id, Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio) =|
@@ -205,8 +205,8 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_schedule_service_worker_job(Web::PageId page_id, Web::ServiceWorker::ServiceWorkerJobRequest request) => async (Web::ServiceWorker::ServiceWorkerJobResult result)
     [RustSender] did_request_service_worker_registration(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL client_url) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
     [RustSender] did_request_service_worker_registrations(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
-    did_dispatch_dom_content_loaded_for_service_worker_jobs(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
-    did_set_execution_ready_flag(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
+    [RustSender] did_dispatch_dom_content_loaded_for_service_worker_jobs(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
+    [RustSender] did_set_execution_ready_flag(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) =|
     [RustSender] did_request_service_worker_ready(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL creation_url) => async (Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration)
     did_post_message_to_service_worker(Web::PageId page_id, Web::ServiceWorker::ServiceWorkerClientSnapshot source, u64 service_worker_id, Web::HTML::SerializedTransferRecord message) =|
     [RustSender] did_request_navigation_preload(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value) => async (Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState> state)

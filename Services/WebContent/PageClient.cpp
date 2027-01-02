@@ -357,16 +357,6 @@ void PageClient::page_did_set_opener_browsing_context(Web::HTML::CrossProcessId 
     client().async_did_set_opener_browsing_context(m_id, navigable_id, opener_navigable_id);
 }
 
-void PageClient::page_did_dispatch_dom_content_loaded(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
-{
-    client().async_did_dispatch_dom_content_loaded(m_id, navigable_id, document.id());
-}
-
-void PageClient::page_did_completely_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
-{
-    client().async_did_completely_finish_loading(m_id, navigable_id, document.id());
-}
-
 void PageClient::page_did_change_navigable_container_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState const& state)
 {
     client().async_did_change_navigable_container_state(m_id, navigable_id, state);
@@ -1283,16 +1273,6 @@ void PageClient::page_did_post_broadcast_channel_message(Web::HTML::PostedBroadc
 void PageClient::page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const& request, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerJobResult>)> on_reply)
 {
     client().async_did_schedule_service_worker_job(m_id, request, move(on_reply));
-}
-
-void PageClient::page_did_set_execution_ready_flag(Web::HTML::EnvironmentId const& environment_id)
-{
-    client().async_did_set_execution_ready_flag(m_id, environment_id);
-}
-
-void PageClient::page_did_dispatch_dom_content_loaded_for_service_worker_jobs(Web::HTML::EnvironmentId const& environment_id)
-{
-    client().async_did_dispatch_dom_content_loaded_for_service_worker_jobs(m_id, environment_id);
 }
 
 void PageClient::page_did_request_service_worker_fetch_channel(Web::HTML::EnvironmentId const& client_id, Web::ServiceWorker::ServiceWorkerId service_worker_id, Function<void(bool, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>>)> on_channel)

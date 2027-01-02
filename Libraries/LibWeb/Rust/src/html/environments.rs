@@ -160,6 +160,11 @@ impl EnvironmentSettingsObjectCore {
         unsafe { self.state.as_ref() }
     }
 
+    /// Sets the execution ready flag, and answers whether it was unset.
+    pub fn set_execution_ready_flag(&self) -> bool {
+        !self.execution_ready.replace(true)
+    }
+
     /// https://html.spec.whatwg.org/multipage/webappapis.html#realm-execution-context
     #[inline(always)]
     pub fn realm_execution_context(&self) -> NonNull<c_void> {

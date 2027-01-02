@@ -70,6 +70,11 @@ pub enum Notice {
     /// Whether the page indicates the text that the text directives of the top-level document found.
     /// https://wicg.github.io/scroll-to-text-fragment/#urls-in-ua-features
     TextFragmentIndicationVisibility(bool),
+    /// The document fired DOMContentLoaded.
+    DomContentLoaded,
+    CompletelyFinishedLoading,
+    /// The service worker jobs that wait for the document to fire DOMContentLoaded can run.
+    ReleasesServiceWorkerJobs,
     /// Whether the controls of the player in the Picture-in-Picture window show.
     PictureInPicturePlayerControlsVisibility(bool),
     /// A video takes or releases a screen wake lock, which the page counts.
