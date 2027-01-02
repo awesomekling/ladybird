@@ -1911,6 +1911,11 @@ GC::ForeignCell* web_page_state_of_document(DOM::Document& document)
     return document.page().state().ptr();
 }
 
+GC::ForeignCell* web_page_state_of_navigable(HTML::Navigable& navigable)
+{
+    return navigable.page().state().ptr();
+}
+
 HTML::Navigable* web_page_navigable_with_id(Page& page, HTML::CrossProcessId const& id)
 {
     return page.navigable_with_id(id).ptr();

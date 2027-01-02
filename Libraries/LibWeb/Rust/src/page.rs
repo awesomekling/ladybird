@@ -15,6 +15,7 @@ use crate::css::css_pixels::CssPixelPoint;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
 use crate::html::focus::FocusTrigger;
+use crate::html::navigable_container::ReportedContentNavigableViewport;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use crate::stage::ScriptHook;
@@ -84,6 +85,12 @@ pub enum Notice {
     ReleasesServiceWorkerJobs,
     /// Whether the controls of the player in the Picture-in-Picture window show.
     PictureInPicturePlayerControlsVisibility(bool),
+    /// Where the page shows a content navigable of the document.
+    ContentNavigableViewport {
+        navigable_id: CrossProcessId,
+        viewport: ReportedContentNavigableViewport,
+        device_pixel_ratio: f64,
+    },
     /// Another process, which hosts the navigable, runs the focusing steps for it.
     RequestsFocusingSteps {
         navigable_id: CrossProcessId,

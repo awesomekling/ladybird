@@ -83,6 +83,7 @@ void web_page_close_picker_of_destroyed_document(DOM::Node&);
 
 // Defined in Page/Page.cpp.
 GC::ForeignCell* web_page_state_of_document(DOM::Document&);
+GC::ForeignCell* web_page_state_of_navigable(HTML::Navigable&);
 HTML::Navigable* web_page_navigable_with_id(Page&, HTML::CrossProcessId const&);
 HTML::Navigable* web_page_remote_navigable_with_id(Page&, HTML::CrossProcessId const&);
 void web_page_for_each_hosted_document(Page&, void* context, void (*append)(void*, DOM::Document*));

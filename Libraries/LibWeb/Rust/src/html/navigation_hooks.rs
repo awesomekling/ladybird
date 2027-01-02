@@ -47,6 +47,8 @@ pub struct NavigationHooks {
     /// node.
     /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#focus-changed-during-ongoing-navigation
     pub set_focus_changed_during_ongoing_navigation: fn(node: &NodeCell, value: bool),
+    /// Tells the Hub process that the navigation with the ID stopped.
+    pub report_stopped_navigation: fn(LocalNavigableRef, navigation_id: &Utf16String),
     /// Can run script.
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload
     pub reload: ScriptHook<fn(LocalNavigableRef)>,

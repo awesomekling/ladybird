@@ -24,7 +24,7 @@ use crate::ipc_types::web_content_client::messages::{
     DidDispatchDomContentLoadedForServiceWorkerJobs, DidEnterTooltipArea, DidFocusWebAuthenticationField,
     DidLeaveTooltipArea, DidRequestFocusingStepsForNavigable, DidRequestSequentialFocusNavigationIntoNavigable,
     DidRequestSequentialFocusNavigationOutOfNavigable, DidSetTextFragmentIndicationVisibility,
-    DidShowValidationMessage, DidUpdateEditingHistoryState,
+    DidShowValidationMessage, DidUpdateChildFrameViewport, DidUpdateEditingHistoryState,
 };
 
 /// WebView::MAX_PAGE_TITLE_LENGTH, the most code units of a title that the Browser takes.
@@ -126,6 +126,18 @@ pub(super) fn tell_user_interface(document: &NodeCell, notice: Notice) {
         Notice::PictureInPicturePlayerControlsVisibility(shown) => {
             client.post_to_browser(DidChangePictureInPicturePlayerControlsVisibility { page_id, shown });
         }
+        Notice::ContentNavigableViewport {
+            navigable_id,
+            viewport,
+            device_pixel_ratio,
+        } => client.post_to_browser(DidUpdateChildFrameViewport {
+            page_id,
+            frame_id: navigable_id,
+            viewport_rect: viewport.rect,
+            viewport_intersection: viewport.intersection,
+            device_pixel_ratio,
+            zoom: viewport.zoom,
+        }),
         Notice::RequestsFocusingSteps {
             navigable_id,
             focus_trigger,

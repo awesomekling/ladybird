@@ -43,6 +43,7 @@ use crate::webdriver::input_commands::WebDriverInput;
 
 unsafe extern "C" {
     fn web_page_state_of_document(document: *mut c_void) -> NonNull<c_void>;
+    fn web_page_state_of_navigable(navigable: *mut c_void) -> NonNull<c_void>;
     /// Calls back with the active document of each navigable of the page that this process hosts.
     fn web_page_for_each_hosted_document(
         page: *mut c_void,
@@ -105,6 +106,11 @@ impl PageState {
     pub(crate) fn of_document(document: &CppDocument) -> PageStateRef {
         // SAFETY: The document is live, and its page has its state for as long as it lives.
         unsafe { Gc::from_non_null(web_page_state_of_document(document.as_ptr()).cast()) }
+    }
+
+    pub(crate) fn of_navigable(navigable: &CppNavigable) -> PageStateRef {
+        // SAFETY: The navigable is live, and its page has its state for as long as it lives.
+        unsafe { Gc::from_non_null(web_page_state_of_navigable(navigable.as_ptr()).cast()) }
     }
 
     pub(crate) fn of_document_node(document: DomNode) -> PageStateRef {

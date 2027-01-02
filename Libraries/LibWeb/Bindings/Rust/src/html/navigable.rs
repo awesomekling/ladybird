@@ -66,6 +66,8 @@ use crate::html::navigation_type::NavigationType;
 use crate::html::running_scripts::run_a_classic_script;
 use crate::html::script_fetch_options::ScriptFetchOptions;
 use crate::html::scripts::create_a_classic_script;
+use crate::ipc_types::web_content_client::messages::DidStopNavigation;
+use crate::page::state::PageState;
 use crate::webdriver::bidi::navigation_event;
 use crate::xhr::form_data::FormData;
 
@@ -278,6 +280,15 @@ pub(crate) const HOOKS: NavigationHooks = NavigationHooks {
     ),
     set_focus_changed_during_ongoing_navigation: |node, value| {
         set_focus_changed_during_ongoing_navigation_of_node(node, value);
+    },
+    report_stopped_navigation: |navigable, navigation_id| {
+        let navigable = CppNavigable::from(navigable);
+        let page = PageState::of_navigable(&navigable);
+        page.client.post_to_browser(DidStopNavigation {
+            page_id: page.client.id(),
+            navigable_id: navigable.id(),
+            navigation_id: navigation_id.into(),
+        });
     },
     reload: ScriptHook::new(|navigable| {
         CppNavigable::from(navigable).reload(Vm::of_this_thread(), None, UserNavigationInvolvement::None, None);
