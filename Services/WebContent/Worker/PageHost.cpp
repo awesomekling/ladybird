@@ -121,11 +121,6 @@ void PageHost::page_did_post_broadcast_channel_message(Web::HTML::PostedBroadcas
     m_client.async_did_post_broadcast_channel_message(message);
 }
 
-void PageHost::page_did_close_shared_worker()
-{
-    (void)m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidCloseSharedWorker>();
-}
-
 void PageHost::page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const& request, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerJobResult>)> on_reply)
 {
     m_client.async_did_schedule_service_worker_job(request, m_client.agent_requests().track(move(on_reply)));

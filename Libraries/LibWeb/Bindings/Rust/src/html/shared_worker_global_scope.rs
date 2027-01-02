@@ -12,7 +12,9 @@ use ak::Utf16String;
 use crate::bindings::WebIdlResult;
 use crate::bindings::dom_event_target::DomEventTarget;
 use crate::bindings::world::BrandedCallContext;
+use crate::browser::{ConnectionToBrowser, connection_to_browser};
 use crate::html::worker_global_scope::worker_global_scope;
+use crate::ipc_types::web_worker_client::messages::DidCloseSharedWorker;
 
 /// https://html.spec.whatwg.org/multipage/workers.html#dom-sharedworkerglobalscope-name
 pub(crate) fn name(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
@@ -29,6 +31,8 @@ pub(crate) fn close(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdl
 
     // NB: This script can run on for as long as it wants to. The Hub has to know by the time it returns, as a
     //     constructor that runs after that may not pick a global whose closing flag is true.
-    this.page().client().page_did_close_shared_worker();
+    if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
+        let _ = connection.send_sync(DidCloseSharedWorker {});
+    }
     Ok(())
 }

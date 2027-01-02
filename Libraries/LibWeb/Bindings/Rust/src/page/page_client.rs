@@ -94,7 +94,6 @@ unsafe extern "C" {
     fn web_page_client_request_frame(page_client: *mut c_void);
     fn web_page_client_is_headless(page_client: *mut c_void) -> bool;
     fn web_page_client_has_active_devtools_client(page_client: *mut c_void) -> bool;
-    fn web_page_client_page_did_close_shared_worker(page_client: *mut c_void);
     fn web_page_client_received_message_from_web_ui(
         page_client: *mut c_void,
         name: usize,
@@ -486,11 +485,6 @@ impl CppPageClient {
             favicon: icon.map(|(_, frame)| shareable_copy(frame)),
             cause,
         });
-    }
-
-    pub(crate) fn page_did_close_shared_worker(&self) {
-        // SAFETY: The page client is live.
-        unsafe { web_page_client_page_did_close_shared_worker(self.0.as_ptr()) };
     }
 
     pub(crate) fn received_message_from_web_ui(

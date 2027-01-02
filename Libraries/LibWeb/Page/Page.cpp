@@ -1744,7 +1744,6 @@ u8 web_page_preferred_color_scheme(Page const&);
 void web_page_client_request_frame(PageClient&);
 bool web_page_client_is_headless(PageClient const&);
 bool web_page_client_has_active_devtools_client(PageClient const&);
-void web_page_client_page_did_close_shared_worker(PageClient&);
 void web_page_client_received_message_from_web_ui(PageClient&, FlatPtr name, void* context, WebDriver::JSONCloneSteps);
 void web_page_client_page_did_complete_container_unfullscreen(PageClient&, HTML::CrossProcessId const& requesting_navigable_id);
 
@@ -1886,11 +1885,6 @@ bool web_page_client_is_headless(PageClient const& page_client)
 bool web_page_client_has_active_devtools_client(PageClient const& page_client)
 {
     return page_client.has_active_devtools_client();
-}
-
-void web_page_client_page_did_close_shared_worker(PageClient& page_client)
-{
-    page_client.page_did_close_shared_worker();
 }
 
 void web_page_client_received_message_from_web_ui(PageClient& page_client, FlatPtr name, void* context, WebDriver::JSONCloneSteps steps)
