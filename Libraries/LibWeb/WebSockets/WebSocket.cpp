@@ -218,9 +218,10 @@ ErrorOr<void> WebSocketConnection::establish_web_socket_connection(URL::URL cons
     auto report_violation = ContentSecurityPolicy::violation_reporter_for_request(client, request);
     ContentSecurityPolicy::report_content_security_policy_violations_for_request(request, report_violation);
     UpgradeInsecureRequests::upgrade_request_to_a_potentially_trustworthy_url_if_appropriate(request);
+    // INTEROP: Check Content Security Policy before mixed content, so that a connection both block reports a violation.
     if (Fetch::Infrastructure::block_bad_port(request) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked
-        || MixedContent::should_fetching_request_be_blocked_as_mixed_content(request) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked
-        || ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked) {
+        || ContentSecurityPolicy::should_request_be_blocked_by_content_security_policy(request, report_violation) == ContentSecurityPolicy::Directives::Directive::Result::Blocked
+        || MixedContent::should_fetching_request_be_blocked_as_mixed_content(request) == Fetch::Infrastructure::RequestOrResponseBlocking::Blocked) {
         return Error::from_string_literal("WebSocket connection was blocked");
     }
 
