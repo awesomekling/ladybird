@@ -56,8 +56,6 @@ public:
     virtual void page_did_fetch_subresource_with_service_worker(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId) override;
     virtual void page_did_post_message_to_service_worker(Web::ServiceWorker::ServiceWorkerClientSnapshot, Web::ServiceWorker::ServiceWorkerId, Web::HTML::SerializedTransferRecord) override;
     virtual void page_did_post_message_to_service_worker_client(String client_id, Web::HTML::SerializedTransferRecord) override;
-    virtual void page_did_release_cache_objects(Web::HTML::EnvironmentId const&, Vector<u64> const&) override;
-    virtual Web::HubWillReply page_did_request_cache_storage_operation(Web::HTML::EnvironmentId const&, Web::ServiceWorker::CacheStorageRequest const&, Function<void(IPC::ReplyOr<Web::ServiceWorker::CacheStorageResult>)> on_reply) override;
     virtual Web::HubWillReply page_did_request_service_worker_match(Web::HTML::EnvironmentId const& reserved_client, URL::URL const&, GC::Ref<GC::Function<void(Optional<Web::ServiceWorker::ServiceWorkerControllerMatch>)>> on_match) override;
     virtual void page_did_request_service_worker_fetch_channel(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId, Function<void(bool, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>>)> on_channel) override;
     virtual void request_file(Web::FileRequest) override;

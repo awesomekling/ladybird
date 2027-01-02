@@ -1,17 +1,19 @@
 // Copyright (c) 2026-present, the Ladybird developers.
+//
+// SPDX-License-Identifier: BSD-2-Clause
 
-// NB: The IPC compiler cannot check that each struct here lists every field of its C++ type. A field left out
-//     here does not cross IPC.
+#include <LibHTTP/Header.h>
+#include <LibURL/URL.h>
 
-#include <LibWebCommon/ServiceWorker/CacheStorageTypes.h>
+// NB: The Hub names a request response list of the Cache API by a u64, its cache ID.
 
-[ExistingCpp]
+// https://w3c.github.io/ServiceWorker/#dfn-cache-batch-operation
+[RustDerive=Copy+Eq]
 enum Web::ServiceWorker::CacheBatchOperationType : u8 {
     Delete,
     Put,
 }
 
-[ExistingCpp]
 enum Web::ServiceWorker::CacheStorageNameOperation : u8 {
     Has,
     Open,
@@ -19,14 +21,12 @@ enum Web::ServiceWorker::CacheStorageNameOperation : u8 {
     Keys,
 }
 
-[ExistingCpp]
 enum Web::ServiceWorker::CacheQueryKind : u8 {
     MatchAll,
     Keys,
     FirstMatch,
 }
 
-[ExistingCpp]
 enum Web::ServiceWorker::CacheStorageError : u8 {
     TypeError,
     InvalidStateError,
@@ -34,7 +34,7 @@ enum Web::ServiceWorker::CacheStorageError : u8 {
     QuotaExceededError,
 }
 
-[ExistingCpp]
+// A request of a request response list. The description is what a client's process creates the request from again.
 struct Web::ServiceWorker::CachedRequest {
     ByteString method;
     Vector<URL::URL> url_list;
@@ -42,26 +42,24 @@ struct Web::ServiceWorker::CachedRequest {
     ByteBuffer description;
 }
 
-[ExistingCpp]
+// A response of a request response list, with its body's bytes.
 struct Web::ServiceWorker::CachedResponse {
     ByteBuffer description;
     Optional<ByteBuffer> body;
 }
 
-[ExistingCpp]
+// https://w3c.github.io/ServiceWorker/#dictdef-cachequeryoptions
 struct Web::ServiceWorker::CacheQueryParameters {
     bool ignore_search;
     bool ignore_method;
     bool ignore_vary;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CachedRequestResponse {
     Web::ServiceWorker::CachedRequest request;
     Web::ServiceWorker::CachedResponse response;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CacheBatchOperationDescriptor {
     Web::ServiceWorker::CacheBatchOperationType type;
     Web::ServiceWorker::CachedRequest request;
@@ -69,20 +67,18 @@ struct Web::ServiceWorker::CacheBatchOperationDescriptor {
     Web::ServiceWorker::CacheQueryParameters options;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CacheStorageNameRequest {
     Web::ServiceWorker::CacheStorageNameOperation operation;
     Utf16String cache_name;
 }
 
-[ExistingCpp]
+// https://w3c.github.io/ServiceWorker/#cache-storage-match
 struct Web::ServiceWorker::CacheStorageMatchRequest {
     Web::ServiceWorker::CachedRequest request;
     Web::ServiceWorker::CacheQueryParameters options;
     Optional<Utf16String> cache_name;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CacheQueryRequest {
     u64 cache;
     Web::ServiceWorker::CacheQueryKind kind;
@@ -90,28 +86,40 @@ struct Web::ServiceWorker::CacheQueryRequest {
     Web::ServiceWorker::CacheQueryParameters options;
 }
 
-[ExistingCpp]
+// https://w3c.github.io/ServiceWorker/#batch-cache-operations-algorithm
 struct Web::ServiceWorker::CacheBatchRequest {
     u64 cache;
     Vector<Web::ServiceWorker::CacheBatchOperationDescriptor> operations;
 }
 
-[ExistingCpp]
-struct Web::ServiceWorker::CacheStorageRequest {
-    Variant<Web::ServiceWorker::CacheStorageNameRequest, Web::ServiceWorker::CacheStorageMatchRequest, Web::ServiceWorker::CacheQueryRequest, Web::ServiceWorker::CacheBatchRequest> operation;
+variant Web::ServiceWorker::CacheStorageOperation {
+    Name Web::ServiceWorker::CacheStorageNameRequest,
+    Match Web::ServiceWorker::CacheStorageMatchRequest,
+    Query Web::ServiceWorker::CacheQueryRequest,
+    Batch Web::ServiceWorker::CacheBatchRequest,
 }
 
-[ExistingCpp]
+struct Web::ServiceWorker::CacheStorageRequest {
+    Web::ServiceWorker::CacheStorageOperation operation;
+}
+
 struct Web::ServiceWorker::CacheStorageItems {
     Vector<Web::ServiceWorker::CachedRequestResponse> items;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CacheStorageNames {
     Vector<Utf16String> names;
 }
 
-[ExistingCpp]
 struct Web::ServiceWorker::CacheStorageOpenedCache {
     u64 cache;
+}
+
+variant Web::ServiceWorker::CacheStorageResult {
+    Items Web::ServiceWorker::CacheStorageItems,
+    // Whether a cache existed, or whether a batch removed an item.
+    Boolean bool,
+    OpenedCache Web::ServiceWorker::CacheStorageOpenedCache,
+    Names Web::ServiceWorker::CacheStorageNames,
+    Error Web::ServiceWorker::CacheStorageError,
 }

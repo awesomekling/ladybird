@@ -100,7 +100,6 @@
 #include <LibWebCommon/Page/ViewportIsFullscreen.h>
 #include <LibWebCommon/Permissions/Permissions.h>
 #include <LibWebCommon/PixelUnits.h>
-#include <LibWebCommon/ServiceWorker/CacheStorageTypes.h>
 #include <LibWebCommon/ServiceWorker/ServiceWorkerTypes.h>
 #include <LibWebCommon/StorageAPI/StorageEndpoint.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
@@ -869,8 +868,6 @@ public:
     virtual void page_did_fetch_imported_service_worker_script_from_network() { }
     virtual void page_did_post_message_to_service_worker([[maybe_unused]] ServiceWorker::ServiceWorkerClientSnapshot source, [[maybe_unused]] ServiceWorker::ServiceWorkerId service_worker_id, [[maybe_unused]] HTML::SerializedTransferRecord message) { }
     virtual void page_did_post_message_to_service_worker_client([[maybe_unused]] String client_id, [[maybe_unused]] HTML::SerializedTransferRecord message) { }
-    virtual void page_did_release_cache_objects([[maybe_unused]] HTML::EnvironmentId const& environment_id, [[maybe_unused]] Vector<u64> const& cache_ids) { }
-    virtual HubWillReply page_did_request_cache_storage_operation([[maybe_unused]] HTML::EnvironmentId const& environment_id, [[maybe_unused]] ServiceWorker::CacheStorageRequest const& request, Function<void(IPC::ReplyOr<ServiceWorker::CacheStorageResult>)>) { return HubWillReply::No; }
     virtual HubWillReply page_did_request_service_worker_match([[maybe_unused]] HTML::EnvironmentId const& reserved_client, [[maybe_unused]] URL::URL const& url, GC::Ref<GC::Function<void(Optional<ServiceWorker::ServiceWorkerControllerMatch>)>>) { return HubWillReply::No; }
     virtual void page_did_fetch_subresource_with_service_worker([[maybe_unused]] HTML::EnvironmentId const& client, [[maybe_unused]] ServiceWorker::ServiceWorkerId service_worker_id) { }
     virtual void page_did_request_service_worker_fetch_channel([[maybe_unused]] HTML::EnvironmentId const& client, [[maybe_unused]] ServiceWorker::ServiceWorkerId service_worker_id, Function<void(bool, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>>)> on_channel) { on_channel(false, {}); }

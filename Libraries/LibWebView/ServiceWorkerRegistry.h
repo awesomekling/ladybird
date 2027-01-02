@@ -119,7 +119,7 @@ public:
     void service_worker_did_request_client_navigation(Web::HTML::WorkerAgentId, String const& client_id, URL::URL const&, IPC::Reply<Optional<Web::ServiceWorker::ServiceWorkerJobError>, Optional<Web::ServiceWorker::ServiceWorkerClientSnapshot>> reply);
     void connect_fetch_channel(ServiceWorkerClientConnection const& requester, Web::HTML::EnvironmentId const& client_id, Web::ServiceWorker::ServiceWorkerId, IPC::Reply<bool, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>>> reply);
     void cache_storage_operation(ServiceWorkerClientEnvironment const&, Web::ServiceWorker::CacheStorageRequest const&, IPC::Reply<Web::ServiceWorker::CacheStorageResult> reply);
-    void cache_objects_were_released(Web::HTML::EnvironmentId const& client, ReadonlySpan<Web::ServiceWorker::CacheId>);
+    void cache_objects_were_released(Web::HTML::EnvironmentId const& client, ReadonlySpan<CacheId>);
     u64 storage_usage(ServiceWorkerClientEnvironment const&);
     void client_did_fetch_subresource(ServiceWorkerClientConnection const& requester, Web::HTML::EnvironmentId const& client_id, Web::ServiceWorker::ServiceWorkerId);
     void service_worker_did_request_clients(Web::HTML::WorkerAgentId, String const& client_id, bool is_get, bool include_uncontrolled, Web::Bindings::ClientType, IPC::Reply<Vector<Web::ServiceWorker::ServiceWorkerClientSnapshot>> reply);

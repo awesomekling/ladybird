@@ -8,58 +8,30 @@
 
 //! CacheStorage, https://w3c.github.io/ServiceWorker/#cachestorage-interface
 
-use core::ffi::c_void;
-use core::ptr::NonNull;
-
 use ak::Utf16String;
-use libjs_rust::api::{Gc, Realm, Trace, Vm};
+use libjs_rust::api::{Trace, Vm};
 
-use super::cache::{CacheQueryOptions, construct_request};
+use super::cache::{CacheQueryOptions, construct_request, describe_request, perform, reject_with_error};
 use crate::bindings::WebIdlResult;
-use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::StoredPromise;
 use crate::fetch::infrastructure::http::requests::materialize;
 use crate::fetch::request::RequestInfo;
-use crate::service_worker::service_worker_container::{ServiceWorkerRequestKind, add_pending_request};
-
-unsafe extern "C" {
-    fn web_service_worker_cache_storage_name_operation(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        operation: u8,
-        cache_name: *const u16,
-        cache_name_length: usize,
-    );
-    fn web_service_worker_cache_storage_match(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        request: *mut c_void,
-        ignore_search: bool,
-        ignore_method: bool,
-        ignore_vary: bool,
-        has_cache_name: bool,
-        cache_name: *const u16,
-        cache_name_length: usize,
-    );
-}
+use crate::ipc_types::{
+    Web_ServiceWorker_CacheStorageError as CacheStorageError,
+    Web_ServiceWorker_CacheStorageMatchRequest as CacheStorageMatchRequest,
+    Web_ServiceWorker_CacheStorageNameOperation as NameOperation,
+    Web_ServiceWorker_CacheStorageNameRequest as CacheStorageNameRequest,
+    Web_ServiceWorker_CacheStorageOperation as CacheStorageOperation,
+};
+use crate::service_worker::service_worker_container::ServiceWorkerRequestKind;
 
 // https://w3c.github.io/ServiceWorker/#dictdef-multicachequeryoptions
 #[derive(Clone, Trace)]
 pub(crate) struct MultiCacheQueryOptions {
     pub(crate) parent: CacheQueryOptions,
     pub(crate) cache_name: Option<Utf16String>,
-}
-
-/// In the order of Web::ServiceWorker::CacheStorageNameOperation, which C++ takes as its underlying value.
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum NameOperation {
-    Has,
-    Open,
-    Delete,
-    Keys,
 }
 
 // https://w3c.github.io/ServiceWorker/#cachestorage-interface
@@ -132,27 +104,20 @@ impl CacheStorage {
         //             Cache interface with request and options as the arguments (providing cache as thisArgument to
         //             the [[Call]] internal method of match(request, options).)
         //    3. Return promise.
-        let callback = add_pending_request(vm, promise, ServiceWorkerRequestKind::CacheStorageMatch);
-        let inner_request = materialize(inner_request.request());
-        let cache_name = options.cache_name.as_ref().map(Utf16String::to_utf16);
-        let (cache_name_pointer, cache_name_length) =
-            cache_name.as_ref().map_or((core::ptr::null(), 0), |cache_name| {
-                (cache_name.as_ptr(), cache_name.len())
-            });
-        // SAFETY: The realm and the request are live, and the cache name is lent for the call.
-        unsafe {
-            web_service_worker_cache_storage_match(
-                settings_object_of_realm(Vm::of_this_thread(), realm).as_ptr(),
-                callback.as_non_null().cast(),
-                inner_request.as_ptr(),
-                options.parent.ignore_search,
-                options.parent.ignore_method,
-                options.parent.ignore_vary,
-                cache_name.is_some(),
-                cache_name_pointer,
-                cache_name_length,
-            );
-        }
+        let Some(request) = describe_request(&materialize(inner_request.request())) else {
+            reject_with_error(vm, promise, CacheStorageError::InvalidStateError);
+            return Ok(());
+        };
+        perform(
+            vm,
+            promise,
+            ServiceWorkerRequestKind::CacheStorageMatch,
+            CacheStorageOperation::Match(CacheStorageMatchRequest {
+                request,
+                options: options.parent.into(),
+                cache_name: options.cache_name.as_ref().map(Into::into),
+            }),
+        );
         Ok(())
     }
 
@@ -171,11 +136,10 @@ impl CacheStorage {
         // 3. Return promise.
         perform_name_operation(
             cx.vm(),
-            cx.realm(),
             promise,
             ServiceWorkerRequestKind::CacheStorageHas,
             NameOperation::Has,
-            Some(&cache_name),
+            &cache_name,
         );
         Ok(())
     }
@@ -201,11 +165,10 @@ impl CacheStorage {
         // 3. Return promise.
         perform_name_operation(
             cx.vm(),
-            cx.realm(),
             promise,
             ServiceWorkerRequestKind::CacheStorageOpen,
             NameOperation::Open,
-            Some(&cache_name),
+            &cache_name,
         );
         Ok(())
     }
@@ -229,11 +192,10 @@ impl CacheStorage {
         //    4. Return cacheJobPromise.
         perform_name_operation(
             cx.vm(),
-            cx.realm(),
             promise,
             ServiceWorkerRequestKind::CacheStorageDelete,
             NameOperation::Delete,
-            Some(&cache_name),
+            &cache_name,
         );
         Ok(())
     }
@@ -247,11 +209,10 @@ impl CacheStorage {
         // 3. Return promise.
         perform_name_operation(
             cx.vm(),
-            cx.realm(),
             promise,
             ServiceWorkerRequestKind::CacheStorageKeys,
             NameOperation::Keys,
-            None,
+            &Utf16String::default(),
         );
         Ok(())
     }
@@ -259,25 +220,16 @@ impl CacheStorage {
 
 fn perform_name_operation(
     vm: &Vm,
-    realm: Gc<Realm>,
     promise: StoredPromise,
     kind: ServiceWorkerRequestKind,
     operation: NameOperation,
-    cache_name: Option<&Utf16String>,
+    cache_name: &Utf16String,
 ) {
-    let callback = add_pending_request(vm, promise, kind);
-    let cache_name = cache_name.map(Utf16String::to_utf16);
-    let (cache_name_pointer, cache_name_length) = cache_name.as_ref().map_or((core::ptr::null(), 0), |cache_name| {
-        (cache_name.as_ptr(), cache_name.len())
-    });
-    // SAFETY: The realm is live, and the cache name is lent for the call.
-    unsafe {
-        web_service_worker_cache_storage_name_operation(
-            settings_object_of_realm(Vm::of_this_thread(), realm).as_ptr(),
-            callback.as_non_null().cast(),
-            operation as u8,
-            cache_name_pointer,
-            cache_name_length,
-        );
-    }
+    let cache_name = cache_name.into();
+    perform(
+        vm,
+        promise,
+        kind,
+        CacheStorageOperation::Name(CacheStorageNameRequest { operation, cache_name }),
+    );
 }

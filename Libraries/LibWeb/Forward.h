@@ -365,7 +365,6 @@ class PerformanceResourceTiming;
 
 namespace Web::ServiceWorker {
 
-struct CacheStorageRequest;
 
 class ServiceWorker;
 class ServiceWorkerGlobalScope;

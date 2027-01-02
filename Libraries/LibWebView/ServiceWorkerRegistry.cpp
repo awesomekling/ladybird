@@ -2602,7 +2602,7 @@ u64 ServiceWorkerRegistry::storage_usage(ServiceWorkerClientEnvironment const& c
     return usage;
 }
 
-void ServiceWorkerRegistry::cache_objects_were_released(Web::HTML::EnvironmentId const& client, ReadonlySpan<Web::ServiceWorker::CacheId> caches)
+void ServiceWorkerRegistry::cache_objects_were_released(Web::HTML::EnvironmentId const& client, ReadonlySpan<CacheId> caches)
 {
     m_cache_storage.client_released_cache_objects(client, caches);
 }

@@ -22,6 +22,7 @@
 #include <LibURL/Origin.h>
 #include <LibWebCommon/ServiceWorker/CacheStorageTypes.h>
 #include <LibWebView/Export.h>
+#include <LibWebView/Forward.h>
 #include <LibWebView/ServiceWorkerStoredFiles.h>
 
 namespace WebView {
@@ -43,7 +44,7 @@ public:
 
     // https://w3c.github.io/ServiceWorker/#dfn-name-to-cache-map
     struct Cache {
-        Web::ServiceWorker::CacheId id { 0 };
+        CacheId id { 0 };
         URL::Origin storage_key_origin;
         Optional<Utf16String> top_level_site;
         bool has_cross_site_ancestor { false };
@@ -55,7 +56,7 @@ public:
         // The entries of each name to cache map, in the order that they were added in.
         Vector<Cache> caches;
         // The greatest ids that any row has.
-        Web::ServiceWorker::CacheId greatest_cache_id { 0 };
+        CacheId greatest_cache_id { 0 };
         ItemId greatest_item_id { 0 };
         bool skipped_rows { false };
     };
@@ -71,16 +72,16 @@ public:
         u64 charged_size { 0 };
     };
 
-    ErrorOr<Vector<Item>> load_items(Web::ServiceWorker::CacheId);
+    ErrorOr<Vector<Item>> load_items(CacheId);
 
-    ErrorOr<u64> charged_size_of_cache(Web::ServiceWorker::CacheId);
+    ErrorOr<u64> charged_size_of_cache(CacheId);
 
     ErrorOr<ByteBuffer> load_body(ItemId);
 
     ErrorOr<void> put_cache(Cache const&);
 
     // Removes the cache's entry from its name to cache map. The request response list stays.
-    ErrorOr<void> delete_cache(Web::ServiceWorker::CacheId);
+    ErrorOr<void> delete_cache(CacheId);
 
     // A Cache object can still change its entries after the cache has lost its name
     // and its row in ServiceWorkerCaches. The live cache still knows its storage key.
@@ -88,15 +89,15 @@ public:
         String storage_key;
         UnixDateTime last_write;
     };
-    ErrorOr<void> delete_items_of_cache(Web::ServiceWorker::CacheId, CacheMetadata const&);
-    ErrorOr<void> delete_caches_and_items(HashMap<Web::ServiceWorker::CacheId, CacheMetadata> const&);
+    ErrorOr<void> delete_items_of_cache(CacheId, CacheMetadata const&);
+    ErrorOr<void> delete_caches_and_items(HashMap<CacheId, CacheMetadata> const&);
     ErrorOr<void> remove_pending_files(UnixDateTime since, Function<bool(URL::Origin const&)> const& matches = {});
 
     enum class IncludeNamedCaches {
         No,
         Yes,
     };
-    ErrorOr<HashMap<Web::ServiceWorker::CacheId, CacheMetadata>> load_cache_metadata(IncludeNamedCaches);
+    ErrorOr<HashMap<CacheId, CacheMetadata>> load_cache_metadata(IncludeNamedCaches);
     ErrorOr<void> delete_items_of_no_cache();
 
     struct NewItem {
@@ -108,7 +109,7 @@ public:
     };
 
     // Removes the items from the cache's request response list and appends the new ones to it, all or none of them.
-    ErrorOr<void> change_items(Web::ServiceWorker::CacheId, ReadonlySpan<ItemId> removed_items, ReadonlySpan<NewItem> new_items, CacheMetadata const&);
+    ErrorOr<void> change_items(CacheId, ReadonlySpan<ItemId> removed_items, ReadonlySpan<NewItem> new_items, CacheMetadata const&);
 
     Requests::CacheSizes estimate_size_written_since(UnixDateTime) const;
 
@@ -140,7 +141,7 @@ private:
 
     ErrorOr<void> remove_body_files_that_no_item_names();
 
-    ErrorOr<void> delete_items_in_transaction(Web::ServiceWorker::CacheId, CacheMetadata const&, Vector<i64>* files_to_remove = nullptr);
+    ErrorOr<void> delete_items_in_transaction(CacheId, CacheMetadata const&, Vector<i64>* files_to_remove = nullptr);
     Database::Database::OnResult queue_body_removals(CacheMetadata const&, Vector<i64>* files_to_remove);
 
     NonnullRefPtr<Database::Database> m_database;

@@ -153,6 +153,20 @@ macro_rules! request_from_page_or_worker {
 }
 pub(crate) use request_from_page_or_worker;
 
+/// The same for a message without an answer.
+macro_rules! post_from_page_or_worker {
+    ($client:expr, $message:ident { $($fields:tt)* }) => {
+        if let Some($crate::browser::ConnectionToBrowser::OfWorker(connection)) = $crate::browser::connection_to_browser() {
+            connection.post($crate::ipc_types::web_worker_client::messages::$message { $($fields)* });
+        } else {
+            let client = $client;
+            let page_id = client.id();
+            client.post_to_browser($crate::ipc_types::web_content_client::messages::$message { page_id, $($fields)* });
+        }
+    };
+}
+pub(crate) use post_from_page_or_worker;
+
 /// Ends the requests that were sent in it as it is dropped: Their callbacks are dropped without a call, and the Browser
 /// hears that the requests it did not answer yet are cancelled.
 pub(crate) struct RequestScope(NonNull<c_void>);

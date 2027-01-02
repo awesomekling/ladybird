@@ -29,6 +29,7 @@ use crate::html::{window_environment_settings_object, worker_environment_setting
 use crate::page::page_client::CppPageClient;
 
 unsafe extern "C" {
+    fn web_html_environment_settings_object_with_id(id: ak::Span<'_, u8>) -> *mut c_void;
     fn web_high_resolution_time_current_high_resolution_time(settings_object: *mut c_void) -> f64;
     /// The steps of is_secure_context() that LibWebCommon runs. A null origin is null.
     fn web_html_is_secure_context_given_top_level(
@@ -66,6 +67,14 @@ pub(crate) fn settings_object_of_realm(_vm: &Vm, realm: Gc<Realm>) -> CppEnviron
     let host_defined = realm.host_defined().expect("a realm of LibWeb has a settings object");
     // SAFETY: The [[HostDefined]] of a realm of LibWeb is a live settings object, which the realm keeps alive.
     unsafe { CppEnvironmentSettingsObject::from_raw(host_defined.as_ptr()) }
+}
+
+/// The settings object of this thread's agent with the id, unless it is gone.
+pub(crate) fn settings_object_with_id(_vm: &Vm, id: &str) -> Option<CppEnvironmentSettingsObject> {
+    // SAFETY: The id is lent for the call.
+    let settings_object = unsafe { web_html_environment_settings_object_with_id(ak::Span::new(id.as_bytes())) };
+    // SAFETY: LibWeb returns null or a live settings object.
+    (!settings_object.is_null()).then(|| unsafe { CppEnvironmentSettingsObject::from_raw(settings_object) })
 }
 
 /// The VM and the realm of a settings object that LibWeb's C++ passes an entry point.

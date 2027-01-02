@@ -16,6 +16,7 @@
 #include <LibWebView/ServiceWorkerCacheStore.h>
 #include <LibWebView/ServiceWorkerStore.h>
 
+using WebView::CacheId;
 using WebView::ServiceWorkerCacheStore;
 using WebView::ServiceWorkerStore;
 using namespace Web::ServiceWorker;

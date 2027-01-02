@@ -20,15 +20,14 @@ use crate::bindings::Exception;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::world::{StoredPromise, with_call_context};
-use crate::browser::{ConnectionToBrowser, connection_to_browser};
 use crate::ipc_types::{
     Web_WebLocks_LockCommand as LockCommand, Web_WebLocks_LockEvent as LockEvent, Web_WebLocks_LockInfo,
     Web_WebLocks_LockManagerSnapshot, Web_WebLocks_LockNews as LockNews, Web_WebLocks_LockNotice as LockNotice,
     Web_WebLocks_LockOperation as LockOperation, Web_WebLocks_QueryLocks as QueryLocks,
     Web_WebLocks_ReleaseLock as ReleaseLock, Web_WebLocks_RequestLock as RequestLock,
-    Web_WebLocks_TerminateRemainingLocksAndRequests as TerminateRemainingLocksAndRequests, web_content_client,
-    web_worker_client,
+    Web_WebLocks_TerminateRemainingLocksAndRequests as TerminateRemainingLocksAndRequests,
 };
+use crate::page::page_client::post_from_page_or_worker;
 use crate::web_locks::abstract_operations::{enqueue_to_lock_task_queue, no_lock_manager_exception};
 use crate::web_locks::lock::{LockData, LockDataRef};
 use crate::web_locks::lock_manager::{LockInfo, LockManager, LockManagerSnapshot};
@@ -138,15 +137,7 @@ fn send(environment: &CppEnvironmentSettingsObject, operation: LockOperation) {
         environment_id: environment.id().into(),
         operation,
     };
-    if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
-        connection.post(web_worker_client::messages::DidIssueWebLockCommand { command });
-    } else {
-        let client = environment.page_client();
-        client.post_to_browser(web_content_client::messages::DidIssueWebLockCommand {
-            page_id: client.id(),
-            command,
-        });
-    }
+    post_from_page_or_worker!(environment.page_client(), DidIssueWebLockCommand { command });
 }
 
 pub(crate) fn send_request(request: LockRequestRef, if_available: bool, steal: bool) {

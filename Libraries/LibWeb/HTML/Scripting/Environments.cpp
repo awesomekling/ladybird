@@ -42,6 +42,7 @@ void web_html_prepare_to_run_a_callback(EnvironmentSettingsObject&);
 void web_html_clean_up_after_running_a_callback(EnvironmentSettingsObject&);
 void* web_html_incumbent_settings_object();
 void* web_html_entry_settings_object();
+void* web_html_environment_settings_object_with_id(ReadonlyBytes id);
 void* web_html_current_settings_object();
 void web_html_environment_settings_object_api_base_url(EnvironmentSettingsObject const&, void* url, void (*on_url)(void*, URL::FFI::RustUrl const*));
 void web_html_environment_settings_object_origin(EnvironmentSettingsObject const&, void* origin, void (*on_origin)(void*, URL::FFI::FfiOrigin const*));
@@ -367,6 +368,11 @@ GC::Ptr<EnvironmentSettingsObject> environment_settings_object_at(EnvironmentSet
 GC::Ptr<EnvironmentSettingsObject> environment_settings_object_with_id(EnvironmentId const& id)
 {
     return current_event_loop().environment_settings_object_with_id(id);
+}
+
+void* web_html_environment_settings_object_with_id(ReadonlyBytes id)
+{
+    return environment_settings_object_with_id(EnvironmentId::from_string(MUST(String::from_utf8(id)))).ptr();
 }
 
 EnvironmentSettingsObject& incumbent_settings_object()

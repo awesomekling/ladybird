@@ -15,6 +15,9 @@
 
 namespace WebView {
 
+// What the Hub names a request response list of the Cache API by.
+using CacheId = u64;
+
 using ExtensionAPIReply = IPC::Reply<Optional<String>, Optional<String>>;
 
 class Application;

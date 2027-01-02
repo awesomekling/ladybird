@@ -215,6 +215,10 @@ pub(crate) mod web_audio;
 
 /// The protocols that this crate speaks itself.
 #[cfg(not(test))]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "the errors of the Cache API are named as the exceptions are"
+)]
 mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/CameraTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/CameraClient.rs"));
@@ -223,6 +227,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/GamepadSnapshot.rs"));
     include!(concat!(env!("OUT_DIR"), "/ScriptRegistryTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
+    include!(concat!(env!("OUT_DIR"), "/CacheStorageTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/ServiceWorkerTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/AuthenticatorMessages.rs"));
     include!(concat!(env!("OUT_DIR"), "/Attribute.rs"));
@@ -289,7 +294,9 @@ mod ipc_types {
         Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Web_DevicePixelRect,
         IntSize as Gfx_IntSize,
     };
-    use libhttp_rust::ipc_types::{HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie, HTTP_Cookie_VersionedCookie};
+    use libhttp_rust::ipc_types::{
+        HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie, HTTP_Cookie_VersionedCookie, HTTP_Header,
+    };
     use libipc_rust::BufferCopiedOnReceipt as IPC_BufferCopiedOnReceipt;
     use libipc_rust::url::Url as URL_URL;
     use libipc_rust::wire::Utf8String as Web_HTML_EnvironmentId;

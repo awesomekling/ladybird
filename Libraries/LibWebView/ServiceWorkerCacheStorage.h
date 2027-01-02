@@ -54,7 +54,7 @@ public:
     // Runs the steps for the client, which is of the partition.
     Web::ServiceWorker::CacheStorageResult perform(ServiceWorkerPartition const&, Web::HTML::EnvironmentId const& client, Web::ServiceWorker::CacheStorageRequest const&);
     void client_was_discarded(Web::HTML::EnvironmentId const& client);
-    void client_released_cache_objects(Web::HTML::EnvironmentId const& client, ReadonlySpan<Web::ServiceWorker::CacheId>);
+    void client_released_cache_objects(Web::HTML::EnvironmentId const& client, ReadonlySpan<CacheId>);
     void remove_caches_of_storage_key(Web::StorageAPI::StorageKey const&);
     void remove_caches_of_partitions_matching(Function<bool(ServiceWorkerPartition const&)> const& matches);
     u64 usage(ServiceWorkerPartition const&) const;
@@ -81,7 +81,7 @@ private:
     using RequestResponseList = Vector<Item>;
 
     // https://w3c.github.io/ServiceWorker/#dfn-name-to-cache-map
-    using NameToCacheMap = OrderedHashMap<Utf16String, Web::ServiceWorker::CacheId>;
+    using NameToCacheMap = OrderedHashMap<Utf16String, CacheId>;
 
     // A client, and how many of its Cache objects represent a request response list.
     struct ClientWithCacheObjects {
@@ -124,22 +124,22 @@ private:
     Web::ServiceWorker::CacheStorageResult batch(ServiceWorkerPartition const&, Web::ServiceWorker::CacheBatchRequest const&);
     PartitionCaches& caches_of(ServiceWorkerPartition const&);
     NameToCacheMap& name_to_cache_map_of(ServiceWorkerPartition const&);
-    void forget_cache(Web::ServiceWorker::CacheId);
-    Cache* cache_of_partition(ServiceWorkerPartition const&, Web::ServiceWorker::CacheId);
-    RequestResponseList& request_response_list_of(Web::ServiceWorker::CacheId, Cache&);
+    void forget_cache(CacheId);
+    Cache* cache_of_partition(ServiceWorkerPartition const&, CacheId);
+    RequestResponseList& request_response_list_of(CacheId, Cache&);
     Vector<Web::ServiceWorker::CachedRequestResponse> copies_of(RequestResponseList const&, ReadonlySpan<size_t> indices, WithBodies);
     Vector<Web::ServiceWorker::CachedRequestResponse> copies_for_first_match(RequestResponseList const&, ReadonlySpan<size_t> indices);
     bool ensure_stored_caches_loaded();
     void take_up_stored_caches(Function<bool(ServiceWorkerPartition const&)> const& is_wanted);
-    void remove_stored_cache_name(Web::ServiceWorker::CacheId);
-    void remove_cache(Web::ServiceWorker::CacheId);
-    void add_cache_object(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::CacheId);
-    void let_go_of_cache_if_nothing_represents_it(Web::ServiceWorker::CacheId);
-    void remove_stored_request_response_list(Web::ServiceWorker::CacheId);
+    void remove_stored_cache_name(CacheId);
+    void remove_cache(CacheId);
+    void add_cache_object(Web::HTML::EnvironmentId const& client, CacheId);
+    void let_go_of_cache_if_nothing_represents_it(CacheId);
+    void remove_stored_request_response_list(CacheId);
 
     Vector<NonnullOwnPtr<PartitionCaches>> m_name_to_cache_maps;
-    HashMap<Web::ServiceWorker::CacheId, NonnullOwnPtr<Cache>> m_caches;
-    Web::ServiceWorker::CacheId m_next_cache_id { 0 };
+    HashMap<CacheId, NonnullOwnPtr<Cache>> m_caches;
+    CacheId m_next_cache_id { 0 };
     u64 m_next_item_id { 0 };
 
     static constexpr u64 QUOTA = 1 * GiB;

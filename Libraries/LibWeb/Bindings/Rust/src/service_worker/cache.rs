@@ -9,18 +9,24 @@
 
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
-use core::ptr::NonNull;
+use std::collections::HashMap;
+use std::rc::Rc;
 
-use ak::Utf16String;
+use ak::{Span, Utf16String};
+use libcore_rust::core_event_loop::CoreEventLoop;
 use libfetch_rust::infrastructure::http::request::ServiceWorkersMode;
 use libfetch_rust::infrastructure::http::response::ResponseType;
 use libhttp_rust::header_list::HeaderList;
+use libipc_rust::MAX_MESSAGE_PAYLOAD_SIZE;
+use libipc_rust::cpp_connection::EncodedValue;
 use libjs_rust::api::{
     Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Object, PropertyKey, Realm, Throw,
     Trace, Value, Vm,
 };
 
-use crate::bindings::environment_settings_object::settings_object_of_realm;
+use crate::bindings::environment_settings_object::{
+    CppEnvironmentSettingsObject, settings_object_of_realm, settings_object_with_id,
+};
 use crate::bindings::global_object::is_service_worker_global_scope;
 use crate::bindings::interface::{Ref, Wrappable, allocate, with_temporary_execution_context_and_callbacks, wrap};
 use crate::bindings::promise::{deferred_invoke, get_promise_for_wait_for_all};
@@ -38,49 +44,139 @@ use crate::fetch::infrastructure::fetch_controller::CppFetchController;
 use crate::fetch::infrastructure::http::bodies::CppBody;
 use crate::fetch::infrastructure::http::requests::{CppRequest, describe, materialize};
 use crate::fetch::infrastructure::http::response_view::CppResponseView;
+use crate::fetch::infrastructure::http::responses::{CppImmutableBytes, ImmutableBytes};
 use crate::fetch::request::{Request, RequestInfo, RequestInit};
 use crate::fetch::response::Response;
-use crate::service_worker::service_worker_container::{
-    ServiceWorkerRequestKind, add_pending_request, answered_request,
+use crate::ipc_types::{
+    Web_ServiceWorker_CacheBatchOperationDescriptor as CacheBatchOperationDescriptor,
+    Web_ServiceWorker_CacheBatchOperationType as CacheBatchOperationType,
+    Web_ServiceWorker_CacheBatchRequest as CacheBatchRequest, Web_ServiceWorker_CacheQueryKind as QueryKind,
+    Web_ServiceWorker_CacheQueryParameters as CacheQueryParameters,
+    Web_ServiceWorker_CacheQueryRequest as CacheQueryRequest, Web_ServiceWorker_CacheStorageError as CacheStorageError,
+    Web_ServiceWorker_CacheStorageOperation as CacheStorageOperation,
+    Web_ServiceWorker_CacheStorageRequest as CacheStorageRequest,
+    Web_ServiceWorker_CacheStorageResult as CacheStorageResult, Web_ServiceWorker_CachedRequest as CachedRequest,
+    Web_ServiceWorker_CachedRequestResponse as CachedRequestResponse,
+    Web_ServiceWorker_CachedResponse as CachedResponse,
 };
+use crate::page::page_client::{post_from_page_or_worker, request_from_page_or_worker};
+use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
 use crate::streams::readable_stream::{ReadableStream, is_readable_stream_locked};
 use crate::streams::readable_stream_default_reader::ReadableStreamDefaultReader;
 use crate::webidl::quota_exceeded_error;
 
 unsafe extern "C" {
-    fn web_service_worker_cache_query(
-        settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        cache_id: u64,
-        kind: u8,
+    fn web_service_worker_describe_cached_request(
         request: *mut c_void,
-        ignore_search: bool,
-        ignore_method: bool,
-        ignore_vary: bool,
+        context: *mut c_void,
+        on_request: unsafe extern "C" fn(*mut c_void, EncodedValue<'_>),
     );
-    fn web_service_worker_cache_batch(
+    fn web_service_worker_describe_cached_response(
+        response: *mut c_void,
+        context: *mut c_void,
+        on_bytes: unsafe extern "C" fn(*mut c_void, Span<'_, u8>),
+    );
+    fn web_service_worker_request_from_description(description: Span<'_, u8>) -> *mut c_void;
+    fn web_service_worker_response_from_description(
         settings_object: *mut c_void,
-        callback: NonNull<c_void>,
-        cache_id: u64,
-        operations: *const FfiCacheBatchOperation<'_>,
-        operation_count: usize,
-    );
-    /// Has the Hub told that the Cache object is gone, so that it can let go of a request response list that no name
-    /// and no Cache object represents.
-    safe fn web_service_worker_cache_object_was_collected(object_id: u64);
+        description: Span<'_, u8>,
+        body: Option<&ImmutableBytes>,
+    ) -> *mut c_void;
 }
 
-/// A cache batch operation, as LibWeb takes it. Its response is null for a "delete" operation, and its body for a
-/// response without one.
-#[repr(C)]
-struct FfiCacheBatchOperation<'a> {
-    r#type: u8,
-    ignore_search: bool,
-    ignore_method: bool,
-    ignore_vary: bool,
-    request: *mut c_void,
-    response: *mut c_void,
-    body: Option<&'a ak::Span<'a, u8>>,
+/// The request as the Hub keeps it, unless it is too big.
+pub(super) fn describe_request(request: &CppRequest) -> Option<CachedRequest> {
+    unsafe extern "C" fn on_request(context: *mut c_void, request: EncodedValue<'_>) {
+        let request = request.decode().expect("C++ encodes the request");
+        // SAFETY: The context is the description of the caller.
+        unsafe { *context.cast::<Option<CachedRequest>>() = Some(request) };
+    }
+    let mut description = None;
+    // SAFETY: The request is live, and the description outlives the call.
+    unsafe {
+        web_service_worker_describe_cached_request(request.as_ptr(), (&raw mut description).cast(), on_request);
+    }
+    description
+}
+
+/// The response as the Hub keeps it, with the bytes of its body, unless it is too big.
+fn describe_response(response: &CppResponseView, body: Option<Vec<u8>>) -> Option<CachedResponse> {
+    unsafe extern "C" fn on_bytes(context: *mut c_void, bytes: Span<'_, u8>) {
+        // SAFETY: The context is the description of the caller.
+        unsafe { *context.cast::<Option<Vec<u8>>>() = Some(bytes.as_slice().to_vec()) };
+    }
+    let mut description = None;
+    // SAFETY: The response is live, and the description outlives the call.
+    unsafe {
+        web_service_worker_describe_cached_response(response.as_ptr(), (&raw mut description).cast(), on_bytes);
+    }
+    Some(CachedResponse {
+        description: description?,
+        body,
+    })
+}
+
+/// The request and the response of an item, unless their descriptions cannot be read. Another process of the partition
+/// wrote those.
+fn request_and_response_of_item(
+    settings_object: &CppEnvironmentSettingsObject,
+    item: CachedRequestResponse,
+) -> Option<(CppRequest, CppResponseView)> {
+    let body = item.response.body.map(CppImmutableBytes::from);
+    // SAFETY: The descriptions and the body are lent for the calls, and the settings object is live. LibWeb returns
+    //         null, or a reference that it hands over to the request and a live response.
+    unsafe {
+        let request = web_service_worker_request_from_description(Span::new(&item.request.description));
+        let request = (!request.is_null()).then(|| CppRequest::adopt(request))?;
+        let response = web_service_worker_response_from_description(
+            settings_object.as_ptr(),
+            Span::new(&item.response.description),
+            body.as_deref(),
+        );
+        let response = (!response.is_null()).then(|| CppResponseView::from_raw(response))?;
+        Some((request, response))
+    }
+}
+
+/// What a collected Cache object represented, and for which environment.
+struct CollectedCache {
+    environment_id: Rc<str>,
+    cache_id: u64,
+}
+
+thread_local! {
+    /// The Cache objects that were collected since the Hub was last told, or None once the agent of this thread goes
+    /// away.
+    static COLLECTED_CACHES: RefCell<Option<Vec<CollectedCache>>> = const { RefCell::new(Some(Vec::new())) };
+}
+
+pub(super) fn forget_collected_caches_of_agent() {
+    COLLECTED_CACHES.set(None);
+}
+
+fn tell_the_hub_of_collected_caches() {
+    let collected = COLLECTED_CACHES.with_borrow_mut(|collected| collected.as_mut().map(core::mem::take));
+    let mut caches_of_environments: HashMap<Rc<str>, Vec<u64>> = HashMap::new();
+    for cache in collected.unwrap_or_default() {
+        caches_of_environments
+            .entry(cache.environment_id)
+            .or_default()
+            .push(cache.cache_id);
+    }
+    for (environment_id, cache_ids) in caches_of_environments {
+        // The Hub lets go of everything that an environment represented when the environment is discarded.
+        let Some(settings_object) = settings_object_with_id(Vm::of_this_thread(), &environment_id) else {
+            continue;
+        };
+        let environment_id = (&*environment_id).into();
+        post_from_page_or_worker!(
+            settings_object.page_client(),
+            DidReleaseCacheObjects {
+                environment_id,
+                cache_ids
+            }
+        );
+    }
 }
 
 // https://w3c.github.io/ServiceWorker/#dictdef-cachequeryoptions
@@ -89,6 +185,21 @@ pub(crate) struct CacheQueryOptions {
     pub(crate) ignore_search: bool,
     pub(crate) ignore_method: bool,
     pub(crate) ignore_vary: bool,
+}
+
+impl From<CacheQueryOptions> for CacheQueryParameters {
+    fn from(options: CacheQueryOptions) -> Self {
+        let CacheQueryOptions {
+            ignore_search,
+            ignore_method,
+            ignore_vary,
+        } = options;
+        Self {
+            ignore_search,
+            ignore_method,
+            ignore_vary,
+        }
+    }
 }
 
 /// The result of invoking the initial value of Request as constructor with the request info as its argument, or what
@@ -152,13 +263,6 @@ fn empty_array(vm: &Vm, realm: Gc<Realm>) -> Value {
 }
 
 // https://w3c.github.io/ServiceWorker/#dfn-cache-batch-operation
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CacheBatchOperationType {
-    Delete,
-    Put,
-}
-
-// https://w3c.github.io/ServiceWorker/#dfn-cache-batch-operation
 #[derive(Clone, Trace)]
 struct CacheBatchOperation {
     #[gc(untraced)]
@@ -194,22 +298,30 @@ pub(crate) struct Cache {
     #[gc(untraced)]
     cache_id: u64,
     #[gc(untraced)]
-    object_id: u64,
+    environment_id: Rc<str>,
 }
 
 impl Wrappable for Cache {
     const FINALIZES: bool = true;
 
     fn finalize(object: Ref<Self>) {
-        web_service_worker_cache_object_was_collected(object.object_id);
+        // The Hub keeps a request response list that has lost its name for as long as a Cache object represents it.
+        COLLECTED_CACHES.with_borrow_mut(|collected| {
+            let Some(collected) = collected else {
+                return;
+            };
+            if collected.is_empty() {
+                CoreEventLoop::current().deferred_invoke_local(tell_the_hub_of_collected_caches);
+            }
+            collected.push(CollectedCache {
+                environment_id: object.environment_id.clone(),
+                cache_id: object.cache_id,
+            });
+        });
     }
 }
 
 impl Cache {
-    pub(crate) fn new(cache_id: u64, object_id: u64) -> Self {
-        Self { cache_id, object_id }
-    }
-
     // https://w3c.github.io/ServiceWorker/#cache-match
     pub(crate) fn r#match(
         this: &Ref<Self>,
@@ -318,7 +430,7 @@ impl Cache {
 
         // 5. Run these substeps in parallel:
         // NB: The Hub runs the substeps.
-        query(vm, realm, cache.cache_id, promise, query_kind, inner_request, options);
+        query(vm, cache.cache_id, promise, query_kind, inner_request, options);
     }
 
     // https://w3c.github.io/ServiceWorker/#cache-add
@@ -709,32 +821,14 @@ impl Cache {
 
         // 5. Run these substeps in parallel:
         // NB: The Hub runs the substeps.
-        query(
-            vm,
-            realm,
-            self.cache_id,
-            promise,
-            QueryKind::Keys,
-            inner_request,
-            options,
-        );
+        query(vm, self.cache_id, promise, QueryKind::Keys, inner_request, options);
         Ok(())
     }
-}
-
-/// The values of `CacheQueryKind`.
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum QueryKind {
-    MatchAll,
-    Keys,
-    FirstMatch,
 }
 
 /// Asks the Hub for the items of the request response list that match the request, or for all of them.
 fn query(
     vm: &Vm,
-    realm: Gc<Realm>,
     cache_id: u64,
     promise: StoredPromise,
     query_kind: QueryKind,
@@ -745,21 +839,48 @@ fn query(
         QueryKind::Keys => ServiceWorkerRequestKind::CacheKeys,
         QueryKind::MatchAll | QueryKind::FirstMatch => ServiceWorkerRequestKind::CacheMatchAll,
     };
-    let callback = add_pending_request(vm, promise, kind);
-    let request = request.map(|request| materialize(request.request()));
-    // SAFETY: The realm is live, and so is the request, if there is one.
-    unsafe {
-        web_service_worker_cache_query(
-            settings_object_of_realm(Vm::of_this_thread(), realm).as_ptr(),
-            callback.as_non_null().cast(),
-            cache_id,
-            query_kind as u8,
-            request.as_ref().map_or(core::ptr::null_mut(), CppRequest::as_ptr),
-            options.ignore_search,
-            options.ignore_method,
-            options.ignore_vary,
-        );
-    }
+    let request = match request.map(|request| describe_request(&materialize(request.request()))) {
+        Some(None) => return reject_with_error(vm, promise, CacheStorageError::InvalidStateError),
+        request => request.flatten(),
+    };
+    perform(
+        vm,
+        promise,
+        kind,
+        CacheStorageOperation::Query(CacheQueryRequest {
+            cache: cache_id,
+            kind: query_kind,
+            request,
+            options: options.into(),
+        }),
+    );
+}
+
+/// Asks the Hub, which holds the caches, to run the steps of a method that work on them.
+pub(super) fn perform(
+    vm: &Vm,
+    promise: StoredPromise,
+    kind: ServiceWorkerRequestKind,
+    operation: CacheStorageOperation,
+) {
+    let request = RequestToAnswer::new(vm, promise, kind);
+    let settings_object = settings_object_of_realm(vm, promise.realm());
+    request_from_page_or_worker!(
+        settings_object.page_client(),
+        DidRequestCacheStorageOperation {
+            environment_id: settings_object.id().into(),
+            request: CacheStorageRequest { operation },
+        },
+        move |response| {
+            if let Some((vm, request)) = request.answered() {
+                let result = response.map_or(
+                    CacheStorageResult::Error(CacheStorageError::InvalidStateError),
+                    |response| response.result,
+                );
+                cache_operation_finished(vm, request, result);
+            }
+        }
+    );
 }
 
 /// What a cache job resolves its promise with when Batch Cache Operations does not throw.
@@ -836,38 +957,47 @@ impl EmbedderValue for CacheBatch {
 
 impl CacheBatch {
     fn send(&self, vm: &Vm) {
-        let callback = add_pending_request(vm, self.job.promise, self.kind);
-        let operations = self.job.operations.borrow();
-        let bodies = self.bodies.take();
-        let bodies: Vec<Option<ak::Span<'_, u8>>> =
-            bodies.iter().map(|body| body.as_deref().map(ak::Span::new)).collect();
-        let ffi_operations: Vec<FfiCacheBatchOperation<'_>> = operations
+        let job = self.job;
+        // NB: A message cannot hold a longer body.
+        if self
+            .bodies
+            .borrow()
+            .iter()
+            .flatten()
+            .any(|body| body.len() > MAX_MESSAGE_PAYLOAD_SIZE)
+        {
+            return reject_with_error(vm, job.promise, CacheStorageError::InvalidStateError);
+        }
+        let operations = job.operations.borrow();
+        let descriptors: Option<Vec<_>> = operations
             .iter()
             .zip(&self.requests)
-            .zip(&bodies)
-            .map(|((operation, request), body)| FfiCacheBatchOperation {
-                r#type: u8::from(operation.r#type == CacheBatchOperationType::Put),
-                ignore_search: operation.options.ignore_search,
-                ignore_method: operation.options.ignore_method,
-                ignore_vary: operation.options.ignore_vary,
-                request: request.as_ptr(),
-                response: operation
-                    .response
-                    .as_ref()
-                    .map_or(core::ptr::null_mut(), CppResponseView::as_ptr),
-                body: body.as_ref(),
+            .zip(self.bodies.take())
+            .map(|((operation, request), body)| {
+                Some(CacheBatchOperationDescriptor {
+                    r#type: operation.r#type,
+                    request: describe_request(request)?,
+                    response: match &operation.response {
+                        Some(response) => Some(describe_response(response, body)?),
+                        None => None,
+                    },
+                    options: operation.options.into(),
+                })
             })
             .collect();
-        // SAFETY: The realm is live, and the requests, responses and bodies of the operations are live for the call.
-        unsafe {
-            web_service_worker_cache_batch(
-                settings_object_of_realm(vm, self.job.realm).as_ptr(),
-                callback.as_non_null().cast(),
-                self.job.cache.cache_id,
-                ffi_operations.as_ptr(),
-                ffi_operations.len(),
-            );
-        }
+        drop(operations);
+        let Some(operations) = descriptors else {
+            return reject_with_error(vm, job.promise, CacheStorageError::QuotaExceededError);
+        };
+        perform(
+            vm,
+            job.promise,
+            self.kind,
+            CacheStorageOperation::Batch(CacheBatchRequest {
+                cache: job.cache.cache_id,
+                operations,
+            }),
+        );
     }
 }
 
@@ -1013,145 +1143,89 @@ fn process_response(vm: &Vm, fetch: Gc<EmbedderCell<AddAllFetch>>, response: &Cp
     });
 }
 
-/// The steps that the Hub ran for the request threw. `error` is 0 for a TypeError, 1 for an "InvalidStateError"
-/// DOMException, 2 for a "SecurityError" DOMException and 3 for a QuotaExceededError.
-///
-/// # Safety
-/// The callback must be a live pending request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_service_worker_cache_operation_failed(callback: NonNull<c_void>, error: u8) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends the live request.
-    let request = unsafe { answered_request(vm, callback) };
-
+/// Rejects the promise with what the steps of a method threw.
+pub(super) fn reject_with_error(vm: &Vm, promise: StoredPromise, error: CacheStorageError) {
     let exception = match error {
-        0 => Exception::type_error("The cache operation failed"),
-        1 => Exception::dom(
+        CacheStorageError::TypeError => Exception::type_error("The cache operation failed"),
+        CacheStorageError::InvalidStateError => Exception::dom(
             "InvalidStateError",
             "The cache operation adds a request that an earlier operation added",
         ),
-        2 => Exception::dom("SecurityError", "Cache storage is not available to this context"),
-        _ => Exception::Thrown(Throw::new(Value::from_object(quota_exceeded_error::create(
-            request.promise.realm(),
-            Utf16String::from_utf8("The cache could not be stored"),
-        )))),
+        CacheStorageError::SecurityError => {
+            Exception::dom("SecurityError", "Cache storage is not available to this context")
+        }
+        CacheStorageError::QuotaExceededError => Exception::Thrown(Throw::new(Value::from_object(
+            quota_exceeded_error::create(promise.realm(), Utf16String::from_utf8("The cache could not be stored")),
+        ))),
     };
-    with_temporary_execution_context_and_callbacks(request.promise.realm(), || {
-        request.promise.reject_with_exception(vm, exception);
+    with_temporary_execution_context_and_callbacks(promise.realm(), || {
+        promise.reject_with_exception(vm, exception);
     });
 }
 
-/// The steps that the Hub ran for the request gave a boolean.
-///
-/// # Safety
-/// The callback must be a live pending request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_boolean(
-    callback: NonNull<c_void>,
-    boolean: bool,
-) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends the live request.
-    let request = unsafe { answered_request(vm, callback) };
-
-    let value = if request.kind() == ServiceWorkerRequestKind::CachePut {
-        Value::UNDEFINED
-    } else {
-        Value::from_bool(boolean)
+/// The Hub ran the steps for the request.
+fn cache_operation_finished(vm: &Vm, request: PendingRequestRef, result: CacheStorageResult) {
+    let promise = request.promise;
+    let realm = promise.realm();
+    let names = match result {
+        CacheStorageResult::Error(error) => return reject_with_error(vm, promise, error),
+        CacheStorageResult::Items(items) => return resolve_with_items(vm, request, items.items),
+        CacheStorageResult::Boolean(boolean) => {
+            let value = if request.kind() == ServiceWorkerRequestKind::CachePut {
+                Value::UNDEFINED
+            } else {
+                Value::from_bool(boolean)
+            };
+            with_temporary_execution_context_and_callbacks(realm, || promise.resolve(vm, value));
+            return;
+        }
+        CacheStorageResult::OpenedCache(opened) => {
+            with_temporary_execution_context_and_callbacks(realm, || {
+                // https://w3c.github.io/ServiceWorker/#cache-storage-open
+                // 2.4. Resolve promise with a new Cache object that represents cache.
+                let environment_id = settings_object_of_realm(vm, realm).id().into();
+                let cache_object = allocate(vm, |_| Cache {
+                    environment_id,
+                    cache_id: opened.cache,
+                });
+                with_call_context(vm, realm, |cx| {
+                    promise.resolve(vm, Value::from_object(wrap(cx, cache_object)));
+                });
+            });
+            return;
+        }
+        CacheStorageResult::Names(names) => names.names,
     };
-    with_temporary_execution_context_and_callbacks(request.promise.realm(), || {
-        request.promise.resolve(vm, value);
-    });
-}
 
-/// The Hub opened the cache of the id for CacheStorage.open(). LibWeb knows the Cache object that this creates by
-/// `object_id`.
-///
-/// # Safety
-/// The callback must be a live pending request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_cache(
-    callback: NonNull<c_void>,
-    cache_id: u64,
-    object_id: u64,
-) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends the live request.
-    let request = unsafe { answered_request(vm, callback) };
-
-    let realm = request.promise.realm();
-    with_temporary_execution_context_and_callbacks(realm, || {
-        // https://w3c.github.io/ServiceWorker/#cache-storage-open
-        // 2.4. Resolve promise with a new Cache object that represents cache.
-        let cache_object = allocate(vm, |_| Cache::new(cache_id, object_id));
-        with_call_context(vm, realm, |cx| {
-            request.promise.resolve(vm, Value::from_object(wrap(cx, cache_object)));
-        });
-    });
-}
-
-/// The Hub got the keys of the name to cache map for CacheStorage.keys().
-///
-/// # Safety
-/// The callback must be a live pending request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_names(
-    callback: NonNull<c_void>,
-    names: ak::Span<'_, ak::Span<'_, u16>>,
-) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends the live request.
-    let request = unsafe { answered_request(vm, callback) };
-
-    let realm = request.promise.realm();
     with_temporary_execution_context_and_callbacks(realm, || {
         // https://w3c.github.io/ServiceWorker/#cache-storage-keys
         // 2.2. Resolve promise with cacheKeys.
-        let values = MarkedVec::with_capacity(vm, names.as_slice().len());
-        for name in names.as_slice() {
-            let name = Utf16String::from_utf16(name.as_slice());
-            values.push(Value::from_utf16_string(vm, name));
+        let values = MarkedVec::with_capacity(vm, names.len());
+        for name in names {
+            values.push(Value::from_utf16_string(vm, name.into()));
         }
         let array = Array::create_from_list(vm, realm, &values);
-        request
-            .promise
-            .resolve(vm, Value::from_object(array.upcast::<Object>()));
+        promise.resolve(vm, Value::from_object(array.upcast::<Object>()));
     });
 }
 
-/// The steps that the Hub ran for the request gave items of a request response list. The caller hands over a
-/// reference to the request of each item, and lends its response.
-///
-/// # Safety
-/// The callback must be a live pending request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_items(
-    callback: NonNull<c_void>,
-    requests: ak::Span<'_, *mut c_void>,
-    responses: ak::Span<'_, *mut c_void>,
-) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends the live request.
-    let request = unsafe { answered_request(vm, callback) };
-    let requests: Vec<CppRequest> = requests
-        .as_slice()
-        .iter()
-        // SAFETY: LibWeb hands over a reference to each request.
-        .map(|&request| unsafe { CppRequest::adopt(request) })
-        .collect();
-    #[cfg_attr(
-        ladybird_gc_lints,
-        expect(gc_container_on_stack, reason = "the caller roots the responses it lends")
-    )]
-    let responses: Vec<CppResponseView> = responses
-        .as_slice()
-        .iter()
-        // SAFETY: LibWeb lends each live response.
-        .map(|&response| unsafe { CppResponseView::from_raw(response) })
-        .collect();
-
+/// The steps that the Hub ran for the request gave items of a request response list.
+fn resolve_with_items(vm: &Vm, request: PendingRequestRef, items: Vec<CachedRequestResponse>) {
     let promise = request.promise;
     let realm = promise.realm();
+    let settings_object = settings_object_of_realm(vm, realm);
+    let mut requests = Vec::with_capacity(items.len());
+    let responses = MarkedVec::with_capacity(vm, items.len());
+    with_temporary_execution_context_and_callbacks(realm, || {
+        for (request, response) in items
+            .into_iter()
+            .filter_map(|item| request_and_response_of_item(&settings_object, item))
+        {
+            requests.push(request);
+            responses.push(response);
+        }
+    });
+    let responses = responses.values();
 
     // https://w3c.github.io/ServiceWorker/#cache-matchall
     // 5.4. For each response of responses:
@@ -1159,7 +1233,6 @@ pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_i
         // 5.4.1. If response's type is "opaque" and cross-origin resource policy check with promise's relevant settings
         //        object's origin, promise's relevant settings object, "", and response's internal response returns
         //        blocked, then reject promise with a TypeError and abort these steps.
-        let settings_object = settings_object_of_realm(Vm::of_this_thread(), realm);
         let is_blocked = responses.iter().any(|response| {
             response.describe_without_body().r#type == ResponseType::Opaque
                 && response
@@ -1167,10 +1240,12 @@ pub unsafe extern "C" fn web_rust_service_worker_cache_operation_finished_with_i
                     .is_blocked_by_cross_origin_resource_policy(&settings_object)
         });
         if is_blocked {
-            promise.reject_with_exception(
-                vm,
-                Exception::type_error("Response was blocked by Cross-Origin-Resource-Policy"),
-            );
+            with_temporary_execution_context_and_callbacks(realm, || {
+                promise.reject_with_exception(
+                    vm,
+                    Exception::type_error("Response was blocked by Cross-Origin-Resource-Policy"),
+                );
+            });
             return;
         }
     }

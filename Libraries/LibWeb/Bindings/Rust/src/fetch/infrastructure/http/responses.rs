@@ -20,6 +20,11 @@ unsafe extern "C" {
     fn web_fetch_response_record_set_unsafe_body(response: *mut c_void, bytes: *const ImmutableBytes);
     fn web_fetch_immutable_bytes(immutable_bytes: &ImmutableBytes, out_bytes: *mut ak::Span<'_, u8>);
     fn web_fetch_immutable_bytes_create(immutable_bytes: &ImmutableBytes) -> NonNull<ImmutableBytes>;
+    fn web_fetch_immutable_bytes_adopt(
+        bytes: ak::Span<'_, u8>,
+        owner: *mut c_void,
+        destroy_owner: unsafe extern "C" fn(*mut c_void),
+    ) -> NonNull<ImmutableBytes>;
     fn web_fetch_immutable_bytes_destroy(immutable_bytes: NonNull<ImmutableBytes>);
     fn web_fetch_response_record_is_network_error(response: *mut c_void) -> bool;
     fn web_fetch_response_record_ref(response: *mut c_void);
@@ -47,6 +52,19 @@ impl CppImmutableBytes {
     pub(crate) fn from_lent(bytes: &ImmutableBytes) -> Self {
         // SAFETY: The bytes are live, and LibWeb hands over the copy.
         Self(unsafe { web_fetch_immutable_bytes_create(bytes) })
+    }
+}
+
+impl From<Vec<u8>> for CppImmutableBytes {
+    /// Hands the bytes over without a copy.
+    fn from(bytes: Vec<u8>) -> Self {
+        unsafe extern "C" fn destroy_owner(owner: *mut c_void) {
+            // SAFETY: LibCore hands back the vector of the caller once, when nothing refers to the bytes any more.
+            drop(unsafe { Box::from_raw(owner.cast::<Vec<u8>>()) });
+        }
+        let owner = Box::into_raw(Box::new(bytes));
+        // SAFETY: The vector keeps its bytes in place until LibCore destroys it, which can be on any thread.
+        Self(unsafe { web_fetch_immutable_bytes_adopt(ak::Span::new(&*owner), owner.cast(), destroy_owner) })
     }
 }
 

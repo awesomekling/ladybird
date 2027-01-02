@@ -246,17 +246,6 @@ void PageHost::page_did_post_message_to_service_worker_client(String client_id, 
     m_client.async_did_post_message_to_service_worker_client(client_id, move(message));
 }
 
-void PageHost::page_did_release_cache_objects(Web::HTML::EnvironmentId const& environment_id, Vector<u64> const& cache_ids)
-{
-    m_client.async_did_release_cache_objects(environment_id, cache_ids);
-}
-
-Web::HubWillReply PageHost::page_did_request_cache_storage_operation(Web::HTML::EnvironmentId const& environment_id, Web::ServiceWorker::CacheStorageRequest const& request, Function<void(IPC::ReplyOr<Web::ServiceWorker::CacheStorageResult>)> on_reply)
-{
-    m_client.async_did_request_cache_storage_operation(environment_id, request, m_client.agent_requests().track(move(on_reply)));
-    return Web::HubWillReply::Yes;
-}
-
 Web::HubWillReply PageHost::page_did_request_service_worker_match(Web::HTML::EnvironmentId const& reserved_client, URL::URL const& url, GC::Ref<GC::Function<void(Optional<Web::ServiceWorker::ServiceWorkerControllerMatch>)>> on_match)
 {
     m_client.async_did_request_service_worker_match(reserved_client, url, m_client.agent_requests().track([on_match = GC::make_root(on_match)](IPC::ReplyOr<Optional<Web::ServiceWorker::ServiceWorkerControllerMatch>> reply) {

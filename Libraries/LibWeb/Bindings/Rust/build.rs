@@ -57,6 +57,7 @@ fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
         "Libraries/LibWebCommon/Gamepad/GamepadSnapshot",
         "Libraries/LibWebCommon/HTML/Scripting/ScriptRegistryTypes",
         "Libraries/LibWebCommon/NotificationsAPI/NotificationData",
+        "Libraries/LibWebCommon/ServiceWorker/CacheStorageTypes",
         "Libraries/LibWebCommon/ServiceWorker/ServiceWorkerTypes",
         "Libraries/LibWebCommon/WebAuthentication/AuthenticatorMessages",
         "Libraries/LibWebCommon/WebView/Attribute",

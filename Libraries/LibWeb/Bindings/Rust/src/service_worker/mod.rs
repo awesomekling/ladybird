@@ -35,6 +35,7 @@ use crate::bindings::interface::{Interface, Ref, Wrapped};
 
 /// Lets go of what the service worker code of an agent that is going away keeps outside its heap.
 pub(crate) fn shut_down_service_workers_of_agent() {
+    cache::forget_collected_caches_of_agent();
     service_worker::forget_service_worker_objects_of_agent();
     service_worker_registration::forget_registration_objects_of_agent();
     service_worker_global_scope::forget_global_scope_of_agent();

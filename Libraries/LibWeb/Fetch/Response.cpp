@@ -41,6 +41,7 @@ Infrastructure::Response* web_fetch_response_record_create_network_error(FlatPtr
 void web_fetch_response_record_set_unsafe_body(Infrastructure::Response*, Core::ImmutableBytes const*);
 void web_fetch_immutable_bytes(Core::ImmutableBytes const&, ReadonlyBytes& out_bytes);
 Core::ImmutableBytes* web_fetch_immutable_bytes_create(Core::ImmutableBytes const&);
+Core::ImmutableBytes* web_fetch_immutable_bytes_adopt(ReadonlyBytes, void* owner, void (*destroy_owner)(void*));
 void web_fetch_immutable_bytes_destroy(Core::ImmutableBytes*);
 bool web_fetch_response_record_is_network_error(Infrastructure::Response const*);
 void web_fetch_response_record_ref(Infrastructure::Response const*);
@@ -240,6 +241,11 @@ void web_fetch_immutable_bytes(Core::ImmutableBytes const& immutable_bytes, Read
 Core::ImmutableBytes* web_fetch_immutable_bytes_create(Core::ImmutableBytes const& immutable_bytes)
 {
     return new Core::ImmutableBytes(immutable_bytes);
+}
+
+Core::ImmutableBytes* web_fetch_immutable_bytes_adopt(ReadonlyBytes bytes, void* owner, void (*destroy_owner)(void*))
+{
+    return new Core::ImmutableBytes(Core::ImmutableBytes::adopt_foreign(bytes, { owner, destroy_owner }));
 }
 
 void web_fetch_immutable_bytes_destroy(Core::ImmutableBytes* immutable_bytes)

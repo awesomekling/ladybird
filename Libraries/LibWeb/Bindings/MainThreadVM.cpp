@@ -45,7 +45,6 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Platform/ImageDecoder.h>
-#include <LibWeb/ServiceWorker/CacheStorage.h>
 #include <LibWeb/ServiceWorker/HandleFetch.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Names.h>
 #include <LibWebCommon/Page/QueuedInputEvent.h>
@@ -219,7 +218,6 @@ void shut_down_agent()
 
     // What waits for an answer from the Hub could only go once the replies that came meanwhile were handled.
     ServiceWorker::forget_handle_fetch_state_of_this_agent();
-    ServiceWorker::forget_pending_cache_storage_operations_of_this_agent();
 
     web_rust_shut_down_agent();
     ResourceLoader::shut_down();

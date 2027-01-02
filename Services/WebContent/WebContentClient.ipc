@@ -210,8 +210,8 @@ endpoint WebContentClient routed by Web::PageId page_id
     [RustSender] did_request_service_worker_ready(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL creation_url) => async (Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration)
     did_post_message_to_service_worker(Web::PageId page_id, Web::ServiceWorker::ServiceWorkerClientSnapshot source, u64 service_worker_id, Web::HTML::SerializedTransferRecord message) =|
     [RustSender] did_request_navigation_preload(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value) => async (Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState> state)
-    did_request_cache_storage_operation(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Web::ServiceWorker::CacheStorageRequest request) => async (Web::ServiceWorker::CacheStorageResult result)
-    did_release_cache_objects(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Vector<u64> cache_ids) =|
+    [RustSender] did_request_cache_storage_operation(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Web::ServiceWorker::CacheStorageRequest request) => async (Web::ServiceWorker::CacheStorageResult result)
+    [RustSender] did_release_cache_objects(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, Vector<u64> cache_ids) =|
     did_request_service_worker_fetch_channel(Web::PageId page_id, Web::HTML::EnvironmentId client_id, u64 service_worker_id) => async (bool should_skip_fetch_events, Optional<IPC::ChannelEnd<ServiceWorkerFetchClientEndpoint>> handle)
     did_fetch_subresource_with_service_worker(Web::PageId page_id, Web::HTML::EnvironmentId client_id, u64 service_worker_id) =|
 
