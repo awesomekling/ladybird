@@ -24,6 +24,8 @@ use ak::ZoneVec;
 pub struct Replacements<'w> {
     /// Values without a replacement map to themselves.
     map: ZoneVec<'w, NodeId>,
+    /// The non-identity entries to visit when flattening chains.
+    replaced: ZoneVec<'w, NodeId>,
     initial_node_count: usize,
 }
 
@@ -31,13 +33,15 @@ impl Clone for Replacements<'_> {
     fn clone(&self) -> Self {
         Self {
             map: self.map.clone(),
+            replaced: self.replaced.clone(),
             initial_node_count: self.initial_node_count,
         }
     }
 
     fn clone_from(&mut self, other: &Self) {
-        // Keep the memory of the map for the next round.
+        // Keep the memory of both lists for the next round.
         self.map.assign(&other.map);
+        self.replaced.assign(&other.replaced);
         self.initial_node_count = other.initial_node_count;
     }
 }
@@ -47,13 +51,15 @@ impl<'w> Replacements<'w> {
     pub fn new(graph: &Graph, work: &'w Zone) -> Self {
         Self {
             map: ZoneVec::new_in(work),
+            replaced: ZoneVec::new_in(work),
             initial_node_count: graph.nodes.len(),
         }
     }
 
-    /// Forgets all replacements. The table keeps its memory.
+    /// Forgets all replacements. Both lists keep their memory.
     pub fn clear(&mut self) {
         self.map.clear();
+        self.replaced.clear();
     }
 
     fn grow(&mut self, size: usize) {
@@ -73,7 +79,9 @@ impl<'w> Replacements<'w> {
         if value.index() >= self.map.len() {
             self.grow((value.index() + 1).max(self.initial_node_count));
         }
-        self.map[value.index()] = replacement;
+        if core::mem::replace(&mut self.map[value.index()], replacement) == value {
+            self.replaced.push(value);
+        }
     }
 
     /// What a use of `value` uses after the replacements.
@@ -101,13 +109,9 @@ impl<'w> Replacements<'w> {
         }
         // Only now that all replacements are final can we flatten the chains.
         // Update the whole chain so that even a long one takes linear time.
-        for index in 0..self.map.len() {
-            let next = self.map[index];
-            if next.index() == index {
-                continue;
-            }
-            let replacement = self.resolve(next);
-            let mut current = NodeId::from_index(index);
+        for &value in &self.replaced {
+            let replacement = self.resolve(self.map[value.index()]);
+            let mut current = value;
             while self.map[current.index()] != replacement {
                 current = core::mem::replace(&mut self.map[current.index()], replacement);
             }
@@ -631,6 +635,12 @@ mod tests {
             passed_argument_count: None,
             legacy_arguments: 0..0,
         });
+        // Check elimination copies the replacements at the end of the
+        // prefix it keeps when it revisits a loop.
+        let saved = replacements.clone();
+        replacements.clear();
+        replacements.replace(unchanged, last);
+        replacements.clone_from(&saved);
         replacements.apply(&mut graph);
         assert_eq!(graph.node(phi).inputs, [last, last, unchanged]);
         assert_eq!(graph.frame_state(frame).values, [(0, last), (1, unchanged)]);
