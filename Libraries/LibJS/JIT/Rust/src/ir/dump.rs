@@ -145,6 +145,9 @@ impl fmt::Display for ConditionText {
                 return write_shapes(f, core::slice::from_ref(&shape));
             }
             BranchCondition::NonNegativeInt32 => "NonNegativeInt32",
+            BranchCondition::TypedArrayCompare(element, comparison, value) => {
+                return write!(f, "TypedArray{element:?}{comparison:?} {value}");
+            }
             BranchCondition::Int32Test { zero: true } => "Int32TestZero",
             BranchCondition::Int32Test { zero: false } => "Int32TestNonZero",
             BranchCondition::Int32(comparison) => return write!(f, "Int32{comparison:?}"),

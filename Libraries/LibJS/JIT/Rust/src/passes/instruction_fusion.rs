@@ -20,6 +20,9 @@
 //! A check against a typed array length can compare directly with the
 //! length in memory, without loading it into a register first.
 //!
+//! A branch comparing a typed array element to a constant can compare
+//! directly in memory. Keep the same inputs as the load, including the view.
+//!
 //! A branch on the result of a bitwise AND can test the bits directly,
 //! without computing the masked value into a register.
 //!
@@ -35,6 +38,7 @@ use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::NodeId;
 use crate::ir::Op;
+use crate::ir::TypedArrayElement;
 use ak::Zone;
 use ak::ZoneBitSet;
 use ak::ZoneVec;
@@ -121,7 +125,7 @@ fn fuse_typed_array_bounds(graph: &mut Graph, length: NodeId, check: NodeId) -> 
     true
 }
 
-fn fuse_bit_test(graph: &mut Graph, and: NodeId, branch: NodeId) -> bool {
+fn fuse_int32_branch(graph: &mut Graph, input: NodeId, branch: NodeId) -> bool {
     let control = graph.node(branch);
     let Op::Branch {
         condition: BranchCondition::Int32(comparison),
@@ -131,22 +135,45 @@ fn fuse_bit_test(graph: &mut Graph, and: NodeId, branch: NodeId) -> bool {
     else {
         return false;
     };
-    let Some(zero) = comparison.equality() else {
-        return false;
-    };
-    if control.inputs[0] != and || graph.int32_constant(control.inputs[1]) != Some(0) {
+    if control.inputs[0] != input {
         return false;
     }
-    let [value, mask] = graph.node(and).inputs[..] else {
-        unreachable!("an AND has two inputs");
+    let Some(value) = graph.int32_constant(control.inputs[1]) else {
+        return false;
     };
-    let data = &mut graph.nodes[branch.index()];
-    data.op = Op::Branch {
-        condition: BranchCondition::Int32Test { zero },
+    let condition = match graph.node(input).op {
+        Op::Int32Binary {
+            op: BinaryOp::BitwiseAnd,
+        } if value == 0 => {
+            let Some(zero) = comparison.equality() else {
+                return false;
+            };
+            BranchCondition::Int32Test { zero }
+        }
+        Op::LoadElementAt {
+            kind: ElementsKind::TypedArray(element),
+        } => {
+            // The narrow memory comparisons zero-extend both operands.
+            let fits = match element {
+                TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped => u8::try_from(value).is_ok(),
+                TypedArrayElement::Uint16 => u16::try_from(value).is_ok(),
+                TypedArrayElement::Int32 => true,
+                _ => false,
+            };
+            if !fits {
+                return false;
+            }
+            BranchCondition::TypedArrayCompare(element, comparison, value)
+        }
+        _ => return false,
+    };
+    let [source, control] = graph.nodes.get_disjoint_mut([input.index(), branch.index()]).unwrap();
+    control.op = Op::Branch {
+        condition,
         if_true,
         if_false,
     };
-    data.inputs.assign(&[value, mask]);
+    control.inputs.assign(&source.inputs);
     true
 }
 
@@ -164,9 +191,12 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             let fuse = match graph.node(input).op {
                 Op::Uint32Min => fuse_bounds,
                 Op::LoadTypedArrayLength => fuse_typed_array_bounds,
-                Op::Int32Binary {
+                Op::LoadElementAt {
+                    kind: ElementsKind::TypedArray(_),
+                }
+                | Op::Int32Binary {
                     op: BinaryOp::BitwiseAnd,
-                } if next.is_none() => fuse_bit_test,
+                } if next.is_none() => fuse_int32_branch,
                 _ => continue,
             };
             let Some(user) = next.or(block.control) else {
