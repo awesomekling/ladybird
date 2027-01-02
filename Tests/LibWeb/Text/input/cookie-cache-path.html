@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    test(() => {
+        const originalPath = location.pathname;
+        document.cookie = "cookie=of-other; path=/other";
+        println(`At the first path: "${document.cookie}"`);
+        history.replaceState(null, "", "/other/page.html");
+        println(`Under /other: "${document.cookie}"`);
+        document.cookie = "cookie=; path=/other; max-age=0";
+        println(`Once deleted: "${document.cookie}"`);
+        history.replaceState(null, "", originalPath);
+    });
+</script>

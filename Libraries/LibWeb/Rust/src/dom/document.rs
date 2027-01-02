@@ -156,7 +156,6 @@ use crate::svg::referrers;
 unsafe extern "C" {
     // None of these runs script, or updates style or layout.
     /// Has the cookie version of `document` follow its URL, which changed from `old_url` to `new_url`.
-    fn web_dom_document_url_changed(document: RawNodeRef, old_url: &RustUrl, new_url: &RustUrl);
     fn web_dom_document_create(
         associated_document: RawNodeRef,
         class_id: NodeClassId,
@@ -710,14 +709,6 @@ pub(crate) fn set_the_url(main_thread: &mut MayRunScript<'_>, document: NodeRef,
     // 1. Set document's URL to url.
     document.document_core().url.set(url);
     let new_document_url = document.document_core().url.get();
-    // SAFETY: The document is live, and the URLs are lent for the call.
-    unsafe {
-        web_dom_document_url_changed(
-            document,
-            &RustUrl::from_url(&old_document_url),
-            &RustUrl::from_url(&new_document_url),
-        );
-    };
     if content_blocker::has_cosmetic_rules() && old_document_url.serialized_host() != new_document_url.serialized_host()
     {
         content_blocker::forget_style_sheet(document);

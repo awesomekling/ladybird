@@ -59,6 +59,7 @@ use crate::html::timers::{
 use crate::html::worker_location::WorkerLocation;
 use crate::html::worker_navigator::WorkerNavigator;
 use crate::indexed_db::idb_factory::IDBFactory;
+use crate::page::document_cookie::ReadCookie;
 use crate::performance_timeline::performance_timeline::PerformanceTimeline;
 use crate::permissions_api::permission_status::PermissionStatus;
 use crate::service_worker::cache_storage::CacheStorage;
@@ -156,6 +157,9 @@ pub(crate) struct GlobalScopeObjects {
     pub(crate) objects_with_pending_activity: GcRefCell<HashMap<usize, CppEventTarget>>,
     /// The associated CookieStore of a Window or a ServiceWorkerGlobalScope, https://cookiestore.spec.whatwg.org/#globals
     pub(crate) cookie_store: RecordedCell<Option<Ref<CookieStore>>>,
+    /// What the document of a Window read from document.cookie last, while that can still be current.
+    #[gc(untraced = "it holds no GC cells")]
+    pub(crate) document_cookie: RefCell<Option<Box<ReadCookie>>>,
     /// https://w3c.github.io/ServiceWorker/#service-worker-global-scope-clients
     pub(crate) service_worker_clients: RecordedCell<Option<Ref<Clients>>>,
     /// The font computer of a WorkerGlobalScope, once something asks for its fonts. That of a Window is its document's.

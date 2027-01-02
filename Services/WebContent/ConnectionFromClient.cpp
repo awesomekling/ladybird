@@ -2958,18 +2958,6 @@ void ConnectionFromClient::pump_and_dispatch_gamepad_events()
     dispatch_changed_gamepad_states();
 }
 
-void ConnectionFromClient::set_document_cookie_version_buffer(Web::PageId page_id, Core::AnonymousBuffer document_cookie_version_buffer)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->page().client().page_did_receive_document_cookie_version_buffer(move(document_cookie_version_buffer));
-}
-
-void ConnectionFromClient::set_document_cookie_version_index(Web::PageId page_id, i64 document_id, Core::SharedVersionIndex document_index)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->page().client().page_did_receive_document_cookie_version_index(document_id, document_index);
-}
-
 void ConnectionFromClient::broadcast_channel_message(Web::HTML::BroadcastChannelMessage message)
 {
     Web::HTML::deliver_broadcast_channel_message_locally(move(message));

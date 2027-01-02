@@ -1486,28 +1486,6 @@ void PageClient::page_did_change_favicon(Web::HTML::CrossProcessId document_id, 
     client().async_did_change_favicon(m_id, document_id, icon_url, favicon.map([](auto const& bitmap) { return bitmap.to_shareable_bitmap(); }), cause);
 }
 
-Optional<Core::SharedVersion> PageClient::page_did_request_document_cookie_version(Core::SharedVersionIndex document_index)
-{
-    return Core::get_shared_version(m_document_cookie_version_buffer, document_index);
-}
-
-void PageClient::page_did_receive_document_cookie_version_buffer(Core::AnonymousBuffer document_cookie_version_buffer)
-{
-    m_document_cookie_version_buffer = move(document_cookie_version_buffer);
-}
-
-void PageClient::page_did_request_document_cookie_version_index(Web::HTML::EnvironmentSettingsObject const& environment, Web::UniqueNodeID document_id, String const& domain)
-{
-    // FIXME: Support transferring DistinctNumeric over IPC.
-    client().async_did_request_document_cookie_version_index(m_id, environment.id(), document_id.value(), domain);
-}
-
-void PageClient::page_did_receive_document_cookie_version_index(Web::UniqueNodeID document_id, Core::SharedVersionIndex document_index)
-{
-    if (auto* document = as_if<Web::DOM::Document>(Web::DOM::Node::from_unique_id(document_id)))
-        document->set_cookie_version_index(document_index);
-}
-
 Vector<HTTP::Cookie::Cookie> PageClient::page_did_request_all_cookies_webdriver(URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context)
 {
     return client().did_request_all_cookies_webdriver(url, partition_context);
@@ -1518,16 +1496,6 @@ Optional<HTTP::Cookie::Cookie> PageClient::page_did_request_named_cookie(URL::UR
     return client().did_request_named_cookie(url, name);
 }
 
-HTTP::Cookie::VersionedCookie PageClient::page_did_request_cookie(Optional<Web::HTML::EnvironmentId> const& environment_id, URL::URL const& url, HTTP::Cookie::Source source)
-{
-    auto response = client().send_sync_but_allow_failure<Messages::WebContentClient::DidRequestCookie>(m_id, environment_id, url, source);
-    if (!response) {
-        dbgln("WebContent client disconnected during DidRequestCookie. Exiting peacefully.");
-        Core::Process::terminate_immediately(0);
-    }
-    return response->take_cookie();
-}
-
 void PageClient::page_did_set_cookie_webdriver(URL::URL const& url, HTTP::Cookie::ParsedCookie const& cookie)
 {
     client().did_set_cookie_webdriver(url, cookie);
@@ -1535,13 +1503,7 @@ void PageClient::page_did_set_cookie_webdriver(URL::URL const& url, HTTP::Cookie
 
 void PageClient::page_did_update_cookie(HTTP::Cookie::Cookie const& cookie)
 {
-    client().async_did_update_cookie(cookie);
-
-    // Since the above (test-only) IPC is async, we reset the document cookie version now to avoid a stale cache.
-    for (auto const& navigable : page().hosted_navigables()) {
-        if (auto document = navigable->active_document())
-            document->reset_cookie_version();
-    }
+    client().did_update_cookie(cookie);
 }
 
 void PageClient::page_did_delete_all_cookies(URL::URL const& url, GC::Ref<GC::Function<void(bool)>> callback)
@@ -1549,11 +1511,6 @@ void PageClient::page_did_delete_all_cookies(URL::URL const& url, GC::Ref<GC::Fu
     client().async_did_request_delete_all_cookies(m_id, url, m_requests.track([callback = GC::Root { callback }](IPC::ReplyOr<void> reply) {
         callback->function()(!reply.is_error());
     }));
-
-    for (auto const& navigable : page().hosted_navigables()) {
-        if (auto document = navigable->active_document())
-            document->reset_cookie_version();
-    }
 }
 
 void PageClient::page_did_lose_request_server_connection(Optional<Utf16String> const& top_level_site)
@@ -1801,12 +1758,6 @@ void PageClient::page_did_spoof_document_origin_for_testing(Web::HTML::Environme
 {
     if (auto* test_connection = client().test_connection())
         test_connection->did_spoof_document_origin_for_testing(m_id, environment.id(), origin);
-}
-
-void PageClient::send_bad_ipc_message_for_testing(StringView kind, URL::URL const& active_document_url)
-{
-    if (kind == "cookie-request-unknown-page-id"sv)
-        (void)client().send_sync_but_allow_failure<Messages::WebContentClient::DidRequestCookie>(0, OptionalNone {}, active_document_url, HTTP::Cookie::Source::NonHttp);
 }
 
 void PageClient::run_webdriver_user_prompt_handling(IPC::Reply<Web::WebDriver::Response> reply)

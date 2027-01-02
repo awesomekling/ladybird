@@ -105,16 +105,6 @@ Optional<Web::Permissions::PermissionSnapshot> PageHost::page_did_request_permis
     return response->take_snapshot();
 }
 
-// NB: This request fails once the worker is terminated or loses its connection, and the empty answer it falls back to
-//     grants nothing.
-HTTP::Cookie::VersionedCookie PageHost::page_did_request_cookie(Optional<Web::HTML::EnvironmentId> const&, URL::URL const& url, HTTP::Cookie::Source source)
-{
-    auto response = m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidRequestCookie>(url, source);
-    if (!response)
-        return {};
-    return response->take_cookie();
-}
-
 void PageHost::page_did_report_worker_exception(Utf16String const& message, Utf16String const& filename, u32 lineno, u32 colno)
 {
     if (auto* link = m_client.dedicated_worker_thread_link())

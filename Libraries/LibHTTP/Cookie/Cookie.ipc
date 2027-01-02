@@ -59,9 +59,15 @@ struct HTTP::Cookie::PartitionContext {
     bool has_cross_site_ancestor;
 }
 
+[ExistingCpp, RustDerive=Copy]
+struct HTTP::Cookie::CookieVersion {
+    Core::SharedVersionIndex index;
+    Core::SharedVersion version;
+}
+
 [ExistingCpp]
 struct HTTP::Cookie::VersionedCookie {
-    Optional<Core::SharedVersion> cookie_version;
+    Optional<HTTP::Cookie::CookieVersion> version;
     String cookie;
     Optional<UnixDateTime> earliest_expiry;
 }

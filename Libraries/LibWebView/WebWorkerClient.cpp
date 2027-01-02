@@ -211,24 +211,6 @@ Messages::WebWorkerClient::DidRequestConnectionForHostPermissionResponse WebWork
     return { move(connection->end), connection->client_id };
 }
 
-Messages::WebWorkerClient::DidRequestCookieResponse WebWorkerClient::did_request_cookie(URL::URL url, HTTP::Cookie::Source source)
-{
-    // RequestServer handles the cookies of HTTP requests itself, so a worker has no use for HttpOnly cookies.
-    if (source == HTTP::Cookie::Source::Http) {
-        did_misbehave("did_request_cookie"sv, "HTTP cookie source"sv);
-        return HTTP::Cookie::VersionedCookie {};
-    }
-
-    auto partition_context = cookie_partition_context_for(url);
-    if (!partition_context.has_value())
-        return HTTP::Cookie::VersionedCookie {};
-
-    HTTP::Cookie::VersionedCookie cookie;
-    if (auto session = m_session.strong_ref())
-        cookie.cookie = session->cookie_jar->get_cookie(url, source, partition_context, HTTP::Cookie::non_http_same_site_context(*partition_context));
-    return cookie;
-}
-
 Messages::WebWorkerClient::DidRequestAllCookiesCookiestoreResponse WebWorkerClient::did_request_all_cookies_cookiestore(Web::HTML::EnvironmentId environment_id, URL::URL url)
 {
     auto session = m_session.strong_ref();

@@ -8,7 +8,7 @@
 
 #![allow(non_camel_case_types)]
 
-use core::primitive::u64 as Core_SharedVersion;
+use core::primitive::{u32 as Core_SharedVersionIndex, u64 as Core_SharedVersion};
 
 use libipc_rust::wire::Utf8String;
 

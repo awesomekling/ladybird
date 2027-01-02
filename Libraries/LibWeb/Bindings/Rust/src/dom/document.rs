@@ -20,7 +20,6 @@ use std::rc::Rc;
 use ak::{Utf16FlyString, Utf16String, Utf16StringUnits};
 use libfetch_rust::infrastructure::http::response::RedirectTaint;
 use libhttp_rust::cache::parse_http_date;
-use libhttp_rust::cookie::parse_cookie;
 use libhttp_rust::header_list::HeaderListView;
 use libjs_rust::api::{
     EmbedderCell, EmbedderValue, Gc, GcWeak, MarkedVec, Trace, Value, Vm, date_from_time, hour_from_time, local_time,
@@ -147,8 +146,8 @@ use crate::x_path::x_path_expression::XPathExpression;
 use crate::x_path::x_path_result::XPathResult;
 use crate::x_path::{self, XPathNSResolver};
 
-use crate::page::fullscreen;
 use crate::page::page::CppPage;
+use crate::page::{document_cookie, fullscreen};
 
 unsafe extern "C" {
     fn web_bindings_is_a_registrable_domain_suffix_of_or_is_equal_to(
@@ -1122,8 +1121,6 @@ pub(crate) fn create_attribute_ns(
 }
 
 unsafe extern "C" {
-    fn web_dom_document_cookie_string(document: *mut c_void) -> usize;
-    fn web_dom_document_reset_cookie_version(document: *mut c_void);
     fn web_dom_document_font_computer(document: *mut c_void) -> *mut c_void;
     fn web_dom_document_entry_document() -> *mut c_void;
     fn web_dom_document_set_navigation_id_for_webdriver_bidi_for_open(document: *mut c_void);
@@ -1418,18 +1415,14 @@ pub(crate) fn cookie(this: &DomNode, cx: &BrandedCallContext<'_>) -> WebIdlResul
 
     // Otherwise, if the Document's origin is an opaque origin, the user agent must throw a "SecurityError" DOMException.
     // SAFETY: The node is a live document.
-    if unsafe { CppDocument::from_raw(document_ptr(this)) }
-        .origin()
-        .is_opaque()
-    {
+    let document = unsafe { CppDocument::from_raw(document_ptr(this)) };
+    if document.origin().is_opaque() {
         return Err(Exception::dom("SecurityError", "Document origin is opaque"));
     }
 
     // Otherwise, the user agent must return the cookie-string for the document's URL for a "non-HTTP" API, decoded using
     // UTF-8 decode without BOM.
-    // SAFETY: The node is a live document, and LibWeb returns an owned string.
-    // NB: The cookie string is converted to a JS value as is, as the C++ bindings did.
-    Ok(unsafe { Utf16String::from_raw_owned(web_dom_document_cookie_string(document_ptr(this))) })
+    Ok(document_cookie::cookie_string(&document))
 }
 
 /// https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie
@@ -1448,16 +1441,7 @@ pub(crate) fn set_cookie(this: &DomNode, cx: &BrandedCallContext<'_>, value: Usv
 
     // Otherwise, the user agent must act as it would when receiving a set-cookie-string for the document's URL via a
     // "non-HTTP" API, consisting of the new value encoded as UTF-8.
-    let url = document.shared_url();
-    if let Some(cookie) = parse_cookie(url.serialize_path(), &value.to_utf8()) {
-        let environment = document.relevant_settings_object();
-        document
-            .page()
-            .client()
-            .set_cookie_from_script(&environment, &url, cookie);
-        // SAFETY: The node is a live document.
-        unsafe { web_dom_document_reset_cookie_version(document_ptr(this)) };
-    }
+    document_cookie::receive_set_cookie_string(&document, &value.to_utf8());
     Ok(())
 }
 

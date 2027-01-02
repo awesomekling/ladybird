@@ -1581,25 +1581,11 @@ void WebContentClient::did_set_cookie_webdriver(URL::URL url, HTTP::Cookie::Pars
     m_session->cookie_jar->set_cookie(url, cookie, HTTP::Cookie::Source::Http, {}, HTTP::Cookie::SameSiteContext::same_site());
 }
 
-Messages::WebContentClient::DidRequestCookieResponse WebContentClient::did_request_cookie(Web::PageId page_id, Optional<Web::HTML::EnvironmentId> environment_id, URL::URL url, HTTP::Cookie::Source source)
+Messages::WebContentClient::DidRequestCookieResponse WebContentClient::did_request_cookie(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, URL::URL url)
 {
-    if (auto access = source == HTTP::Cookie::Source::Http ? http_cookie_access_for(url) : HTTPCookieAccess::Allowed; access != HTTPCookieAccess::Allowed) {
-        if (access == HTTPCookieAccess::Refused)
-            did_misbehave("did_request_cookie"sv, "HTTP cookie source"sv);
-        return HTTP::Cookie::VersionedCookie {};
-    }
-
     if (auto* page = this->page(page_id))
-        return page->did_request_cookie(environment_id, move(url), source);
-
-    // A spare process can request cookies for its initial page before a view adopts it. No document of that page is
-    // known here, so only a request with the HTTP source is answered.
-    if (m_unassigned_initial_page_id != page_id || source != HTTP::Cookie::Source::Http)
-        return HTTP::Cookie::VersionedCookie {};
-
-    HTTP::Cookie::VersionedCookie cookie;
-    cookie.cookie = m_session->cookie_jar->get_cookie(url, source, {}, HTTP::Cookie::SameSiteContext::same_site());
-    return cookie;
+        return page->did_request_cookie(environment_id, url);
+    return HTTP::Cookie::VersionedCookie {};
 }
 
 Messages::WebContentClient::DidRequestMediaDeviceSaltResponse WebContentClient::did_request_media_device_salt(Web::PageId page_id, Web::HTML::EnvironmentId environment_id)

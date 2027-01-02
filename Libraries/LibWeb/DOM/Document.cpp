@@ -582,14 +582,6 @@ URL::URL Document::url() const
     return URL::RustIntegration::url_from_ffi(RustFFI::rust_dom_document_url(this));
 }
 
-void RustFFI::web_dom_document_url_changed(Node* document, URL::FFI::RustUrl const* old_url, URL::FFI::RustUrl const* new_url)
-{
-    auto& target = as<Document>(*document);
-    auto previous = URL::RustIntegration::url_from_ffi(*old_url);
-    auto current = URL::RustIntegration::url_from_ffi(*new_url);
-    target.ensure_cookie_version_index(current, previous);
-}
-
 bool RustFFI::web_dom_document_base_is_blocked(Node* document, URL::FFI::RustUrl const* base)
 {
     return ContentSecurityPolicy::base_is_blocked_for_document(URL::RustIntegration::url_from_ffi(*base), as<Document>(*document));
@@ -903,25 +895,6 @@ void Document::completely_finish_loading()
     RustFFI::rust_html_completely_finish_loading(this);
 }
 
-Utf16String Document::cookie_string()
-{
-    if (m_cookie_version_index.has_value()
-        && m_cookie_version == page().client().page_did_request_document_cookie_version(*m_cookie_version_index)
-        && (!m_cookie_expiry.has_value() || UnixDateTime::now() <= *m_cookie_expiry))
-        return m_cookie;
-
-    auto [cookie_version, cookie, earliest_expiry] = page().client().page_did_request_cookie(relevant_settings_object().id(), url(), HTTP::Cookie::Source::NonHttp);
-
-    if (cookie_version.has_value()) {
-        m_cookie_version = *cookie_version;
-        m_cookie_expiry = earliest_expiry;
-        m_cookie = Utf16String::from_utf8(cookie);
-        return m_cookie;
-    }
-
-    return Utf16String::from_utf8(cookie);
-}
-
 bool Document::is_cookie_averse() const
 {
     return RustFFI::rust_dom_document_is_cookie_averse(this);
@@ -1231,15 +1204,9 @@ void Document::abort_a_document_and_its_descendants()
 
 void Document::set_browsing_context(GC::Ptr<HTML::BrowsingContext> browsing_context)
 {
-    auto had_browsing_context = this->browsing_context() != nullptr;
     m_document_core.browsing_context = browsing_context;
-    if (browsing_context) {
+    if (browsing_context)
         CSS::StyleEngineFFI::rust_css_track_document_tree(this);
-        // NB: A document without a browsing context is cookie-averse, so the version index that lets document.cookie
-        //     skip asking for unchanged cookies is requested once it first has one.
-        if (!had_browsing_context)
-            ensure_cookie_version_index(url(), url());
-    }
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
@@ -1676,27 +1643,6 @@ void Document::capture_view_transition_image(Element& element, bool is_document_
     // NB: The image may be of a pseudo-element, which can have a box where its element has none.
     if (prepare_to_record_element(read, element))
         Painting::capture_view_transition_image(read, element, is_document_element, image);
-}
-
-void Document::ensure_cookie_version_index(URL::URL const& new_url, URL::URL const& old_url)
-{
-    // NB: A cookie-averse document never uses the index; set_browsing_context() asks for it once it can.
-    if (!browsing_context()) {
-        m_cookie_version_index = {};
-        return;
-    }
-
-    auto new_domain = HTTP::Cookie::canonicalize_domain(new_url);
-    if (!new_domain.has_value()) {
-        m_cookie_version_index = {};
-        return;
-    }
-
-    if (m_cookie_version_index.has_value() && *new_domain == HTTP::Cookie::canonicalize_domain(old_url))
-        return;
-
-    page().client().page_did_request_document_cookie_version_index(relevant_settings_object(), unique_id(), *new_domain);
-    m_cookie_version_index = {};
 }
 
 // https://html.spec.whatwg.org/multipage/dom.html#concept-document-internal-ancestor-origin-objects-list

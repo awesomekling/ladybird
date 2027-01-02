@@ -76,8 +76,15 @@ struct PartitionContext {
     bool has_cross_site_ancestor { false };
 };
 
+// Which version of the cookies of a domain a cookie string is from, and where the current version is in the buffer that
+// the browser shares with the pages of a view.
+struct CookieVersion {
+    Core::SharedVersionIndex index { 0 };
+    Core::SharedVersion version { Core::INVALID_SHARED_VERSION };
+};
+
 struct VersionedCookie {
-    Optional<Core::SharedVersion> cookie_version;
+    Optional<CookieVersion> version;
     String cookie;
     Optional<UnixDateTime> earliest_expiry;
 };

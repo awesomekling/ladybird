@@ -132,17 +132,15 @@ TEST_CASE(renderer_cookie_access)
     auto& stub = static_cast<WebContentClientStub&>(view->page().client());
     auto page_id = view->page().id();
     auto page_environment_id = view->traversable().active_document().relevant_global_object().relevant_settings_object().id();
-    // A source that is neither of the known ones gets no more access than a non-HTTP one.
-    auto unknown_source = static_cast<HTTP::Cookie::Source>(2);
     for (auto const& environment_id : { Web::HTML::EnvironmentId::generate(), page_environment_id }) {
-        VERIFY(stub.did_request_cookie(page_id, environment_id, victim_url, HTTP::Cookie::Source::NonHttp).cookie().cookie.is_empty());
-        VERIFY(stub.did_request_cookie(page_id, environment_id, victim_url, unknown_source).cookie().cookie.is_empty());
+        VERIFY(stub.did_request_cookie(page_id, environment_id, victim_url).cookie().cookie.is_empty());
         VERIFY(stub.did_request_all_cookies_cookiestore(page_id, environment_id, victim_url).cookies().is_empty());
         stub.did_set_cookie(page_id, environment_id, victim_url, HTTP::Cookie::ParsedCookie { .name = "visible"_string, .value = "attacker"_string });
         VERIFY(victim_cookie_value(cookie_jar, "visible"sv) == "secret"sv);
     }
 
-    // The cookie jar also takes such a source as a non-HTTP one.
+    // A source that is neither of the known ones gets no more access than a non-HTTP one.
+    auto unknown_source = static_cast<HTTP::Cookie::Source>(2);
     cookie_jar.set_cookie(victim_url, HTTP::Cookie::ParsedCookie { .name = "session"_string, .value = "changed"_string }, unknown_source, {}, HTTP::Cookie::SameSiteContext::same_site());
     cookie_jar.set_cookie(victim_url, HTTP::Cookie::ParsedCookie { .name = "http-only"_string, .value = "changed"_string, .http_only_attribute_present = true }, unknown_source, {}, HTTP::Cookie::SameSiteContext::same_site());
     HTTP::Cookie::SameSiteContext const cross_site_navigation { .status = HTTP::Cookie::SameSiteStatus::CrossSite, .is_top_level_navigation = true };
@@ -181,9 +179,6 @@ TEST_CASE(renderer_cookie_access)
         VERIFY(victim_cookie_value(cookie_jar) == "secret"sv);
     };
 
-    expect_rejected("reading cookies with the HTTP source"sv, [&](auto& stub, auto page_id) {
-        VERIFY(stub.did_request_cookie(page_id, {}, victim_url, HTTP::Cookie::Source::Http).cookie().cookie.is_empty());
-    });
     expect_rejected("reading all cookies for WebDriver"sv, [&](auto& stub, auto) {
         VERIFY(stub.did_request_all_cookies_webdriver(victim_url, {}).cookies().is_empty());
     });
