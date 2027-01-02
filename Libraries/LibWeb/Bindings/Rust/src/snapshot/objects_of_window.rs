@@ -14,10 +14,14 @@ use super::window::window_of;
 use super::wrappers::{ReferenceToWrapper, implementation_of};
 use super::{PageLoader, PageWriter, is_cpp_cell, nodes};
 use crate::bindings::event_target::CppEventTarget;
-use crate::bindings::interface::InterfaceCell;
+use crate::bindings::interface::{Interface, InterfaceCell};
+use crate::bindings::intrinsics::{ensure_iterator_prototype_object, iterator_prototype_object_if_made};
 use crate::bindings::realm_data::wrapper_world_of;
 use crate::bindings::wrapper::{main_world_wrapper, preserve_wrapper_and_allow_cached_additions};
+use crate::domurl::url_search_params::URLSearchParams;
+use crate::fetch::headers::Headers;
 use crate::html::storage::StorageType;
+use crate::xhr::form_data::FormData;
 
 pub(super) const HIDDEN_OBJECTS: HiddenObjects = HiddenObjects {
     names: NAMES,
@@ -27,9 +31,27 @@ pub(super) const HIDDEN_OBJECTS: HiddenObjects = HiddenObjects {
 
 const WINDOW_PROXY: &str = "WindowProxy";
 
-/// The attributes that lead from the window to the objects.
+/// The prototypes of iterators, which a realm makes once script asks for the first such iterator. Nothing else leads to
+/// them.
+const ITERATOR_PROTOTYPES: &[(&str, u16)] = &[
+    ("%FormDataIteratorPrototype%", FormData::INTERFACE_NAME),
+    ("%HeadersIteratorPrototype%", Headers::INTERFACE_NAME),
+    ("%URLSearchParamsIteratorPrototype%", URLSearchParams::INTERFACE_NAME),
+];
+
+fn interface_of_iterator_prototype(name: &str) -> Option<u16> {
+    let mut prototypes = ITERATOR_PROTOTYPES.iter();
+    prototypes
+        .find(|(own, _)| *own == name)
+        .map(|&(_, interface)| interface)
+}
+
+/// The attributes that lead from the window to the objects, and the names of those that no attribute leads to.
 const NAMES: &[&str] = &[
     WINDOW_PROXY,
+    "%FormDataIteratorPrototype%",
+    "%HeadersIteratorPrototype%",
+    "%URLSearchParamsIteratorPrototype%",
     "caches",
     "cookieStore",
     "crypto",
@@ -81,6 +103,9 @@ fn find(name: &'static str, vm: &Vm, realm: Gc<Realm>) -> Option<Gc<Object>> {
     if name == WINDOW_PROXY {
         return Some(realm.global_environment().global_this_value());
     }
+    if let Some(interface) = interface_of_iterator_prototype(name) {
+        return Some(ensure_iterator_prototype_object(vm, realm, interface));
+    }
     let is_realm_to_compare_with = !wrapper_world_of(vm, realm).is_main_world();
     if is_realm_to_compare_with && is_storage_that_page_has_not_asked_for(name, realm) {
         return None;
@@ -109,6 +134,9 @@ fn is_storage_that_page_has_not_asked_for(name: &str, realm: Gc<Realm>) -> bool 
 fn find_of_scripts(name: &'static str, realm: Gc<Realm>, object: Gc<Object>) -> Option<Gc<Object>> {
     if name == WINDOW_PROXY {
         return Some(realm.global_environment().global_this_value());
+    }
+    if let Some(interface) = interface_of_iterator_prototype(name) {
+        return iterator_prototype_object_if_made(Vm::of_this_thread(), realm, interface);
     }
     let implementation = implementation_of(object).expect("LibWeb implements it");
     let start = implementation.as_non_null().cast();

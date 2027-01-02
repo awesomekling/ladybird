@@ -11,4 +11,5 @@ afterLoad, status: "what the page says"
 afterLoad, languages: [true,true]
 afterLoad, types of entries: true
 afterLoad, plugins: "internal-pdf-viewer"
+afterLoad, iterators: ["a,b,c,d","e,f","the realm",true]
 afterLoad, changes of orientation after aborting: ["listener","handler"]

@@ -59,6 +59,10 @@
             const { languages } = navigator,
                 { supportedEntryTypes } = PerformanceObserver;
 
+            const prototypeOfIterators = object => Object.getPrototypeOf(object.entries()),
+                iterated = [...new URLSearchParams("a=b"), ...new Headers({ c: "d" }), ...new FormData()];
+            prototypeOfIterators(new Headers()).madeBy = "the realm";
+
             const dispatch = (target, type) => {
                 target.dispatchEvent(new Event(type));
                 return log.splice(0);
@@ -78,6 +82,12 @@
                     languages: [languages === navigator.languages, languages.length > 0],
                     "types of entries": supportedEntryTypes === PerformanceObserver.supportedEntryTypes,
                     plugins: navigator.plugins[4]?.filename,
+                    iterators: [
+                        iterated.join(),
+                        [...new URLSearchParams("e=f")].join(),
+                        prototypeOfIterators(new Headers()).madeBy,
+                        prototypeOfIterators(new FormData()).madeBy === undefined,
+                    ],
                 };
                 controller.abort();
                 result["changes of orientation after aborting"] = dispatch(screen.orientation, "change");

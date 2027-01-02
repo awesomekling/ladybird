@@ -578,6 +578,11 @@ pub(crate) fn ensure_iterator_prototype_object(vm: &Vm, realm: Gc<Realm>, interf
     prototype
 }
 
+/// The same object if the realm has it already.
+pub(crate) fn iterator_prototype_object_if_made(vm: &Vm, realm: Gc<Realm>, interface_name: u16) -> Option<Gc<Object>> {
+    intrinsic(vm, realm, IntrinsicKind::IteratorPrototype, interface_name)
+}
+
 /// The accessor of the property of a global object or a namespace object that holds the interface object of an
 /// interface, which creates it in the realm on the first get.
 pub(crate) fn interface_object_accessor<const INTERFACE_NAME: u16>(vm: &Vm, realm: Gc<Realm>) -> Value {
