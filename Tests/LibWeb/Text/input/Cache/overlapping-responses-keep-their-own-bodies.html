@@ -1,0 +1,72 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    const server = httpTestServer();
+
+    async function createVersion(path, version, size) {
+        return server.createEcho("GET", path, {
+            replace: true,
+            status: 200,
+            headers: {
+                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Expose-Headers": "X-Version",
+                "Cache-Control": "max-age=60",
+                "X-Version": version,
+            },
+            body: version.padEnd(size, "-"),
+        });
+    }
+
+    async function printStoredResponse(path) {
+        const url = await createVersion(path, "from the server", 20);
+        const response = await fetch(url, { cache: "force-cache" });
+        const body = await response.text();
+        println(`  stored headers: ${response.headers.get("X-Version")}, stored body: ${body.replace(/-+$/, "")}`);
+    }
+
+    async function startUnreadResponse(path, options) {
+        // More than a response buffers while nothing reads its body.
+        const url = await createVersion(path, "first", 2 * 1024 * 1024);
+        return [url, await fetch(url, options)];
+    }
+
+    asyncTest(async done => {
+        {
+            println("The second response ends before the first one:");
+            const path = `/overlapping-responses/${uniqueID()}`;
+            const [url, first] = await startUnreadResponse(path);
+            await createVersion(path, "second", 10);
+            await (await fetch(url, { cache: "reload" })).text();
+            await printStoredResponse(path);
+            await first.text();
+        }
+        {
+            println("The second response is aborted:");
+            const path = `/overlapping-responses/${uniqueID()}`;
+            const [url, first] = await startUnreadResponse(path);
+            await createVersion(path, "second", 2 * 1024 * 1024);
+            const controller = new AbortController();
+            await fetch(url, { cache: "reload", signal: controller.signal });
+            controller.abort();
+            await first.text();
+            await printStoredResponse(path);
+        }
+        {
+            println("The stored responses are invalidated while the first one arrives:");
+            const path = `/overlapping-responses/${uniqueID()}`;
+            const [url, first] = await startUnreadResponse(path);
+            await server.createEcho("POST", path, {
+                status: 200,
+                headers: { "Access-Control-Allow-Origin": "*" },
+                body: "",
+            });
+            await (await fetch(url, { method: "POST" })).text();
+            await createVersion(path, "second", 2 * 1024 * 1024);
+            const second = await fetch(url, { cache: "reload" });
+            await first.text();
+            await second.text();
+            await printStoredResponse(path);
+        }
+        done();
+    });
+</script>

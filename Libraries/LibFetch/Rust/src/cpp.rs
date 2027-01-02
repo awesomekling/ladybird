@@ -9,7 +9,6 @@
 use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use std::rc::Rc;
 
 use ak::time::{Duration, UnixDateTime};
 use ak::{Span, Utf16String, Utf16StringUnits};
@@ -20,7 +19,7 @@ use liburl_rust::{FfiOrigin, RustUrl};
 use crate::content_security_policy::directives::{self, DirectiveKind};
 use crate::ffi::FfiHeader;
 use crate::infrastructure::http::request::{Destination, Initiator, ParserMetadata};
-use crate::memory_cache::{CachedBody, HttpCache, MemoryCache, StoredResponse};
+use crate::memory_cache::{CachedBody, HttpCache, PendingResponse};
 use crate::preflight_cache::{HeaderName, PartitionKey, PreflightCache, PreflightRequest};
 use crate::rust_panic::abort_on_panic;
 use crate::sri;
@@ -92,9 +91,9 @@ thread_local! {
     static HTTP_CACHE: RefCell<HttpCache<CppBytes>> = RefCell::new(HttpCache::default());
 }
 
-/// The memory cache of an HTTP cache partition, which a fetch holds from storing the response until the end of its
-/// body. Only the thread that stored the response may use or release it.
-pub struct HttpCachePartition(Rc<RefCell<MemoryCache<CppBytes>>>);
+/// A response in the HTTP memory cache, which its fetch holds from storing it until the end of its body. Only the thread
+/// that stored the response may use it.
+pub struct PendingCachedResponse(PendingResponse<CppBytes>);
 
 /// A stored response, whose reason phrase and body are lent until the next call into the cache.
 #[repr(C)]
@@ -165,8 +164,8 @@ pub unsafe extern "C" fn fetch_http_cache_open_entry(
     })
 }
 
-/// Stores the response to the request in the HTTP cache partition, a lent AK::Utf16String, until its body is finalized
-/// or abandoned, and returns the partition's memory cache, or null if the response is not stored.
+/// Stores the response to the request in the HTTP cache partition, a lent AK::Utf16String, and returns it for its body
+/// to be finalized or abandoned. Returns null if the response is not stored.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn fetch_http_cache_create_entry(
@@ -178,7 +177,7 @@ pub extern "C" fn fetch_http_cache_create_entry(
     status_code: u32,
     reason_phrase: Span<'_, u8>,
     response_headers: Span<'_, FfiHeader<'_>>,
-) -> *mut HttpCachePartition {
+) -> *mut PendingCachedResponse {
     abort_on_panic(|| {
         lent_code_units(http_cache, |http_cache| {
             with_http_cache(|cache| {
@@ -194,87 +193,66 @@ pub extern "C" fn fetch_http_cache_create_entry(
                 )
             })
             .flatten()
-            .map_or(core::ptr::null_mut(), |memory_cache| {
-                Box::into_raw(Box::new(HttpCachePartition(memory_cache)))
+            .map_or(core::ptr::null_mut(), |response| {
+                Box::into_raw(Box::new(PendingCachedResponse(response)))
             })
         })
     })
 }
 
-/// Completes the stored response with its body, a Core::ImmutableBytes that is handed over, and releases the partition.
+/// Completes the stored response with its body, a Core::ImmutableBytes that is handed over, and releases the response.
 ///
 /// # Safety
 ///
-/// `partition` must come from fetch_http_cache_create_entry() on this thread and not be released.
+/// `response` must come from fetch_http_cache_create_entry() on this thread and not be released.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn fetch_http_cache_finalize_entry(
-    partition: *mut HttpCachePartition,
-    url: Span<'_, u8>,
-    method: Span<'_, u8>,
-    request_headers: Span<'_, FfiHeader<'_>>,
-    status_code: u32,
-    response_headers: Span<'_, FfiHeader<'_>>,
+    response: *mut PendingCachedResponse,
     body: *mut c_void,
     body_size: usize,
     body_is_mapped: bool,
 ) {
     abort_on_panic(|| {
-        // SAFETY: The caller hands the partition over.
-        let partition = unsafe { Box::from_raw(partition) };
-        let body = CppBytes {
+        // SAFETY: The caller hands the response over.
+        let response = unsafe { Box::from_raw(response) };
+        response.0.finalize(CppBytes {
             bytes: NonNull::new(body).expect("the body is not null"),
             size: body_size,
             is_mapped: body_is_mapped,
-        };
-        partition.0.borrow_mut().finalize_entry(
-            url.as_slice(),
-            method.as_slice(),
-            &LentHeaders(request_headers.as_slice()),
-            status_code,
-            &LentHeaders(response_headers.as_slice()),
-            body,
-        );
+        });
     })
 }
 
-/// Drops the stored response whose body will not be finalized, and releases the partition.
+/// Drops and releases the stored response, whose body will not be finalized.
 ///
 /// # Safety
 ///
-/// `partition` must come from fetch_http_cache_create_entry() on this thread and not be released.
+/// `response` must come from fetch_http_cache_create_entry() on this thread and not be released.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn fetch_http_cache_abandon_entry(
-    partition: *mut HttpCachePartition,
-    url: Span<'_, u8>,
-    method: Span<'_, u8>,
+pub unsafe extern "C" fn fetch_http_cache_abandon_entry(response: *mut PendingCachedResponse) {
+    abort_on_panic(|| {
+        // SAFETY: The caller hands the response over.
+        drop(unsafe { Box::from_raw(response) });
+    })
+}
+
+/// Drops and releases the stored response, whose body the cache cannot hold, along with the responses that it would
+/// have replaced.
+///
+/// # Safety
+///
+/// `response` must come from fetch_http_cache_create_entry() on this thread and not be released.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fetch_http_cache_abandon_entry_and_retire_stored_responses(
+    response: *mut PendingCachedResponse,
     request_headers: Span<'_, FfiHeader<'_>>,
-    response_headers: Span<'_, FfiHeader<'_>>,
-    stored_response: StoredResponse,
 ) {
     abort_on_panic(|| {
-        // SAFETY: The caller hands the partition over.
-        let partition = unsafe { Box::from_raw(partition) };
-        partition.0.borrow_mut().abandon_entry(
-            url.as_slice(),
-            method.as_slice(),
-            &LentHeaders(request_headers.as_slice()),
-            &LentHeaders(response_headers.as_slice()),
-            stored_response,
-        );
-    })
-}
-
-/// Releases the partition and leaves its stored response pending.
-///
-/// # Safety
-///
-/// `partition` must come from fetch_http_cache_create_entry() on this thread and not be released.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn fetch_http_cache_release_partition(partition: *mut HttpCachePartition) {
-    abort_on_panic(|| {
-        // SAFETY: The caller hands the partition over.
-        drop(unsafe { Box::from_raw(partition) });
+        // SAFETY: The caller hands the response over.
+        let response = unsafe { Box::from_raw(response) };
+        response
+            .0
+            .abandon_and_retire_stored_responses(&LentHeaders(request_headers.as_slice()));
     })
 }
 

@@ -224,7 +224,7 @@ static RefPtr<Infrastructure::Response> select_response_from_cache(Utf16String c
     return response;
 }
 
-static RustFFI::HttpCachePartition* store_response_in_cache(Utf16String const& http_cache, Infrastructure::Request const& request, Infrastructure::Response const& response)
+static RustFFI::PendingCachedResponse* store_response_in_cache(Utf16String const& http_cache, Infrastructure::Request const& request, Infrastructure::Response const& response)
 {
     if (!g_http_memory_cache_enabled)
         return nullptr;
@@ -2907,11 +2907,11 @@ NonnullRefPtr<PendingResponse> nonstandard_resource_loader_file_or_http_network_
 
         // NB: HTTP-network-or-cache fetch's "Store httpRequest and forwardResponse in httpCache" runs here, as the
         //     headers arrive, so that the entry exists before the end of the body finalizes it.
-        RustFFI::HttpCachePartition* memory_cache = nullptr;
+        RustFFI::PendingCachedResponse* cached_response = nullptr;
         if (http_cache.has_value())
-            memory_cache = store_response_in_cache(*http_cache, *request, *response);
+            cached_response = store_response_in_cache(*http_cache, *request, *response);
 
-        body_pump->set_response(response, memory_cache);
+        body_pump->set_response(response, cached_response);
 
         // 14. Set response’s body to a new body whose stream is stream.
         // NB: The stream is made from the channel when the body's view is made.

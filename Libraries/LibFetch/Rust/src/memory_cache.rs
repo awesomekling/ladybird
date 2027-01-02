@@ -94,14 +94,13 @@ fn bytes_in_memory_of<B: CachedBody>(entry: &Entry<B>) -> usize {
     size
 }
 
-/// What abandoning a pending response does with the stored response it would have replaced. A response that is not
-/// stored can still be meant to replace the stored one.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoredResponse {
-    #[allow(dead_code, reason = "C++ passes it")]
-    Keep,
-    Retire,
+/// Identifies a response that is stored without its body, among all those of its cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PendingEntryId(u64);
+
+struct PendingEntry<B> {
+    cache_key: CacheKey,
+    entry: Entry<B>,
 }
 
 pub struct EntryUse {
@@ -112,7 +111,9 @@ pub struct EntryUse {
 }
 
 pub struct MemoryCache<B: CachedBody> {
-    pending_entries: HashMap<CacheKey, Vec<Entry<B>>>,
+    // NB: Several responses to the same request can be pending at a time, and can differ in everything but their URL.
+    pending_entries: HashMap<PendingEntryId, PendingEntry<B>>,
+    last_pending_entry_id: u64,
     // NB: The key is shared with the entry uses that eviction collects, so that collecting them copies no URL.
     complete_entries: HashMap<Rc<CacheKey>, Vec<Entry<B>>>,
     usage: Rc<RefCell<MemoryCacheUsage>>,
@@ -156,6 +157,7 @@ impl<B: CachedBody> MemoryCache<B> {
     pub fn new(usage: Rc<RefCell<MemoryCacheUsage>>) -> Self {
         Self {
             pending_entries: HashMap::new(),
+            last_pending_entry_id: 0,
             complete_entries: HashMap::new(),
             usage,
         }
@@ -258,16 +260,16 @@ impl<B: CachedBody> MemoryCache<B> {
         status_code: u32,
         reason_phrase: &[u8],
         received_response_headers: &(impl HeaderListView + ?Sized),
-    ) -> bool {
+    ) -> Option<PendingEntryId> {
         let response_headers = remove_connection_specific_fields(received_response_headers);
 
         if !is_cacheable_request(method, request_headers) {
-            return false;
+            return None;
         }
 
         // This 304 answers the client's preconditions, not the cache's validators.
         if status_code == 304 {
-            return false;
+            return None;
         }
 
         let cache_key = CacheKey::new(url, method);
@@ -276,7 +278,7 @@ impl<B: CachedBody> MemoryCache<B> {
         let Some(vary_key) = vary_key.filter(|_| is_cacheable_response(status_code, &response_headers)) else {
             // A non-storable replacement must still retire the old response.
             self.remove_complete_entries(&cache_key, |entry| entry_matches_request(request_headers, entry));
-            return false;
+            return None;
         };
 
         let mut response_headers_copy = HeaderList::new();
@@ -295,34 +297,25 @@ impl<B: CachedBody> MemoryCache<B> {
             last_use: 0,
         };
 
-        self.pending_entries.entry(cache_key).or_default().push(cache_entry);
-        true
+        self.last_pending_entry_id += 1;
+        let id = PendingEntryId(self.last_pending_entry_id);
+        self.pending_entries.insert(
+            id,
+            PendingEntry {
+                cache_key,
+                entry: cache_entry,
+            },
+        );
+        Some(id)
     }
 
-    // FIXME: It would be nicer if create_entry just returned the cache and vary keys. But the call sites of create_entry and
-    //        finalize_entry are pretty far apart, so passing that information along is rather awkward in Fetch.
-    pub fn finalize_entry(
-        &mut self,
-        url: &[u8],
-        method: &[u8],
-        request_headers: &(impl HeaderListView + ?Sized),
-        status_code: u32,
-        received_response_headers: &(impl HeaderListView + ?Sized),
-        response_body: B,
-    ) {
-        let response_headers = remove_connection_specific_fields(received_response_headers);
-
-        if !is_cacheable_request(method, request_headers) {
-            return;
-        }
-        if !is_cacheable_response(status_code, &response_headers) {
-            return;
-        }
-
-        let cache_key = CacheKey::new(url, method);
-        let vary_key = create_vary_key(request_headers, &response_headers);
-
-        let Some(mut cache_entry) = self.take_pending_entry(&cache_key, vary_key) else {
+    /// Completes the pending response with its body. This does nothing if the response has been invalidated.
+    pub fn finalize_entry(&mut self, id: PendingEntryId, response_body: B) {
+        let Some(PendingEntry {
+            cache_key,
+            entry: mut cache_entry,
+        }) = self.pending_entries.remove(&id)
+        else {
             return;
         };
 
@@ -346,41 +339,19 @@ impl<B: CachedBody> MemoryCache<B> {
         entries.push(cache_entry);
     }
 
-    pub fn abandon_entry(
-        &mut self,
-        url: &[u8],
-        method: &[u8],
-        request_headers: &(impl HeaderListView + ?Sized),
-        received_response_headers: &(impl HeaderListView + ?Sized),
-        stored_response: StoredResponse,
-    ) {
-        let response_headers = remove_connection_specific_fields(received_response_headers);
-
-        if !is_cacheable_request(method, request_headers) {
-            return;
-        }
-
-        let cache_key = CacheKey::new(url, method);
-        let vary_key = create_vary_key(request_headers, &response_headers);
-
-        self.take_pending_entry(&cache_key, vary_key);
-
-        if stored_response == StoredResponse::Retire {
-            self.remove_complete_entries(&cache_key, |entry| entry_matches_request(request_headers, entry));
-        }
+    pub fn abandon_entry(&mut self, id: PendingEntryId) {
+        self.pending_entries.remove(&id);
     }
 
-    fn take_pending_entry(&mut self, cache_key: &CacheKey, vary_key: Option<CacheDigest>) -> Option<Entry<B>> {
-        let cache_entries = self.pending_entries.get_mut(cache_key)?;
-        let index = cache_entries
-            .iter()
-            .position(|entry| vary_key == Some(entry.vary_key))?;
-
-        let cache_entry = cache_entries.remove(index);
-        if cache_entries.is_empty() {
-            self.pending_entries.remove(cache_key);
+    /// Abandons a pending response that the cache cannot hold, along with the stored responses it would have replaced.
+    pub fn abandon_entry_and_retire_stored_responses(
+        &mut self,
+        id: PendingEntryId,
+        request_headers: &(impl HeaderListView + ?Sized),
+    ) {
+        if let Some(PendingEntry { cache_key, .. }) = self.pending_entries.remove(&id) {
+            self.remove_complete_entries(&cache_key, |entry| entry_matches_request(request_headers, entry));
         }
-        Some(cache_entry)
     }
 
     // https://httpwg.org/specs/rfc9111.html#invalidation
@@ -392,7 +363,7 @@ impl<B: CachedBody> MemoryCache<B> {
             let cache_key = CacheKey::new(url, method);
 
             self.remove_complete_entries(&cache_key, |_| true);
-            self.pending_entries.remove(&cache_key);
+            self.pending_entries.retain(|_, pending| pending.cache_key != cache_key);
         }
     }
 
@@ -439,6 +410,30 @@ impl<B: CachedBody> MemoryCache<B> {
     }
 }
 
+/// A response that is stored without its body. Dropping this before the body is complete abandons the response.
+pub struct PendingResponse<B: CachedBody> {
+    memory_cache: Rc<RefCell<MemoryCache<B>>>,
+    id: PendingEntryId,
+}
+
+impl<B: CachedBody> PendingResponse<B> {
+    pub fn finalize(self, response_body: B) {
+        self.memory_cache.borrow_mut().finalize_entry(self.id, response_body);
+    }
+
+    pub fn abandon_and_retire_stored_responses(self, request_headers: &(impl HeaderListView + ?Sized)) {
+        self.memory_cache
+            .borrow_mut()
+            .abandon_entry_and_retire_stored_responses(self.id, request_headers);
+    }
+}
+
+impl<B: CachedBody> Drop for PendingResponse<B> {
+    fn drop(&mut self) {
+        self.memory_cache.borrow_mut().abandon_entry(self.id);
+    }
+}
+
 /// The memory caches of the HTTP cache partitions of an agent, keyed by partition.
 pub struct HttpCache<B: CachedBody> {
     usage: Option<Rc<RefCell<MemoryCacheUsage>>>,
@@ -474,7 +469,7 @@ impl<B: CachedBody> HttpCache<B> {
         status_code: u32,
         reason_phrase: &[u8],
         response_headers: &(impl HeaderListView + ?Sized),
-    ) -> Option<Rc<RefCell<MemoryCache<B>>>> {
+    ) -> Option<PendingResponse<B>> {
         let memory_cache = match self.find(http_cache) {
             Some(memory_cache) => memory_cache.clone(),
             None => {
@@ -483,7 +478,7 @@ impl<B: CachedBody> HttpCache<B> {
             }
         };
 
-        if !memory_cache.borrow_mut().create_entry(
+        let id = memory_cache.borrow_mut().create_entry(
             url,
             method,
             request_headers,
@@ -491,12 +486,10 @@ impl<B: CachedBody> HttpCache<B> {
             status_code,
             reason_phrase,
             response_headers,
-        ) {
-            return None;
-        }
+        )?;
 
         self.caches.insert(http_cache.to_vec(), memory_cache.clone());
-        Some(memory_cache)
+        Some(PendingResponse { memory_cache, id })
     }
 
     pub fn partition_count(&self) -> usize {
@@ -643,9 +636,8 @@ mod tests {
         response_headers: &HeaderList,
         bytes: &str,
     ) {
-        let url = url.as_bytes();
-        cache.create_entry(
-            url,
+        let id = cache.create_entry(
+            url.as_bytes(),
             b"GET",
             request_headers,
             UnixDateTime::now(),
@@ -653,7 +645,41 @@ mod tests {
             b"OK",
             response_headers,
         );
-        cache.finalize_entry(url, b"GET", request_headers, status_code, response_headers, body(bytes));
+        if let Some(id) = id {
+            cache.finalize_entry(id, body(bytes));
+        }
+    }
+
+    fn create_pending(
+        cache: &mut MemoryCache<Body>,
+        url: &str,
+        request_headers: &HeaderList,
+        response_headers: &HeaderList,
+    ) -> PendingEntryId {
+        cache
+            .create_entry(
+                url.as_bytes(),
+                b"GET",
+                request_headers,
+                UnixDateTime::now(),
+                200,
+                b"OK",
+                response_headers,
+            )
+            .expect("the response is stored")
+    }
+
+    fn versioned_response_headers(version: &str) -> HeaderList {
+        headers(&[("Cache-Control", "max-age=60"), ("X-Version", version)])
+    }
+
+    fn assert_stored_version(cache: &mut MemoryCache<Body>, url: &str, version: &str) {
+        let entry = open(cache, url, &cacheable_request_headers()).expect("the response is stored");
+        assert_eq!(
+            entry.response_headers.get(b"X-Version"),
+            Some(version.as_bytes().to_vec())
+        );
+        assert_eq!(body_of(Some(entry)), Some(version.as_bytes()));
     }
 
     fn open<'a>(cache: &'a mut MemoryCache<Body>, url: &str, request_headers: &HeaderList) -> Option<&'a Entry<Body>> {
@@ -738,25 +764,21 @@ mod tests {
         let response_headers = cacheable_response_headers();
 
         store(&mut cache, url, &request_headers, 200, &response_headers, "old");
-        cache.create_entry(
-            url.as_bytes(),
-            b"HEAD",
-            &request_headers,
-            UnixDateTime::now(),
-            200,
-            b"OK",
-            &response_headers,
-        );
+        let pending_head = cache
+            .create_entry(
+                url.as_bytes(),
+                b"HEAD",
+                &request_headers,
+                UnixDateTime::now(),
+                200,
+                b"OK",
+                &response_headers,
+            )
+            .expect("the response is stored");
 
         cache.invalidate(url.as_bytes());
-        cache.finalize_entry(
-            url.as_bytes(),
-            b"HEAD",
-            &request_headers,
-            200,
-            &response_headers,
-            body(""),
-        );
+        assert!(cache.is_empty());
+        cache.finalize_entry(pending_head, body(""));
 
         assert!(open(&mut cache, url, &request_headers).is_none());
         assert!(
@@ -767,38 +789,60 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_responses_keep_their_own_bodies() {
+        let url = "https://example.com/resource";
+        let request_headers = cacheable_request_headers();
+        for (ended_first, version) in ["first", "second"].into_iter().enumerate() {
+            let mut cache = new_cache();
+            let pending = ["first", "second"]
+                .map(|version| create_pending(&mut cache, url, &request_headers, &versioned_response_headers(version)));
+
+            cache.finalize_entry(pending[ended_first], body(version));
+
+            assert_stored_version(&mut cache, url, version);
+        }
+    }
+
+    #[test]
+    fn an_invalidated_response_does_not_complete_or_abandon_a_later_one() {
+        let url = "https://example.com/resource";
+        let request_headers = cacheable_request_headers();
+        let end_invalidated_response: [fn(&mut MemoryCache<Body>, PendingEntryId); 3] = [
+            |cache, id| cache.finalize_entry(id, body("first")),
+            |cache, id| cache.abandon_entry(id),
+            |cache, id| cache.abandon_entry_and_retire_stored_responses(id, &cacheable_request_headers()),
+        ];
+        for end in end_invalidated_response {
+            for second_is_complete in [false, true] {
+                let mut cache = new_cache();
+                let first = create_pending(&mut cache, url, &request_headers, &versioned_response_headers("first"));
+                cache.invalidate(url.as_bytes());
+                let second = create_pending(&mut cache, url, &request_headers, &versioned_response_headers("second"));
+
+                if second_is_complete {
+                    cache.finalize_entry(second, body("second"));
+                    end(&mut cache, first);
+                } else {
+                    end(&mut cache, first);
+                    cache.finalize_entry(second, body("second"));
+                }
+
+                assert_stored_version(&mut cache, url, "second");
+            }
+        }
+    }
+
+    #[test]
     fn abandoned_response_is_not_stored() {
         let mut cache = new_cache();
         let url = "https://example.com/resource";
         let request_headers = cacheable_request_headers();
-        let response_headers = cacheable_response_headers();
 
-        cache.create_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            UnixDateTime::now(),
-            200,
-            b"OK",
-            &response_headers,
-        );
-        cache.abandon_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            &response_headers,
-            StoredResponse::Keep,
-        );
-        cache.finalize_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            200,
-            &response_headers,
-            body("partial"),
-        );
+        let id = create_pending(&mut cache, url, &request_headers, &cacheable_response_headers());
+        cache.abandon_entry(id);
 
         assert!(open(&mut cache, url, &request_headers).is_none());
+        assert!(cache.is_empty());
     }
 
     #[test]
@@ -806,83 +850,58 @@ mod tests {
         let mut cache = new_cache();
         let url = "https://example.com/resource";
         let request_headers = cacheable_request_headers();
-        let response_headers = cacheable_response_headers();
 
-        for _ in 0..2 {
-            cache.create_entry(
-                url.as_bytes(),
-                b"GET",
-                &request_headers,
-                UnixDateTime::now(),
-                200,
-                b"OK",
-                &response_headers,
-            );
+        for (abandoned, completed) in [(0, 1), (1, 0)] {
+            let pending = ["0", "1"]
+                .map(|version| create_pending(&mut cache, url, &request_headers, &versioned_response_headers(version)));
+            let version = completed.to_string();
+
+            cache.abandon_entry(pending[abandoned]);
+            cache.finalize_entry(pending[completed], body(&version));
+
+            assert_stored_version(&mut cache, url, &version);
         }
-        cache.abandon_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            &response_headers,
-            StoredResponse::Keep,
-        );
-        cache.finalize_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            200,
-            &response_headers,
-            body("complete"),
-        );
-
-        assert_eq!(
-            body_of(open(&mut cache, url, &request_headers)),
-            Some(b"complete".as_slice())
-        );
     }
 
     #[test]
-    fn abandoning_a_response_matches_its_vary_headers() {
+    fn a_response_whose_body_cannot_be_held_retires_the_stored_responses_for_its_request() {
         let mut cache = new_cache();
         let url = "https://example.com/resource";
-        let abandoned_request_headers = headers(&[("Accept", "*/*"), ("User-Agent", "Abandoned")]);
-        let completed_request_headers = headers(&[("Accept", "*/*"), ("User-Agent", "Completed")]);
+        let [retired, kept] = ["Retired", "Kept"].map(|agent| headers(&[("Accept", "*/*"), ("User-Agent", agent)]));
         let response_headers = vary_user_agent_response_headers();
+        for request_headers in [&retired, &kept] {
+            store(&mut cache, url, request_headers, 200, &response_headers, "old");
+        }
 
-        for request_headers in [&abandoned_request_headers, &completed_request_headers] {
-            cache.create_entry(
-                url.as_bytes(),
+        let id = create_pending(&mut cache, url, &retired, &response_headers);
+        cache.abandon_entry_and_retire_stored_responses(id, &retired);
+
+        assert!(open(&mut cache, url, &retired).is_none());
+        assert!(open(&mut cache, url, &kept).is_some());
+    }
+
+    #[test]
+    fn dropping_a_pending_response_abandons_it() {
+        let mut http_cache = HttpCache::<Body>::default();
+        let partition: Vec<u16> = "a".encode_utf16().collect();
+        let response = http_cache
+            .create_entry(
+                &partition,
+                b"https://a.example/1",
                 b"GET",
-                request_headers,
+                &cacheable_request_headers(),
                 UnixDateTime::now(),
                 200,
                 b"OK",
-                &response_headers,
-            );
-        }
-        cache.abandon_entry(
-            url.as_bytes(),
-            b"GET",
-            &abandoned_request_headers,
-            &response_headers,
-            StoredResponse::Keep,
-        );
-        for (request_headers, bytes) in [
-            (&abandoned_request_headers, "partial"),
-            (&completed_request_headers, "complete"),
-        ] {
-            cache.finalize_entry(
-                url.as_bytes(),
-                b"GET",
-                request_headers,
-                200,
-                &response_headers,
-                body(bytes),
-            );
-        }
+                &cacheable_response_headers(),
+            )
+            .expect("the response is stored");
+        let memory_cache = http_cache.find(&partition).expect("the partition exists");
+        assert!(!memory_cache.borrow().is_empty());
 
-        assert!(open(&mut cache, url, &abandoned_request_headers).is_none());
-        assert!(open(&mut cache, url, &completed_request_headers).is_some());
+        drop(response);
+
+        assert!(memory_cache.borrow().is_empty());
     }
 
     #[test]
@@ -995,40 +1014,10 @@ mod tests {
         let b = "https://a.example/59179468b3084f39";
         let request_headers = cacheable_request_headers();
         let response_headers = cacheable_response_headers();
-        for url in [a, b] {
-            cache.create_entry(
-                url.as_bytes(),
-                b"GET",
-                &request_headers,
-                UnixDateTime::now(),
-                200,
-                b"OK",
-                &response_headers,
-            );
-        }
-        cache.finalize_entry(
-            b.as_bytes(),
-            b"GET",
-            &request_headers,
-            200,
-            &response_headers,
-            body("B"),
-        );
-        cache.abandon_entry(
-            a.as_bytes(),
-            b"GET",
-            &request_headers,
-            &response_headers,
-            StoredResponse::Retire,
-        );
-        cache.finalize_entry(
-            a.as_bytes(),
-            b"GET",
-            &request_headers,
-            200,
-            &response_headers,
-            body("abandoned"),
-        );
+        let [pending_a, pending_b] =
+            [a, b].map(|url| create_pending(&mut cache, url, &request_headers, &response_headers));
+        cache.finalize_entry(pending_b, body("B"));
+        cache.abandon_entry_and_retire_stored_responses(pending_a, &request_headers);
         assert!(open(&mut cache, a, &request_headers).is_none());
         assert_eq!(body_of(open(&mut cache, b, &request_headers)), Some(b"B".as_slice()));
         store(&mut cache, a, &request_headers, 200, &response_headers, "A");
@@ -1054,7 +1043,7 @@ mod tests {
         let partition: Vec<u16> = partition.encode_utf16().collect();
         let request_headers = cacheable_request_headers();
         let response_headers = cacheable_response_headers();
-        let memory_cache = http_cache
+        http_cache
             .create_entry(
                 &partition,
                 url.as_bytes(),
@@ -1065,16 +1054,9 @@ mod tests {
                 b"OK",
                 &response_headers,
             )
-            .expect("the response is stored");
-        memory_cache.borrow_mut().finalize_entry(
-            url.as_bytes(),
-            b"GET",
-            &request_headers,
-            200,
-            &response_headers,
-            Body { bytes, is_mapped },
-        );
-        memory_cache
+            .expect("the response is stored")
+            .finalize(Body { bytes, is_mapped });
+        http_cache.find(&partition).expect("the partition exists").clone()
     }
 
     fn stored_urls(http_cache: &HttpCache<Body>, partition: &str) -> Vec<Vec<u8>> {
