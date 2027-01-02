@@ -37,6 +37,11 @@
             const element = elementWithStyle("opacity: 1");
             return () => (element.style.opacity = 0);
         },
+        "a new style that the transition of the element is not for": () => {
+            const element = elementWithStyle("color: red; transition: opacity 100s");
+            getComputedStyle(element).color;
+            element.style.color = "green";
+        },
         "an element that remembers its size": () => {
             elementWithStyle("contain-intrinsic-size: auto 50px; height: 100px");
         },

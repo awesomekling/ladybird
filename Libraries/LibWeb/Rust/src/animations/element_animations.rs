@@ -55,7 +55,9 @@ pub struct ElementAnimationsField(Cell<*mut c_void>);
 
 impl libsnapshot_rust::field::AtRest for ElementAnimationsField {
     fn is_at_rest(&self) -> bool {
-        self.is_null()
+        // SAFETY: The element owns its lists, which nothing changes while its page is saved.
+        self.get()
+            .is_none_or(|animations| unsafe { animations.as_ref() }.is_empty())
     }
 }
 
@@ -208,6 +210,15 @@ impl Drop for ElementAnimations {
 }
 
 impl ElementAnimations {
+    /// Whether the element is as one that never held any lists. Each new style of an element with a transition property
+    /// creates them, whether or not it starts a transition.
+    fn is_empty(&self) -> bool {
+        self.associated.is_empty()
+            && self.owners.iter().all(OwnedAnimations::is_empty)
+            && self.disassociated.iter().all(|animation| animation.upgrade().is_none())
+            && !self.has_css_defined_animations
+    }
+
     fn owner(&self, slot: AnimationOwnerSlot) -> Option<&OwnedAnimations> {
         self.owners.iter().find(|owner| owner.slot == slot)
     }
