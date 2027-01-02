@@ -309,6 +309,23 @@ void ConnectionFromClient::discard_provisional_navigable(Web::PageId page_id, We
         page->page().discard_provisional_navigable(navigable_id);
 }
 
+// Node IDs are unique in the process, which can have pages of several tabs.
+static Web::DOM::Node* node_in_page(Web::Page const& page, Web::UniqueNodeID node_id)
+{
+    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    return node && &node->document().page() == &page ? node : nullptr;
+}
+
+static void for_each_active_document_in_page(Web::Page const& page, Function<void(Web::DOM::Document&)> const& callback)
+{
+    for (auto& navigable : Web::HTML::all_local_navigables()) {
+        if (&navigable.page() != &page)
+            continue;
+        if (auto document = navigable.active_document())
+            callback(*document);
+    }
+}
+
 void ConnectionFromClient::stop_hosting_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedNavigableState replicated_state)
 {
     if (auto page = this->page(page_id); page.has_value()) {
@@ -1552,7 +1569,7 @@ void ConnectionFromClient::inspect_dom_node(Web::PageId page_id, WebView::DOMNod
 
     clear_inspected_dom_node(page_id);
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node || !node->is_element()) {
         reply({});
         return;
@@ -1575,7 +1592,7 @@ void ConnectionFromClient::inspect_grid_layouts(Web::PageId page_id, Web::Unique
     if (!page.has_value())
         return;
 
-    auto* root_node = Web::DOM::Node::from_unique_id(root_node_id);
+    auto* root_node = node_in_page(page->page(), root_node_id);
     if (!root_node) {
         reply(JsonArray {});
         return;
@@ -1590,7 +1607,7 @@ void ConnectionFromClient::inspect_current_grid(Web::PageId page_id, Web::Unique
     if (!page.has_value())
         return;
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node) {
         reply({});
         return;
@@ -1605,7 +1622,7 @@ void ConnectionFromClient::inspect_current_flexbox(Web::PageId page_id, Web::Uni
     if (!page.has_value())
         return;
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node) {
         reply({});
         return;
@@ -1637,11 +1654,7 @@ void ConnectionFromClient::clear_inspected_dom_node(Web::PageId page_id)
     if (!page.has_value())
         return;
 
-    for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable.active_document() != nullptr) {
-            navigable.active_document()->set_inspected_node(nullptr);
-        }
-    }
+    for_each_active_document_in_page(page->page(), [](auto& document) { document.set_inspected_node(nullptr); });
 }
 
 void ConnectionFromClient::highlight_dom_node(Web::PageId page_id, Web::UniqueNodeID node_id, Optional<Web::CSS::PseudoElement> pseudo_element)
@@ -1650,13 +1663,9 @@ void ConnectionFromClient::highlight_dom_node(Web::PageId page_id, Web::UniqueNo
     if (!page.has_value())
         return;
 
-    for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable.active_document() != nullptr) {
-            navigable.active_document()->remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Highlight);
-        }
-    }
+    for_each_active_document_in_page(page->page(), [](auto& document) { document.remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Highlight); });
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node || !node->is_connected())
         return;
 
@@ -1699,7 +1708,7 @@ void ConnectionFromClient::highlight_flexbox(Web::PageId page_id, Web::UniqueNod
     if (!page.has_value())
         return;
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node)
         return;
 
@@ -1717,10 +1726,7 @@ void ConnectionFromClient::clear_flexbox_highlight(Web::PageId page_id, Web::Uni
     if (!page.has_value())
         return;
 
-    for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable.active_document())
-            navigable.active_document()->remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Flexbox, node_id);
-    }
+    for_each_active_document_in_page(page->page(), [node_id](auto& document) { document.remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Flexbox, node_id); });
 }
 
 void ConnectionFromClient::highlight_grid(Web::PageId page_id, Web::UniqueNodeID node_id, JsonValue options)
@@ -1729,7 +1735,7 @@ void ConnectionFromClient::highlight_grid(Web::PageId page_id, Web::UniqueNodeID
     if (!page.has_value())
         return;
 
-    auto* node = Web::DOM::Node::from_unique_id(node_id);
+    auto* node = node_in_page(page->page(), node_id);
     if (!node)
         return;
 
@@ -1747,10 +1753,7 @@ void ConnectionFromClient::clear_grid_highlight(Web::PageId page_id, Web::Unique
     if (!page.has_value())
         return;
 
-    for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (navigable.active_document())
-            navigable.active_document()->remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Grid, node_id);
-    }
+    for_each_active_document_in_page(page->page(), [node_id](auto& document) { document.remove_inspector_overlays(Web::DOM::RustFFI::InspectorOverlayKind::Grid, node_id); });
 }
 
 void ConnectionFromClient::inspect_accessibility_tree(Web::PageId page_id, IPC::Reply<String> reply)
@@ -1980,7 +1983,7 @@ void ConnectionFromClient::resolve_dom_node_url(Web::PageId page_id, Optional<We
 
     auto* document = [&]() -> Web::DOM::Document* {
         if (node_id.has_value()) {
-            if (auto* node = Web::DOM::Node::from_unique_id(*node_id))
+            if (auto* node = node_in_page(page->page(), *node_id))
                 return &node->document();
             return nullptr;
         }
