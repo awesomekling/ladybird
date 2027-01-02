@@ -109,8 +109,6 @@ use libipc_rust::wire::{Decode, Encode};
 // NB: What focus asks of C++, which DOM/Document.cpp and DOM/Element.cpp define.
 unsafe extern "C" {
     // None of these runs script, or updates style or layout.
-    /// Tells the accessibility tree of the page of `document` that the node with the ID has the focus.
-    fn web_dom_document_accessibility_focus_changed(document: NonNull<NodeCell>, node_id: i64);
     fn web_html_document_allow_focus(document: RawNodeRef) -> bool;
     /// Makes `navigable` the focused navigable of the page of `root`, which another page of the tab chose.
     fn web_html_update_focused_navigable_of_page(root: RawNavigableRef, navigable: RawNullableNavigableRef);
@@ -1802,8 +1800,7 @@ fn report_accessibility_focus(main_thread: &mut MayRunScript<'_>, document: Node
         && is_active(document)
     {
         let node_id = unique_id(main_thread, focused_node);
-        // SAFETY: The document is live.
-        unsafe { web_dom_document_accessibility_focus_changed(document.cell().into(), node_id) };
+        (crate::page::hooks().accessibility_focus_changed)(document.cell(), node_id);
     }
 }
 

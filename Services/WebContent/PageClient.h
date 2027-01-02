@@ -130,14 +130,6 @@ public:
     void populate_navigation(Web::HTML::NavigationPopulation);
     void clear_pending_dom_mutations();
 
-    enum class AccessibilityUpdateDelay {
-        AdaptToPublishCost,
-        Minimum,
-    };
-    void schedule_accessibility_tree_update(AccessibilityUpdateDelay = AccessibilityUpdateDelay::AdaptToPublishCost);
-    // Sends the UI process what changed in the accessibility tree since the last tree sent, or the whole tree.
-    void publish_accessibility_tree(bool whole_tree_requested);
-
 private:
     struct PendingDOMMutation {
         GC::Ref<Web::DOM::Node> target;
@@ -244,7 +236,6 @@ private:
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) override;
     virtual void page_did_finish_loading(Web::HTML::CrossProcessId, Web::HTML::CrossProcessId) override;
     virtual void page_did_request_hyperlink_download(Web::HTML::SerializedEnvironmentSettingsObject const&, URL::URL const&, Optional<ByteString> const& proposed_filename, Web::ReferrerPolicy::ReferrerPolicy) override;
-    virtual void page_did_change_accessibility_focus(Web::UniqueNodeID) override;
 
     virtual void page_did_request_alert(Web::HTML::CrossProcessId, Utf16String const&, GC::Ref<GC::Function<void()>>) override;
     virtual void page_did_request_before_unload(Web::HTML::CrossProcessId check_id, String const&, GC::Ref<GC::Function<void(bool)>>) override;
@@ -320,8 +311,6 @@ private:
     virtual void did_terminate_dedicated_worker(Web::HTML::WorkerAgentOwnerToken) override;
     virtual void page_did_mutate_dom(Web::DOM::Node const& target, WebView::Mutation::Type) override;
     virtual void flush_pending_dom_mutations() override;
-    virtual void page_did_change_accessibility_tree() override;
-    virtual void page_did_perform_accessibility_action() override;
     virtual void received_message_from_web_ui(Utf16String const& name, JsonValue data) override;
     virtual void page_did_block_resource(URL::URL const&, StringView kind) override;
     virtual void page_did_start_network_request(u64 request_id, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ReadonlyBytes, Optional<String>, String const& referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::Request::Priority) override;
@@ -407,18 +396,6 @@ private:
     Web::HTML::EventLoop::RenderingOpportunitySource m_granted_rendering_opportunity_source { Web::HTML::EventLoop::RenderingOpportunitySource::LocalTimer };
     Queue<PendingDOMMutation> m_pending_dom_mutations;
     Optional<Web::HTML::CrossProcessId> m_pending_root_navigable_id;
-
-    RefPtr<Core::Timer> m_accessibility_update_timer;
-    bool m_accessibility_publish_is_queued { false };
-    AK::Duration m_last_accessibility_publish_duration;
-    Web::UniqueNodeID m_last_accessibility_publish_document_id { 0 };
-    // Set while the UI process waits for a tree that couldn't be sent, as it ignores changes until it has one.
-    bool m_must_publish_whole_accessibility_tree { false };
-    // What the UI process was last sent of the accessibility tree, and the number of the last tree sent: Each change
-    // names the number of the tree it applies to, so the UI process can tell when it doesn't hold that tree.
-    u64 m_accessibility_tree_sequence { 0 };
-    RefPtr<Core::Timer> m_accessibility_focus_timer;
-    Optional<i64> m_pending_accessibility_focus;
 
     bool m_has_devtools_client { false };
     NonnullRefPtr<Web::Fetch::Engine::NetworkActivityObservers> m_network_activity_observers;

@@ -193,6 +193,7 @@ endif()
 
 if (NOT WIN32)
     set(HEADLESS_TEST_SOURCES
+        TestAccessibilityTree.cpp
         TestApplicationDestruction.cpp
         TestAutocomplete.cpp
         TestBeforeUnload.cpp

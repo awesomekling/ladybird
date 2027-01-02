@@ -500,12 +500,6 @@ void web_internals_simulate_drop(HTML::Window& window, double x, double y)
     page.handle_drag_and_drop_event(DragEvent::Type::Drop, position, position, UIEvents::MouseButton::Primary, 0, 0, {});
 }
 
-// Makes the page report accessibility tree changes as it does once an assistive technology has asked for the tree.
-void web_internals_set_accessibility_interested(HTML::Window& window)
-{
-    window.page().set_accessibility_interested(true);
-}
-
 void web_internals_set_listen_for_dom_mutations(HTML::Window& window)
 {
     window.page().set_listen_for_dom_mutations(true);

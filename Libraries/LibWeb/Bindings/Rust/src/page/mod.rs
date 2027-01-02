@@ -6,6 +6,7 @@
 
 //! What a tab does across the documents that one process hosts of it, for Page/Page.cpp.
 
+pub(crate) mod accessibility;
 pub(crate) mod console;
 pub(crate) mod debugger;
 pub(crate) mod dictionary_lookup;
@@ -34,6 +35,7 @@ use libjs_rust::api::Vm;
 use libweb_rust::dom::bindings::ScriptHook;
 use libweb_rust::page::PageHooks;
 
+use self::state::PageState;
 use crate::dom::document::document_of;
 use crate::picture_in_picture::picture_in_picture_controller;
 
@@ -63,5 +65,12 @@ pub(crate) const HOOKS: PageHooks = PageHooks {
     request_writing_suggestion: text_services::request_writing_suggestion,
     replace_word_after_typing: ScriptHook::new(text_services::replace_word_after_typing),
     schedule_translation_rescan: translation::schedule_translation_rescan,
+    accessibility_tree_changed: |document| {
+        accessibility::tree_changed(PageState::of_document(&document_of(Vm::of_this_thread(), document)));
+    },
+    accessibility_focus_changed: |document, node_id| {
+        let page = PageState::of_document(&document_of(Vm::of_this_thread(), document));
+        accessibility::focus_changed(page, node_id);
+    },
     editing_services: |document| text_services::editing_services(&document_of(Vm::of_this_thread(), document)),
 };

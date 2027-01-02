@@ -34,6 +34,7 @@ extern "C" {
 // Defined in Bindings/Rust/src/page/state.rs.
 GC::ForeignCell* web_page_state_create(Page&, PageClient&);
 void web_page_did_lose_devtools_client(GC::ForeignCell&);
+void web_page_did_close(GC::ForeignCell&);
 
 // Defined in Bindings/Rust/src/html/devtools_console.rs.
 void web_html_attach_devtools_console(DOM::Document&);
@@ -48,7 +49,6 @@ bool web_page_fullscreen_container(DOM::Node& container, HTML::CrossProcessId co
 void web_page_set_viewport_is_fullscreen(GC::ForeignCell&, bool is_fullscreen);
 
 // Defined in Bindings/Rust/src/page/geolocation.rs.
-void web_page_cancel_geolocation_position_request(GC::ForeignCell&);
 
 // Defined in Bindings/Rust/src/page/media_context_menu.rs.
 MediaContextMenuABI web_page_open_media_context_menu(DOM::Node&);
@@ -59,6 +59,11 @@ void web_page_unregister_video_sinks(GC::ForeignCell&);
 
 // Defined in Bindings/Rust/src/clipboard/clipboard_actions.rs.
 void web_page_copy_png_image(GC::ForeignCell&, ReadonlyBytes png);
+
+// Defined in Bindings/Rust/src/page/accessibility.rs.
+bool web_page_accessibility_is_interested(GC::ForeignCell&);
+void web_page_stop_accessibility_updates(GC::ForeignCell&);
+void web_page_publish_waiting_accessibility_changes(GC::ForeignCell&);
 
 // Defined in Bindings/Rust/src/page/editing_commands.rs.
 void web_page_update_input_method_state(GC::ForeignCell&);
@@ -92,6 +97,7 @@ GC::ForeignCell* web_page_state_of_document(DOM::Document&);
 HTML::Navigable* web_page_navigable_with_id(Page&, HTML::CrossProcessId const&);
 void web_page_for_each_hosted_document(Page&, void* context, void (*append)(void*, DOM::Document*));
 void web_page_did_change_translator_of(DOM::Document&);
+void web_page_update_documents_with_mutation_listeners(Page&);
 bool web_page_hosted_root_of(DOM::Document&, HTML::CrossProcessId*);
 FlatPtr web_page_user_style(Page&);
 void web_page_take_held_viewport_size(Page&);

@@ -118,7 +118,6 @@
 #include <LibWebCommon/Infra/CharacterTypes.h>
 #include <LibWebCommon/Infra/Strings.h>
 #include <LibWebCommon/WebDriver/UserPrompt.h>
-#include <LibWebCommon/WebView/AccessibilityNodeData.h>
 
 namespace Web::DOM {
 
@@ -762,11 +761,6 @@ void RustFFI::web_dom_document_will_change_focused_area(Node* node)
         web_page_pointers_forget_keyboard_activation_target(*pointers);
 }
 
-void RustFFI::web_dom_document_accessibility_focus_changed(Node* document, i64 node_id)
-{
-    as<Document>(*document).page().client().page_did_change_accessibility_focus(node_id);
-}
-
 bool RustFFI::web_html_document_has_header_delivered_csp(Node* document)
 {
     return as<Document>(*document).policy_container()->csp_list.contains_header_delivered_policy();
@@ -813,7 +807,7 @@ void Document::report_finished_loading()
     if (navigable && navigable->is_traversable()) {
         if (!is_decoded_svg()) {
             web_html_load_fallback_favicon_if_needed(*this);
-            navigable->page().client().page_did_finish_loading(navigable->id(), id());
+            navigable->page().did_finish_loading(navigable->id(), id());
         }
     } else {
         m_document_core.needs_to_call_page_did_load = true;
@@ -976,7 +970,7 @@ void Document::run_lifecycle_operation(RustFFI::DocumentLifecycleOperation opera
         return;
     }
     case ReportDeferredFinishedLoading:
-        navigable()->page().client().page_did_finish_loading(navigable()->id(), id());
+        navigable()->page().did_finish_loading(navigable()->id(), id());
         return;
 
     case ForgetNavigationFetch:

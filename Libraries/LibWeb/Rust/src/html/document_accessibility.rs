@@ -21,7 +21,6 @@ use ak::Utf16FlyString;
 use ak::Utf16String;
 
 use crate::dom::element::as_element;
-use crate::dom::hooks;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_directory::node_from_unique_id;
 use crate::dom::node_directory::unique_id;
@@ -453,10 +452,18 @@ pub(crate) fn invalidate_node(main_thread: &mut MainThread<'_>, node: NodeRef) {
     invalidate(main_thread, node, 0, &[], &[]);
 }
 
+/// Has the platform accessibility bridges hear of the change to the accessibility tree of the document of `node` soon,
+/// where an assistive technology consumes it.
+pub(crate) fn tree_changed(node: NodeRef) {
+    if is_consumed(node) {
+        (crate::page::hooks().accessibility_tree_changed)(node.document().cell());
+    }
+}
+
 pub(crate) fn click_listener_changed(main_thread: &mut MainThread<'_>, node: NodeRef) {
     if is_consumed(node) {
         invalidate_kept_data(main_thread, node, 0, &[], &[]);
-        hooks::accessibility_tree_changed(main_thread, node);
+        tree_changed(node);
     }
 }
 
@@ -478,7 +485,7 @@ pub(crate) fn default_semantics_changed(main_thread: &mut MainThread<'_>, elemen
     // NB: Default ARIA semantics can change the element's role, and so its descendants' roles, as its role attribute
     //     can.
     invalidate_kept_data(main_thread, element, ak::fly_string_raw!("role"), &[], &[]);
-    hooks::accessibility_tree_changed(main_thread, element);
+    tree_changed(element);
 }
 
 /// Which parts of what other nodes report a change touches.

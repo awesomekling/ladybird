@@ -96,6 +96,11 @@ pub struct PageHooks {
     /// Queues a global task on the DOM manipulation task source, given the relevant global object of the document, that
     /// calls translation::rescan() and then sends what is waiting to be translated.
     pub schedule_translation_rescan: fn(document: &NodeCell),
+    /// Has the platform accessibility bridges hear of a change to the accessibility tree of the document soon.
+    pub accessibility_tree_changed: fn(document: &NodeCell),
+    /// Tells the platform accessibility bridges that the node with the ID has the focus: the focused element, or the
+    /// document element once nothing in the document is focused.
+    pub accessibility_focus_changed: fn(document: &NodeCell, node_id: i64),
     /// The editing services of the document, as EDITING_SERVICE_* flags.
     pub editing_services: fn(document: &NodeCell) -> u8,
 }

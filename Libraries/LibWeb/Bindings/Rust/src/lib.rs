@@ -275,7 +275,11 @@ mod ipc_types {
         MakeCredentialResult as Web_WebAuthentication_MakeCredentialResult,
     };
     use libcompositing_rust::ipc_types::Gfx_ShareableBitmap;
+    // NB: Each of these holds nothing but a buffer, which LibWeb encodes the tree into.
     use libcore_rust::anonymous_buffer::AnonymousBuffer as Core_AnonymousBuffer;
+    use libcore_rust::anonymous_buffer::{
+        AnonymousBuffer as WebView_EncodedAccessibilityTree, AnonymousBuffer as WebView_EncodedAccessibilityTreeDelta,
+    };
     use libgfx_rust::{
         Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Web_DevicePixelRect,
         IntSize as Gfx_IntSize,

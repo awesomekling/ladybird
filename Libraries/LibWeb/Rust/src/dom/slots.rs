@@ -52,7 +52,6 @@ use super::element_objects::PayloadClass;
 use super::element_objects::RustPayload;
 use super::element_objects::payload_class;
 use super::element_style::settle_animations_of_flat_tree_subtree;
-use super::hooks;
 use super::id_map::IdMapField;
 use super::links;
 use super::links::SubtreeRoots;
@@ -1068,8 +1067,8 @@ fn slot_assignment_changed(main_thread: &mut MainThread<'_>, slot: NodeRef) {
     record_element_input_changed(main_thread, slot, ElementInputChange::SlotAssignment);
 
     // AD-HOC: The accessibility tree follows the flat tree, which a slot change can change with no DOM mutation (a
-    //         manual assignment, e.g.). So ask the client to rebuild the tree, as mutation_side_effects() does.
-    hooks::accessibility_tree_changed(main_thread, slot);
+    //         manual assignment, e.g.).
+    document_accessibility::tree_changed(slot);
 }
 
 /// https://dom.spec.whatwg.org/#signal-a-slot-change

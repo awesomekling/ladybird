@@ -32,16 +32,9 @@ MessageBuffer::MessageBuffer()
 {
 }
 
-MessageBuffer MessageBuffer::for_shared_memory()
-{
-    MessageBuffer buffer;
-    buffer.m_maximum_data_size = NumericLimits<size_t>::max();
-    return buffer;
-}
-
 ErrorOr<void> MessageBuffer::append_data(u8 const* values, size_t count)
 {
-    if (is_too_big_to_send() || count > m_maximum_data_size - m_data.size()) {
+    if (is_too_big_to_send() || count > MAX_MESSAGE_PAYLOAD_SIZE - m_data.size()) {
         set_too_big_to_send();
         return {};
     }
@@ -61,7 +54,7 @@ ErrorOr<void> MessageBuffer::append_attachment(Attachment attachment)
 
 bool MessageBuffer::is_too_big_to_send() const
 {
-    return m_is_too_big_to_send || m_data.size() > m_maximum_data_size || m_attachments.size() > MAX_MESSAGE_FD_COUNT;
+    return m_is_too_big_to_send || m_data.size() > MAX_MESSAGE_PAYLOAD_SIZE || m_attachments.size() > MAX_MESSAGE_FD_COUNT;
 }
 
 void MessageBuffer::set_request_id(u64 request_id)

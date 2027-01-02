@@ -195,7 +195,6 @@ private:
     virtual void disconnect_from_indexed_db(u64 client_id) override;
     virtual ByteBuffer inspect_indexed_db(u64 client_id, ReadonlyBytes inspection) override;
     virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
-    virtual void request_accessibility_tree(Web::PageId page_id) override;
     virtual void get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply) override;
 
     virtual void resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply) override;

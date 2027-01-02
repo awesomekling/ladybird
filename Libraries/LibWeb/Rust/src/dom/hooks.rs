@@ -118,7 +118,6 @@ pub struct ElementStepHooks {
     /// `policy` is a ReferrerPolicy.
     pub set_referrer_policy: extern "C" fn(document: RawNodeRef, policy: u8),
     pub enforce_meta_content_security_policy: unsafe extern "C" fn(document: RawNodeRef, input: usize),
-    pub accessibility_tree_changed: extern "C" fn(node: RawNodeRef),
     pub format_date_time_parts: unsafe extern "C" fn(
         pattern: u8,
         epoch_milliseconds: *const f64,
@@ -535,14 +534,6 @@ pub(crate) fn remove_task(main_thread: &mut MainThread<'_>, task_id: u64) {
 /// The task_generation() of the main thread's event loop.
 pub(crate) fn main_thread_task_generation(main_thread: &mut MainThread<'_>) -> u64 {
     (hooks(main_thread).element_steps.main_thread_task_generation)()
-}
-
-/// Tells whoever reads the accessibility tree of the document of `node` that it changed, where an assistive technology
-/// consumes it.
-///
-/// Runs no script, and leaves the tree as it is.
-pub(crate) fn accessibility_tree_changed(main_thread: &mut MainThread<'_>, node: NodeRef) {
-    (hooks(main_thread).element_steps.accessibility_tree_changed)(node);
 }
 
 /// Tells the page of `document` that its theme color is `color` now.

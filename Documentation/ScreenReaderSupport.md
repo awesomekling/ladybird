@@ -270,9 +270,9 @@ When `AccessibilityTreeManager::update_tree()` detects that a node’s `name` ch
 
 ### Live DOM-mutation updates
 
-Once the UI has requested the tree, WebContent pushes a rebuilt tree via `did_get_accessibility_tree` whenever the DOM changes, and after every accessibility action (press, focus) — since an action can change what the tree reports without mutating the DOM. `PageClient::schedule_accessibility_tree_update()` debounces the rebuilds with a 200ms timer.
+Once the UI has requested the tree, WebContent pushes a rebuilt tree via `did_get_accessibility_tree` whenever the DOM changes, and after every accessibility action (press, focus) — since an action can change what the tree reports without mutating the DOM. `tree_changed()` in `Bindings/Rust/src/page/accessibility.rs` debounces the rebuilds with a 200ms timer.
 
-Until that first request, WebContent reports nothing: `Page::accessibility_interested()` gates the tree pushes and the focus-change reports alike, and only a tree request sets it. And the UIs request the tree only once an assistive technology is present — so users without one pay for neither, just as in Gecko, WebKit, and Blink, none of which report a focus change before an assistive technology turns accessibility on.
+Until that first request, WebContent reports nothing: `AccessibilityUpdates` (`Bindings/Rust/src/page/accessibility.rs`) gates the tree pushes and the focus-change reports alike, and only a tree request sets it. And the UIs request the tree only once an assistive technology is present — so users without one pay for neither, just as in Gecko, WebKit, and Blink, none of which report a focus change before an assistive technology turns accessibility on.
 
 ### WebContentView integration
 
@@ -817,7 +817,15 @@ Running the tests requires the Accessibility (TCC) permission to be granted to t
 - Has a mechanism for driving Orca focus-ring display movement without moving DOM focus.
 
 ### `Libraries/LibWeb/Page/Page.h`
-- Has a mechanism for notifying the UI process when focus changes. Also has `accessibility_interested()`, which the first tree request sets, and which gates the focus-change reports and the tree pushes.
+- Has a mechanism for notifying the UI process when focus changes. Also has `accessibility_interested()`, which the first tree request turns on, and which gates the focus-change reports and the tree pushes.
+
+### `Libraries/LibWeb/Bindings/Rust/src/page/`
+
+`accessibility.rs`
+- Sends the whole tree as the UI requests it, which also starts the updates: from then on, sends what changed in the tree as the page changes, and the focus changes.
+
+`messages_from_browser.rs`
+- Takes the requests for the tree and the accessibility actions, and looks up DOM nodes by their unique IDs.
 
 ### `Libraries/LibWebCommon/`
 
@@ -842,12 +850,6 @@ Running the tests requires the Accessibility (TCC) permission to be granted to t
 - Client-side IPC handlers for `did_get_accessibility_tree` and `did_accessibility_focus_change` messages from WebContent. Dispatches to the `ViewImplementation` callbacks.
 
 ### `Services/WebContent/`
-
-`ConnectionFromClient.cpp` / `ConnectionFromClient.h`
-- Builds and sends the full tree (and on the first request, sets `accessibility_interested()`), and has `perform_accessibility_action` — which looks up DOM nodes by `UniqueNodeID` and dispatches to the `focus` and `scroll_into_view` action handlers. Also implements the `AccessibilityTree` page-info dump for `test-web`.
-
-`PageClient.cpp` / `PageClient.h`
-- Sends focus-change IPC and pushes tree updates when the page changes — once the UI has requested the tree.
 
 `WebContentServer.ipc`
 - Has `request_accessibility_tree(page_id)`, `perform_accessibility_press(page_id, node_id)`, and `perform_accessibility_action(page_id, node_id, action, value)` endpoints.

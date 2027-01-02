@@ -1110,14 +1110,6 @@ void PageClient::page_did_change_active_document_in_top_level_browsing_context(W
 
 void PageClient::page_did_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
 {
-    // The UI announces the load from the accessibility tree it holds, so send it the changes still waiting first: They
-    // arrive ahead of the load finishing.
-    auto update_is_waiting = (m_accessibility_update_timer && m_accessibility_update_timer->is_active()) || m_accessibility_publish_is_queued;
-    if (update_is_waiting && page().accessibility_interested()) {
-        m_accessibility_update_timer->stop();
-        m_accessibility_publish_is_queued = false;
-        publish_accessibility_tree(false);
-    }
     // The browser may hear that a popup has loaded before the popup renders, and needs its size to show it.
     report_preferred_size_if_changed();
     client().async_did_finish_loading(m_id, navigable_id, document_id);
@@ -1126,139 +1118,6 @@ void PageClient::page_did_finish_loading(Web::HTML::CrossProcessId navigable_id,
 void PageClient::page_did_request_hyperlink_download(Web::HTML::SerializedEnvironmentSettingsObject const& fetch_client, URL::URL const& url, Optional<ByteString> const& proposed_filename, Web::ReferrerPolicy::ReferrerPolicy referrer_policy)
 {
     client().async_did_request_hyperlink_download(m_id, fetch_client, url, proposed_filename, referrer_policy);
-}
-
-void PageClient::page_did_change_accessibility_focus(Web::UniqueNodeID node_id)
-{
-    // Report the focus once the current task has run to completion, and only where it ended up: the focus update steps
-    // blur the old element — which lands the document's focus on its root — before they focus the new one, and
-    // reporting each step in turn would flash the AT to the top of the page on every focus move. Blink defers its
-    // focus handling the same way (AXObjectCacheImpl::HandleFocusedUIElementChanged queues a tree update, and the
-    // browser reads the focus back once it runs), and WebKit reports a move within a document as one change
-    // (Document::setFocusedElement hands AXObjectCache::onFocusChange the old and the new element together).
-    m_pending_accessibility_focus = static_cast<i64>(node_id.value());
-    if (!m_accessibility_focus_timer) {
-        m_accessibility_focus_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(0), [this] {
-            if (m_is_closed)
-                return;
-            if (auto pending = exchange(m_pending_accessibility_focus, {}); pending.has_value())
-                client().async_did_accessibility_focus_change(m_id, *pending);
-        });
-    }
-    if (!m_accessibility_focus_timer->is_active())
-        m_accessibility_focus_timer->start();
-}
-
-void PageClient::page_did_change_accessibility_tree()
-{
-    schedule_accessibility_tree_update();
-}
-
-void PageClient::page_did_perform_accessibility_action()
-{
-    // Push a fresh tree after the action — what it moved (the focus, a scroll position) isn't a DOM mutation, so no
-    // other path would push it.
-    schedule_accessibility_tree_update(AccessibilityUpdateDelay::Minimum);
-}
-
-void PageClient::schedule_accessibility_tree_update(AccessibilityUpdateDelay delay)
-{
-    if (!page().accessibility_interested())
-        return;
-
-    if (!m_accessibility_update_timer) {
-        m_accessibility_update_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(200), [this] {
-            if (m_is_closed || !page().accessibility_interested() || m_accessibility_publish_is_queued)
-                return;
-
-            // The clock lanes only record frames beside a task, so the tree is built in one: the page keeps painting
-            // where the compositor scrolls to while a large tree is built.
-            m_accessibility_publish_is_queued = true;
-            Web::HTML::queue_a_task(Web::HTML::Task::Source::Unspecified, Web::HTML::main_thread_event_loop(), nullptr, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *this }), [](auto& self) {
-                if (!exchange(self->m_accessibility_publish_is_queued, false) || self->m_is_closed || !self->page().accessibility_interested())
-                    return;
-                self->publish_accessibility_tree(false);
-            }));
-        });
-    }
-
-    // Start the timer only while it isn't running, rather than restarting it: a restart on every mutation would push
-    // the update out again each time, and a page that mutates faster than the interval (a clock, a ticker, a progress
-    // counter, a live region logging output) would never get its tree rebuilt at all. So a burst of changes reaches
-    // the AT 200 ms after the first of them, and a steadily mutating page gets a fresh tree every 200 ms — the way
-    // Gecko (NotificationController::ScheduleProcessing), WebKit (AXObjectCache::deferElementAddedOrRemoved starts
-    // m_performCacheUpdateTimer only while it's inactive) and Blink (AXObjectCacheImpl::ScheduleAXUpdate) coalesce.
-    //
-    // OPTIMIZATION: A publish walks the whole tree, so on a huge document it can take longer than the interval, and a
-    //               document that keeps changing (one the parser is still streaming in, e.g.) would then spend nearly
-    //               all its time publishing. So the wait is at least three times as long as the last publish took,
-    //               which keeps publishing to a quarter of the time at most. How long a publish takes depends on its
-    //               document, so a newly navigated-to document starts again from the shortest wait.
-    static constexpr auto MINIMUM_INTERVAL = AK::Duration::from_milliseconds(200);
-
-    // But the AT waits for what its own action changed, so that update comes after the shortest wait, even if a longer
-    // one is already running.
-    if (delay == AccessibilityUpdateDelay::Minimum) {
-        if (!m_accessibility_update_timer->is_active() || m_accessibility_update_timer->interval() > MINIMUM_INTERVAL)
-            m_accessibility_update_timer->restart(MINIMUM_INTERVAL);
-        return;
-    }
-
-    auto last_publish = AK::Duration::zero();
-    if (page().has_local_traversable()) {
-        if (auto document = page().local_traversable()->active_document(); document && document->unique_id() == m_last_accessibility_publish_document_id)
-            last_publish = m_last_accessibility_publish_duration;
-    }
-    auto interval = max(MINIMUM_INTERVAL, last_publish + last_publish + last_publish);
-    // A wait already running is kept, unless it's longer than the document's own: one a slow document armed before the
-    // page navigated away from it.
-    if (!m_accessibility_update_timer->is_active() || m_accessibility_update_timer->interval() > interval)
-        m_accessibility_update_timer->restart(interval);
-}
-
-void PageClient::publish_accessibility_tree(bool whole_tree_requested)
-{
-    // The tab's document can move to another process, which leaves this page's traversable remote, with no document of
-    // its own to report.
-    if (!page().has_local_traversable())
-        return;
-    auto document = page().local_traversable()->active_document();
-    if (!document)
-        return;
-    document->update_layout(Web::DOM::UpdateLayoutReason::InspectAccessibilityTree);
-
-    // Only the tree's own cost sets the wait before the next update, not the layout the page would do anyway.
-    auto start_time = MonotonicTime::now();
-    ScopeGuard record_duration = [&] {
-        m_last_accessibility_publish_duration = MonotonicTime::now() - start_time;
-        m_last_accessibility_publish_document_id = document->unique_id();
-    };
-
-    // The UI has the tree of the document it was last sent, which is not this one's when the page shows another.
-    auto change = document->build_accessibility_tree_change(whole_tree_requested || m_must_publish_whole_accessibility_tree || m_last_accessibility_publish_document_id != document->unique_id());
-    if (change.is_whole_tree) {
-        auto tree = WebView::EncodedAccessibilityTree::encode(change.nodes);
-        change.nodes = {};
-        if (tree.is_error()) {
-            dbgln("Unable to encode the accessibility tree: {}", tree.error());
-            m_must_publish_whole_accessibility_tree = true;
-            return;
-        }
-        m_must_publish_whole_accessibility_tree = false;
-        client().async_did_get_accessibility_tree(m_id, ++m_accessibility_tree_sequence, tree.release_value());
-        return;
-    }
-    if (change.nodes.is_empty() && change.removed_ids.is_empty())
-        return;
-    auto delta = WebView::EncodedAccessibilityTreeDelta::encode({ move(change.nodes), move(change.removed_ids) });
-    if (delta.is_error()) {
-        // The UI notices the gap in the sequence and asks for the whole tree.
-        dbgln("Unable to encode an accessibility tree change: {}", delta.error());
-        ++m_accessibility_tree_sequence;
-        return;
-    }
-    auto base_sequence = m_accessibility_tree_sequence++;
-    client().async_did_change_accessibility_tree(m_id, base_sequence, m_accessibility_tree_sequence, delta.release_value());
 }
 
 void PageClient::page_did_receive_reference_test_metadata(JsonValue metadata)
@@ -1585,7 +1444,7 @@ void PageClient::page_did_close()
     // FIXME: Rename this IPC call
     client().async_did_close_browsing_context(m_id);
     m_requests.cancel_all();
-    page().cancel_geolocation_position_request();
+    page().did_close();
     m_picker_request.cancel_all();
     m_select_dropdown_request.cancel_all();
 
@@ -2015,8 +1874,6 @@ void PageClient::send_dom_mutation(Web::DOM::Node const& target, WebView::Mutati
 {
     mutation.serialized_target = Web::serialize_dom_tree(target).to_utf8();
     client().async_did_mutate_dom(m_id, move(mutation));
-
-    schedule_accessibility_tree_update();
 }
 
 WebDriverConnection& PageClient::ensure_webdriver_session()

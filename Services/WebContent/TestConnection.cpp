@@ -66,7 +66,7 @@ void TestConnection::reset_state_for_testing(Web::PageId page_id)
             compositor->set_delay_before_decoding_still_images_smaller_for_testing({});
         // A test that asks for accessibility updates never stops asking, and the page outlives the document, so every
         // later test in this view would build and serialize the accessibility tree on each change.
-        page->page().set_accessibility_interested(false);
+        page->page().stop_accessibility_updates();
         auto active_entry = page->page().local_traversable()->active_session_history_entry();
         VERIFY(active_entry);
         async_did_reset_state_for_testing(page_id, Web::HTML::create_session_history_entry_descriptor(*active_entry));

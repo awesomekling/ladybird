@@ -17,7 +17,6 @@ set(SOURCES
     CSS/Screen.cpp
     CSS/StyleEngineInput.cpp
     DOM/AbortController.cpp
-    DOM/AccessibilityTree.cpp
     DOM/Document.cpp
     DOM/DocumentBindingsExports.cpp
     DOM/DocumentLoading.cpp

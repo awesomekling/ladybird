@@ -246,7 +246,6 @@ struct WEBCOMMON_API AccessibilityNodeData {
     bool is_invalid { false };          // aria-invalid=true
     bool is_multi_selectable { false }; // select[multiple] or aria-multiselectable=true
     PressedState pressed_state { PressedState::NotApplicable };
-    bool is_visited { false }; // Visited links
 
     // Caret position within this node's text, as a Unicode character offset. -1 if the caret is not in this node.
     i32 caret_offset { -1 };
@@ -282,14 +281,12 @@ struct WEBCOMMON_API AccessibilityTreeDelta {
 // OPTIMIZATION: A whole tree can have hundreds of thousands of nodes, which the hub would otherwise build, encode again,
 //               and free, keeping the memory that took.
 struct WEBCOMMON_API EncodedAccessibilityTree {
-    static ErrorOr<EncodedAccessibilityTree> encode(Vector<AccessibilityNodeData> const&);
     ErrorOr<Vector<AccessibilityNodeData>> decode() const;
 
     Core::AnonymousBuffer buffer;
 };
 
 struct WEBCOMMON_API EncodedAccessibilityTreeDelta {
-    static ErrorOr<EncodedAccessibilityTreeDelta> encode(AccessibilityTreeDelta const&);
     ErrorOr<AccessibilityTreeDelta> decode() const;
 
     Core::AnonymousBuffer buffer;
@@ -299,11 +296,12 @@ struct WEBCOMMON_API EncodedAccessibilityTreeDelta {
 
 namespace IPC {
 
-template<>
-WEBCOMMON_API ErrorOr<void> encode(Encoder&, WebView::AccessibilityNodeData const&);
-
+// NB: LibWeb's Rust/src/html/accessibility_data.rs encodes these.
 template<>
 WEBCOMMON_API ErrorOr<WebView::AccessibilityNodeData> decode(Decoder&);
+
+template<>
+WEBCOMMON_API ErrorOr<WebView::AccessibilityTreeDelta> decode(Decoder&);
 
 }
 

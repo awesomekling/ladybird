@@ -4,19 +4,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! What the accessibility tree says of a node, see accessibility_tree.rs, and how C++ takes it over, to send it to the
-//! platform accessibility bridges as a WebView::AccessibilityNodeData, the IPC type.
+//! What the accessibility tree says of a node, see accessibility_tree.rs, and how it goes to the platform accessibility
+//! bridges, which take it as a WebView::AccessibilityNodeData.
 
-use core::ffi::c_void;
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use ak::{Utf16FlyString, Utf16String};
+use ak::{Utf16FlyString, Utf16String, Utf16View};
+use libipc_rust::wire::{Encode, EncodeError, Encoder, Utf8String};
 
 use crate::html::document_accessibility::AccessibleText;
 
 /// An integer rect, as Gfx::IntRect has it.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AccessibilityRect {
     pub x: i32,
@@ -25,19 +23,19 @@ pub struct AccessibilityRect {
     pub height: i32,
 }
 
-pub const CHECKED_STATE_NOT_APPLICABLE: u8 = 0;
-pub const CHECKED_STATE_UNCHECKED: u8 = 1;
-pub const CHECKED_STATE_CHECKED: u8 = 2;
-pub const CHECKED_STATE_MIXED: u8 = 3;
+pub(crate) const CHECKED_STATE_NOT_APPLICABLE: u8 = 0;
+pub(crate) const CHECKED_STATE_UNCHECKED: u8 = 1;
+pub(crate) const CHECKED_STATE_CHECKED: u8 = 2;
+pub(crate) const CHECKED_STATE_MIXED: u8 = 3;
 
-pub const EXPANDED_STATE_NOT_APPLICABLE: u8 = 0;
-pub const EXPANDED_STATE_COLLAPSED: u8 = 1;
-pub const EXPANDED_STATE_EXPANDED: u8 = 2;
+pub(crate) const EXPANDED_STATE_NOT_APPLICABLE: u8 = 0;
+pub(crate) const EXPANDED_STATE_COLLAPSED: u8 = 1;
+pub(crate) const EXPANDED_STATE_EXPANDED: u8 = 2;
 
-pub const PRESSED_STATE_NOT_APPLICABLE: u8 = 0;
-pub const PRESSED_STATE_NOT_PRESSED: u8 = 1;
-pub const PRESSED_STATE_PRESSED: u8 = 2;
-pub const PRESSED_STATE_MIXED: u8 = 3;
+pub(crate) const PRESSED_STATE_NOT_APPLICABLE: u8 = 0;
+pub(crate) const PRESSED_STATE_NOT_PRESSED: u8 = 1;
+pub(crate) const PRESSED_STATE_PRESSED: u8 = 2;
+pub(crate) const PRESSED_STATE_MIXED: u8 = 3;
 
 /// What some elements' nodes hold beyond the fields every node has, see WebView::AccessibilityNodeDetails.
 #[derive(Clone, PartialEq)]
@@ -286,205 +284,113 @@ impl NodeData {
     }
 }
 
-/// The details of a node, as C++ takes them over. The strings are raw words of strings that are lent for the call.
-#[repr(C)]
-pub struct AccessibilityDetailsFields<'a> {
-    pub description: usize,
-    pub value: usize,
-    pub url: usize,
-    pub language: usize,
-    pub live: ak::Span<'a, u8>,
-    pub keybinding: usize,
-    pub table_summary: usize,
-    pub column_span: i32,
-    pub row_span: i32,
-    pub cell_column_index: i32,
-    pub table_row_index: i32,
-    pub table_row_count: i32,
-    pub table_column_count: i32,
-    pub table_caption_id: i64,
-    pub column_header_ids: ak::Span<'a, i64>,
-    pub row_header_ids: ak::Span<'a, i64>,
-    pub value_numeric: Option<&'a f64>,
-    pub value_minimum: Option<&'a f64>,
-    pub value_maximum: Option<&'a f64>,
-    pub value_step: Option<&'a f64>,
+fn utf8(string: &Utf16String) -> Utf8String {
+    string.into()
 }
 
-/// The text formatting of a text leaf, as C++ takes it over, see AccessibilityDetailsFields.
-#[repr(C)]
-pub struct AccessibilityTextStyleFields<'a> {
-    pub font_family: usize,
-    pub font_size: usize,
-    pub font_weight: usize,
-    pub font_style: ak::Span<'a, u8>,
-    pub color: usize,
-    pub background_color: usize,
-    pub text_decoration: usize,
-}
+// NB: These lay a node out as AccessibilityNodeData.cpp and AccessibilityNodeData.ipc of LibWebCommon have it decoded.
 
-/// The index of the text style of a node that has none.
-pub const ACCESSIBILITY_TEXT_STYLE_NONE: u32 = u32::MAX;
-
-/// The data of a node, as C++ takes it over, see AccessibilityDetailsFields.
-#[repr(C)]
-pub struct AccessibilityNodeFields<'a> {
-    pub id: i64,
-    pub parent_id: i64,
-    pub child_ids: ak::Span<'a, i64>,
-    pub role: ak::Span<'a, u8>,
-    pub name: usize,
-    pub display: usize,
-    pub bounds: AccessibilityRect,
-    pub heading_level: i32,
-    pub hierarchical_level: i32,
-    pub caret_offset: i32,
-    pub selection_start: i32,
-    pub selection_end: i32,
-    pub checked_state: u8,
-    pub expanded_state: u8,
-    pub pressed_state: u8,
-    pub is_focused: bool,
-    pub is_disabled: bool,
-    pub has_click_listener: bool,
-    pub is_selected: bool,
-    pub is_editable: bool,
-    pub is_multi_line: bool,
-    pub is_password: bool,
-    pub is_read_only: bool,
-    pub is_required: bool,
-    pub is_invalid: bool,
-    pub is_multi_selectable: bool,
-    pub has_text_control_selection: bool,
-    pub text_control_start_utf16: u32,
-    pub text_control_end_utf16: u32,
-    pub text_control_origin_x: i32,
-    pub text_control_origin_y: i32,
-    pub details: Option<&'a AccessibilityDetailsFields<'a>>,
-    /// The index of the node's text style among those of the nodes handed over, or ACCESSIBILITY_TEXT_STYLE_NONE.
-    pub text_style_index: u32,
-    /// The text style, for the first node handed over that has it.
-    pub new_text_style: Option<&'a AccessibilityTextStyleFields<'a>>,
-    /// See WebView::AccessibilityTextGeometry.
-    pub text_geometry: ak::Span<'a, i32>,
-    pub text_geometry_line_end_x: ak::Span<'a, i32>,
-}
-
-/// The C++ list that nodes are handed over to.
-///
-/// Only a ScriptHook can run script, or update style or layout.
-pub(crate) struct NodeDataList {
-    list: *mut c_void,
-    append: unsafe extern "C" fn(list: *mut c_void, node: &AccessibilityNodeFields<'_>),
-    /// The text styles handed over, which are kept alive so that no other takes the place of one.
-    text_styles: Vec<Rc<TextStyle>>,
-    text_style_indices: HashMap<*const TextStyle, u32>,
-}
-
-impl NodeDataList {
-    /// # Safety
-    ///
-    /// `append` must be callable with `list` for as long as this lives.
-    pub(crate) unsafe fn new(
-        list: *mut c_void,
-        append: unsafe extern "C" fn(list: *mut c_void, node: &AccessibilityNodeFields<'_>),
-    ) -> Self {
-        Self {
-            list,
-            append,
-            text_styles: Vec::new(),
-            text_style_indices: HashMap::new(),
-        }
+fn encode_details(
+    details: &NodeDetails,
+    selection: Option<TextControlSelection>,
+    encoder: &mut Encoder,
+) -> Result<(), EncodeError> {
+    encoder.encode(&utf8(&details.description))?;
+    encoder.encode(&utf8(&details.value))?;
+    encoder.encode(&selection.is_some())?;
+    if let Some(selection) = selection {
+        encoder.encode(&selection.start_utf16)?;
+        encoder.encode(&selection.end_utf16)?;
     }
+    let origin = selection.map_or((0, 0), |selection| selection.origin);
+    encoder.encode(&origin.0)?;
+    encoder.encode(&origin.1)?;
+    encoder.encode(&utf8(&details.url))?;
+    encoder.encode(&utf8(&details.language))?;
+    encoder.encode(details.live.unwrap_or_default())?;
+    encoder.encode(&utf8(&details.keybinding))?;
+    encoder.encode(&details.column_span)?;
+    encoder.encode(&details.row_span)?;
+    encoder.encode(&details.cell_column_index)?;
+    encoder.encode(&details.table_row_index)?;
+    encoder.encode(&details.table_row_count)?;
+    encoder.encode(&details.table_column_count)?;
+    encoder.encode(&details.table_caption_id)?;
+    encoder.encode(&utf8(&details.table_summary))?;
+    encoder.encode(&details.column_header_ids)?;
+    encoder.encode(&details.row_header_ids)?;
+    encoder.encode(&details.value_numeric)?;
+    encoder.encode(&details.value_minimum)?;
+    encoder.encode(&details.value_maximum)?;
+    encoder.encode(&details.value_step)
+}
 
-    pub(crate) fn append(&mut self, node: &NodeData) {
-        let kept = &node.kept;
-        let details = kept.details.as_deref().map(|details| AccessibilityDetailsFields {
-            description: details.description.raw_identity(),
-            value: details.value.raw_identity(),
-            url: details.url.raw_identity(),
-            language: details.language.raw_identity(),
-            live: ak::Span::new(details.live.unwrap_or_default().as_bytes()),
-            keybinding: details.keybinding.raw_identity(),
-            table_summary: details.table_summary.raw_identity(),
-            column_span: details.column_span,
-            row_span: details.row_span,
-            cell_column_index: details.cell_column_index,
-            table_row_index: details.table_row_index,
-            table_row_count: details.table_row_count,
-            table_column_count: details.table_column_count,
-            table_caption_id: details.table_caption_id,
-            column_header_ids: ak::Span::new(&details.column_header_ids),
-            row_header_ids: ak::Span::new(&details.row_header_ids),
-            value_numeric: details.value_numeric.as_ref(),
-            value_minimum: details.value_minimum.as_ref(),
-            value_maximum: details.value_maximum.as_ref(),
-            value_step: details.value_step.as_ref(),
-        });
-        let mut text_style_index = ACCESSIBILITY_TEXT_STYLE_NONE;
-        let mut new_text_style = None;
-        if let Some(style) = &kept.text_style {
-            let next_index = self.text_styles.len() as u32;
-            text_style_index = *self.text_style_indices.entry(Rc::as_ptr(style)).or_insert(next_index);
-            if text_style_index == next_index {
-                self.text_styles.push(style.clone());
-                new_text_style = Some(AccessibilityTextStyleFields {
-                    font_family: style.font_family.raw_identity(),
-                    font_size: style.font_size.raw_identity(),
-                    font_weight: style.font_weight.raw_identity(),
-                    font_style: ak::Span::new(style.font_style.as_bytes()),
-                    color: style.color.raw_identity(),
-                    background_color: style.background_color.raw_identity(),
-                    text_decoration: style.text_decoration.raw_identity(),
-                });
-            }
+impl Encode for TextStyle {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        encoder.encode(&utf8(&self.font_family))?;
+        encoder.encode(&utf8(&self.font_size))?;
+        encoder.encode(&utf8(&self.font_weight))?;
+        encoder.encode(self.font_style)?;
+        encoder.encode(&utf8(&self.color))?;
+        encoder.encode(&utf8(&self.background_color))?;
+        encoder.encode(&utf8(&self.text_decoration))
+    }
+}
+
+impl Encode for NodeData {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        let kept = &self.kept;
+        encoder.encode(&self.id)?;
+        encoder.encode(&self.parent_id)?;
+        encoder.encode(&self.child_ids)?;
+        encoder.encode(&Utf16View::Latin1(kept.role.unwrap_or_default().as_bytes()))?;
+        encoder.encode(&utf8(&kept.name))?;
+        encoder.encode(&Utf16View::from(kept.display.as_units()))?;
+        let bounds = self.bounds;
+        encoder.encode(&bounds.x)?;
+        encoder.encode(&bounds.y)?;
+        encoder.encode(&bounds.width)?;
+        encoder.encode(&bounds.height)?;
+        encoder.encode(&self.is_focused)?;
+        encoder.encode(&kept.is_disabled)?;
+        encoder.encode(&kept.has_click_listener)?;
+        encoder.encode(&kept.heading_level)?;
+        encoder.encode(&kept.hierarchical_level)?;
+        encoder.encode(&kept.is_selected)?;
+        encoder.encode(&kept.checked_state)?;
+        encoder.encode(&kept.expanded_state)?;
+        encoder.encode(&kept.is_editable)?;
+        encoder.encode(&kept.is_multi_line)?;
+        encoder.encode(&kept.is_password)?;
+        encoder.encode(&kept.is_read_only)?;
+        encoder.encode(&kept.is_required)?;
+        encoder.encode(&kept.is_invalid)?;
+        encoder.encode(&kept.is_multi_selectable)?;
+        encoder.encode(&kept.pressed_state)?;
+        encoder.encode(&self.caret_offset)?;
+        encoder.encode(&self.selection_start)?;
+        encoder.encode(&self.selection_end)?;
+
+        let selection = self.text_control_selection;
+        let has_details = kept.details.is_some() || selection.is_some();
+        encoder.encode(&has_details)?;
+        if has_details {
+            encode_details(
+                kept.details.as_deref().unwrap_or(&NodeDetails::default()),
+                selection,
+                encoder,
+            )?;
         }
-        let (geometry, line_end_x): (&[i32], &[i32]) = node
-            .text_geometry
-            .as_deref()
-            .map_or((&[], &[]), |geometry| (&geometry.data, &geometry.line_end_x));
-        let selection = node.text_control_selection;
-        let origin = selection.map_or((0, 0), |selection| selection.origin);
-        let fields = AccessibilityNodeFields {
-            id: node.id,
-            parent_id: node.parent_id,
-            child_ids: ak::Span::new(&node.child_ids),
-            role: ak::Span::new(kept.role.unwrap_or_default().as_bytes()),
-            name: kept.name.raw_identity(),
-            display: kept.display.raw_identity(),
-            bounds: node.bounds,
-            heading_level: kept.heading_level,
-            hierarchical_level: kept.hierarchical_level,
-            caret_offset: node.caret_offset,
-            selection_start: node.selection_start,
-            selection_end: node.selection_end,
-            checked_state: kept.checked_state,
-            expanded_state: kept.expanded_state,
-            pressed_state: kept.pressed_state,
-            is_focused: node.is_focused,
-            is_disabled: kept.is_disabled,
-            has_click_listener: kept.has_click_listener,
-            is_selected: kept.is_selected,
-            is_editable: kept.is_editable,
-            is_multi_line: kept.is_multi_line,
-            is_password: kept.is_password,
-            is_read_only: kept.is_read_only,
-            is_required: kept.is_required,
-            is_invalid: kept.is_invalid,
-            is_multi_selectable: kept.is_multi_selectable,
-            has_text_control_selection: selection.is_some(),
-            text_control_start_utf16: selection.map_or(0, |selection| selection.start_utf16),
-            text_control_end_utf16: selection.map_or(0, |selection| selection.end_utf16),
-            text_control_origin_x: origin.0,
-            text_control_origin_y: origin.1,
-            details: details.as_ref(),
-            text_style_index,
-            new_text_style: new_text_style.as_ref(),
-            text_geometry: ak::Span::new(geometry),
-            text_geometry_line_end_x: ak::Span::new(line_end_x),
-        };
-        // SAFETY: Guaranteed by the caller of new(), and the fields borrow from the node, which outlives the call.
-        unsafe { (self.append)(self.list, &fields) };
+        encoder.encode(&kept.text_style.is_some())?;
+        if let Some(style) = &kept.text_style {
+            encoder.encode(&**style)?;
+        }
+        encoder.encode(&self.text_geometry.is_some())?;
+        if let Some(geometry) = &self.text_geometry {
+            encoder.encode(&geometry.data)?;
+            encoder.encode(&geometry.line_end_x)?;
+        }
+        Ok(())
     }
 }
 

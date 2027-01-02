@@ -1408,9 +1408,17 @@ CSSPixelRect Page::request_select_dropdown(HTML::HTMLElement& target, Vector<HTM
     return device_to_css_rect(device_rect);
 }
 
-void Page::cancel_geolocation_position_request()
+void Page::did_close()
 {
-    web_page_cancel_geolocation_position_request(m_state);
+    web_page_did_close(m_state);
+}
+
+void Page::did_finish_loading(HTML::CrossProcessId navigable_id, HTML::CrossProcessId document_id)
+{
+    // The UI announces the load from the accessibility tree it holds, so send it the changes still waiting first: They
+    // arrive ahead of the load finishing.
+    web_page_publish_waiting_accessibility_changes(m_state);
+    client().page_did_finish_loading(navigable_id, document_id);
 }
 
 void Page::begin_screenshot(Compositing::ScreenshotRequestId request_id, Function<void(Compositor::ScreenshotResult)> on_frame)
@@ -1746,7 +1754,6 @@ void web_page_prepare_canvas_contexts_for_compositing(Page&);
 
 // Called by Bindings/Rust/src/page/page_client.rs.
 u64 web_page_client_id(PageClient const&);
-void web_page_client_did_perform_accessibility_action(PageClient&);
 void web_page_client_allocate_cross_process_id(PageClient&, HTML::CrossProcessId&);
 bool web_page_client_connection_to_browser(PageClient&, IPC::FfiConnection* connection);
 bool web_page_client_test_connection(PageClient&, IPC::FfiConnection* connection);
@@ -1836,11 +1843,6 @@ void web_page_window_size(Page const& page, Gfx::IntSize& size)
 void web_page_prepare_canvas_contexts_for_compositing(Page& page)
 {
     page.prepare_canvas_contexts_for_compositing();
-}
-
-void web_page_client_did_perform_accessibility_action(PageClient& page_client)
-{
-    page_client.page_did_perform_accessibility_action();
 }
 
 u64 web_page_client_id(PageClient const& page_client)
@@ -2065,6 +2067,12 @@ void web_page_take_held_viewport_size(Page& page)
         page.local_traversable()->take_held_viewport_size();
 }
 
+// Called by Bindings/Rust/src/page/accessibility.rs.
+void web_page_update_documents_with_mutation_listeners(Page& page)
+{
+    page.update_documents_with_mutation_listeners();
+}
+
 // Called by Bindings/Rust/src/page/translation.rs.
 void web_page_did_change_translator_of(DOM::Document& document)
 {
@@ -2078,10 +2086,14 @@ void Page::set_listen_for_dom_mutations(bool listen_for_dom_mutations)
     update_documents_with_mutation_listeners();
 }
 
-void Page::set_accessibility_interested(bool accessibility_interested)
+bool Page::accessibility_interested() const
 {
-    m_accessibility_interested = accessibility_interested;
-    update_documents_with_mutation_listeners();
+    return web_page_accessibility_is_interested(m_state);
+}
+
+void Page::stop_accessibility_updates()
+{
+    web_page_stop_accessibility_updates(m_state);
 }
 
 void Page::update_documents_with_mutation_listeners()

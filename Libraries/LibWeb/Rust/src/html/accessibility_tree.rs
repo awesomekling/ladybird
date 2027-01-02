@@ -15,6 +15,7 @@ use crate::css::serialize::display_to_string;
 use crate::css::style::PublishedBoxFacts;
 use crate::css::style::sheet_input::host_if_made;
 use crate::css::style_value::StyleValueData;
+use crate::dom::bindings::{OnMainThread, may_run_script_and_node};
 use crate::dom::cssom_view::{
     document_element, forced_read, layout_node, principal_box, viewport_mapping_of, viewport_scroll_offset,
 };
@@ -26,8 +27,8 @@ use crate::dom::element_core::{
     INPUT_TYPE_STATE_RADIO_BUTTON, INPUT_TYPE_STATE_RANGE, INPUT_TYPE_STATE_SEARCH, INPUT_TYPE_STATE_TELEPHONE,
     INPUT_TYPE_STATE_TEXT, INPUT_TYPE_STATE_URL,
 };
-use crate::dom::entry_node::EntryNode;
 use crate::dom::event_listeners::has_event_listener_of_type_in;
+use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_directory::unique_id;
 use crate::dom::node_ref::NodeRef;
@@ -37,10 +38,9 @@ use crate::dom::slots::{assign_slottables_if_needed, assigned_node, assigned_nod
 use crate::dom::strings::units_equal_ascii;
 use crate::html::accessibility_changes::{ChangeTracker, NodeChange};
 use crate::html::accessibility_data::{
-    AccessibilityNodeFields, AccessibilityRect, CHECKED_STATE_CHECKED, CHECKED_STATE_MIXED, CHECKED_STATE_UNCHECKED,
-    EXPANDED_STATE_COLLAPSED, EXPANDED_STATE_EXPANDED, KeptNodeData, NodeData, NodeDataList, PRESSED_STATE_MIXED,
-    PRESSED_STATE_NOT_PRESSED, PRESSED_STATE_PRESSED, PackedTextGeometry, TextControlSelection, TextGeometry,
-    TextStyle,
+    AccessibilityRect, CHECKED_STATE_CHECKED, CHECKED_STATE_MIXED, CHECKED_STATE_UNCHECKED, EXPANDED_STATE_COLLAPSED,
+    EXPANDED_STATE_EXPANDED, KeptNodeData, NodeData, PRESSED_STATE_MIXED, PRESSED_STATE_NOT_PRESSED,
+    PRESSED_STATE_PRESSED, PackedTextGeometry, TextControlSelection, TextGeometry, TextStyle,
 };
 use crate::html::accessible_name::{
     TextSources, accessible_description, accessible_name, accessible_name_with_sources,
@@ -71,8 +71,8 @@ use crate::selection::core::get_selection;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use ak::Utf16StringUnits;
-use core::ffi::c_void;
 use core::ops::ControlFlow;
+use libipc_rust::wire::{EncodeError, Encoder};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -2344,34 +2344,44 @@ pub(crate) fn build_tree_change(
     }
 }
 
-/// Has `append` add each node of the accessibility tree of `document` whose data changed since the last call to `list`,
-/// in tree order, and then `append_removed_ids` the IDs of the nodes that are gone. Answers whether the change is the
-/// whole tree, as for the first call, and where `whole_tree` asks for it.
-///
-/// # Safety
-///
-/// The document must be live, with its layout up to date, `append` and `append_removed_ids` callable with `list`, and
-/// the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_accessibility_tree_build_change(
-    document: EntryNode<'_>,
+/// What the platform accessibility bridges are sent of a change to the accessibility tree of a document.
+pub enum EncodedTreeChange {
+    WholeTree(Vec<u8>),
+    /// The nodes whose data changed, and the IDs of the nodes that are gone.
+    Delta(Vec<u8>),
+}
+
+/// What changed in the accessibility tree of `document`, whose layout is up to date, since the last call, if anything
+/// did: the whole tree for the first call, and where `whole_tree` asks for it.
+pub fn take_tree_change(
+    cx: impl OnMainThread,
+    document: &NodeCell,
     whole_tree: bool,
-    list: *mut c_void,
-    append: unsafe extern "C" fn(list: *mut c_void, node: &AccessibilityNodeFields<'_>),
-    append_removed_ids: unsafe extern "C" fn(list: *mut c_void, ids: ak::Span<'_, i64>),
-) -> bool {
-    let (mut main_thread, document) = document.enter_to_run_script();
-    // SAFETY: Guaranteed by the caller.
-    let mut nodes = unsafe { NodeDataList::new(list, append) };
+) -> Result<Option<EncodedTreeChange>, EncodeError> {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
     let tracker = &document.document_core().accessibility().ensure().change_tracker;
+    let mut nodes = Vec::new();
     let change = build_tree_change(
         &mut main_thread,
         document,
         &mut tracker.borrow_mut(),
         whole_tree,
-        &mut |data| nodes.append(&data),
+        &mut |data| nodes.push(data),
     );
-    // SAFETY: Guaranteed by the caller.
-    unsafe { append_removed_ids(list, ak::Span::new(&change.removed_ids)) };
-    change.is_whole_tree
+    let mut encoder = Encoder::new();
+    encoder.encode(&nodes)?;
+    if change.is_whole_tree {
+        return Ok(Some(EncodedTreeChange::WholeTree(encoder.finish().0)));
+    }
+    if nodes.is_empty() && change.removed_ids.is_empty() {
+        return Ok(None);
+    }
+    encoder.encode(&change.removed_ids)?;
+    Ok(Some(EncodedTreeChange::Delta(encoder.finish().0)))
+}
+
+/// Brings the layout of `document` up to date for a build of its accessibility tree.
+pub fn update_layout_for_tree(cx: impl OnMainThread, document: &NodeCell) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
+    update_layout(&mut main_thread, document, UpdateLayoutReason::InspectAccessibilityTree);
 }

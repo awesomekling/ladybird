@@ -29,8 +29,8 @@ use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
 use super::{
-    console, debugger, dictionary_lookup, fullscreen, geolocation, inspector, media_context_menu, text_services,
-    translation,
+    accessibility, console, debugger, dictionary_lookup, fullscreen, geolocation, inspector, media_context_menu,
+    text_services, translation,
 };
 use crate::bindings::interface::{with_temporary_execution_context, with_temporary_execution_context_and_callbacks};
 use crate::bindings::world::on_main_thread;
@@ -635,6 +635,14 @@ impl web_content_server::Stub for PageStateRef {
         Ok(())
     }
 
+    /// NB: Only an assistive technology asks for the tree (the UIs ask on its behalf once one uses the platform
+    ///     accessibility API), so from here on, focus changes and DOM changes reach it as well.
+    fn request_accessibility_tree(&mut self, _: RequestAccessibilityTree) -> Handled {
+        accessibility::start_updates(*self);
+        accessibility::publish(*self, true);
+        Ok(())
+    }
+
     fn perform_accessibility_press(
         &mut self,
         message: PerformAccessibilityPress,
@@ -651,7 +659,7 @@ impl web_content_server::Stub for PageStateRef {
                 document_id: document.cross_process_id(),
             });
             fire_a_click_event(element.cell());
-            self.client.did_perform_accessibility_action();
+            self.accessibility.did_perform_action();
         }
         Ok(())
     }
@@ -661,7 +669,7 @@ impl web_content_server::Stub for PageStateRef {
         if let Some(node) = self.node_with_id(message.node_id) {
             let cx = on_main_thread(Vm::of_this_thread());
             if dom_bindings::perform_accessibility_action(cx, node.cell(), &action, &message.value) {
-                self.client.did_perform_accessibility_action();
+                self.accessibility.did_perform_action();
             }
         }
         Ok(())

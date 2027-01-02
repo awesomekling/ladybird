@@ -378,7 +378,8 @@ public:
     // Has the client show the items below the element, in the drop-down box that already shows if the ID is 0.
     CSSPixelRect request_select_dropdown(HTML::HTMLElement& target, Vector<HTML::SelectItem> items, CSSPixelRect target_rect, CSSPixels item_font_size, u64 request_id);
 
-    void cancel_geolocation_position_request();
+    void did_close();
+    void did_finish_loading(HTML::CrossProcessId navigable_id, HTML::CrossProcessId document_id);
 
     // Has Rust handle a message of WebContentServer about this page.
     void handle_message_from_browser(IPC::FfiRawMessage);
@@ -474,10 +475,9 @@ public:
     bool listen_for_dom_mutations() const { return m_listen_for_dom_mutations; }
     void set_listen_for_dom_mutations(bool);
 
-    // True once an assistive technology has asked for the accessibility tree. Gates whether focus changes and DOM
-    // changes reach the UI, so that only assistive-technology users pay for the focus reports and whole-tree rebuilds.
-    bool accessibility_interested() const { return m_accessibility_interested; }
-    void set_accessibility_interested(bool);
+    // Whether an assistive technology has asked for the accessibility tree, see Bindings/Rust/src/page/accessibility.rs.
+    bool accessibility_interested() const;
+    void stop_accessibility_updates();
 
     // Tells the page's documents whether something but their observers hears of their mutations, see
     // DOCUMENT_HAS_MUTATION_LISTENER.
@@ -615,7 +615,6 @@ private:
     bool m_pdf_viewer_supported { true };
 
     bool m_listen_for_dom_mutations { false };
-    bool m_accessibility_interested { false };
     Optional<CSS::PreferredColorScheme> m_preferred_color_scheme_override_for_testing;
     bool m_force_dark_for_local_roots { false };
 
@@ -729,9 +728,6 @@ public:
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) { }
     virtual void page_did_finish_loading(HTML::CrossProcessId, HTML::CrossProcessId) { }
     virtual void page_did_request_hyperlink_download(HTML::SerializedEnvironmentSettingsObject const&, URL::URL const&, Optional<ByteString> const&, ReferrerPolicy::ReferrerPolicy) { }
-    // The node an assistive technology should treat as focused: the focused element, or the document element once
-    // nothing in the document is focused.
-    virtual void page_did_change_accessibility_focus(Web::UniqueNodeID) { }
     virtual void page_did_request_context_menu([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, CSSPixelPoint, ContextMenuForInputEventsTarget, [[maybe_unused]] Optional<Utf16String> misspelled_word, [[maybe_unused]] GC::Ptr<DOM::Range> selected_text_range, String) { }
     virtual void page_did_request_link_context_menu([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, CSSPixelPoint, HTML::PreparedNavigationDescriptor, [[maybe_unused]] String link_text, [[maybe_unused]] unsigned modifiers, [[maybe_unused]] Utf16String selected_text, [[maybe_unused]] GC::Ptr<DOM::Range> selected_text_range, [[maybe_unused]] Optional<ByteString> download_filename, String) { }
     virtual void page_did_request_image_context_menu([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, CSSPixelPoint, HTML::PreparedNavigationDescriptor, [[maybe_unused]] String link_text, [[maybe_unused]] unsigned modifiers, [[maybe_unused]] bool image_can_be_copied, [[maybe_unused]] Optional<HTML::PreparedNavigationDescriptor> link_navigation, [[maybe_unused]] Optional<ByteString> link_download_filename, [[maybe_unused]] Optional<String> image_mime_type, [[maybe_unused]] HTML::ResourceRequestSettings const&, String) { }
@@ -892,8 +888,6 @@ public:
 
     virtual void page_did_mutate_dom([[maybe_unused]] DOM::Node const& target, [[maybe_unused]] WebView::Mutation::Type) { }
     virtual void flush_pending_dom_mutations() { }
-    virtual void page_did_change_accessibility_tree() { }
-    virtual void page_did_perform_accessibility_action() { }
 
     virtual void page_did_cancel_screenshot(Compositing::ScreenshotRequestId) { }
 

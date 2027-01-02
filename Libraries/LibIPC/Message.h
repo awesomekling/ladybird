@@ -49,9 +49,6 @@ public:
 
     MessageBuffer();
 
-    // A buffer for shared memory, which can hold more than the payload of a message.
-    static MessageBuffer for_shared_memory();
-
     MessageBuffer(MessageDataType data, Vector<Attachment> attachments)
         : m_data(move(data))
         , m_attachments(move(attachments))
@@ -94,7 +91,6 @@ public:
 private:
     MessageDataType m_data;
     Vector<Attachment> m_attachments;
-    size_t m_maximum_data_size { MAX_MESSAGE_PAYLOAD_SIZE };
     bool m_is_too_big_to_send { false };
 };
 

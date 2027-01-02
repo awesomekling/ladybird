@@ -15,6 +15,7 @@ use libcore_rust::anonymous_buffer::SharedMemoryMapping;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Trace, Vm};
 use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
+use super::accessibility::AccessibilityUpdates;
 use super::console::Console;
 use super::find_in_page::FindInPage;
 use super::fullscreen::Fullscreen;
@@ -57,6 +58,7 @@ unsafe extern "C" {
 #[derive(Trace)]
 pub(crate) struct PageState {
     pub(super) page: CppCell,
+    pub(super) accessibility: AccessibilityUpdates,
     pub(crate) active_media_session: ActiveMediaSession,
     pub(crate) client: CppPageClient,
     #[gc(untraced)]
@@ -188,6 +190,7 @@ pub extern "C" fn web_page_state_create(
 ) -> NonNull<c_void> {
     let state = PAGE_STATE_CLASS.allocate(page.vm(), |_| PageState {
         page: CppCell::from_lent(page),
+        accessibility: AccessibilityUpdates::default(),
         active_media_session: ActiveMediaSession::default(),
         client: CppPageClient::from_lent(client),
         console: Console::default(),
@@ -221,4 +224,10 @@ pub extern "C" fn web_page_did_lose_devtools_client(page: PageStateRef) {
             console.forget_logged_objects();
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_page_did_close(page: PageStateRef) {
+    page.accessibility.stop();
+    page.cancel_active_geolocation_request();
 }

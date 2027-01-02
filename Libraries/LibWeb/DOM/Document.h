@@ -433,17 +433,6 @@ public:
 
     bool is_allowed_to_use_feature(PolicyControlledFeature) const;
 
-    // A change to the accessibility tree of a document since it was last asked for one.
-    struct AccessibilityTreeChange {
-        bool is_whole_tree { false };
-        // In tree order.
-        Vector<WebView::AccessibilityNodeData> nodes;
-        Vector<i64> removed_ids;
-    };
-    // Builds the tree and hands over what changed in it since the last call: every node whose data changed, and the IDs
-    // of the nodes that are gone. Hands over the whole tree when asked to, and for the first call.
-    AccessibilityTreeChange build_accessibility_tree_change(bool whole_tree);
-
     void make_active();
 
     // https://html.spec.whatwg.org/multipage/interaction.html#set-the-initial-visibility-state

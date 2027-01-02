@@ -89,7 +89,6 @@
 #include <LibWebCommon/Page/Screenshot.h>
 #include <LibWebCommon/WebDriver/Error.h>
 #include <LibWebCommon/WebExtensions/MatchPatternSet.h>
-#include <LibWebCommon/WebView/AccessibilityNodeData.h>
 #include <WebContent/ConnectionFromClient.h>
 #include <WebContent/PageClient.h>
 #include <WebContent/PageHost.h>
@@ -1452,18 +1451,6 @@ ByteBuffer ConnectionFromClient::inspect_indexed_db(u64 client_id, ReadonlyBytes
 void ConnectionFromClient::indexed_db_events(u64 client_id, ByteBuffer events)
 {
     Web::IndexedDB::indexed_db_did_receive_events(client_id, events);
-}
-
-void ConnectionFromClient::request_accessibility_tree(Web::PageId page_id)
-{
-    // Only an assistive technology asks for the tree (the UIs ask on its behalf once one uses the platform
-    // accessibility API), so from here on, focus changes and DOM changes reach it as well: see
-    // report_accessibility_focus() in Rust and the mutation_side_effects hook of LibWeb/DOM/Node.cpp. Users without an
-    // assistive technology never reach this path, so they pay for neither.
-    if (auto page = this->page(page_id); page.has_value()) {
-        page->page().set_accessibility_interested(true);
-        page->publish_accessibility_tree(true);
-    }
 }
 
 void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply)

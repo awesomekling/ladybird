@@ -276,12 +276,6 @@ public:
         }
     }
 
-    static void accessibility_tree_changed(Node* node)
-    {
-        if (auto& page = node->document().page(); page.accessibility_interested())
-            page.client().page_did_change_accessibility_tree();
-    }
-
     static WebView::Mutation::Type mutation_for_devtools(Node& target, RustFFI::MutationRecordFacts const& facts, ReadonlySpan<GC::Ref<Node>> added_nodes, ReadonlySpan<GC::Ref<Node>> removed_nodes)
     {
         switch (facts.record_type) {
@@ -309,11 +303,6 @@ public:
     // https://dom.spec.whatwg.org/#queue-a-mutation-record
     static void mutation_side_effects(Node* target, RustFFI::MutationRecordFacts const* facts, ReadonlySpan<GC::Ref<Node>> added_nodes, ReadonlySpan<GC::Ref<Node>> removed_nodes)
     {
-        // AD-HOC: A DOM mutation can change the accessibility tree, so ask the client to schedule a rebuild whenever an
-        //         assistive technology is consuming it. This is independent of DevTools' mutation listener and of
-        //         whether any MutationObserver is registered.
-        accessibility_tree_changed(target);
-
         // AD-HOC: Notify the UI if it is interested in DOM mutations (i.e. for DevTools).
         if (auto& page = target->document().page(); page.listen_for_dom_mutations())
             page.client().page_did_mutate_dom(*target, mutation_for_devtools(*target, *facts, added_nodes, removed_nodes));
@@ -494,7 +483,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .theme_color_changed = RustDOMHooks::theme_color_changed,
         .set_referrer_policy = RustDOMHooks::set_referrer_policy,
         .enforce_meta_content_security_policy = RustDOMHooks::enforce_meta_content_security_policy,
-        .accessibility_tree_changed = RustDOMHooks::accessibility_tree_changed,
         .format_date_time_parts = HTML::format_date_time_parts,
         .did_focus_web_authentication_field = [](Node* document) { document->document().page().client().page_did_focus_web_authentication_field(document->document().id()); },
         .show_validation_message = RustDOMHooks::show_validation_message,

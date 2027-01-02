@@ -9,7 +9,6 @@
 #include <LibIPC/Decoder.h>
 #include <LibIPC/Encoder.h>
 #include <LibIPC/File.h>
-#include <LibIPC/Message.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
 
 namespace WebView {
@@ -74,20 +73,6 @@ Gfx::IntPoint AccessibilityTextGeometry::character_offset(size_t index) const
 }
 
 template<typename T>
-static ErrorOr<Core::AnonymousBuffer> encode_into_shared_memory(T const& value)
-{
-    auto message = IPC::MessageBuffer::for_shared_memory();
-    IPC::Encoder encoder { message };
-    TRY(encoder.encode(value));
-    if (message.is_too_big_to_send())
-        return Error::from_string_literal("Accessibility data is too big to encode");
-    auto const& bytes = message.data();
-    auto buffer = TRY(Core::AnonymousBuffer::create_with_size(bytes.size()));
-    __builtin_memcpy(buffer.data<u8>(), bytes.data(), bytes.size());
-    return buffer;
-}
-
-template<typename T>
 static ErrorOr<T> decode_from_shared_memory(Core::AnonymousBuffer const& buffer)
 {
     if (!buffer.is_valid())
@@ -99,19 +84,9 @@ static ErrorOr<T> decode_from_shared_memory(Core::AnonymousBuffer const& buffer)
     return decoder.decode<T>();
 }
 
-ErrorOr<EncodedAccessibilityTree> EncodedAccessibilityTree::encode(Vector<AccessibilityNodeData> const& nodes)
-{
-    return EncodedAccessibilityTree { TRY(encode_into_shared_memory(nodes)) };
-}
-
 ErrorOr<Vector<AccessibilityNodeData>> EncodedAccessibilityTree::decode() const
 {
     return decode_from_shared_memory<Vector<AccessibilityNodeData>>(buffer);
-}
-
-ErrorOr<EncodedAccessibilityTreeDelta> EncodedAccessibilityTreeDelta::encode(AccessibilityTreeDelta const& delta)
-{
-    return EncodedAccessibilityTreeDelta { TRY(encode_into_shared_memory(delta)) };
 }
 
 ErrorOr<AccessibilityTreeDelta> EncodedAccessibilityTreeDelta::decode() const
@@ -122,57 +97,12 @@ ErrorOr<AccessibilityTreeDelta> EncodedAccessibilityTreeDelta::decode() const
 }
 
 template<typename T>
-static ErrorOr<void> encode_shared(IPC::Encoder& encoder, WebView::AccessibilityShared<T> const& shared)
-{
-    TRY(encoder.encode(!shared.is_default()));
-    if (!shared.is_default())
-        TRY(encoder.encode(*shared));
-    return {};
-}
-
-template<typename T>
 static ErrorOr<WebView::AccessibilityShared<T>> decode_shared(IPC::Decoder& decoder)
 {
     WebView::AccessibilityShared<T> shared;
     if (TRY(decoder.decode<bool>()))
         shared.set(TRY(decoder.decode<T>()));
     return shared;
-}
-
-template<>
-ErrorOr<void> IPC::encode(Encoder& encoder, WebView::AccessibilityNodeData const& node)
-{
-    TRY(encoder.encode(node.id));
-    TRY(encoder.encode(node.parent_id));
-    TRY(encoder.encode(node.child_ids));
-    TRY(encoder.encode(node.role));
-    TRY(encoder.encode(node.name));
-    TRY(encoder.encode(node.display));
-    TRY(encoder.encode(node.bounds));
-    TRY(encoder.encode(node.is_focused));
-    TRY(encoder.encode(node.is_disabled));
-    TRY(encoder.encode(node.has_click_listener));
-    TRY(encoder.encode(node.heading_level));
-    TRY(encoder.encode(node.hierarchical_level));
-    TRY(encoder.encode(node.is_selected));
-    TRY(encoder.encode(node.checked_state));
-    TRY(encoder.encode(node.expanded_state));
-    TRY(encoder.encode(node.is_editable));
-    TRY(encoder.encode(node.is_multi_line));
-    TRY(encoder.encode(node.is_password));
-    TRY(encoder.encode(node.is_read_only));
-    TRY(encoder.encode(node.is_required));
-    TRY(encoder.encode(node.is_invalid));
-    TRY(encoder.encode(node.is_multi_selectable));
-    TRY(encoder.encode(node.pressed_state));
-    TRY(encoder.encode(node.is_visited));
-    TRY(encoder.encode(node.caret_offset));
-    TRY(encoder.encode(node.selection_start));
-    TRY(encoder.encode(node.selection_end));
-    TRY(encode_shared(encoder, node.details));
-    TRY(encode_shared(encoder, node.text_style));
-    TRY(encode_shared(encoder, node.text_geometry));
-    return {};
 }
 
 template<>
@@ -202,7 +132,6 @@ ErrorOr<WebView::AccessibilityNodeData> IPC::decode(Decoder& decoder)
     node.is_invalid = TRY(decoder.decode<bool>());
     node.is_multi_selectable = TRY(decoder.decode<bool>());
     node.pressed_state = TRY(decoder.decode<WebView::AccessibilityNodeData::PressedState>());
-    node.is_visited = TRY(decoder.decode<bool>());
     node.caret_offset = TRY(decoder.decode<i32>());
     node.selection_start = TRY(decoder.decode<i32>());
     node.selection_end = TRY(decoder.decode<i32>());
@@ -210,4 +139,12 @@ ErrorOr<WebView::AccessibilityNodeData> IPC::decode(Decoder& decoder)
     node.text_style = TRY(decode_shared<WebView::AccessibilityTextStyle>(decoder));
     node.text_geometry = TRY(decode_shared<WebView::AccessibilityTextGeometry>(decoder));
     return node;
+}
+
+template<>
+ErrorOr<WebView::AccessibilityTreeDelta> IPC::decode(Decoder& decoder)
+{
+    auto changed_nodes = TRY(decoder.decode<Vector<WebView::AccessibilityNodeData>>());
+    auto removed_ids = TRY(decoder.decode<Vector<i64>>());
+    return WebView::AccessibilityTreeDelta { move(changed_nodes), move(removed_ids) };
 }

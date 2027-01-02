@@ -121,6 +121,7 @@ use crate::media_capture::track_audio::AudioFrames;
 use crate::media_session::active_media_session::{self, FfiMediaSessionState};
 use crate::media_session::media_session::{MediaSessionAction, MediaSessionActionDetails};
 use crate::notifications_api::notification::Notification;
+use crate::page::accessibility;
 use crate::page::dictionary_lookup::text_to_look_up;
 use crate::page::editing_commands;
 use crate::page::find_in_page::{self, SearchDirection};
@@ -350,7 +351,6 @@ unsafe extern "C" {
     fn web_internals_simulate_drag_start(window: *mut c_void, x: f64, y: f64, mime_type: usize, contents: usize);
     fn web_internals_simulate_drag_move(window: *mut c_void, x: f64, y: f64);
     fn web_internals_simulate_drop(window: *mut c_void, x: f64, y: f64);
-    fn web_internals_set_accessibility_interested(window: *mut c_void);
     fn web_internals_set_listen_for_dom_mutations(window: *mut c_void);
     fn web_internals_delete_all_cookies(window: *mut c_void) -> *mut c_void;
     safe fn web_internals_set_http_memory_cache_enabled(enabled: bool) -> bool;
@@ -3053,9 +3053,9 @@ impl Internals {
         Ok(())
     }
 
+    /// Makes the page report changes to the accessibility tree as it does once an assistive technology has asked for it.
     pub(crate) fn set_accessibility_interested(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<()> {
-        // SAFETY: The window is live.
-        unsafe { web_internals_set_accessibility_interested(self.window.as_ptr()) };
+        accessibility::start_updates(PageState::of_document(&self.window.associated_document()));
         Ok(())
     }
 

@@ -38,6 +38,7 @@ use crate::dom::text_cursor::scroll_text_offset_into_view;
 use crate::editing::document_editing;
 use crate::editing::history;
 use crate::html::data_list_suggestions::{accepts_multiple_email_addresses, show_data_list_suggestions};
+use crate::html::document_accessibility;
 use crate::html::event_loop::task::{TaskSource, queue_an_element_task};
 use crate::html::focus::{RequestedFocusVisibility, ScrollIntoViewOnFocus, focus, focused_area};
 use crate::html::html_text_area_element;
@@ -478,7 +479,7 @@ pub(crate) fn selection_was_changed(
         show_data_list_suggestions(main_thread, text_control);
     }
 
-    hooks::accessibility_tree_changed(main_thread, text_control);
+    document_accessibility::tree_changed(text_control);
 
     let document = text_control.document();
     if document
