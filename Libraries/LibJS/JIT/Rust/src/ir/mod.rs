@@ -212,6 +212,9 @@ pub enum BranchCondition {
     Shape(ShapeCheck),
     /// The two `Repr::Int32` inputs compare like `Op::Int32Compare`.
     Int32(Comparison),
+    /// An integer typed array element compared with a constant. The same
+    /// inputs as LoadElementAt, including the view that keeps the storage alive.
+    TypedArrayCompare(TypedArrayElement, Comparison, i32),
     /// Is the bitwise AND of the two int32 inputs zero (or nonzero)?
     Int32Test { zero: bool },
     /// The two `Repr::Float64` inputs compare like `Op::Float64Compare`.
@@ -493,9 +496,7 @@ pub enum Comparison {
     StrictlyInequals,
     LooselyEquals,
     LooselyInequals,
-    /// The unsigned comparisons of the bits of int32 values, which only
-    /// `Op::Int32Compare` and `BranchCondition::Int32` make (see
-    /// `Comparison::unsigned()`).
+    /// Unsigned comparisons of the bits of int32 values (see `Comparison::unsigned()`).
     Below,
     BelowOrEqual,
     Above,

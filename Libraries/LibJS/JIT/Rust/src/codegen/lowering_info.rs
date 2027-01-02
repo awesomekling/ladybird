@@ -744,6 +744,7 @@ fn branch_lowering_info(condition: BranchCondition, plain: LoweringInfo) -> Lowe
         | BranchCondition::Double
         | BranchCondition::String
         | BranchCondition::HtmlDdaObject => plain,
+        BranchCondition::TypedArrayCompare(..) => plain.with_immediate(1).keeping_view_alive(),
         // NB: Comparisons take a constant right-hand side as an immediate.
         BranchCondition::Int32(_) | BranchCondition::Int32Test { .. } => plain.with_immediate(1),
         BranchCondition::TaggedEquals { .. } => plain.with_anywhere(1),

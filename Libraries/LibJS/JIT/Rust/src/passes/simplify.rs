@@ -311,7 +311,8 @@ fn constant_condition(graph: &Graph, condition: BranchCondition, input: NodeId, 
         //     resolved when the code runs.
         BranchCondition::Int32(_) => unreachable!("compared above"),
         BranchCondition::Truthy | BranchCondition::Bool => unreachable!("tested above"),
-        BranchCondition::Int32Test { .. }
+        BranchCondition::TypedArrayCompare(..)
+        | BranchCondition::Int32Test { .. }
         | BranchCondition::Float64(_)
         | BranchCondition::Builtin(_)
         | BranchCondition::Accessor { .. }

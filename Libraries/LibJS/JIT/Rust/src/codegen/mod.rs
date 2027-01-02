@@ -3455,6 +3455,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     InputValue::Constant(bits) => self.masm.branch32_imm(condition, input, bits as i32, target),
                 }
             }
+            BranchCondition::TypedArrayCompare(element, comparison, value) => {
+                let condition = when(speculation::int32_condition(comparison));
+                self.emit_typed_array_comparison(node, element, condition, value, target);
+            }
             BranchCondition::Int32Test { zero } => {
                 let condition = when(if zero { Condition::Zero } else { Condition::NonZero });
                 match self.input_value(node, 1) {

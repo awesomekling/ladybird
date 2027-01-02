@@ -634,6 +634,11 @@ impl Op<'_> {
                 }
             }
             Op::Jump { .. } | Op::Unreachable => OpInfo::control(I::NONE),
+            Op::Branch {
+                condition: condition @ BranchCondition::TypedArrayCompare(..),
+                ..
+            } => OpInfo::control(I::Exactly(condition.input_reprs()))
+                .with_properties(P::reading(Locations::BUFFER_BYTES)),
             Op::Branch { condition, .. } => OpInfo::control(I::Exactly(condition.input_reprs())),
             Op::Return => OpInfo::control(I::TAGGED),
             Op::BranchOnPc { .. } | Op::Int32Switch { .. } => OpInfo::control(I::INT32),
@@ -877,7 +882,10 @@ impl Op<'_> {
     pub fn accesses_view_storage(&self) -> bool {
         matches!(
             self,
-            Op::LoadElementAt {
+            Op::Branch {
+                condition: BranchCondition::TypedArrayCompare(..),
+                ..
+            } | Op::LoadElementAt {
                 kind: ElementsKind::TypedArray(_),
             } | Op::StoreElementAt {
                 kind: ElementsKind::TypedArray(_),
@@ -903,6 +911,7 @@ impl BranchCondition {
     pub fn input_reprs(self) -> &'static [Repr] {
         match self {
             BranchCondition::Bool => &[Repr::Bool],
+            BranchCondition::TypedArrayCompare(..) => &[Repr::Pointer, Repr::Int32, Repr::Pointer],
             BranchCondition::Truthy
             | BranchCondition::Nullish
             | BranchCondition::Undefined

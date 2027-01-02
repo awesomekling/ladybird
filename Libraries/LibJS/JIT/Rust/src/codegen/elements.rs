@@ -363,6 +363,25 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
+    pub(super) fn emit_typed_array_comparison(
+        &mut self,
+        node: NodeId,
+        element: TypedArrayElement,
+        condition: Condition,
+        value: i32,
+        target: Label,
+    ) {
+        let address = self.element_address(node, self.pinned.scratch, ElementsKind::TypedArray(element));
+        match element {
+            TypedArrayElement::Uint8 | TypedArrayElement::Uint8Clamped => {
+                self.masm.branch8_memory_imm(condition, &address, value as u8, target);
+            }
+            TypedArrayElement::Uint16 => self.masm.branch16_memory_imm(condition, &address, value as u16, target),
+            TypedArrayElement::Int32 => self.masm.branch32_memory_imm(condition, &address, value, target),
+            _ => unreachable!("only loads of unsigned bytes, words and int32s fuse with comparisons"),
+        }
+    }
+
     /// A `StoreElementAt` node.
     pub(super) fn emit_store_element_at(&mut self, node: NodeId, kind: ElementsKind) {
         let scratch = self.pinned.scratch;
