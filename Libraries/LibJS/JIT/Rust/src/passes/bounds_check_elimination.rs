@@ -8,7 +8,9 @@
 //! known to be within the count go away. Checks of both ends of a group
 //! whose size is a power of two, like the four components of a pixel that
 //! starts at `i * 4`, become one check of its start against the count
-//! rounded down to whole groups.
+//! rounded down to whole groups. Checks of a pair of adjacent indices
+//! in a typed array become one check of the first against the number
+//! of possible pairs.
 //!
 //! The ranges come from loop induction variables and from int32 arithmetic
 //! on them. An induction variable is a loop header phi that starts at a
@@ -579,6 +581,13 @@ fn offset_from(graph: &Graph, index: NodeId, base: NodeId) -> Option<u32> {
     u32::try_from(graph.int32_constant(node.inputs[1])?).ok()
 }
 
+/// How to adjust a count so that one check covers a group of elements.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GroupLimit {
+    Rounded(u32),
+    OneLess,
+}
+
 /// A group of elements whose start is checked, but whose end is not yet.
 struct Group {
     first_check: NodeId,
@@ -783,12 +792,13 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     let mut previous = None;
     let mut group: Option<Group> = None;
     let mut group_checks = ZoneVec::new_in(work);
-    // NB: The first checks of whole groups, and for every count the size
-    //     of the groups that it is rounded down to.
+    let mut pair_increments = ZoneVec::new_in(work);
+    // NB: Adjust each count at most one way and share it between the checks.
     let mut whole_groups = ZoneVec::new_in(work);
-    let mut group_sizes: ZoneMap<NodeId, u32> = ZoneMap::new_in(work);
+    let mut group_limits: ZoneMap<NodeId, GroupLimit> = ZoneMap::new_in(work);
     for (index, block) in graph.blocks.iter().enumerate() {
         let block_id = BlockId::from_index(index);
+        let mut previous_element = None;
         // NB: A group goes on from the previous block only if that always
         //     comes here, since a branch could skip the end of the group.
         if group.is_some() {
@@ -822,6 +832,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                 {
                     let count = check.inputs[1];
                     if let Some(size) = group_size(graph, input) {
+                        previous_element = None;
                         group = Some(Group {
                             first_check: *node,
                             start: input,
@@ -839,6 +850,7 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         && let Some(offset) = offset_from(graph, input, start)
                         && (1..size).contains(&offset)
                     {
+                        previous_element = None;
                         group_checks.push(*node);
                         // NB: The start is a multiple of the size, so adding an
                         //     offset below the size cannot wrap. The end of the
@@ -846,12 +858,30 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
                         //     start is below the count rounded down. A count is
                         //     only rounded down to one size.
                         if offset == size - 1 {
-                            if *group_sizes.entry(count).or_insert(size) == size {
-                                whole_groups.push((first_check, count, size));
+                            let limit = GroupLimit::Rounded(size);
+                            if *group_limits.entry(count).or_insert(limit) == limit {
+                                whole_groups.push((first_check, count, limit));
                                 passing.extend(group_checks.iter().copied());
                             }
                             group = None;
                         }
+                    } else if graph.node(count).op == Op::LoadTypedArrayLength
+                        && let Some((first, start, length, at)) = previous_element.take()
+                        && count == length
+                        && offset_from(graph, input, start) == Some(1)
+                        && *group_limits.entry(count).or_insert(GroupLimit::OneLess) == GroupLimit::OneLess
+                    {
+                        whole_groups.push((first, count, GroupLimit::OneLess));
+                        passing.push(*node);
+                        // A typed array count is at most 2^31. After the
+                        // stronger check, adding one to the index cannot
+                        // overflow. Only use this for an addition between
+                        // the checks. The spans we search are disjoint.
+                        if block.body[at..position].contains(&input) {
+                            pair_increments.push(input);
+                        }
+                    } else {
+                        previous_element = Some((*node, input, count, position + 1));
                     }
                 }
             }
@@ -1007,29 +1037,41 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
         );
     }
 
-    // NB: The rounded counts are next to the counts, which are often outside
+    // NB: The adjusted counts are next to the counts, which are often outside
     //     of the loop that the checks are in.
-    let mut limits: ZoneMap<NodeId, NodeId> = ZoneMap::new_in(work);
-    for (check, count, size) in whole_groups.iter().copied() {
-        let limit = match limits.get(&count) {
-            Some(limit) => *limit,
-            None => {
+    let mut limits = ZoneMap::new_in(work);
+    for (check, count, adjustment) in whole_groups.iter().copied() {
+        let (_, limit) = limits.entry(count).or_insert_with(|| match adjustment {
+            GroupLimit::Rounded(size) => {
                 let mask = graph.typed_constant(u64::from(size.wrapping_neg()), Repr::Int32);
                 let op = Op::Int32Binary {
                     op: BinaryOp::BitwiseAnd,
                 };
-                let limit = graph.add(op, &[count, mask], Some(Repr::Int32));
-                limits.insert(count, limit);
-                limit
+                (None, graph.add(op, &[count, mask], Some(Repr::Int32)))
             }
-        };
-        graph.nodes[check.index()].inputs[1] = limit;
+            GroupLimit::OneLess => {
+                // As unsigned numbers, i and i + 1 are both below n
+                // exactly when i < min(n, n - 1). The minimum keeps
+                // a count of zero at zero.
+                let one = graph.typed_constant(1, Repr::Int32);
+                let op = Op::Int32WrappingBinary { op: BinaryOp::Sub };
+                let shorter = graph.add(op, &[count, one], Some(Repr::Int32));
+                (
+                    Some(shorter),
+                    graph.add(Op::Uint32Min, &[count, shorter], Some(Repr::Int32)),
+                )
+            }
+        });
+        graph.nodes[check.index()].inputs[1] = *limit;
     }
     if !limits.is_empty() {
         for block in &mut graph.blocks {
             for position in (0..block.body.len()).rev() {
-                if let Some(limit) = limits.get(&block.body[position]) {
-                    block.body.insert(position + 1, *limit);
+                if let Some(&(decrement, limit)) = limits.get(&block.body[position]) {
+                    block.body.insert(position + 1, limit);
+                    if let Some(decrement) = decrement {
+                        block.body.insert(position + 1, decrement);
+                    }
                 }
             }
         }
@@ -1088,6 +1130,12 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     }
     for (node, ..) in exact.iter().copied() {
         super::edit::make_wrapping(graph, node);
+    }
+    for &node in &pair_increments {
+        // Range analysis may already have removed the overflow check.
+        if matches!(graph.node(node).op, Op::Int32Binary { .. }) {
+            super::edit::make_wrapping(graph, node);
+        }
     }
     replacements.apply(graph);
     // NB: The guards check the values they replace.

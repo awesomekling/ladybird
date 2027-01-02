@@ -145,3 +145,51 @@ if (conditionalPixel(pixels, 1, false) !== 16) throw new Error("wrong first comp
 // CHECK-PASS: bounds check elimination
 // CHECK-NOT: Int32BitwiseAnd
 // CHECK-COUNT-2: CheckBounds
+
+// Two adjacent elements do not need to be aligned like the components of a pixel.
+function pairAt(values, i) {
+    return values[i] + values[i + 1];
+}
+function conditionalPair(values, i, both) {
+    const first = values[i];
+    return both ? first + values[i + 1] : first;
+}
+function incrementFirst(values, i) {
+    const j = i + 1;
+    return values[i] + values[j];
+}
+function otherArray(values, i, other) {
+    return values[i] + other[i + 1];
+}
+const samples = new Uint16Array([3, 5, 7, 9, 11]);
+for (const f of [pairAt, conditionalPair, incrementFirst, otherArray]) {
+    jit.prepare(f);
+    for (let i = 0; i < 16; i++) f(samples, i % 4, f === otherArray ? samples : !!(i & 1));
+    jit.compile(f);
+}
+if (pairAt(samples, 3) !== 20 || !Number.isNaN(pairAt(samples, 4))) throw Error("last pair");
+if (!Number.isNaN(pairAt(new Uint16Array(), 0)) || !Number.isNaN(pairAt(samples, -1))) throw Error("out of bounds");
+if (conditionalPair(samples, 4, false) !== 11 || !Number.isNaN(otherArray(samples, 1, new Uint16Array(2))))
+    throw Error("separate checks");
+
+// CHECK-FUNCTION: pairAt
+// CHECK-PASS: bounds check elimination
+// CHECK: [[N:v[0-9]+]]:int32 = LoadTypedArrayLength
+// CHECK-NEXT: [[SHORTER:v[0-9]+]]:int32 = Int32WrappingSub ([[N]], #i32:1)
+// CHECK-NEXT: [[LIMIT:v[0-9]+]]:int32 = Uint32Min ([[N]], [[SHORTER]])
+// CHECK: CheckBounds ({{v[0-9]+}}, [[LIMIT]])
+// CHECK: Int32WrappingAdd ({{v[0-9]+}}, #i32:1)
+// CHECK-NOT: CheckBounds
+
+// CHECK-FUNCTION: conditionalPair
+// CHECK-PASS: bounds check elimination
+// CHECK-COUNT-2: CheckBounds
+
+// CHECK-FUNCTION: incrementFirst
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Add ({{v[0-9]+}}, #i32:1)
+// CHECK-COUNT-1: CheckBounds
+
+// CHECK-FUNCTION: otherArray
+// CHECK-PASS: bounds check elimination
+// CHECK-COUNT-2: CheckBounds
