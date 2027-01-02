@@ -12,7 +12,7 @@ const IDENTIFIER =
     /^(?:[a-z_\u0080-\uffff-]|\\[0-9a-f]{1,6}\s?|\\[^\n])(?:[\w\u0080-\uffff-]|\\[0-9a-f]{1,6}\s?|\\[^\n])*/i;
 // Space and comments, which may stand between any two parts of a declaration.
 const GAP = String.raw`(?:\s|/\*(?:[^*]|\*(?!/))*\*/)*`;
-const PRIORITY = new RegExp(String.raw`\s*!${GAP}important${GAP}$`, "i");
+const PRIORITY = new RegExp(`^!${GAP}important${GAP}$`, "i");
 const COLON = new RegExp(`^${GAP}:`);
 const CLOSING = { "(": ")", "[": "]", "{": "}" };
 
@@ -33,7 +33,7 @@ function endOfToken(content, position) {
     }
     if (character === "\\") return Math.min(position + 2, content.length);
     // The address in an unquoted url() may have any characters, as those that start a comment.
-    if (character === "u" || character === "U") {
+    if ((character === "u" || character === "U") && !/[-\w\u0080-\uffff]/.test(content[position - 1] ?? "")) {
         const address = /^url\(\s*(?!["'\s])(?:\\[^]|[^\\)])*\)?/i.exec(content.slice(position));
         if (address) return position + address[0].length;
     }
@@ -78,12 +78,14 @@ export function isValidValue(name, value) {
  */
 class Declaration {
     constructor(name, value, { start, end, isOff = false, isTerminated = true }) {
-        const priority = PRIORITY.exec(value);
+        const priorityStart = find(value, 0, "!");
+        this.isImportant = PRIORITY.test(value.slice(priorityStart));
+        /** The priority as its author wrote it, which may have comments in and after it. */
+        this.priority = this.isImportant ? value.slice(priorityStart) : "";
         /** The name as its author wrote it, which may have escapes that the text of the rule needs. */
         this.authoredName = name;
         this.name = isCustomProperty(name) ? unescaped(name) : unescaped(name).toLowerCase();
-        this.value = priority ? value.slice(0, priority.index) : value;
-        this.isImportant = Boolean(priority);
+        this.value = this.isImportant ? value.slice(0, priorityStart).trimEnd() : value;
         Object.assign(this, { start, end, isOff, isTerminated });
         this.isNameValid = isKnownProperty(this.name);
         this.isValid = this.isNameValid && isValidValue(this.name, this.value);
@@ -93,7 +95,7 @@ class Declaration {
 
     /** The value as the user edits it. */
     get valueText() {
-        return this.isImportant ? `${this.value} !important` : this.value;
+        return this.isImportant ? `${this.value} ${this.priority}` : this.value;
     }
 
     get text() {
