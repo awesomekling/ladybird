@@ -799,7 +799,7 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
             opcode: OpCode::ConcatString,
             ..
         } => {
-            facts.apply(&op.properties(), &graph.stable_shapes);
+            facts.apply(op, &graph.stable_shapes);
             facts.set_value_kind(node_id, ValueKind::String);
         }
         Op::CheckPrototypeChainValid { validity } => {
@@ -867,7 +867,7 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
                 | ElementsKind::Holey
                 | ElementsKind::TypedArray(TypedArrayElement::Int32 | TypedArrayElement::Float64),
         } => {
-            facts.apply(&node.op.properties(), &graph.stable_shapes);
+            facts.apply(&node.op, &graph.stable_shapes);
             let location = accessed_location(graph, decisions, node_id).expect("element stores have a location");
             facts.set_contents(location, input(2));
         }
@@ -961,7 +961,7 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
         }
         ref op => {
             refined = node.repr.and_then(|_| op.refined_input()).map(input);
-            facts.apply(&op.properties(), &graph.stable_shapes);
+            facts.apply(op, &graph.stable_shapes);
         }
     }
     debug_assert_eq!(

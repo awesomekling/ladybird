@@ -32,7 +32,6 @@ use crate::ir::ElementsKind;
 use crate::ir::Graph;
 use crate::ir::Locations;
 use crate::ir::NodeId;
-use crate::ir::NodeProperties;
 use crate::ir::Op;
 use crate::ir::ShapeCheck;
 use crate::snapshot::CellId;
@@ -1111,10 +1110,11 @@ impl<'w> Facts<'w> {
         self.code_valid = true;
     }
 
-    /// A node with `properties` ran: kills the facts about the locations it
+    /// A node with `op` ran: kills the facts about the locations it
     /// may write, except those of objects it cannot see. Objects keep shapes
     /// from `stable_shapes` (unvalidated) while the code stays valid.
-    pub fn apply(&mut self, properties: &NodeProperties, stable_shapes: &[CellId]) {
+    pub fn apply(&mut self, op: &Op, stable_shapes: &[CellId]) {
+        let properties = op.properties();
         let writes = properties.writes;
         if properties.runs_code {
             self.code_valid = false;
@@ -1131,9 +1131,17 @@ impl<'w> Facts<'w> {
         if self.contents.keys().any(killed) {
             self.contents.retain(zone, |location, _| !killed(location));
         }
-        if writes.intersects(Locations::ELEMENT_COUNTS) && !self.elements.is_empty() {
-            self.elements
-                .retain(zone, |_, kind| matches!(kind, ElementsKind::TypedArray(_)));
+        // Appending or popping in place updates the length without changing the storage kind.
+        // A push through the runtime can turn a holey array into a dictionary, but a packed
+        // array stays packed even when its storage grows (see Object::indexed_append()).
+        if writes.intersects(Locations::ELEMENT_COUNTS)
+            && !self.elements.is_empty()
+            && !matches!(op, Op::AppendElement | Op::PopElement)
+        {
+            self.elements.retain(zone, |_, kind| {
+                matches!(kind, ElementsKind::TypedArray(_))
+                    || (*kind == ElementsKind::Packed && matches!(op, Op::CallArrayPush))
+            });
         }
         if writes.intersects(Locations::SHAPES) && !self.shapes.is_empty() {
             let is_stable = |shapes: &[ShapeCheck]| {
@@ -1408,11 +1416,7 @@ mod tests {
         let value = NodeId(1);
         let mut facts = facts();
         facts.unvalidated.insert(crate::test_zone(), value);
-        let write = NodeProperties {
-            writes: Locations::SHAPES,
-            ..crate::ir::Op::Unreachable.properties()
-        };
-        facts.apply(&write, &[]);
+        facts.apply(&Op::CallArraySplice { returns_removed: false }, &[]);
         assert!(!facts.is_unvalidated(value));
     }
 
@@ -1443,6 +1447,28 @@ mod tests {
     }
 
     #[test]
+    fn appending_and_popping_preserve_packed_elements_but_kill_counts() {
+        let (packed, holey) = (NodeId(1), NodeId(2));
+        let length = Location::ElementCount {
+            count: ElementCount::Length,
+            object: packed,
+        };
+        let mut facts = facts();
+        facts.set_elements_kind(packed, ElementsKind::Packed);
+        facts.set_elements_kind(holey, ElementsKind::Holey);
+        for op in [Op::AppendElement, Op::PopElement, Op::CallArrayPush] {
+            facts.set_contents(length, NodeId(3));
+            facts.apply(&op, &[]);
+            assert_eq!(facts.contents(length), None);
+            assert_eq!(facts.elements_kind(packed), Some(ElementsKind::Packed));
+            if !matches!(op, Op::CallArrayPush) {
+                assert_eq!(facts.elements_kind(holey), Some(ElementsKind::Holey));
+            }
+        }
+        assert_eq!(facts.elements_kind(holey), None);
+    }
+
+    #[test]
     fn narrowing_and_killing() {
         let (a, b, count) = (NodeId(1), NodeId(2), NodeId(3));
         let mut facts = facts();
@@ -1462,19 +1488,15 @@ mod tests {
         facts.set_object(a);
         facts.set_elements_kind(a, ElementsKind::Packed);
         // Stores of elements kill no counts, and nothing kills kinds.
-        let store = NodeProperties {
-            writes: Locations::ELEMENTS,
-            ..crate::ir::Op::Unreachable.properties()
-        };
-        facts.apply(&store, &[]);
+        facts.apply(
+            &Op::StoreElementAt {
+                kind: ElementsKind::Packed,
+            },
+            &[],
+        );
         assert_eq!(facts.contents(elements), Some(count));
         assert_eq!(facts.elements_kind(a), Some(ElementsKind::Packed));
-        let everything = NodeProperties {
-            writes: Locations::ALL,
-            runs_code: true,
-            ..crate::ir::Op::Unreachable.properties()
-        };
-        facts.apply(&everything, &[]);
+        facts.apply(&Op::TryAwait, &[]);
         assert!(facts.is_object(a));
         assert_eq!(facts.shapes(a), None);
         assert_eq!(facts.elements_kind(a), None);
