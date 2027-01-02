@@ -39,6 +39,7 @@
             await (await fetch(url, { cache: "reload" })).text();
             await printStoredResponse(path);
             await first.text();
+            await printStoredResponse(path);
         }
         {
             println("The second response is aborted:");

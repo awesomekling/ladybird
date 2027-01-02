@@ -1,5 +1,6 @@
 The second response ends before the first one:
   stored headers: second, stored body: second
+  stored headers: second, stored body: second
 The second response is aborted:
   stored headers: first, stored body: first
 The stored responses are invalidated while the first one arrives:
