@@ -744,7 +744,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn sub32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: i32) {
-        self.with_imm32(AluOp::Sub, W32, dst, lhs, imm);
+        if dst == lhs {
+            self.assembler.sub_ri(W32, dst, imm);
+        } else {
+            self.assembler.lea(W32, dst, &Address::new(lhs, imm.wrapping_neg()));
+        }
     }
 
     fn sub64(&mut self, dst: Gpr, lhs: Gpr, rhs: Gpr) {
@@ -760,7 +764,11 @@ impl PortableMacroAssembler for MacroAssembler<'_> {
     }
 
     fn and32_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u32) {
-        self.with_imm32(AluOp::And, W32, dst, lhs, imm as i32);
+        match imm {
+            0xff => self.assembler.movzx8_rr(dst, lhs),
+            0xffff => self.assembler.movzx16_rr(dst, lhs),
+            _ => self.with_imm32(AluOp::And, W32, dst, lhs, imm as i32),
+        }
     }
 
     fn and64_imm(&mut self, dst: Gpr, lhs: Gpr, imm: u64) {
