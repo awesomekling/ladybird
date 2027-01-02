@@ -319,6 +319,16 @@ struct Hub::ExtensionPermissionPrompt {
     Vector<Hub::ExtensionPermissionGroup> groups;
 }
 
+// What ssh wants to know from the user, all of it plain text that the Hub words. See LibWebView/TabProxy.h.
+struct Hub::SshPrompt {
+    String title;
+    String text;
+    Optional<String> fingerprint;
+    Optional<String> error;
+    bool asks_for_secret;
+    String accept_label;
+}
+
 // What only the UI can tell, which the Hub needs from the start.
 struct Hub::UIInfo {
     Vector<String> browser_shortcuts;
@@ -577,6 +587,7 @@ endpoint HubClient
     extension_restore_closed_session(Optional<u64> closed_session_id) => async (Optional<String> error, u64 tab_id, Optional<u64> window_key)
     app_display_error_dialog(String message) =|
     app_show_notice(String title, String text) =|
+    app_ssh_prompt(Hub::SshPrompt prompt) => async (bool accepted, String secret)
     app_display_openssl_mismatch(String curl_openssl_version, String linked_openssl_version) =|
     app_display_update_check_result(WebView::UpdateCheckResult::Kind kind, Optional<String> version, Optional<URL::URL> release_notes, WebView::InstallMethod install_method, bool has_artifact, WebView::UpdateCheckTrigger trigger) =|
     app_finish_update_download(String version, WebView::UpdateDownloadResult result, ByteString path) =|

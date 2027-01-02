@@ -208,7 +208,8 @@ public:
     void set_proxy(Optional<String> name);
     void tab_proxy_did_change(Badge<TabProxy>);
     void tab_proxy_did_connect(Badge<TabProxy>);
-    void tab_proxy_did_fail(Badge<TabProxy>, String const& message);
+    // Returns whether the tab waited for the proxy to show its page.
+    bool tab_proxy_did_fail(Badge<TabProxy>);
     // Whether the page that the tab shows does not go through its proxy yet.
     bool is_proxy_pending() const;
 
@@ -1250,9 +1251,14 @@ protected:
     NonnullRefPtr<BrowsingSession> m_session;
 
     void use_tab_proxy(RefPtr<TabProxy>);
+    // That of the tab, or else the default one, if any.
+    TabProxy* proxy_in_use() const;
+    void will_load_page_with_proxy();
+    bool shows_error_page() const;
     RefPtr<TabProxy> m_tab_proxy;
     // Set while the user waits for the proxy that they chose.
     bool m_loads_page_once_proxy_connects { false };
+    bool m_reloads_failed_navigation { false };
     void reload_for_proxy_change();
 
     // A load the browser's UI carries out, for the user or for a page. While it is the ongoing navigation, a crash of the

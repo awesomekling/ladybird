@@ -1345,6 +1345,12 @@ void Application::show_extension_install_prompt(ExtensionInstallPrompt const& pr
     answer_extension_install(prompt.request_id, false);
 }
 
+void Application::show_ssh_prompt(SshPrompt const& prompt, Function<void(Optional<String>)> on_answer)
+{
+    warnln("{}", prompt.title);
+    on_answer({});
+}
+
 void Application::show_notice(String const& title, String const& text)
 {
     warnln("{}: {}", title, text);

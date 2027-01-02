@@ -19,6 +19,7 @@ use std::{env, fs::File, io::Seek, process, time::SystemTime};
 
 use crate::ffi_bytes::{FfiBytes, OnBytes};
 use crate::rust_panic::abort_on_panic;
+use crate::ssh_askpass::{SshQuestion, SshQuestionKind, SshQuestions};
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(3);
 
@@ -27,11 +28,15 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(3);
 const CONNECTED_MESSAGE: &str = "Entering interactive session.";
 const CANNOT_RUN_SSH: &str = "Could not run ssh";
 const INVALID_HOST: &str = "invalid name of a host";
+const HOST_KEY_CHANGED: &str = "has changed and you have requested strict checking";
+const HOST_KEY_REFUSED: &str = "Host key verification failed";
+const PERMISSION_DENIED: &str = "Permission denied";
 
 /// Runs ssh for as long as the other end of the standard input is open, so that it ends along with this process, however
 /// that comes about.
 #[cfg(unix)]
 const RUN_SSH_UNTIL_INPUT_ENDS: &str = r#"
+command -v ssh >/dev/null || { echo "Could not run ssh" >&2; exit 127; }
 exec 3<&0
 ssh "$@" 3<&- </dev/null &
 ssh=$!
@@ -51,6 +56,8 @@ pub enum SshTunnelState {
     Connected,
     /// The next ssh starts after a while.
     Failed,
+    /// The next ssh would ask the user something again, so it only starts after webview_ssh_tunnel_retry().
+    Paused,
 }
 
 pub struct SshTunnel {
@@ -63,6 +70,10 @@ pub struct SshTunnel {
     log: Option<SshLog>,
     failed_at: Instant,
     last_message: Arc<Mutex<String>>,
+    /// What the ssh that runs now asks the user.
+    questions: Option<SshQuestions>,
+    last_question: Option<SshQuestion>,
+    is_paused: bool,
 }
 
 #[derive(Default)]
@@ -85,10 +96,15 @@ impl SshMessages {
             // That is the port of another program.
             set_message(&self.last_message, line);
             self.lacks_port.store(true, Ordering::Release);
-        } else if line.starts_with("debug1:") && line.ends_with(CONNECTED_MESSAGE) {
+        } else if line.starts_with("debug1:") && line.ends_with(CONNECTED_MESSAGE) && !line.contains("banner line") {
+            // NB: ssh also repeats what a server says before anything shows who that is.
             self.is_connected.store(true, Ordering::Release);
         } else if !line.is_empty() && !line.starts_with("debug1:") {
-            set_message(&self.last_message, line);
+            let mut last_message = self.last_message.lock().unwrap_or_else(PoisonError::into_inner);
+            // NB: More messages follow this one, such as those of the ssh that connects by way of this host.
+            if !last_message.contains(HOST_KEY_CHANGED) {
+                *last_message = line;
+            }
         }
     }
 }
@@ -164,6 +180,9 @@ impl SshTunnel {
             log: None,
             failed_at: Instant::now(),
             last_message: Arc::default(),
+            questions: None,
+            last_question: None,
+            is_paused: false,
         };
         tunnel.start();
         tunnel
@@ -209,8 +228,6 @@ impl SshTunnel {
         };
         command.args(["-N", "-T", "-D", &format!("127.0.0.1:{}", self.port)]);
         for option in [
-            // There is no terminal to ask the user for a password on.
-            "BatchMode=yes",
             "ConnectTimeout=10",
             // The user's configuration can have forwards for the host. They must not take away the one above, nor end ssh
             // when another one has their ports already.
@@ -230,7 +247,15 @@ impl SshTunnel {
         ] {
             command.args(["-o", option]);
         }
-        command.args(["--", &self.host]);
+        let (destination, port) = split_host(&self.host);
+        if let Some(port) = port {
+            command.args(["-p", port]);
+        }
+        command.args(["--", &destination]);
+        let questions = SshQuestions::new()?;
+        questions.prepare(&mut command)?;
+        self.questions = Some(questions);
+        self.last_question = None;
         command.stdout(Stdio::null());
         #[cfg(not(windows))]
         command.stderr(Stdio::piped());
@@ -265,6 +290,9 @@ impl SshTunnel {
 
     /// Finds out how the tunnel is doing, and starts another ssh a while after the last one ended.
     fn check(&mut self) -> SshTunnelState {
+        if self.is_paused {
+            return SshTunnelState::Paused;
+        }
         if self.ssh.is_none() {
             if self.failed_at.elapsed() < RECONNECT_DELAY {
                 return SshTunnelState::Failed;
@@ -280,11 +308,26 @@ impl SshTunnel {
             log.read_into(&self.messages);
         }
         if has_ended || self.messages.lacks_port.load(Ordering::Acquire) {
+            let was_connected = self.messages.is_connected.load(Ordering::Acquire);
             self.stop();
             self.failed_at = Instant::now();
+            // NB: What the user said did not help, or there was no answer. Nobody wants to be asked over and over. Only
+            //     the user can do something about another key or a refused one, too, and a host may block a computer
+            //     that keeps trying.
+            let is_refused = {
+                let message = self.last_message.lock().unwrap_or_else(PoisonError::into_inner);
+                message.contains(HOST_KEY_CHANGED) || message.contains(PERMISSION_DENIED)
+            };
+            if !was_connected && (self.last_question.is_some() || is_refused) {
+                self.is_paused = true;
+                return SshTunnelState::Paused;
+            }
             return SshTunnelState::Failed;
         }
         if self.messages.is_connected.load(Ordering::Acquire) {
+            // NB: The user's configuration can make ssh ask something even now, which would hold up the connection. It
+            //     goes on by itself when nobody is there to ask.
+            self.questions = None;
             SshTunnelState::Connected
         } else {
             SshTunnelState::Connecting
@@ -294,6 +337,7 @@ impl SshTunnel {
 
 impl SshTunnel {
     fn stop(&mut self) {
+        self.questions = None;
         let Some(mut ssh) = self.ssh.take() else {
             return;
         };
@@ -327,6 +371,20 @@ fn is_valid_host(host: &str) -> bool {
         && host.chars().all(|c| c.is_alphanumeric() || "._-+%:[]@".contains(c))
 }
 
+/// Splits a host into what ssh takes as one, which has no brackets around an IPv6 address, and its port. With more than
+/// one colon and no brackets, it is an IPv6 address.
+fn split_host(host: &str) -> (String, Option<&str>) {
+    if let Some((user, rest)) = host.split_once('[')
+        && let Some((address, port)) = rest.split_once(']')
+    {
+        return (format!("{user}{address}"), port.strip_prefix(':'));
+    }
+    match host.split_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => (name.to_owned(), Some(port)),
+        _ => (host.to_owned(), None),
+    }
+}
+
 /// # Safety
 /// `host` must lend its bytes for the call.
 #[unsafe(no_mangle)]
@@ -339,14 +397,17 @@ pub unsafe extern "C" fn webview_ssh_tunnel_is_valid_host(host: FfiBytes) -> boo
 fn explanation(message: &str) -> &str {
     let explanations = [
         (
-            "Permission denied",
-            "The host didn’t accept your SSH key. Ladybird can’t ask for a password or passphrase, so load the key into \
-             your SSH agent first.",
+            PERMISSION_DENIED,
+            "The host didn’t let you in. Check the user name, and your password or SSH key.",
         ),
         (
-            "Host key verification failed",
-            "This computer doesn’t trust the host yet, or the host’s key has changed. Connect to it once with ssh in a \
-             terminal to check the key.",
+            HOST_KEY_CHANGED,
+            "The host’s key has changed since last time, so this may not be the same computer. If you expected this, \
+             remove the old key from your known_hosts file.",
+        ),
+        (
+            HOST_KEY_REFUSED,
+            "You haven’t trusted this host, so Ladybird didn’t connect to it.",
         ),
         (
             "Could not resolve hostname",
@@ -407,6 +468,74 @@ pub extern "C" fn webview_ssh_tunnel_port(tunnel: &SshTunnel) -> u16 {
 #[unsafe(no_mangle)]
 pub extern "C" fn webview_ssh_tunnel_check(tunnel: &mut SshTunnel) -> SshTunnelState {
     abort_on_panic(|| tunnel.check())
+}
+
+/// Gives what ssh asks the user, if anything new. Each question needs an answer. A question comes again if the answer
+/// was wrong.
+///
+/// # Safety
+/// `on_question` must accept `context`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn webview_ssh_tunnel_take_question(
+    tunnel: &mut SshTunnel,
+    context: *mut c_void,
+    on_question: extern "C" fn(
+        context: *mut c_void,
+        kind: SshQuestionKind,
+        subject: FfiBytes,
+        detail: FfiBytes,
+        is_again: bool,
+    ),
+) {
+    abort_on_panic(|| {
+        let Some(question) = tunnel.questions.as_mut().and_then(SshQuestions::take_question).cloned() else {
+            return;
+        };
+        let is_again = tunnel.last_question.as_ref() == Some(&question);
+        on_question(
+            context,
+            question.kind,
+            FfiBytes::from_slice(question.subject.as_bytes()),
+            FfiBytes::from_slice(question.detail.as_bytes()),
+            is_again,
+        );
+        tunnel.last_question = Some(question);
+    });
+}
+
+/// # Safety
+/// `answer` must lend its bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn webview_ssh_tunnel_answer(tunnel: &mut SshTunnel, answer: FfiBytes) {
+    abort_on_panic(|| {
+        // SAFETY: The caller lends the bytes.
+        let answer = unsafe { answer.to_string_lossy() };
+        if let Some(questions) = &mut tunnel.questions {
+            questions.answer(Some(&answer));
+        }
+    });
+}
+
+/// Ends ssh until webview_ssh_tunnel_retry(), as the user does not want to answer, or is not there to.
+#[unsafe(no_mangle)]
+pub extern "C" fn webview_ssh_tunnel_pause(tunnel: &mut SshTunnel) {
+    abort_on_panic(|| {
+        tunnel.stop();
+        tunnel.is_paused = true;
+    });
+}
+
+/// Starts ssh at once, unless it runs. Returns whether the tunnel was paused.
+#[unsafe(no_mangle)]
+pub extern "C" fn webview_ssh_tunnel_retry(tunnel: &mut SshTunnel) -> bool {
+    abort_on_panic(|| {
+        let was_paused = std::mem::take(&mut tunnel.is_paused);
+        if tunnel.ssh.is_none() {
+            set_message(&tunnel.last_message, String::new());
+            tunnel.start();
+        }
+        was_paused
+    })
 }
 
 /// Gives the reason why the last connection failed, in words for the user.

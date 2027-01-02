@@ -996,6 +996,24 @@ QFrame#LadybirdCardDialog QLabel#LadybirdCardDialogSubtitle {{
         + panel_button_style_sheet("QFrame#LadybirdCardDialog QPushButton", "[primary=\"true\"]");
 }
 
+QString ssh_prompt_style_sheet(QPalette const&)
+{
+    auto const& panel = Theme::panel();
+    return panel_field_style_sheet("QFrame#LadybirdCardDialog QLineEdit")
+        + panel_text_selection_style_sheet({ "QFrame#LadybirdCardDialog QLineEdit" }, panel.text)
+        + qformatted(R"(
+QFrame#LadybirdCardDialog QLineEdit#LadybirdSshPromptFingerprint {{
+    font-size: 12px;
+}}
+
+QFrame#LadybirdCardDialog QLabel#LadybirdSshPromptError {{
+    color: {0};
+    font-size: 12px;
+}}
+)",
+            style_sheet_color(panel.warning));
+}
+
 // What only the dialogs about extensions have, on top of the style of all dialogs.
 QString extension_dialog_style_sheet(QPalette const&)
 {

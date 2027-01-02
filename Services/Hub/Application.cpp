@@ -270,6 +270,32 @@ void Application::show_notice(String const& title, String const& text)
         WebView::Application::show_notice(title, text);
 }
 
+void Application::show_ssh_prompt(WebView::SshPrompt const& prompt, Function<void(Optional<String>)> on_answer)
+{
+    auto* ui = ConnectionFromUI::the();
+    if (!ui) {
+        WebView::Application::show_ssh_prompt(prompt, move(on_answer));
+        return;
+    }
+    FFI::async_app_ssh_prompt(ui->service(), Hub::SshPrompt {
+                                                 .title = prompt.title,
+                                                 .text = prompt.text,
+                                                 .fingerprint = prompt.fingerprint,
+                                                 .error = prompt.error,
+                                                 .asks_for_secret = prompt.asks_for_secret,
+                                                 .accept_label = prompt.accept_label,
+                                             },
+        m_ssh_prompt.track([on_answer = move(on_answer)](IPC::ReplyOr<Messages::HubClient::AppSshPromptResponse> reply) {
+            auto is_answered = !reply.is_error() && reply.value().accepted();
+            on_answer(is_answered ? Optional<String> { reply.value().secret() } : Optional<String> {});
+        }));
+}
+
+void Application::close_ssh_prompt()
+{
+    m_ssh_prompt.cancel_all();
+}
+
 void Application::choose_extension_to_install()
 {
     if (auto* ui = ConnectionFromUI::the())

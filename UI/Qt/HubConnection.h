@@ -171,6 +171,7 @@ private:
     virtual void extension_restore_closed_session(Optional<u64> closed_session_id, IPC::Reply<Optional<String>, u64, Optional<u64>> reply) override;
     virtual void app_display_error_dialog(String message) override;
     virtual void app_show_notice(String title, String text) override;
+    virtual void app_ssh_prompt(Hub::SshPrompt prompt, IPC::Reply<bool, String> reply) override;
     virtual void app_display_openssl_mismatch(String curl_openssl_version, String linked_openssl_version) override;
     virtual void app_display_update_check_result(WebView::UpdateCheckResult::Kind, Optional<String> version, Optional<URL::URL> release_notes, WebView::InstallMethod, bool has_artifact, WebView::UpdateCheckTrigger) override;
     virtual void app_finish_update_download(String version, WebView::UpdateDownloadResult, ByteString path) override;

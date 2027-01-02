@@ -28,6 +28,7 @@
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/RemoteView.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/Qt/SshPrompt.h>
 #include <UI/Qt/StringUtils.h>
 #include <UI/Qt/SuggestionProvider.h>
 #include <UI/Qt/SystemAppearance.h>
@@ -558,6 +559,11 @@ void HubConnection::app_show_notice(String title, String text)
 {
     auto qt_title = qstring_from_ak_string(title);
     show_notice_dialog(Application::the().active_window_if_any(), qt_title, qt_title, qstring_from_ak_string(text));
+}
+
+void HubConnection::app_ssh_prompt(Hub::SshPrompt prompt, IPC::Reply<bool, String> reply)
+{
+    show_ssh_prompt(prompt, move(reply));
 }
 
 void HubConnection::app_display_openssl_mismatch(String curl_openssl_version, String linked_openssl_version)

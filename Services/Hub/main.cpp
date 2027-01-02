@@ -15,6 +15,7 @@
 #include <LibCore/System.h>
 #include <LibMain/Main.h>
 #include <LibWebView/BrowserProcess.h>
+#include <LibWebView/TabProxy.h>
 #if defined(AK_OS_WINDOWS)
 #    include <AK/Windows.h>
 #    include <LibCore/InheritedHandles.h>
@@ -106,6 +107,9 @@ int hub_execute_application(Process* process, Service const* service)
 
 ErrorOr<int> ladybird_main(Main::Arguments arguments)
 {
+    if (auto exit_code = WebView::TabProxy::ask_browser_for_ssh(arguments.strings.size() > 1 ? arguments.strings[1] : StringView {}); exit_code.has_value())
+        return *exit_code;
+
     // The UI process waits for the Hub while a window resizes, so the Hub's main thread runs at the UI's own QoS.
     if (auto result = Core::Platform::adopt_foreground_application_task_role(); result.is_error())
         warnln("Could not adopt the foreground application task role: {}", result.error());

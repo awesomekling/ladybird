@@ -83,6 +83,7 @@ add_library(ladybird_impl STATIC
     SelectDropdown.cpp
     SidebarReveal.cpp
     SiteSettingsPopover.cpp
+    SshPrompt.cpp
     StringUtils.cpp
     SuggestionProvider.cpp
     SystemAppearance.cpp

@@ -124,6 +124,7 @@ struct HistoryEntry;
 struct HistoryOperation;
 struct SavedPage;
 struct SearchEngine;
+struct SshPrompt;
 struct UpdateCheckResult;
 struct WebContentOptions;
 class WebContentPage;

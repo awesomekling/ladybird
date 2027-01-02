@@ -340,6 +340,9 @@ public:
     virtual void close_extension_permission_prompt(u64) { }
     // Tells the user something that needs no answer, such as what became of an install, or why something failed.
     virtual void show_notice(String const& title, String const& text);
+    // Asks the user what ssh wants to know to connect to a proxy. A browser without a UI has no answer.
+    virtual void show_ssh_prompt(SshPrompt const&, Function<void(Optional<String>)> on_answer);
+    virtual void close_ssh_prompt() { }
     // Has the UI ask the user for a packed extension to install.
     virtual void choose_extension_to_install() { }
 

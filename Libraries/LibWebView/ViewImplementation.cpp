@@ -645,6 +645,14 @@ void ViewImplementation::did_change_active_document(Badge<CanonicalTraversable>)
     stop_showing_overdue_load();
     if (on_find_in_page)
         on_find_in_page(0, {});
+
+    // NB: The page failed just before the proxy connected, so nothing else would load it now.
+    if (exchange(m_reloads_failed_navigation, false) && shows_error_page()) {
+        Core::deferred_invoke([view_id = view_id()] {
+            if (auto view = find_view_by_id(view_id); view.has_value() && view->shows_error_page())
+                view->reload_for_proxy_change();
+        });
+    }
 }
 
 // A Back or Forward press applies to the tab, so it goes on to the document that an earlier press led to.
@@ -878,6 +886,8 @@ void ViewImplementation::set_system_visibility_state(Web::HTML::VisibilityState 
     report_permission_presence();
 
     if (visibility_state == Web::HTML::VisibilityState::Visible) {
+        if (auto* proxy = proxy_in_use())
+            proxy->view_did_become_visible();
         m_was_asked_to_close = false;
         m_hidden_since.clear();
         end_discard_request();
@@ -1475,6 +1485,8 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
 
+    will_load_page_with_proxy();
+
     clear_deferred_first_load();
     if (!ensure_page_to_load_in()) {
         if (auto* webdriver_bidi = WebDriverBiDi::the())
@@ -1664,10 +1676,21 @@ void ViewImplementation::use_tab_proxy(RefPtr<TabProxy> proxy)
     did_change_state();
 }
 
+// The user wants another page than the one that is shown, so a proxy that connects no longer reloads that one.
+void ViewImplementation::will_load_page_with_proxy()
+{
+    m_loads_page_once_proxy_connects = false;
+    if (auto* proxy = proxy_in_use())
+        proxy->retry();
+}
+
 void ViewImplementation::set_proxy(Optional<String> name)
 {
     auto proxy = name.has_value() ? RefPtr { TabProxy::obtain(name.release_value()) } : nullptr;
-    if (proxy == m_tab_proxy)
+    if (proxy)
+        proxy->retry();
+    // NB: The user may choose the same proxy again once it can connect.
+    if (proxy == m_tab_proxy && !is_proxy_pending())
         return;
 
     auto is_connected = !proxy || proxy->is_connected();
@@ -1683,6 +1706,11 @@ void ViewImplementation::set_proxy(Optional<String> name)
         m_loads_page_once_proxy_connects = true;
 }
 
+TabProxy* ViewImplementation::proxy_in_use() const
+{
+    return m_tab_proxy ? m_tab_proxy.ptr() : Application::request_server_manager().default_proxy();
+}
+
 bool ViewImplementation::is_proxy_pending() const
 {
     return traversable().is_proxy_pending();
@@ -1692,6 +1720,7 @@ void ViewImplementation::tab_proxy_did_change(Badge<TabProxy>)
 {
     // NB: This takes effect with the next page, as the one that is shown may have unsaved input.
     traversable().set_proxy(m_tab_proxy->proxy());
+    did_change_state();
 }
 
 void ViewImplementation::reload_for_proxy_change()
@@ -1708,24 +1737,27 @@ void ViewImplementation::reload_for_proxy_change()
 
 void ViewImplementation::tab_proxy_did_connect(Badge<TabProxy>)
 {
-    if (exchange(m_loads_page_once_proxy_connects, false) && (is_proxy_pending() || m_last_stopped_navigation.has_value())) {
-        reload_for_proxy_change();
+    auto loads_page = exchange(m_loads_page_once_proxy_connects, false) && (is_proxy_pending() || m_last_stopped_navigation.has_value());
+    // NB: A reload would cancel the navigation to another page, or through the history. That one may still fail, if it
+    //     started too early.
+    m_reloads_failed_navigation = traversable().has_uncommitted_navigation() || traversable().ongoing_navigation().has<OngoingTraversal>();
+    if (m_reloads_failed_navigation)
         return;
-    }
 
     // NB: A page that failed to load while there was no connection, such as one from the last session, loads now.
-    auto shows_error_page = traversable().active_document().creation_url() == URL::about_error();
-    if (shows_error_page && !m_last_stopped_navigation.has_value())
+    if (loads_page || (!m_last_stopped_navigation.has_value() && shows_error_page()))
         reload_for_proxy_change();
 }
 
-void ViewImplementation::tab_proxy_did_fail(Badge<TabProxy>, String const& message)
+bool ViewImplementation::shows_error_page() const
 {
-    // NB: The tab keeps the proxy, which goes on trying to connect, and the page that is shown stays.
-    if (!exchange(m_loads_page_once_proxy_connects, false))
-        return;
-    auto name = Application::settings().proxy_name(m_tab_proxy->name());
-    Application::the().show_notice(MUST(String::formatted("Can’t connect to {}", name)), message);
+    return traversable().active_document().creation_url() == URL::about_error();
+}
+
+bool ViewImplementation::tab_proxy_did_fail(Badge<TabProxy>)
+{
+    // NB: The tab keeps the proxy, and the page that is shown stays.
+    return exchange(m_loads_page_once_proxy_connects, false);
 }
 
 void ViewImplementation::run_command_for_document(Web::HTML::CrossProcessId document_id, DocumentCommand command)
@@ -1787,6 +1819,8 @@ void ViewImplementation::reload(BypassCache bypass_cache, Optional<Web::HTML::Cr
         load_if_deferred();
         return;
     }
+    if (auto* proxy = proxy_in_use())
+        proxy->retry();
     handle_lost_web_content_process();
     m_history_visit_transition_for_next_load = HistoryVisitTransition::Reload;
 
@@ -6301,6 +6335,7 @@ Optional<ViewImplementation&> ViewImplementation::find_view_by_handle(StringView
 void ViewImplementation::load_for_webdriver_navigation(URL::URL const& url)
 {
     auto navigation = traversable().prepare_navigation(url);
+    will_load_page_with_proxy();
     clear_deferred_first_load();
     if (!ensure_page_to_load_in())
         return;
@@ -7124,6 +7159,8 @@ bool ViewImplementation::prepare_for_navigation_by_another_page(Web::HTML::Prepa
 
 bool ViewImplementation::prepare_for_navigation()
 {
+    if (auto* proxy = proxy_in_use())
+        proxy->retry();
     if (!ensure_page_to_load_in())
         return false;
     if (m_crash_state.has_value()) {

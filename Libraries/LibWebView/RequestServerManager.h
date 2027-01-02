@@ -183,7 +183,7 @@ public:
     // What the requests go through that are not of a tab with a proxy of its own.
     HTTP::ProxyConfiguration default_proxy_configuration() const;
     // Null if the user chose none.
-    TabProxy const* default_proxy() const { return m_default_proxy; }
+    TabProxy* default_proxy() const { return m_default_proxy.ptr(); }
     void update_default_proxy();
     void proxy_connection_changed(Badge<TabProxy>, TabProxy const&);
 
