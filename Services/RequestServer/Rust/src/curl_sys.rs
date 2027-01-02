@@ -129,6 +129,8 @@ pub const CURLWS_RAW_MODE: c_long = 1 << 0;
 pub const CURLOPT_CONNECT_TO: ListOption = ListOption(10243);
 pub const CURLOPT_MAXFILESIZE_LARGE: OffsetOption = OffsetOption(30117);
 pub const CURLOPT_PROXY: StringOption = StringOption(10004);
+/// Empty for our proxies, as curl would otherwise go past them for the hosts that the environment excludes.
+pub const CURLOPT_NOPROXY: StringOption = StringOption(10177);
 pub const CURLOPT_FRESH_CONNECT: LongOption = LongOption(74);
 pub const CURLOPT_FORBID_REUSE: LongOption = LongOption(75);
 pub const CURLOPT_POSTFIELDS: c_int = 10015;

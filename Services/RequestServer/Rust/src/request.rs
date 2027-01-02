@@ -3987,6 +3987,7 @@ impl Request {
         self.set_string_option(CURLOPT_REDIR_PROTOCOLS_STR, b"http,https");
         self.set_long_option(CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT_IN_SECONDS);
         self.set_string_option(CURLOPT_PROXY, &self.proxy_url());
+        self.set_string_option(CURLOPT_NOPROXY, b"");
         if let (Some(candidate), Some(easy)) = (self.proxy_candidate(), &self.easy) {
             candidate.apply_to(easy);
         }

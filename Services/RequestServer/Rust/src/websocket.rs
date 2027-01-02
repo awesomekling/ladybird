@@ -262,6 +262,7 @@ impl WebSocket {
             CURLOPT_PROXY,
             &proxy.as_ref().map(Proxy::to_curl_url).unwrap_or_default(),
         );
+        set_string(CURLOPT_NOPROXY, b"");
         if let Some(chosen_proxy) = &chosen_proxy {
             chosen_proxy.apply_authorization_to(&easy);
         }

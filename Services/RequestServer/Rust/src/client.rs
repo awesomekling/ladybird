@@ -924,6 +924,7 @@ impl Client {
         easy.set_offset(CURLOPT_MAXFILESIZE_LARGE, MAX_AIA_RESPONSE_SIZE as curl_off_t);
         easy.set_long(CURLOPT_NOSIGNAL, 1);
         easy.set_string(CURLOPT_PROXY, &proxy.map(Proxy::to_curl_url).unwrap_or_default());
+        easy.set_string(CURLOPT_NOPROXY, b"");
         easy.set_list(CURLOPT_RESOLVE, resolve_list);
         // SAFETY: The callback takes the body, which the fetch keeps where it is for as long as it has the handle.
         unsafe { easy.set_body_callback(on_aia_body_received, (&raw const *body).cast()) };
