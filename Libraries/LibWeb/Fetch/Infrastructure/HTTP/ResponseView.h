@@ -52,7 +52,6 @@ public:
     [[nodiscard]] Optional<URL::URL const&> url() const { return m_record->url(); }
     [[nodiscard]] ErrorOr<Optional<URL::URL>> location_url(Optional<StringView> request_fragment) const { return m_record->location_url(request_fragment); }
     [[nodiscard]] bool is_cors_same_origin() const { return m_record->is_cors_same_origin(); }
-    [[nodiscard]] bool is_cors_cross_origin() const { return m_record->is_cors_cross_origin(); }
     [[nodiscard]] Optional<String> const& network_error_message() const { return m_record->network_error_message(); }
     [[nodiscard]] MonotonicTime monotonic_response_time() const { return m_record->monotonic_response_time(); }
     [[nodiscard]] Optional<Response::NetworkTransport> const& network_transport() const { return m_record->network_transport(); }
