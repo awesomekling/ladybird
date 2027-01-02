@@ -246,7 +246,6 @@ private:
     void dispatch_changed_gamepad_states();
 
     virtual void broadcast_channel_message(Web::HTML::BroadcastChannelMessage message) override;
-    virtual void web_lock_notice(Web::WebLocks::LockNotice notice) override;
     virtual void service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source) override;
     virtual void service_worker_state_changed(Web::ServiceWorker::ServiceWorkerDescriptor worker) override;
     virtual void service_worker_update_found(u64 registration_id) override;

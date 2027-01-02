@@ -891,8 +891,9 @@ impl CallbackInterfaceObject {
 }
 
 impl PromiseCallbackFunction {
-    pub(crate) fn as_ptr(&self) -> *mut c_void {
-        self.0.as_ptr()
+    /// https://webidl.spec.whatwg.org/#dfn-callback-context
+    pub(crate) fn callback_context(&self) -> CppEnvironmentSettingsObject {
+        self.0.callback_context()
     }
 
     /// The callback function value of a JS value, https://webidl.spec.whatwg.org/#js-callback-function

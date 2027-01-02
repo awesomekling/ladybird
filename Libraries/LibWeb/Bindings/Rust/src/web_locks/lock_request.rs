@@ -14,7 +14,7 @@ use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::Ref;
 use crate::bindings::world::StoredPromise;
 use crate::dom::abort_signal::AbortSignal;
-use crate::web_locks::abstract_operations::queue_web_locks_task;
+use crate::web_locks::abstract_operations::enqueue_to_lock_task_queue;
 use crate::web_locks::agent::{self, LockRequestId};
 use crate::web_locks::lock_manager::LockMode;
 
@@ -64,7 +64,7 @@ impl LockRequest {
     // https://w3c.github.io/web-locks/#signal-to-abort-the-request
     pub(crate) fn signal_to_abort_request(this: LockRequestRef, vm: &Vm, signal: &AbortSignal) {
         // 1. Enqueue the steps to abort the request request to the lock task queue.
-        queue_web_locks_task(vm, this.realm, this, |vm, request| {
+        enqueue_to_lock_task_queue(vm, this, |vm, request| {
             Self::abort_request(request, vm);
         });
 

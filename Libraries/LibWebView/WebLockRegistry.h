@@ -47,7 +47,7 @@ private:
         Utf16String name;
         u64 entry_number { 0 };
     };
-    using WebLockLocations = OrderedHashMap<Web::WebLocks::LockRequestId, WebLockLocation>;
+    using WebLockLocations = OrderedHashMap<u64, WebLockLocation>;
 
     // NB: A page can have very many locks, and the browser process has other pages to serve. So the registry never searches
     //     for what a client, an environment or a request let go of, but finds it from here.
@@ -95,7 +95,7 @@ private:
     struct Entry {
         WebLockClient* client { nullptr };
         Web::HTML::EnvironmentId client_id;
-        Web::WebLocks::LockRequestId id { 0 };
+        u64 id { 0 };
         Web::WebLocks::LockMode mode { Web::WebLocks::LockMode::Exclusive };
     };
     using Entries = OrderedHashMap<EntryNumber, Entry>;

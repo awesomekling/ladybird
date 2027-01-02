@@ -43,9 +43,6 @@ struct WEB_API Agent {
 
     Fetch::Infrastructure::FetchControllerRegistry fetch_controller_registry;
 
-    // https://w3c.github.io/web-locks/#lock-task-queue
-    RefPtr<ParallelQueue> lock_task_queue;
-
     virtual bool is_similar_origin_window_agent() const { return false; }
 
     // Only the agent's thread may call this, the first time at least. The handle is for other threads.

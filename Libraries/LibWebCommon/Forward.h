@@ -115,13 +115,6 @@ struct StorageEndpoint;
 
 }
 
-namespace Web::WebLocks {
-
-struct LockCommand;
-struct LockNotice;
-
-}
-
 namespace WebView {
 
 struct AccessibilityNodeData;

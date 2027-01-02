@@ -19,18 +19,22 @@ use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::abort_signal::{AbortAlgorithm, AbortSignal};
+pub(crate) use crate::ipc_types::Web_WebLocks_LockMode as LockMode;
 use crate::web_locks::abstract_operations::{
-    can_obtain_lock_manager, no_lock_manager_exception, queue_web_locks_callback_task, queue_web_locks_task,
+    can_obtain_lock_manager, enqueue_to_lock_task_queue, no_lock_manager_exception, queue_web_locks_callback_task,
 };
 use crate::web_locks::agent;
 use crate::web_locks::lock::{LOCK_DATA_CLASS, Lock, LockData, WaitingPromiseSettled};
 use crate::web_locks::lock_request::{LOCK_REQUEST_CLASS, LockRequest, LockRequestRef};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum LockMode {
-    Shared,
-    #[default]
-    Exclusive,
+#[expect(
+    clippy::derivable_impls,
+    reason = "the IPC declaration of the enum cannot name the default"
+)]
+impl Default for LockMode {
+    fn default() -> Self {
+        Self::Exclusive
+    }
 }
 
 #[derive(Default)]
@@ -238,7 +242,7 @@ impl LockManager {
         // NB: The browser process takes the snapshot, and then the agent resolves promise with it.
         let id = agent::next_lock_request_id();
         agent::keep_query(vm, id, promise);
-        queue_web_locks_task(vm, realm, (environment.clone(), id), |_, (environment, id)| {
+        enqueue_to_lock_task_queue(vm, (environment.clone(), id), |_, (environment, id)| {
             agent::send_query(&environment, id);
         });
 
@@ -298,9 +302,8 @@ impl LockManager {
         }
 
         // 3. Enqueue the following steps to the lock task queue:
-        queue_web_locks_task(
+        enqueue_to_lock_task_queue(
             vm,
-            realm,
             (request, if_available, steal),
             |_, (request, if_available, steal)| {
                 // 1. to 6.
@@ -385,7 +388,7 @@ impl LockManager {
                     // 1. If signal is aborted, then run these steps:
                     if signal.aborted() {
                         // 1. Enqueue the following step to the lock task queue:
-                        queue_web_locks_task(vm, lock.realm, lock, |vm, lock| {
+                        enqueue_to_lock_task_queue(vm, lock, |vm, lock| {
                             // 1. Release the lock lock.
                             LockData::release_lock(vm, lock);
                         });

@@ -557,6 +557,10 @@ struct Pair {
             generate_rust(DECLARATIONS),
         )
 
+    def test_struct_fields_of_a_variant_have_no_default(self) -> None:
+        header, _ = generate_files(DECLARATIONS + "struct Test::Holder { u32 id; Test::Value value; }")
+        self.assertIn("struct Holder {\n    u32 id {};\n    Test::Value value;\n};", header)
+
     def test_endpoints_use_declared_types_through_the_crate(self) -> None:
         contents = DECLARATIONS + "endpoint Test { echo(Test::Value value) => (Test::Value value) }"
         header, _ = generate_files(contents)

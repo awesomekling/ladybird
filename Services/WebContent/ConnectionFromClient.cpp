@@ -82,7 +82,6 @@
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebExtensions/ContentScripts.h>
 #include <LibWeb/WebExtensions/ExtensionAPI.h>
-#include <LibWeb/WebLocks/AbstractOperations.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
 #include <LibWebCommon/Loader/UserAgent.h>
@@ -1884,11 +1883,6 @@ void ConnectionFromClient::pump_and_dispatch_gamepad_events()
 void ConnectionFromClient::broadcast_channel_message(Web::HTML::BroadcastChannelMessage message)
 {
     Web::HTML::deliver_broadcast_channel_message_locally(move(message));
-}
-
-void ConnectionFromClient::web_lock_notice(Web::WebLocks::LockNotice notice)
-{
-    Web::WebLocks::deliver_lock_notice(move(notice));
 }
 
 void ConnectionFromClient::service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source)

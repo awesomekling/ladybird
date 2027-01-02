@@ -22,6 +22,7 @@ use crate::ipc_types::web_content_server::{UnroutedStub, dispatch_unrouted};
 use crate::ipc_types::web_worker_server;
 use crate::storage_api::storage_area_messages;
 use crate::storage_api::storage_area_mirror::{StorageAreaMirror, set_storage_area_mirror_client};
+use crate::web_locks;
 
 #[derive(Clone)]
 pub(crate) enum ConnectionToBrowser {
@@ -74,6 +75,11 @@ impl UnroutedStub for Process {
         did_receive_events(message.client_id, &message.events);
         Ok(())
     }
+
+    fn web_lock_notice(&mut self, message: messages::WebLockNotice) -> Handled {
+        web_locks::agent::did_receive_notice(message.notice);
+        Ok(())
+    }
 }
 
 /// Receives the messages to a worker.
@@ -82,6 +88,11 @@ struct Worker;
 impl web_worker_server::Stub for Worker {
     fn indexed_db_events(&mut self, message: web_worker_server::messages::IndexedDbEvents) -> Handled {
         did_receive_events(message.client_id, &message.events);
+        Ok(())
+    }
+
+    fn web_lock_notice(&mut self, message: web_worker_server::messages::WebLockNotice) -> Handled {
+        web_locks::agent::did_receive_notice(message.notice);
         Ok(())
     }
 }

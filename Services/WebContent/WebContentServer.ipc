@@ -361,7 +361,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     [RustReceiver] set_document_cookie_version_buffer(Web::PageId page_id, Core::AnonymousBuffer document_cookie_version_buffer) =|
     [RustReceiver] cookies_changed(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Vector<HTTP::Cookie::Cookie> cookies) =|
     broadcast_channel_message(Web::HTML::BroadcastChannelMessage message) =|
-    web_lock_notice(Web::WebLocks::LockNotice notice) =|
+    [RustReceiver] web_lock_notice(Web::WebLocks::LockNotice notice) =|
     service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source) =|
     service_worker_state_changed(Web::ServiceWorker::ServiceWorkerDescriptor worker) =|
     service_worker_update_found(u64 registration_id) =|

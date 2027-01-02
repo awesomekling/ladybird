@@ -14,16 +14,24 @@ use core::ptr::NonNull;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ak::Utf16String;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Vm};
 
 use crate::bindings::Exception;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::world::{StoredPromise, with_call_context};
-use crate::web_locks::abstract_operations::no_lock_manager_exception;
+use crate::browser::{ConnectionToBrowser, connection_to_browser};
+use crate::ipc_types::{
+    Web_WebLocks_LockCommand as LockCommand, Web_WebLocks_LockEvent as LockEvent, Web_WebLocks_LockInfo,
+    Web_WebLocks_LockManagerSnapshot, Web_WebLocks_LockNews as LockNews, Web_WebLocks_LockNotice as LockNotice,
+    Web_WebLocks_LockOperation as LockOperation, Web_WebLocks_QueryLocks as QueryLocks,
+    Web_WebLocks_ReleaseLock as ReleaseLock, Web_WebLocks_RequestLock as RequestLock,
+    Web_WebLocks_TerminateRemainingLocksAndRequests as TerminateRemainingLocksAndRequests, web_content_client,
+    web_worker_client,
+};
+use crate::web_locks::abstract_operations::{enqueue_to_lock_task_queue, no_lock_manager_exception};
 use crate::web_locks::lock::{LockData, LockDataRef};
-use crate::web_locks::lock_manager::{LockInfo, LockManager, LockManagerSnapshot, LockMode};
+use crate::web_locks::lock_manager::{LockInfo, LockManager, LockManagerSnapshot};
 use crate::web_locks::lock_request::LockRequestRef;
 
 /// The id of a query, or of a lock request, which the lock that it turns into keeps.
@@ -32,17 +40,6 @@ pub(crate) type LockRequestId = u64;
 unsafe extern "C" {
     fn gc_root_create(cell: *mut c_void) -> *mut c_void;
     fn gc_root_destroy(root: *mut c_void);
-    fn web_locks_request_lock(
-        environment: *mut c_void,
-        id: LockRequestId,
-        name: usize,
-        is_shared: bool,
-        if_available: bool,
-        steal: bool,
-    );
-    fn web_locks_release_lock(environment: *mut c_void, id: LockRequestId);
-    fn web_locks_query_locks(environment: *mut c_void, id: LockRequestId);
-    fn web_locks_terminate_remaining_locks_and_requests(environment: *mut c_void);
 }
 
 #[derive(Trace)]
@@ -134,24 +131,41 @@ fn take_query(vm: &Vm, id: LockRequestId) -> Option<StoredPromise> {
     existing_agent_objects()?.queries.borrow_mut(vm).remove(&id)
 }
 
-/// Sends the request to its lock manager. This runs on the lock task queue, as all that follows does.
-pub(crate) fn send_request(request: LockRequestRef, if_available: bool, steal: bool) {
-    // SAFETY: The request keeps its environment and its name alive.
-    unsafe {
-        web_locks_request_lock(
-            request.environment.as_ptr(),
-            request.id,
-            request.name.raw_identity(),
-            request.mode == LockMode::Shared,
-            if_available,
-            steal,
-        );
+/// Sends the operation to the lock manager of the environment. This runs on the lock task queue, as all that follows
+/// does.
+fn send(environment: &CppEnvironmentSettingsObject, operation: LockOperation) {
+    let command = LockCommand {
+        environment_id: environment.id().into(),
+        operation,
+    };
+    if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
+        connection.post(web_worker_client::messages::DidIssueWebLockCommand { command });
+    } else {
+        let client = environment.page_client();
+        client.post_to_browser(web_content_client::messages::DidIssueWebLockCommand {
+            page_id: client.id(),
+            command,
+        });
     }
 }
 
+pub(crate) fn send_request(request: LockRequestRef, if_available: bool, steal: bool) {
+    let operation = LockOperation::Request(RequestLock {
+        id: request.id,
+        name: (&request.name).into(),
+        mode: request.mode,
+        if_available,
+        steal,
+    });
+    send(&request.environment, operation);
+}
+
 pub(crate) fn send_query(environment: &CppEnvironmentSettingsObject, id: LockRequestId) {
-    // SAFETY: The environment is live.
-    unsafe { web_locks_query_locks(environment.as_ptr(), id) };
+    send(environment, LockOperation::Query(QueryLocks { id }));
+}
+
+fn send_release(environment: &CppEnvironmentSettingsObject, id: LockRequestId) {
+    send(environment, LockOperation::Release(ReleaseLock { id }));
 }
 
 /// Aborts the request, unless the agent knows already that it was granted.
@@ -159,8 +173,7 @@ pub(crate) fn abort_request(vm: &Vm, request: LockRequestRef) {
     // NB: The request can have been granted without the agent knowing yet. Then this releases the lock, and the notice of
     //     the grant finds no request.
     if take_request(vm, request.id).is_some() {
-        // SAFETY: The request keeps its environment alive.
-        unsafe { web_locks_release_lock(request.environment.as_ptr(), request.id) };
+        send_release(&request.environment, request.id);
     }
 }
 
@@ -168,8 +181,7 @@ pub(crate) fn abort_request(vm: &Vm, request: LockRequestRef) {
 pub(crate) fn release_lock(vm: &Vm, lock: LockDataRef) {
     if existing_agent_objects().is_some_and(|objects| objects.locks.borrow().contains_key(&lock.id)) {
         lock.is_being_released.set(true);
-        // SAFETY: The lock keeps its environment alive.
-        unsafe { web_locks_release_lock(lock.environment.as_ptr(), lock.id) };
+        send_release(&lock.environment, lock.id);
     } else {
         // NB: The lock was stolen or its client is gone, so the browser process has nothing left to release.
         take_lock_of_gone_client(lock.id);
@@ -198,29 +210,42 @@ pub(crate) fn terminate_remaining_locks_and_requests_of_client(vm: &Vm, client: 
     });
     // NB: The browser process still answers the releases and the queries that it got before this. Their promises can be
     //     those of a document that called the lock manager of the client, and outlive the client.
-    // SAFETY: The client is live.
-    unsafe { web_locks_terminate_remaining_locks_and_requests(client.as_ptr()) };
+    send(client, LockOperation::Terminate(TerminateRemainingLocksAndRequests {}));
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_request_was_granted(id: LockRequestId) {
-    let vm = Vm::of_this_thread();
+/// A notice on its way through the lock task queue.
+#[derive(Clone, Trace)]
+struct ReceivedNotice(#[gc(untraced)] LockNotice);
+
+/// The browser process tells the agent of this thread what became of its operation, or of its lock.
+pub(crate) fn did_receive_notice(notice: LockNotice) {
+    enqueue_to_lock_task_queue(
+        Vm::of_this_thread(),
+        ReceivedNotice(notice),
+        |vm, ReceivedNotice(LockNotice { id, news })| match news {
+            LockNews::Event(LockEvent::Granted) => request_was_granted(vm, id),
+            LockNews::Event(LockEvent::NotAvailable) => lock_is_not_available(vm, id),
+            LockNews::Event(LockEvent::Stolen) => lock_was_stolen(vm, id),
+            LockNews::Event(LockEvent::Released) => lock_was_released(vm, id),
+            LockNews::Event(LockEvent::Refused) => was_refused(vm, id),
+            LockNews::Snapshot(snapshot) => lock_state_was_snapshotted(vm, id, snapshot),
+        },
+    );
+}
+
+fn request_was_granted(vm: &Vm, id: LockRequestId) {
     if let Some(request) = take_request(vm, id) {
         with_temporary_execution_context_and_callbacks(request.realm, || LockManager::grant_request(vm, request));
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_lock_is_not_available(id: LockRequestId) {
-    let vm = Vm::of_this_thread();
+fn lock_is_not_available(vm: &Vm, id: LockRequestId) {
     if let Some(request) = take_request(vm, id) {
         LockManager::give_up_unavailable_request(vm, request);
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_lock_was_stolen(id: LockRequestId) {
-    let vm = Vm::of_this_thread();
+fn lock_was_stolen(vm: &Vm, id: LockRequestId) {
     if let Some(lock) = take_lock(vm, id).or_else(|| take_lock_of_gone_client(id)) {
         // https://w3c.github.io/web-locks/#request-a-lock, step 3.4.1.1.2:
         // 2. Reject lock’s released promise with an "AbortError" DOMException.
@@ -231,18 +256,14 @@ pub extern "C" fn web_rust_web_locks_lock_was_stolen(id: LockRequestId) {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_lock_was_released(id: LockRequestId) {
-    let vm = Vm::of_this_thread();
+fn lock_was_released(vm: &Vm, id: LockRequestId) {
     if let Some(lock) = take_lock(vm, id) {
         LockData::lock_was_released(vm, lock);
     }
 }
 
 /// The browser process found no lock manager for the environment of the request or the query.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_was_refused(id: LockRequestId) {
-    let vm = Vm::of_this_thread();
+fn was_refused(vm: &Vm, id: LockRequestId) {
     let promise = take_request(vm, id)
         .map(|request| request.promise)
         .or_else(|| take_query(vm, id));
@@ -253,43 +274,23 @@ pub extern "C" fn web_rust_web_locks_was_refused(id: LockRequestId) {
     }
 }
 
-/// A lock or a request of a lock state, as C++ lends it.
-#[repr(C)]
-pub struct LentLockInfo {
-    name: Utf16String,
-    client_id: Utf16String,
-    is_shared: bool,
-}
-
-impl LentLockInfo {
-    fn to_lock_info(&self) -> LockInfo {
-        LockInfo {
-            name: Some(self.name.clone()),
-            mode: Some(if self.is_shared {
-                LockMode::Shared
-            } else {
-                LockMode::Exclusive
-            }),
-            client_id: Some(self.client_id.clone()),
-        }
+fn lock_info(lock: Web_WebLocks_LockInfo) -> LockInfo {
+    LockInfo {
+        name: Some(lock.name.into()),
+        mode: Some(lock.mode),
+        client_id: Some(lock.client_id.into()),
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_web_locks_lock_state_was_snapshotted(
-    id: LockRequestId,
-    held: ak::Span<'_, LentLockInfo>,
-    pending: ak::Span<'_, LentLockInfo>,
-) {
-    let vm = Vm::of_this_thread();
+fn lock_state_was_snapshotted(vm: &Vm, id: LockRequestId, snapshot: Web_WebLocks_LockManagerSnapshot) {
     let Some(promise) = take_query(vm, id) else {
         return;
     };
     // https://w3c.github.io/web-locks/#snapshot-the-lock-state
     // 6. Resolve promise with «[ "held" → held, "pending" → pending ]».
     let snapshot = LockManagerSnapshot {
-        held: Some(held.as_slice().iter().map(LentLockInfo::to_lock_info).collect()),
-        pending: Some(pending.as_slice().iter().map(LentLockInfo::to_lock_info).collect()),
+        held: Some(snapshot.held.into_iter().map(lock_info).collect()),
+        pending: Some(snapshot.pending.into_iter().map(lock_info).collect()),
     };
     with_temporary_execution_context_and_callbacks(promise.realm(), || {
         with_call_context(vm, promise.realm(), |cx| promise.resolve(vm, snapshot.into_js(cx)));

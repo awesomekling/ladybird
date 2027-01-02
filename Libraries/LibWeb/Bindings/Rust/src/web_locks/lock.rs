@@ -13,7 +13,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::{Ref, Wrappable, allocate, with_temporary_execution_context_and_callbacks};
 use crate::bindings::world::{self, BrandedCallContext, PromiseSteps, StoredPromise};
-use crate::web_locks::abstract_operations::queue_web_locks_task;
+use crate::web_locks::abstract_operations::enqueue_to_lock_task_queue;
 use crate::web_locks::agent::{self, LockRequestId};
 use crate::web_locks::lock_manager::LockMode;
 
@@ -107,7 +107,7 @@ impl PromiseSteps for WaitingPromiseSettled {
         let Self { lock } = self;
         // When lock lock’s waiting promise settles (fulfills or rejects), enqueue the following steps on the lock task
         // queue:
-        queue_web_locks_task(cx.vm(), lock.realm, lock, |vm, lock| {
+        enqueue_to_lock_task_queue(cx.vm(), lock, |vm, lock| {
             // 1. Release the lock lock.
             LockData::release_lock(vm, lock);
 

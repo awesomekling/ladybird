@@ -39,7 +39,7 @@ endpoint WebWorkerClient {
     request_compositor_connection(IPC::ChannelEnd<CompositorWebContentServerEndpoint> client) => async (u64 compositor_generation)
     did_release_image_decoder() =|
     did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message) =|
-    did_issue_web_lock_command(Web::WebLocks::LockCommand command) =|
+    [RustSender] did_issue_web_lock_command(Web::WebLocks::LockCommand command) =|
     register_dedicated_worker(Web::HTML::WorkerAgentStartRequest request, IPC::ChannelEnd<WebWorkerClientEndpoint> end) =|
     did_terminate_dedicated_worker(Web::HTML::WorkerAgentOwnerToken owner_token) =|
     [RustSender] connect_to_indexed_db(Web::HTML::EnvironmentId environment_id) => (Optional<u64> client_id)

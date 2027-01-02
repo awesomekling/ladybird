@@ -158,7 +158,6 @@ set(SOURCES
     Streams/ReadableStream.cpp
     SVG/SVGDecodedImageData.cpp
     ViewTransition/ViewTransition.cpp
-    WebLocks/AbstractOperations.cpp
     WebAudio/AudioWorkletGlobalScope.cpp
     WebAudio/AudioServerConnection.cpp
     WebDriver/Actions.cpp

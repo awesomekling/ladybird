@@ -121,11 +121,6 @@ void PageHost::page_did_post_broadcast_channel_message(Web::HTML::PostedBroadcas
     m_client.async_did_post_broadcast_channel_message(message);
 }
 
-void PageHost::page_did_issue_web_lock_command(Web::WebLocks::LockCommand const& command)
-{
-    m_client.async_did_issue_web_lock_command(command);
-}
-
 void PageHost::page_did_close_shared_worker()
 {
     (void)m_client.send_sync_but_allow_failure<Messages::WebWorkerClient::DidCloseSharedWorker>();

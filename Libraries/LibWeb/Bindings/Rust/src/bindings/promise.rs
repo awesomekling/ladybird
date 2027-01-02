@@ -933,6 +933,32 @@ pub(crate) fn queue_a_global_task<C: Trace + Clone + 'static>(
     queue_a_global_task_with_priority(vm, global, task_source, TaskPriority::Normal, captures, steps)
 }
 
+/// Queues a global task as queue_a_global_task() does, given the global object of the realm, whose steps run with an
+/// execution context of the realm on the stack.
+pub(crate) fn queue_a_global_task_in_realm<C: Trace + Clone + 'static>(
+    vm: &Vm,
+    realm: Gc<Realm>,
+    task_source: TaskSource,
+    captures: C,
+    steps: fn(&Vm, C),
+) -> TaskId {
+    let steps = CapturedStepsInRealm {
+        realm,
+        steps: CapturedSteps { captures, steps },
+    };
+    let cell = PendingSteps::allocate(vm, steps).as_ptr().cast();
+    // SAFETY: The cell is live, and is the one that the steps take.
+    unsafe {
+        queue_a_global_task_with_cell(
+            realm.global_object(),
+            task_source,
+            TaskPriority::Normal,
+            cell,
+            run_pending_steps,
+        )
+    }
+}
+
 /// Queues a global task as queue_a_global_task() does, with the priority.
 pub(crate) fn queue_a_global_task_with_priority<C: Trace + Clone + 'static>(
     vm: &Vm,

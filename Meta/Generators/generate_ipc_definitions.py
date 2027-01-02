@@ -17,6 +17,7 @@ from dataclasses import field
 from pathlib import Path
 from typing import List
 from typing import Optional
+from typing import Set
 from typing import TextIO
 from typing import Tuple
 
@@ -1498,7 +1499,7 @@ def cpp_field_refusals(declaration: Declaration, member: Parameter) -> List[Fiel
     return field_refusals(member, cpp_field_value(declaration, member), "")
 
 
-def write_cpp_definition(out: TextIO, declaration: Declaration) -> None:
+def write_cpp_definition(out: TextIO, declaration: Declaration, variant_names: Set[str]) -> None:
     name = declaration.name.rpartition("::")[2]
     out.write("\n")
     if declaration.kind == "enum":
@@ -1514,7 +1515,9 @@ def write_cpp_definition(out: TextIO, declaration: Declaration) -> None:
     elif declaration.kind == "struct":
         out.write(f"struct {name} {{\n")
         for member in declaration.members:
-            out.write(f"    {member.type} {member.name} {{}};\n")
+            # NB: An AK::Variant without an empty alternative has no default.
+            default = "" if member.type in variant_names else " {}"
+            out.write(f"    {member.type} {member.name}{default};\n")
         if declaration.is_equatable():
             out.write(f"\n    bool operator==({name} const&) const = default;\n")
         out.write("};\n")
@@ -1672,6 +1675,7 @@ ErrorOr<{name}> decode(Decoder&)
 
 
 def write_cpp_declarations(header: TextIO, implementation: TextIO, document: Document, export_macro: str) -> None:
+    variant_names = {declaration.name for declaration in document.declarations if declaration.kind == "variant"}
     namespace = ""
     for declaration in document.declarations:
         if declaration.is_existing_cpp():
@@ -1682,7 +1686,7 @@ def write_cpp_declarations(header: TextIO, implementation: TextIO, document: Doc
                 header.write(f"\n}} // namespace {namespace}\n")
             header.write(f"\nnamespace {declaration_namespace} {{\n")
             namespace = declaration_namespace
-        write_cpp_definition(header, declaration)
+        write_cpp_definition(header, declaration, variant_names)
     if namespace:
         header.write(f"\n}} // namespace {namespace}\n")
 

@@ -1,8 +1,18 @@
 // Copyright (c) 2026-present, the Ladybird developers.
+//
+// SPDX-License-Identifier: BSD-2-Clause
 
-#include <LibWebCommon/WebLocks/WebLockMessages.h>
+#include <LibWebCommon/HTML/Scripting/EnvironmentId.h>
 
-[ExistingCpp]
+// NB: The process of an agent gives every request an ID, which the lock that it turns into keeps.
+
+// https://w3c.github.io/web-locks/#enumdef-lockmode
+[RustDerive=Copy+Eq]
+enum Web::WebLocks::LockMode : u8 {
+    Shared,
+    Exclusive,
+}
+
 struct Web::WebLocks::RequestLock {
     u64 id;
     Utf16String name;
@@ -11,41 +21,60 @@ struct Web::WebLocks::RequestLock {
     bool steal;
 }
 
-[ExistingCpp]
+// Releases the lock, or aborts the request if it has not turned into one.
 struct Web::WebLocks::ReleaseLock {
     u64 id;
 }
 
-[ExistingCpp]
 struct Web::WebLocks::QueryLocks {
     u64 id;
 }
 
-[ExistingCpp]
 struct Web::WebLocks::TerminateRemainingLocksAndRequests {
 }
 
-[ExistingCpp]
-struct Web::WebLocks::LockCommand {
-    Web::HTML::EnvironmentId environment_id;
-    Variant<Web::WebLocks::RequestLock, Web::WebLocks::ReleaseLock, Web::WebLocks::QueryLocks, Web::WebLocks::TerminateRemainingLocksAndRequests> operation;
+variant Web::WebLocks::LockOperation {
+    Request Web::WebLocks::RequestLock,
+    Release Web::WebLocks::ReleaseLock,
+    Query Web::WebLocks::QueryLocks,
+    Terminate Web::WebLocks::TerminateRemainingLocksAndRequests,
 }
 
-[ExistingCpp]
+// What the agent of an environment asks of the lock manager of that environment, which Hub has.
+struct Web::WebLocks::LockCommand {
+    Web::HTML::EnvironmentId environment_id;
+    Web::WebLocks::LockOperation operation;
+}
+
+// https://w3c.github.io/web-locks/#dictdef-lockinfo
 struct Web::WebLocks::LockInfo {
     Utf16String name;
     Web::WebLocks::LockMode mode;
     Web::HTML::EnvironmentId client_id;
 }
 
-[ExistingCpp]
+enum Web::WebLocks::LockEvent : u8 {
+    Granted,
+    NotAvailable,
+    Stolen,
+    Released,
+    // The environment has no lock manager.
+    Refused,
+}
+
+// https://w3c.github.io/web-locks/#dictdef-lockmanagersnapshot
 struct Web::WebLocks::LockManagerSnapshot {
     Vector<Web::WebLocks::LockInfo> held;
     Vector<Web::WebLocks::LockInfo> pending;
 }
 
-[ExistingCpp]
+variant Web::WebLocks::LockNews {
+    Event Web::WebLocks::LockEvent,
+    Snapshot Web::WebLocks::LockManagerSnapshot,
+}
+
+// What Hub tells the agent that gave the ID.
 struct Web::WebLocks::LockNotice {
     u64 id;
-    Variant<Web::WebLocks::LockEvent, Web::WebLocks::LockManagerSnapshot> news;
+    Web::WebLocks::LockNews news;
 }

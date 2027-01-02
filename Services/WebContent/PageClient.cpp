@@ -1342,11 +1342,6 @@ void PageClient::page_did_post_broadcast_channel_message(Web::HTML::PostedBroadc
     client().async_did_post_broadcast_channel_message(m_id, message);
 }
 
-void PageClient::page_did_issue_web_lock_command(Web::WebLocks::LockCommand const& command)
-{
-    client().async_did_issue_web_lock_command(m_id, command);
-}
-
 void PageClient::page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const& request, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerJobResult>)> on_reply)
 {
     client().async_did_schedule_service_worker_job(m_id, request, move(on_reply));

@@ -4,25 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use core::ffi::c_void;
-
-use libjs_rust::api::{Gc, Realm, Trace, Vm};
+use libjs_rust::api::{Trace, Vm};
 
 use crate::bindings::Exception;
 use crate::bindings::callback::PromiseCallbackFunction;
-use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, settings_object_of_realm};
-use crate::bindings::promise::{pending_steps, run_pending_steps};
+use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
+use crate::bindings::promise::{TaskSource, queue_a_global_task_in_realm, queue_a_task};
 use crate::storage_api::storage_key::obtain_a_storage_key;
 use crate::web_locks::agent;
-
-unsafe extern "C" {
-    fn web_locks_queue_task(settings_object: *mut c_void, cell: *mut c_void, steps: unsafe extern "C" fn(*mut c_void));
-    fn web_locks_queue_callback_task(
-        callback: *mut c_void,
-        cell: *mut c_void,
-        steps: unsafe extern "C" fn(*mut c_void),
-    );
-}
 
 // https://w3c.github.io/web-locks/#obtain-a-lock-manager
 /// Whether there is a lock manager for the environment.
@@ -41,16 +30,12 @@ pub(crate) fn no_lock_manager_exception() -> Exception {
     Exception::dom("SecurityError", "This environment has no storage key for locks")
 }
 
-pub(crate) fn queue_web_locks_task<C: Trace + Clone + 'static>(
-    vm: &Vm,
-    realm: Gc<Realm>,
-    captures: C,
-    steps: fn(&Vm, C),
-) {
-    let cell = pending_steps(vm, captures, steps);
-    let settings_object = settings_object_of_realm(vm, realm);
-    // SAFETY: LibWeb retains the settings object and the traced captures until the task runs.
-    unsafe { web_locks_queue_task(settings_object.as_ptr(), cell, run_pending_steps) };
+/// Enqueues the steps to the lock task queue, https://w3c.github.io/web-locks/#lock-task-queue
+// A user agent has a lock task queue which is the result of starting a new parallel queue.
+// NB: The lock managers that agents share are in the browser process, and each agent acts on its own requests and locks
+//     in tasks of its event loop, which run in order.
+pub(crate) fn enqueue_to_lock_task_queue<C: Trace + Clone + 'static>(vm: &Vm, captures: C, steps: fn(&Vm, C)) {
+    queue_a_task(vm, TaskSource::WebLocks, captures, steps);
 }
 
 pub(crate) fn queue_web_locks_callback_task<C: Trace + Clone + 'static>(
@@ -59,9 +44,8 @@ pub(crate) fn queue_web_locks_callback_task<C: Trace + Clone + 'static>(
     captures: C,
     steps: fn(&Vm, C),
 ) {
-    let cell = pending_steps(vm, captures, steps);
-    // SAFETY: LibWeb retains the callback and the traced captures until the task runs.
-    unsafe { web_locks_queue_callback_task(callback.as_ptr(), cell, run_pending_steps) };
+    let realm = callback.callback_context().realm();
+    queue_a_global_task_in_realm(vm, realm, TaskSource::WebLocks, captures, steps);
 }
 
 /// Terminates the remaining locks and requests of the client, an environment of the agent of this thread.
@@ -70,7 +54,7 @@ pub(crate) fn terminate_remaining_locks_and_requests_of_client(vm: &Vm, environm
     if !agent::has_used_web_locks() {
         return;
     }
-    queue_web_locks_task(vm, environment.realm(), environment.clone(), |vm, environment| {
+    enqueue_to_lock_task_queue(vm, environment.clone(), |vm, environment| {
         agent::terminate_remaining_locks_and_requests_of_client(vm, &environment);
     });
 }
