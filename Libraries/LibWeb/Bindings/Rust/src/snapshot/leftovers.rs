@@ -18,7 +18,7 @@ use libsnapshot_rust::Writer;
 use libweb_rust::dom::page_snapshot::saved_node::objects_of_attributes;
 use libweb_rust::dom::page_snapshot::{is_in_shadow_tree_of_user_agent, refuse_what_user_agent_does_not_make_again};
 
-use super::{EMBEDDER, PageWriter, name_of_cell, nodes, wrappers};
+use super::{EMBEDDER, PageWriter, name_of_cell, nodes, objects_of_window, wrappers};
 use crate::bindings::world::on_main_thread;
 
 /// The classes of the browser around the page, which the loaded page has one of its own of. What the page has under way
@@ -58,12 +58,9 @@ const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "HTMLTimer",
     "HTMLTimerArguments",
     "HTMLTimerTask",
-    "History",
     "Internals",
     "LargestContentfulPaint",
-    "Location",
     "MapOfPreloadedResources",
-    "Navigation",
     "NavigationActivation",
     "NavigationHistoryEntry",
     "PerformanceNavigationTiming",
@@ -136,6 +133,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
         .collect();
 
     let kept_by_nodes_without_an_object = page.kept_by_nodes_without_an_object.borrow();
+    let objects_of_window: HashSet<_> = objects_of_window::implementations(page).collect();
     let mut lost = BTreeSet::new();
     let mut have_what_script_has_seen = Vec::new();
     for cell in cells_of_libweb {
@@ -148,7 +146,8 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
             || is_in(OF_A_DOCUMENT_OR_A_WINDOW)
             || is_in(PARTS_OF_OTHERS)
             || kept_by_nodes_without_an_object.contains(&cell)
-            || are_in_shadow_trees_of_user_agent.contains(&cell);
+            || are_in_shadow_trees_of_user_agent.contains(&cell)
+            || objects_of_window.contains(&cell);
         if !is_decided_about && !was_met(cell) && !have_met_wrappers.contains(&cell) {
             lost.insert(name);
         }
