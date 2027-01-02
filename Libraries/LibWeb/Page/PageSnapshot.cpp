@@ -175,6 +175,8 @@ public:
 private:
     static constexpr auto shortest_pause = AK::Duration::from_milliseconds(20);
     static constexpr auto longest_pause = AK::Duration::from_milliseconds(320);
+    // NB: A page that only waits for a request can happen to be busy just as the time is over.
+    static constexpr size_t most_tries_after_deadline = 10;
 
     bool is_current() const { return current() == this; }
 
@@ -200,7 +202,7 @@ private:
         }
         if (page().has_settled())
             return true;
-        if (MonotonicTime::now() >= m_deadline)
+        if (MonotonicTime::now() >= m_deadline && ++m_tries_after_deadline > most_tries_after_deadline)
             let_page_go_on("script or a task that does not come to an end"_string);
         else
             continue_after(shortest_pause);
@@ -280,6 +282,7 @@ private:
     GC::Root<DOM::Document> m_document;
     Optional<FileOfSavedPage> m_file;
     MonotonicTime m_deadline;
+    size_t m_tries_after_deadline { 0 };
     Function<void(Optional<String>)> m_on_done;
     AK::Duration m_pause_after_writing { shortest_pause };
     RefPtr<Core::Timer> m_timer;
