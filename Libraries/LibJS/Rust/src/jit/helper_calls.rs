@@ -26,9 +26,7 @@ use crate::layout::cell::Gc;
 use crate::layout::function_object::NativeFunction;
 use crate::layout::object::{Object, TypedArrayBase};
 use crate::layout::value::Value;
-use crate::runtime::abstract_operations::{
-    can_be_held_weakly, clamp_relative_index, preserve_identity_of_value_held_weakly,
-};
+use crate::runtime::abstract_operations::{can_be_held_weakly, clamp_relative_index};
 use crate::runtime::array::{Array, ArraySearch};
 use crate::runtime::array_buffer::Order;
 use crate::runtime::array_buffer::{ArrayBuffer, ElementType, Shared, construct_array_buffer_of_length};
@@ -53,6 +51,7 @@ use crate::runtime::function_object::FunctionObject;
 use crate::runtime::function_prototype::FunctionPrototype;
 use crate::runtime::function_prototype::source_text_of_function;
 use crate::runtime::global_object::GlobalObject;
+use crate::runtime::keyed_collections::weak_key_for_insertion;
 use crate::runtime::map::Map;
 use crate::runtime::map_constructor::MapConstructor;
 use crate::runtime::map_iterator::MapIterator;
@@ -2157,12 +2156,10 @@ extern "C" fn weak_map_set(vm: &Vm, weak_map_value: u64, key: u64, value: u64) -
     let Some(weak_map) = this_object::<WeakMap>(weak_map_value) else {
         return ValueResult::DECLINED;
     };
-    let key = Value::from_bits(key);
-    if !can_be_held_weakly(key) {
+    let Some(key) = weak_key_for_insertion(Value::from_bits(key)) else {
         return ValueResult::DECLINED;
-    }
-    preserve_identity_of_value_held_weakly(key);
-    weak_map.weak_map_set(vm, key.as_cell(), Value::from_bits(value));
+    };
+    weak_map.weak_map_set(vm, key, Value::from_bits(value));
     ValueResult(weak_map_value)
 }
 
@@ -2183,12 +2180,10 @@ extern "C" fn weak_set_add(vm: &Vm, weak_set_value: u64, value: u64) -> ValueRes
     let Some(weak_set) = this_object::<WeakSet>(weak_set_value) else {
         return ValueResult::DECLINED;
     };
-    let value = Value::from_bits(value);
-    if !can_be_held_weakly(value) {
+    let Some(value) = weak_key_for_insertion(Value::from_bits(value)) else {
         return ValueResult::DECLINED;
-    }
-    preserve_identity_of_value_held_weakly(value);
-    weak_set.weak_set_add(vm, value.as_cell());
+    };
+    weak_set.weak_set_add(vm, value);
     ValueResult(weak_set_value)
 }
 

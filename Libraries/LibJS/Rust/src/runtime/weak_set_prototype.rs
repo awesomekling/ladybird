@@ -9,10 +9,11 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::{can_be_held_weakly, preserve_identity_of_value_held_weakly};
+use crate::runtime::abstract_operations::can_be_held_weakly;
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
+use crate::runtime::keyed_collections::weak_key_for_insertion;
 use crate::runtime::native_function::raw_native;
 use crate::runtime::object::define_prototype;
 use crate::runtime::prototype_object::typed_this_object;
@@ -57,16 +58,15 @@ impl WeakSetPrototype {
         let weak_set = typed_this_weak_set(vm)?;
 
         // 3. If CanBeHeldWeakly(value) is false, throw a TypeError exception.
-        if !can_be_held_weakly(value) {
+        let Some(value) = weak_key_for_insertion(value) else {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::CannotBeHeldWeakly, &[&value]);
-        }
+        };
 
         // 4. For each element e of S.[[WeakSetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, then
         //         i. Return S.
         // 5. Append value to S.[[WeakSetData]].
-        preserve_identity_of_value_held_weakly(value);
-        weak_set.weak_set_add(vm, value.as_cell());
+        weak_set.weak_set_add(vm, value);
 
         // 6. Return S.
         Ok(Value::from_object(weak_set))

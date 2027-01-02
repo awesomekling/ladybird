@@ -16,10 +16,13 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::intrinsics::Intrinsics;
 use crate::runtime::iterator::get_iterator_values;
+use crate::runtime::keyed_collections::weak_key_for_insertion;
 use crate::runtime::native_function::{NativeFunction, define_constructor};
 use crate::runtime::realm::Realm;
+use crate::runtime::regexp_constructor::is_raw_native_function_running;
 use crate::runtime::static_properties::{length, prototype, static_property_table, string};
 use crate::runtime::weak_set::WeakSet;
+use crate::runtime::weak_set_prototype;
 
 define_constructor!(WeakSetConstructor, WeakSet, requires_new: "WeakSet");
 
@@ -72,6 +75,7 @@ impl WeakSetConstructor {
             );
         }
         let adder = adder.as_function();
+        let adder_is_intrinsic = is_raw_native_function_running(vm, adder, weak_set_prototype::ADD_FUNCTION);
 
         // 7. Let iteratorRecord be ? GetIterator(iterable, sync).
         // 8. Repeat,
@@ -80,6 +84,11 @@ impl WeakSetConstructor {
             // c. If next is DONE, return set.
             // c. Let status be Completion(Call(adder, set, « nextValue »)).
             // d. IfAbruptCloseIterator(status, iteratorRecord).
+            // OPTIMIZATION: Leave invalid values to the adder so it throws in its own realm.
+            if adder_is_intrinsic && let Some(value) = weak_key_for_insertion(next) {
+                set.weak_set_add(vm, value);
+                return None;
+            }
             call_function_object(vm, adder, Value::from_object(set), &[next])
                 .err()
                 .map(Completion::from)

@@ -13,6 +13,7 @@ use crate::runtime::abstract_operations::{call, can_be_held_weakly, preserve_ide
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
+use crate::runtime::keyed_collections::weak_key_for_insertion;
 use crate::runtime::native_function::raw_native;
 use crate::runtime::object::define_prototype;
 use crate::runtime::prototype_object::typed_this_object;
@@ -207,9 +208,9 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
-        if !can_be_held_weakly(key) {
+        let Some(key) = weak_key_for_insertion(key) else {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::CannotBeHeldWeakly, &[&key]);
-        }
+        };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
         //    a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
@@ -217,8 +218,7 @@ impl WeakMapPrototype {
         //        ii. Return M.
         // 5. Let p be the Record { [[Key]]: key, [[Value]]: value }.
         // 6. Append p to M.[[WeakMapData]].
-        preserve_identity_of_value_held_weakly(key);
-        weak_map.weak_map_set(vm, key.as_cell(), value);
+        weak_map.weak_map_set(vm, key, value);
 
         // 7. Return M.
         Ok(Value::from_object(weak_map))

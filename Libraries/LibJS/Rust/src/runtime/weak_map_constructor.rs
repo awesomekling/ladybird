@@ -16,10 +16,13 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::intrinsics::Intrinsics;
 use crate::runtime::iterator::add_entries_from_iterable;
+use crate::runtime::keyed_collections::weak_key_for_insertion;
 use crate::runtime::native_function::{NativeFunction, define_constructor};
 use crate::runtime::realm::Realm;
+use crate::runtime::regexp_constructor::is_raw_native_function_running;
 use crate::runtime::static_properties::{length, prototype, static_property_table, string};
 use crate::runtime::weak_map::WeakMap;
+use crate::runtime::weak_map_prototype;
 
 define_constructor!(WeakMapConstructor, WeakMap, requires_new: "WeakMap");
 
@@ -72,10 +75,17 @@ impl WeakMapConstructor {
             );
         }
         let adder = adder.as_function();
+        let adder_is_intrinsic = is_raw_native_function_running(vm, adder, weak_map_prototype::SET_FUNCTION);
 
         // 7. Return ? AddEntriesFromIterable(map, iterable, adder).
         add_entries_from_iterable(vm, iterable, |key, value| {
-            call_function_object(vm, adder, Value::from_object(map), &[key, value]).map(drop)
+            // OPTIMIZATION: Leave invalid keys to the adder so it throws in its own realm.
+            if adder_is_intrinsic && let Some(key) = weak_key_for_insertion(key) {
+                map.weak_map_set(vm, key, value);
+            } else {
+                call_function_object(vm, adder, Value::from_object(map), &[key, value])?;
+            }
+            Ok(())
         })?;
 
         Ok(map.upcast())
