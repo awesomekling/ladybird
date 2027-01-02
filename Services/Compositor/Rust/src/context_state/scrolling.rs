@@ -596,16 +596,20 @@ impl ContextState {
                 .async_scroll_tree
                 .scroll_offset_for_node(scroll_node_index, &self.scroll_state_snapshot)
                 .unwrap();
+            // A box new to this context took its offset from the frame's snapshot, which has the frame's scrolls in it. That
+            // goes for the jump that a relative scroll went on from as well.
+            let offset_has_the_request_in_it = scroll_request.relative_scroll.is_some()
+                && self
+                    .scroll_nodes_seeded_by_last_frame
+                    .contains(&scroll_request.stable_node_id);
             let mut instant_scroll_destination = offset_before_instant_scroll;
-            if let Some(jump_offset) = scroll_request.jump_offset {
+            if let Some(jump_offset) = scroll_request.jump_offset
+                && !offset_has_the_request_in_it
+            {
                 instant_scroll_destination = self
                     .async_scroll_tree
                     .clamped_scroll_offset_for_node(scroll_node_index, jump_offset);
             }
-            // A box new to this context took its offset from the frame's snapshot, which has the frame's scrolls in it.
-            let offset_has_the_request_in_it = self
-                .scroll_nodes_seeded_by_last_frame
-                .contains(&scroll_request.stable_node_id);
             if let Some(relative_scroll) = &scroll_request.relative_scroll
                 && !offset_has_the_request_in_it
             {
@@ -1030,6 +1034,7 @@ mod tests {
         ClipNodeIndex, CompositorContextId, ContextRef, EffectNodeIndex, UniqueNodeId,
     };
     use libcompositing_rust::display_list::storage::DisplayListStorage;
+    use libcompositing_rust::ipc_types::Compositing_RequestedRelativeScroll;
     use libcompositing_rust::node_slot_id::NodeSlotId;
     use libcompositing_rust::visual_context::{
         ScrollData, SpatialData, VISUAL_VIEWPORT_NODE_INDEX, VisualContextTree, scroll_state::NO_SCROLL_STATE_SLOT,
@@ -1400,6 +1405,29 @@ mod tests {
             FloatPoint { x: 0.0, y: 300.0 }
         );
         assert_eq!(recorded.scroll_offsets[0].applied_scroll_request_id, 2);
+    }
+
+    #[test]
+    fn a_box_new_to_the_context_is_already_where_a_jump_and_a_relative_scroll_took_it() {
+        let mut test = WheelTest::new(AsyncScrollNodeKind::Element);
+        test.context.has_async_scrolling_state = true;
+        let mut request = scroll_request_jumping_to(1, FloatPoint { x: 0.0, y: 40.0 });
+        request.relative_scroll = Some(Compositing_RequestedRelativeScroll {
+            delta: FloatPoint { x: 0.0, y: 60.0 },
+            lower_bound: FloatPoint::default(),
+            upper_bound: FloatPoint { x: 0.0, y: 300.0 },
+        });
+        test.context
+            .apply_scroll_requests(std::slice::from_ref(&request), MonotonicTime::default());
+        assert_eq!(test.offset().y, 100.0);
+
+        // The next frame is the first to have the box, with the scrolls of its request in its snapshot.
+        test.context
+            .scroll_nodes_seeded_by_last_frame
+            .insert(request.stable_node_id);
+        request.request_id = 2;
+        test.context.apply_scroll_requests(&[request], MonotonicTime::default());
+        assert_eq!(test.offset().y, 100.0);
     }
 
     #[test]
