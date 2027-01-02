@@ -78,7 +78,6 @@ struct FfiFileSystemRequest {
     u64 capacity;
 };
 void web_bindings_file_system_request(HTML::EnvironmentSettingsObject*, FfiFileSystemRequest const*, FfiFileSystemResponse*, void* ctx, void (*on_child_name)(void*, u8 const*, size_t));
-Page* web_bindings_document_page(DOM::Document*);
 bool web_bindings_document_is_allowed_to_use_feature(DOM::Document*, u8 feature);
 bool web_bindings_document_is_fully_active_descendant_of_a_top_level_traversable_with_user_attention(DOM::Document*);
 HTML::PolicyContainer* web_bindings_document_policy_container(DOM::Document*);
@@ -160,11 +159,6 @@ void web_bindings_mime_type_for_upload(u8 const* name, size_t name_length, void*
 {
     auto mime_type = Core::mime_type_for_upload({ name, name_length });
     on_mime_type(ctx, mime_type.bytes().data(), mime_type.length());
-}
-
-Page* web_bindings_document_page(DOM::Document* document)
-{
-    return &document->page();
 }
 
 static_assert(to_underlying(DOM::PolicyControlledFeature::EncryptedMedia) == 4);

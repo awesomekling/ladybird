@@ -225,19 +225,12 @@ void web_html_write_debug_line(u8 const* line, size_t length)
 }
 
 extern "C" {
-GC::ForeignCell* web_dom_document_devtools_console(DOM::Document&);
 bool web_html_devtools_console_takes_messages(DOM::Document&);
 void web_html_devtools_console_send_log(DOM::Document&, u8 level, ConsoleMessageDestination, DevToolsConsoleStackFrame const* location, void* context, WebDriver::JSONCloneSteps arguments);
 void web_html_devtools_console_send_trace(DOM::Document&, ReadonlyBytes label, DevToolsConsoleStackFrame const* frames, size_t frame_count);
 void web_html_devtools_console_send_error(DOM::Document&, ReadonlyBytes name, ReadonlyBytes message, DevToolsConsoleStackFrame const* frames, size_t frame_count, bool in_promise);
 void web_html_devtools_console_send_group_end(DOM::Document&);
 void web_html_devtools_console_element_summary(DOM::Element&, void* context, void (*on_text)(void*, ReadonlyBytes));
-DOM::Node* web_html_devtools_console_inspected_node(DOM::Document&);
-}
-
-GC::ForeignCell* web_dom_document_devtools_console(DOM::Document& document)
-{
-    return document.devtools_console().ptr();
 }
 
 bool web_html_devtools_console_takes_messages(DOM::Document& document)
@@ -315,12 +308,6 @@ void web_html_devtools_console_element_summary(DOM::Element& element, void* cont
     }
     builder.append('>');
     on_text(context, builder.string_view().bytes());
-}
-
-// NB: The DOM node that is selected in the inspector, $0.
-DOM::Node* web_html_devtools_console_inspected_node(DOM::Document& document)
-{
-    return const_cast<DOM::Node*>(document.inspected_node().ptr());
 }
 
 }

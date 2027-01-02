@@ -385,16 +385,16 @@ GC::Ref<Document> Document::allocate(NodeClassId class_id, Page& page, GC::Ref<E
 // NB: libweb_rust made the prefix of the document, which is connected, and is its own node document.
 Document::Document(Page& page, TemporaryDocumentForFragmentParsing temporary_document_for_fragment_parsing)
     : ParentNode(RustMadePrefix {})
-    , m_page(page)
-    , m_font_computer(*CSS::web_css_font_computer_create(*this, relevant_settings_object()))
 {
+    m_document_core.page = page;
+    m_document_core.font_computer = CSS::web_css_font_computer_create(*this, relevant_settings_object());
     m_document_core.is_temporary_document_for_fragment_parsing = temporary_document_for_fragment_parsing == TemporaryDocumentForFragmentParsing::Yes;
-    m_document_core.is_decoded_svg = m_page->client().is_svg_page_client();
+    m_document_core.is_decoded_svg = page.client().is_svg_page_client();
 
     // NB: libweb_rust reads a document as the DocumentPrefix it starts with.
     static_assert(offsetof(Document, m_tree_versions) == offsetof(RustFFI::DocumentPrefix, tree_versions));
     static_assert(offsetof(Document, m_document_core) == offsetof(RustFFI::DocumentPrefix, core));
-    static_assert(offsetof(Document, m_page) == sizeof(RustFFI::DocumentPrefix));
+    static_assert(offsetof(Document, m_rendering_stats) == sizeof(RustFFI::DocumentPrefix));
 
     // NB: The fields libweb_rust reads start after all of the base class, where every C++ ABI places them, and not in
     //     its tail padding, where only the Itanium ABI could.
@@ -445,12 +445,6 @@ void Document::populate_with_html_head_and_body()
 void Document::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_page);
-    visitor.visit(m_inspected_node);
-
-    visitor.visit(m_font_computer);
-
-    visitor.visit(m_devtools_console);
     visitor.visit(m_steps_that_load_saved_page);
 }
 
@@ -721,7 +715,7 @@ bool Document::has_committed_viewport_box() const
 
 void Document::set_inspected_node(GC::Ptr<Node> node)
 {
-    m_inspected_node = node;
+    m_document_core.inspected_node = node;
 }
 
 void Document::highlight_node(Node& node, Optional<CSS::PseudoElement> pseudo_element)
@@ -897,12 +891,12 @@ void Document::notify_of_readiness()
 
 Page& Document::page()
 {
-    return m_page;
+    return *m_document_core.page;
 }
 
 Page const& Document::page() const
 {
-    return m_page;
+    return *m_document_core.page;
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#completely-finish-loading

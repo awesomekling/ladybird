@@ -178,7 +178,7 @@ public:
 
     // https://drafts.csswg.org/css-font-loading/#font-source
     // NB: The functions that take it are in CSS/FontComputer.h.
-    GC::ForeignCell& font_computer() const { return *m_font_computer; }
+    GC::ForeignCell& font_computer() const { return *m_document_core.font_computer; }
 
     Optional<Utf16String> get_style_sheet_source(CSS::StyleSheetIdentifier const&) const;
 
@@ -186,7 +186,6 @@ public:
     GC::Ptr<Node> hovered_node() const { return m_document_core.hovered_node; }
 
     void set_inspected_node(GC::Ptr<Node>);
-    GC::Ptr<Node const> inspected_node() const { return m_inspected_node; }
 
     static void highlight_node(Node&, Optional<CSS::PseudoElement>);
     static void put_grid_overlay(Node& grid, RustFFI::GridOverlayOptions const&);
@@ -520,8 +519,8 @@ public:
 
     // The DevTools console of the document, a cell of the Rust bindings (see HTML/Scripting/DevToolsConsole.h), or
     // null until the document is first active.
-    GC::Ptr<GC::ForeignCell> devtools_console() const { return m_devtools_console; }
-    void set_devtools_console(GC::Ref<GC::ForeignCell> devtools_console) { m_devtools_console = devtools_console; }
+    GC::Ptr<GC::ForeignCell> devtools_console() const { return m_document_core.devtools_console; }
+    void set_devtools_console(GC::Ref<GC::ForeignCell> devtools_console) { m_document_core.devtools_console = devtools_console; }
 
     Optional<CSSPixelRect> current_caret_rect();
 
@@ -646,11 +645,7 @@ private:
     };
 
     // NB: The file of a saved page has none of what follows, see web_dom_document_what_no_file_has().
-    GC::Ref<Page> m_page;
-
     mutable OwnPtr<RenderingStats> m_rendering_stats;
-
-    GC::Ptr<Node> m_inspected_node;
 
     HTML::ScriptRegistry m_script_registry;
 
@@ -661,15 +656,10 @@ private:
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-coop
     HTML::OpenerPolicy m_opener_policy;
 
-    // https://drafts.csswg.org/css-font-loading/#font-source
-    GC::Ref<GC::ForeignCell> m_font_computer;
-
     RefPtr<Fetch::Engine::NetworkTransportHandle> m_ongoing_navigation_fetch;
 
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-permissions-policy
     PermissionsPolicy::PermissionsPolicy m_permissions_policy { PermissionsPolicy::PermissionsPolicy::empty_permissions_policy() };
-
-    GC::Ptr<GC::ForeignCell> m_devtools_console;
 
     GC::Ptr<GC::Function<void()>> m_steps_that_load_saved_page;
     bool m_waits_for_saved_page { false };

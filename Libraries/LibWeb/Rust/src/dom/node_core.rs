@@ -535,6 +535,11 @@ impl AtRest for PerformanceNavigationTimingMember {
 #[repr(transparent)]
 pub struct ParserStartMember(WrappableMember);
 
+/// Laid out as C++'s GC::Member<Page>.
+#[derive(Trace)]
+#[repr(transparent)]
+pub struct PageMember(WrappableMember);
+
 /// A field that owns the host of a document's render state, or null until something needs the host, laid out as the
 /// pointer C++ sees it as.
 #[repr(transparent)]
@@ -959,6 +964,9 @@ pub enum DocumentCell {
     SharedResourceRequests,
     SvgResourceDocuments,
     Favicons,
+    FontComputer,
+    DevToolsConsole,
+    Page,
 }
 
 /// https://html.spec.whatwg.org/multipage/dom.html#document-load-timing-info
@@ -1233,6 +1241,15 @@ pub struct DocumentCore {
     svg_resource_documents: ForeignCellMember,
     #[snapshot(refused = "an icon")]
     favicons: ForeignCellMember,
+    /// https://drafts.csswg.org/css-font-loading/#font-source
+    #[snapshot(made_again = "with the document, and the bindings refuse what files lack")]
+    font_computer: ForeignCellMember,
+    #[snapshot(made_again = "as the developer tools attach")]
+    devtools_console: ForeignCellMember,
+    #[snapshot(made_again = "as the developer tools select a node")]
+    inspected_node: NodeMember,
+    #[snapshot(made_again = "with the document")]
+    page: PageMember,
     /// https://html.spec.whatwg.org/multipage/document-sequences.html#concept-document-bc
     #[snapshot(made_again = "of the window of the loaded page")]
     browsing_context: BrowsingContextMember,
@@ -1507,7 +1524,7 @@ pub const COLLECTION_ATTRIBUTE_TYPE_COUNT: usize = 6;
 const _: () = assert!(core::mem::offset_of!(DocumentCore, window) == 4);
 // NB: The unload counter, the depth of document.write() calls, the open flags, the visibility state, the lifecycle flags
 //     and the number of things delaying the load event take what was padding.
-const _: () = assert!(size_of::<DocumentCore>() == 960);
+const _: () = assert!(size_of::<DocumentCore>() == 976);
 
 impl DocumentCore {
     pub(super) const CURRENT_SCRIPT_OFFSET: usize = core::mem::offset_of!(DocumentCore, current_script);
@@ -1587,6 +1604,10 @@ impl DocumentCore {
             shared_resource_requests: ForeignCellMember::null(),
             svg_resource_documents: ForeignCellMember::null(),
             favicons: ForeignCellMember::null(),
+            font_computer: ForeignCellMember::null(),
+            devtools_console: ForeignCellMember::null(),
+            inspected_node: NodeMember::null(),
+            page: PageMember(WrappableMember::null()),
             browsing_context: BrowsingContextMember::null(),
             deferred_parser_start: ParserStartMember(WrappableMember::null()),
             parser_start_hold_cap: NodeTimerField::default(),
@@ -1935,6 +1956,10 @@ impl DocumentCore {
         self.is_decoded_svg.get()
     }
 
+    pub(crate) fn inspected_node(&self) -> Option<NodePointer> {
+        self.inspected_node.get()
+    }
+
     pub(crate) fn is_temporary_document_for_fragment_parsing(&self) -> bool {
         self.is_temporary_document_for_fragment_parsing.get()
     }
@@ -1964,6 +1989,9 @@ impl DocumentCore {
             DocumentCell::SharedResourceRequests => self.shared_resource_requests.get(),
             DocumentCell::SvgResourceDocuments => self.svg_resource_documents.get(),
             DocumentCell::Favicons => self.favicons.get(),
+            DocumentCell::FontComputer => self.font_computer.get(),
+            DocumentCell::DevToolsConsole => self.devtools_console.get(),
+            DocumentCell::Page => self.page.0.get(),
         }
     }
 
@@ -1983,6 +2011,9 @@ impl DocumentCore {
             DocumentCell::SharedResourceRequests => self.shared_resource_requests.set(cell),
             DocumentCell::SvgResourceDocuments => self.svg_resource_documents.set(cell),
             DocumentCell::Favicons => self.favicons.set(cell),
+            DocumentCell::FontComputer => self.font_computer.set(cell),
+            DocumentCell::DevToolsConsole => self.devtools_console.set(cell),
+            DocumentCell::Page => self.page.0.set(cell),
         }
     }
 

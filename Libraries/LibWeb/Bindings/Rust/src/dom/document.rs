@@ -154,7 +154,6 @@ unsafe extern "C" {
         host_suffix_string: usize,
         original_host: *const FfiUrlHost,
     ) -> bool;
-    fn web_bindings_document_page(document: *mut c_void) -> *mut c_void;
     fn web_html_document_allow_focus(document: *mut c_void) -> bool;
     fn web_bindings_document_is_allowed_to_use_feature(document: *mut c_void, feature: u8) -> bool;
     fn web_bindings_document_is_fully_active_descendant_of_a_top_level_traversable_with_user_attention(
@@ -260,8 +259,8 @@ impl CppDocument {
     }
 
     pub(crate) fn font_computer(&self) -> FontComputerRef {
-        // SAFETY: The Document is live.
-        unsafe { font_computer(self.0.as_ptr()) }
+        // SAFETY: The cell is that of a FontComputer.
+        unsafe { self.embedder_cell(DocumentCell::FontComputer) }.expect("a Document has a font computer")
     }
 
     pub(crate) fn node(&self) -> DomNode {
@@ -386,8 +385,11 @@ impl CppDocument {
     }
 
     pub(crate) fn page(&self) -> CppPage {
-        // SAFETY: The Document is live, and LibWeb returns its live page.
-        unsafe { CppPage::from_raw(web_bindings_document_page(self.0.as_ptr())) }
+        // SAFETY: A Document is only used on the main thread, and it keeps its page alive.
+        unsafe {
+            let page = dom_bindings::document_cell(OnMainThreadByContract::new(), self.cell(), DocumentCell::Page);
+            CppPage::from_raw(page.expect("a Document has a page").as_ptr())
+        }
     }
 
     /// https://html.spec.whatwg.org/multipage/document-sequences.html#concept-document-bc
@@ -1138,7 +1140,6 @@ pub(crate) fn create_attribute_ns(
 }
 
 unsafe extern "C" {
-    fn web_dom_document_font_computer(document: *mut c_void) -> *mut c_void;
     fn web_dom_document_entry_document() -> *mut c_void;
     fn web_dom_document_set_navigation_id_for_webdriver_bidi_for_open(document: *mut c_void);
 }
@@ -1534,18 +1535,9 @@ pub(crate) fn root_element(this: &DomNode, cx: &BrandedCallContext<'_>) -> WebId
 /// https://drafts.csswg.org/css-font-loading/#dom-documentorshadowroot-fonts
 pub(crate) fn fonts(this: &DomNode, _: &BrandedCallContext<'_>) -> WebIdlResult<Ref<FontFaceSet>> {
     // SAFETY: The node is a live document.
-    Ok(unsafe { font_computer(document_ptr(this)) }.fonts_for_script())
-}
-
-/// # Safety
-///
-/// `document` must be a live Document.
-unsafe fn font_computer(document: *mut c_void) -> FontComputerRef {
-    // SAFETY: LibWeb returns the cell of the FontComputer that the live document keeps.
-    unsafe {
-        let font_computer = web_dom_document_font_computer(document);
-        FontComputerRef::from_non_null(NonNull::new_unchecked(font_computer.cast()))
-    }
+    Ok(unsafe { CppDocument::from_raw(document_ptr(this)) }
+        .font_computer()
+        .fonts_for_script())
 }
 
 /// `options`, (DOMString or ElementCreationOptions), as the options of createElement() and createElementNS().

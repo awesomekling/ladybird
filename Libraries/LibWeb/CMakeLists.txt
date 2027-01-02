@@ -20,7 +20,6 @@ set(SOURCES
     DOM/AbortController.cpp
     DOM/AccessibilityTree.cpp
     DOM/Document.cpp
-    DOM/DocumentBindingsExports.cpp
     DOM/DocumentLoading.cpp
     DOM/DocumentObserver.cpp
     DOM/Element.cpp

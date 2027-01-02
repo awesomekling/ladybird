@@ -2881,6 +2881,14 @@ pub fn document_is_decoded_svg(cx: impl OnMainThread, this: &NodeCell) -> bool {
     node(cx, this).document_core().is_decoded_svg()
 }
 
+pub fn document_inspected_node(cx: impl OnMainThread, this: &NodeCell) -> Option<NodeRef> {
+    // SAFETY: The document keeps the node alive.
+    node(cx, this)
+        .document_core()
+        .inspected_node()
+        .map(|node| unsafe { NodeRef::from_pointer(node) })
+}
+
 pub fn document_clipboard_access_granted_by_embedder(
     cx: impl OnMainThread,
     this: &NodeCell,

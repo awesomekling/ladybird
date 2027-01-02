@@ -24,6 +24,7 @@ use libweb_rust::dom::bindings::{self as dom_bindings, InvalidSelectors};
 use libweb_rust::dom::devtools_requests::RequestError;
 use libweb_rust::dom::node::NodeCell;
 use libweb_rust::dom::node_class::NodeClassId;
+use libweb_rust::dom::node_core::DocumentCell;
 
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::dom_node::{DomNode, wrap_node_in_realm};
@@ -68,7 +69,6 @@ struct StackFrame<'a> {
 }
 
 unsafe extern "C" {
-    fn web_dom_document_devtools_console(document: *mut c_void) -> *mut c_void;
     fn web_html_devtools_console_takes_messages(document: *mut c_void) -> bool;
     fn web_html_devtools_console_send_log(
         document: *mut c_void,
@@ -98,7 +98,6 @@ unsafe extern "C" {
         context: *mut c_void,
         on_text: unsafe extern "C" fn(*mut c_void, Span<'_, u8>),
     );
-    fn web_html_devtools_console_inspected_node(document: *mut c_void) -> *mut c_void;
     fn web_html_devtools_console_evaluation_value(evaluation: *mut c_void) -> *const DebuggerValue;
     fn web_html_devtools_console_finish_evaluation(evaluation: *mut c_void, exception_message: *const usize);
     fn web_html_devtools_console_abandon_evaluation(evaluation: *mut c_void);
@@ -195,17 +194,16 @@ unsafe fn console_from_abi(console: NonNull<c_void>) -> DevToolsConsoleRef {
 }
 
 /// The DevTools console of the document, if it has one.
-fn devtools_console_of(document: *mut c_void) -> Option<DevToolsConsoleRef> {
-    // SAFETY: The document is live, and holds a live DevToolsConsole cell or none.
-    NonNull::new(unsafe { web_dom_document_devtools_console(document) })
-        .map(|console| unsafe { console_from_abi(console) })
+fn devtools_console_of(document: &CppDocument) -> Option<DevToolsConsoleRef> {
+    // SAFETY: The cell is that of a DevToolsConsole.
+    unsafe { document.embedder_cell(DocumentCell::DevToolsConsole) }
 }
 
 /// The DevTools console that the client hands what it logs to: the one of the associated Document of the Window whose
 /// realm the console of the client belongs to.
 fn devtools_console_of_client(client: &ConsoleClient) -> Option<DevToolsConsoleRef> {
     let document = realm_window_associated_document(client.console().realm());
-    devtools_console_of(document.as_ptr()).filter(|console| {
+    devtools_console_of(&document).filter(|console| {
         core::ptr::eq(console.client.as_ptr(), client)
             || !crate::bindings::realm_data::wrapper_world_of(Vm::of_this_thread(), client.console().realm())
                 .is_main_world()
@@ -693,14 +691,8 @@ fn wrap_node(console: &DevToolsConsole, node: &NodeCell) -> Value {
 fn inspected_node_getter(vm: &Vm, console: &DevToolsConsoleRef) -> ThrowCompletionOr<Value> {
     let console = this_console(vm, *console)?;
     let document = realm_window_associated_document(console.binding_object.shape().realm());
-    // SAFETY: LibWeb returns null or a live node.
-    let node = unsafe { web_html_devtools_console_inspected_node(document.as_ptr()) };
-    if node.is_null() {
-        return Ok(Value::UNDEFINED);
-    }
-    // SAFETY: LibWeb returns a live node.
-    let node = unsafe { DomNode::from_ptr(node) }.expect("the node is not null");
-    Ok(wrap_node(&console, node.cell()))
+    let node = dom_bindings::document_inspected_node(on_main_thread(vm), document.cell());
+    Ok(node.map_or(Value::UNDEFINED, |node| wrap_node(&console, node.cell())))
 }
 
 // $_, the value of the most recent expression entered into the console
@@ -1096,7 +1088,7 @@ pub(crate) fn object_entries(
             .filter_map(CppNavigable::active_document);
         core::iter::once(top_level_document)
             .chain(nested_documents)
-            .filter_map(|document| devtools_console_of(document.as_ptr()))
+            .filter_map(|document| devtools_console_of(&document))
             .find_map(|console| {
                 let realm = console.binding_object.shape().realm();
                 with_temporary_execution_context(realm, || {
