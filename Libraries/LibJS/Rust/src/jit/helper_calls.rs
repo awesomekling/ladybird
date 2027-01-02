@@ -2685,7 +2685,7 @@ fn new_array_buffer_of_length(vm: &Vm, constructor_value: u64, length: i32, is_s
     };
     running_no_code(
         vm,
-        construct_array_buffer_of_length(vm, realm, constructor.upcast(), is_shared, length).map(Value::from_object),
+        construct_array_buffer_of_length(vm, realm, is_shared, length).map(Value::from_object),
     )
 }
 

@@ -30,7 +30,7 @@ use crate::layout::cell::Gc;
 use crate::layout::member::RecordedCell;
 use crate::layout::object::{Object, TYPED_ARRAY_CACHED_DATA_OFFSET_INVALID, ViewWindow};
 use crate::layout::value::Value;
-use crate::runtime::abstract_operations::ordinary_create_from_constructor_of;
+use crate::runtime::abstract_operations::get_prototype_from_constructor;
 use crate::runtime::array::ArraySearch;
 use crate::runtime::big_int::BigInt;
 use crate::runtime::byte_length::ByteLength;
@@ -975,14 +975,16 @@ impl ArrayBuffer {
         Ok(())
     }
 
-    fn new_with_buffer(
+    #[inline]
+    fn create_with_prototype(
         vm: &Vm,
         realm: Gc<Realm>,
-        buffer: OwnedBackingStore,
-        is_shared: Shared,
         prototype: Gc<Object>,
-    ) -> Self {
-        Self {
+        block: DataBlock,
+        max_byte_length: Option<usize>,
+    ) -> Gc<ArrayBuffer> {
+        let external_memory_size = block.external_memory_size();
+        let array_buffer = realm.create_object(vm, |_| Self {
             base: Object::new_with_prototype(
                 vm,
                 Self::CLASS,
@@ -990,29 +992,15 @@ impl ArrayBuffer {
                 Some(prototype),
                 MayInterfereWithIndexedPropertyAccess::No,
             ),
-            data_block: GcRefCell::new(DataBlock::new(buffer, is_shared)),
-            max_byte_length: Cell::new(None),
+            data_block: GcRefCell::new(block),
+            max_byte_length: Cell::new(max_byte_length),
             shared_store_data_offset: Cell::new(TYPED_ARRAY_CACHED_DATA_OFFSET_INVALID),
             detach_key: RecordedCell::new(Value::UNDEFINED),
             cached_views: RefCell::new(CachedViews::new()),
-        }
-    }
-
-    pub fn new(vm: &Vm, realm: Gc<Realm>, is_shared: Shared, prototype: Gc<Object>) -> Self {
-        Self {
-            base: Object::new_with_prototype(
-                vm,
-                Self::CLASS,
-                realm,
-                Some(prototype),
-                MayInterfereWithIndexedPropertyAccess::No,
-            ),
-            data_block: GcRefCell::new(DataBlock::empty(is_shared)),
-            max_byte_length: Cell::new(None),
-            shared_store_data_offset: Cell::new(TYPED_ARRAY_CACHED_DATA_OFFSET_INVALID),
-            detach_key: RecordedCell::new(Value::UNDEFINED),
-            cached_views: RefCell::new(CachedViews::new()),
-        }
+        });
+        array_buffer.update_shared_store_data_offset();
+        vm.heap().did_allocate_external_memory(external_memory_size);
+        array_buffer
     }
 
     pub fn create(
@@ -1032,27 +1020,20 @@ impl ArrayBuffer {
             );
         };
 
-        let prototype = prototype_for_shared_state(vm, realm, is_shared);
-        let array_buffer = realm.create_object(vm, |_| {
-            ArrayBuffer::new_with_buffer(vm, realm, buffer, is_shared, prototype)
-        });
-        vm.heap()
-            .did_allocate_external_memory(array_buffer.external_memory_size());
-        Ok(array_buffer)
+        Ok(Self::create_from_data_block(
+            vm,
+            realm,
+            DataBlock::new(buffer, is_shared),
+        ))
     }
 
     /// ArrayBuffer::create(Realm&, ByteBuffer, DataBlock::Shared)
     pub fn create_from_bytes(vm: &Vm, realm: Gc<Realm>, bytes: &[u8], is_shared: Shared) -> Gc<ArrayBuffer> {
         let owned_buffer =
             OwnedBackingStore::create_uninitialized(bytes.len()).expect("allocating the data block succeeds");
-        let prototype = prototype_for_shared_state(vm, realm, is_shared);
-        let array_buffer = realm.create_object(vm, |_| {
-            ArrayBuffer::new_with_buffer(vm, realm, owned_buffer, is_shared, prototype)
-        });
-        array_buffer.overwrite(0, bytes);
-        vm.heap()
-            .did_allocate_external_memory(array_buffer.external_memory_size());
-        array_buffer
+        let block = DataBlock::new(owned_buffer, is_shared);
+        block.overwrite(0, bytes);
+        Self::create_from_data_block(vm, realm, block)
     }
 
     /// A buffer of `byte_length` bytes that `write` fills in place, as an encoder fills the buffer it returns, so that
@@ -1114,22 +1095,17 @@ impl ArrayBuffer {
         } else if written < byte_length {
             buffer.set_size(written, ZeroFillNewBytes::No);
         }
-        let prototype = prototype_for_shared_state(vm, realm, is_shared);
-        let array_buffer = realm.create_object(vm, |_| {
-            ArrayBuffer::new_with_buffer(vm, realm, buffer, is_shared, prototype)
-        });
-        vm.heap()
-            .did_allocate_external_memory(array_buffer.external_memory_size());
-        Ok(array_buffer)
+        Ok(Self::create_from_data_block(
+            vm,
+            realm,
+            DataBlock::new(buffer, is_shared),
+        ))
     }
 
     /// ArrayBuffer::create(Realm&, DataBlock)
     pub fn create_from_data_block(vm: &Vm, realm: Gc<Realm>, block: DataBlock) -> Gc<ArrayBuffer> {
-        let is_shared = block.is_shared;
-        let prototype = prototype_for_shared_state(vm, realm, is_shared);
-        let array_buffer = realm.create_object(vm, |_| ArrayBuffer::new(vm, realm, is_shared, prototype));
-        array_buffer.set_data_block(vm, block);
-        array_buffer
+        let prototype = prototype_for_shared_state(vm, realm, block.is_shared);
+        Self::create_with_prototype(vm, realm, prototype, block, None)
     }
 
     /// A fixed-length SharedArrayBuffer over a store that another agent of this process made, as structured
@@ -1703,7 +1679,6 @@ impl ArrayBuffer {
             .did_free_external_memory(old_external_memory_size - new_external_memory_size);
     }
 
-    // Used by allocate_array_buffer() to attach the data block after construction
     pub fn set_data_block(&self, vm: &Vm, block: DataBlock) {
         let old_external_memory_size = self.external_memory_size();
         let old_data_offset = self.data_offset();
@@ -2291,44 +2266,33 @@ pub fn allocate_array_buffer(
     }
 
     // 4. Let obj be ? OrdinaryCreateFromConstructor(constructor, "%ArrayBuffer.prototype%", slots).
-    let object = ordinary_create_from_constructor_of(
-        vm,
-        realm,
-        constructor,
-        Intrinsics::array_buffer_prototype,
-        |_, prototype| ArrayBuffer::new(vm, realm, Shared::No, prototype),
-    )?;
+    // OPTIMIZATION: Get the prototype now and allocate the object with its data block already in place.
+    let prototype = get_prototype_from_constructor(vm, constructor, Intrinsics::array_buffer_prototype)?;
 
     // 5. Let block be ? CreateByteDataBlock(byteLength).
     let block = create_byte_data_block(vm, byte_length, max_byte_length)?;
 
     // 6. Set obj.[[ArrayBufferData]] to block.
-    object.set_data_block(vm, block);
-
     // 7. Set obj.[[ArrayBufferByteLength]] to byteLength.
-
     // 8. If allocatingResizableBuffer is true, then
-    if let Some(max_byte_length) = max_byte_length {
-        // a. If it is not possible to create a Data Block block consisting of maxByteLength bytes, throw a RangeError exception.
-        // b. NOTE: Resizable ArrayBuffers are designed to be implementable with in-place growth. Implementations may throw if, for example, virtual memory cannot be reserved up front.
+    //     a. If it is not possible to create a Data Block block consisting of maxByteLength bytes, throw a RangeError exception.
+    //     b. NOTE: Resizable ArrayBuffers are designed to be implementable with in-place growth. Implementations may throw if, for example, virtual memory cannot be reserved up front.
+    //     c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
 
-        // c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
-        object.set_max_byte_length(vm, max_byte_length);
-    }
+    let object = ArrayBuffer::create_with_prototype(vm, realm, prototype, block, max_byte_length);
 
     // 9. Return obj.
     Ok(object)
 }
 
-/// `new ArrayBuffer(byteLength)`, or `new SharedArrayBuffer(byteLength)` for `Shared::Yes`, of `constructor`, that
-/// constructor of `realm`, being its own NewTarget, for a byteLength whose ToIndex runs no code, as JIT code takes it:
+/// `new ArrayBuffer(byteLength)` or `new SharedArrayBuffer(byteLength)` with the intrinsic constructor
+/// of `realm` as its own NewTarget, for a byteLength whose ToIndex runs no code, as JIT code takes it:
 /// the buffer that AllocateArrayBuffer or AllocateSharedArrayBuffer makes, zeroed, or None, having made nothing
 /// observable, where they throw.
 #[cfg(feature = "jit")]
 pub(crate) fn construct_array_buffer_of_length(
     vm: &Vm,
     realm: Gc<Realm>,
-    constructor: Gc<Object>,
     is_shared: Shared,
     byte_length: usize,
 ) -> Option<Gc<ArrayBuffer>> {
@@ -2337,16 +2301,9 @@ pub(crate) fn construct_array_buffer_of_length(
         Shared::Yes => try_create_shared_byte_data_block(vm, byte_length, Some(byte_length)),
     }
     .ok()?;
-    // NB: The Get of "prototype" in OrdinaryCreateFromConstructor runs no code: the constructors have it as an own
-    //     data property, which is neither writable nor configurable.
-    let metadata = constructor.shape().lookup(&NAMES.prototype)?;
-    let prototype = constructor.get_direct(metadata.offset);
-    if !prototype.is_object() {
-        return None;
-    }
-    let object = realm.create_object(vm, |_| ArrayBuffer::new(vm, realm, is_shared, prototype.as_object()));
-    object.set_data_block(vm, block);
-    Some(object)
+    // NB: Each intrinsic constructor has its own realm's prototype as a non-writable,
+    //     non-configurable data property.
+    Some(ArrayBuffer::create_from_data_block(vm, realm, block))
 }
 
 // 25.1.3.3 ArrayBufferCopyAndDetach ( arrayBuffer, newLength, preserveResizability ), https://tc39.es/ecma262/#sec-arraybuffercopyanddetach
@@ -2525,13 +2482,8 @@ pub fn allocate_shared_array_buffer(
     //        a. Append [[ArrayBufferByteLength]] to slots.
 
     // 5. Let obj be ? OrdinaryCreateFromConstructor(constructor, "%SharedArrayBuffer.prototype%", slots).
-    let object = ordinary_create_from_constructor_of(
-        vm,
-        realm,
-        constructor,
-        Intrinsics::shared_array_buffer_prototype,
-        |_, prototype| ArrayBuffer::new(vm, realm, Shared::Yes, prototype),
-    )?;
+    // OPTIMIZATION: Get the prototype now and allocate the object with its data block already in place.
+    let prototype = get_prototype_from_constructor(vm, constructor, Intrinsics::shared_array_buffer_prototype)?;
 
     // 6. If allocatingGrowableBuffer is true, let allocLength be maxByteLength; otherwise let allocLength be byteLength.
     let alloc_length = max_byte_length.unwrap_or(byte_length);
@@ -2542,8 +2494,6 @@ pub fn allocate_shared_array_buffer(
     let block = create_shared_byte_data_block(vm, byte_length, Some(alloc_length))?;
 
     // 8. Set obj.[[ArrayBufferData]] to block.
-    object.set_data_block(vm, block);
-
     // 9. If allocatingGrowableBuffer is true, then
     if let Some(max_byte_length) = max_byte_length {
         // a. Assert: byteLength ≤ maxByteLength.
@@ -2554,11 +2504,12 @@ pub fn allocate_shared_array_buffer(
         // FIXME: d. Set obj.[[ArrayBufferByteLengthData]] to byteLengthBlock.
 
         // e. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.
-        object.set_max_byte_length(vm, max_byte_length);
     }
 
     // 10. Else,
     //         a. Set obj.[[ArrayBufferByteLength]] to byteLength.
+
+    let object = ArrayBuffer::create_with_prototype(vm, realm, prototype, block, max_byte_length);
 
     // 11. Return obj.
     Ok(object)
