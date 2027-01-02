@@ -2170,8 +2170,8 @@ pub struct Graph<'z> {
     /// entry because they never caught an exception before the compile (see
     /// `builder::osr`). A compile after they caught gives them one.
     pub uncaught_handlers: ZoneVec<'z, u32>,
-    /// The register-saving `CallSlowPath` nodes that may run before the
-    /// frame is initialized, and so initialize it first if it is not.
+    /// The register-saving slow paths and direct calls that may run
+    /// before the frame is initialized. Their slow paths check first.
     pub slow_paths_initializing_frame: ZoneVec<'z, NodeId>,
     /// Where exits of each executable were taken before, as (executable,
     /// pc, kind), for passes that must not repeat a failed speculation.

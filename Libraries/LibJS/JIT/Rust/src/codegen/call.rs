@@ -1455,6 +1455,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         let (callee, this_value, arguments) = (call.callee, call.this_value, &call.arguments);
         let argument_operands = &call.argument_operands;
 
+        let initialize = call
+            .input_node
+            .filter(|node| self.graph.slow_paths_initializing_frame.contains(node));
         let check = self.masm.new_label();
         if let Some((_, [callee_returned, not_returned])) = direct {
             self.masm.bind(not_returned);
@@ -1473,6 +1476,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     callee_returned,
                 );
             } else {
+                // The runtime will write the result into the caller's
+                // frame. Keep the callee running and its status in the
+                // fourth argument register.
+                if initialize.is_some() {
+                    self.emit_initialize_slots_if_needed(false, &[]);
+                }
                 self.emit_frame_runtime_call(runtime.finish_direct_call, pc);
             }
             if call.dynamic_call.is_some() || call.slow.is_some() {
@@ -1503,6 +1512,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                     .expect("calls without inlined frames take their operands as inputs");
                 let inputs = registers_of(codegen.call_operands_of_inputs(node));
                 codegen.emit_push_inlined_call_frames(site, &inputs);
+            } else if let Some(node) = initialize {
+                let inputs = registers_of(codegen.call_operands_of_inputs(node));
+                codegen.emit_initialize_slots_if_needed(false, &inputs);
             }
             store_operands(codegen)
         };
@@ -1575,18 +1587,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// interpreter stack, the innermost one running and in the frame
     /// register. Keeps `inputs`.
     fn emit_push_inlined_call_frames(&mut self, site: &InlinedCallSite, inputs: &[Gpr]) {
-        let saved =
-            |codegen: &Self, register: Gpr| codegen.local_address(codegen.locals.dump + 8 * u32::from(register.0));
-        for register in inputs {
-            let address = saved(self, *register);
-            self.masm.store64(&address, *register);
-        }
-        self.emit_inlined_site_runtime_call(self.runtime.push_inlined_call_frames, site.index);
-        self.masm.move64(self.pinned.frame, M::RETURN_GPRS[0]);
-        for register in inputs {
-            let address = saved(self, *register);
-            self.masm.load64(*register, &address);
-        }
+        self.with_saved_call_inputs(inputs.iter().copied(), |codegen| {
+            codegen.emit_inlined_site_runtime_call(codegen.runtime.push_inlined_call_frames, site.index);
+            codegen.masm.move64(codegen.pinned.frame, M::RETURN_GPRS[0]);
+        });
     }
 
     /// Stores the low half of the frame pointer at `address`, the

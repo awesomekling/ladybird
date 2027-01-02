@@ -21,7 +21,7 @@
 //! arguments of frames that are not initialized) see a valid frame. Compiled
 //! code keeps its values in machine registers and stack slots, so it only
 //! needs an initialized frame where something can observe the frame's slots:
-//! stores of values to them, slow paths and calls, and materialized frames
+//! stores to them, slow paths and calls using them, and materialized frames
 //! of inlined calls. Exits initialize the frame in the runtime if needed.
 //!
 //! This pass moves the `InitializeFrame` the builder put at `Enter` to right
@@ -31,8 +31,10 @@
 //! initialize it, as in loops) as `EnsureFrameInitialized`, which checks
 //! first. Both publish the frame too. Register-saving slow path calls where
 //! the frame may not be initialized initialize it themselves before they
-//! run, so after them it may be. Before nodes that only need the frame
-//! published, where it may not be, it puts a `PublishFrame`.
+//! run, so after them it may be. The same goes for direct calls that
+//! pass their operands and receive their result outside the frame.
+//! Before nodes that only need the frame published, where it may not
+//! be, the pass puts a `PublishFrame`.
 
 use ak::Zone;
 use ak::ZoneVec;
@@ -104,8 +106,11 @@ enum Need {
     Published,
     /// The frame must be initialized before the node runs.
     Initialized,
-    /// The node's out of line slow path needs an initialized frame.
-    InitializedForSlowPath,
+    /// Only the out of line slow paths need an initialized frame.
+    /// The fast path may still need the frame published.
+    InitializedForSlowPath {
+        publish: bool,
+    },
 }
 
 fn need(node: &Node, layout: &FrameLayout) -> Need {
@@ -125,7 +130,7 @@ fn need(node: &Node, layout: &FrameLayout) -> Need {
             executable: 0,
             ..
         } => Need::Initialized,
-        Op::CallSlowPath { executable: 0, .. } => Need::InitializedForSlowPath,
+        Op::CallSlowPath { executable: 0, .. } => Need::InitializedForSlowPath { publish: false },
         // NB: Slow paths and calls in inlined callees run in the frames of
         //     the inlined calls (or without them), which are linked to the
         //     compiled function's frame, and only observe its slots through
@@ -138,6 +143,15 @@ fn need(node: &Node, layout: &FrameLayout) -> Need {
         {
             Need::Published
         }
+        // With inputs and an output, a direct call builds its callee's
+        // frame from the inputs and takes the result from a register.
+        // Publish the caller for stack walks and exits from the callee.
+        Op::CallDirect {
+            executable: 0,
+            stores_operands: false,
+            is_proxy_get: false,
+            ..
+        } if !node.inputs.is_empty() && node.repr.is_some() => Need::InitializedForSlowPath { publish: true },
         // NB: The helpers only look at their arguments.
         Op::CallFloat64Function { .. } => Need::Nothing,
         // NB: The generator resumes in the frame, where the interpreter
@@ -216,8 +230,8 @@ pub fn run(graph: &mut Graph, layout: &FrameLayout, work: &Zone) {
                 if current.initialized == Holds::Yes {
                     break;
                 }
-                let need = need(graph.node(*node), layout);
-                if let Need::InitializedForSlowPath = need {
+                let mut need = need(graph.node(*node), layout);
+                if let Need::InitializedForSlowPath { publish } = need {
                     slow_paths.push(*node);
                     // NB: The slow path is out of line, so it may or
                     //     may not have initialized (and published) the
@@ -226,7 +240,10 @@ pub fn run(graph: &mut Graph, layout: &FrameLayout, work: &Zone) {
                         published: current.published.merge(Holds::Yes),
                         initialized: Holds::Maybe,
                     };
-                    continue;
+                    if !publish {
+                        continue;
+                    }
+                    need = Need::Published;
                 }
                 let (op, after) = current.satisfy(&need);
                 if let Some(op) = op {

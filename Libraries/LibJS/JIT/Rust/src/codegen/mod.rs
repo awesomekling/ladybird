@@ -3271,6 +3271,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
     /// in the out of line stub). Clobbers the scratch register.
     fn emit_frame_initialization(&mut self, value: Gpr, cursor: Gpr, vector: Fpr) -> Result<(), CompileFailure> {
         self.emit_publish_frame();
+        self.emit_initialize_slots(value, cursor, vector)
+    }
+
+    fn emit_initialize_slots(&mut self, value: Gpr, cursor: Gpr, vector: Fpr) -> Result<(), CompileFailure> {
         // Up to this many registers and locals are emptied with one store per two slots, more in a loop.
         const UNROLLED_SLOTS: u32 = 64;
         let layout = self.snapshot.executables[0].layout;
@@ -3313,18 +3317,51 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         Ok(())
     }
 
-    /// Initializes the frame for slow paths, whose caller-saved general
-    /// purpose registers are saved already, and which clobber the floating
-    /// point registers. Uses two argument registers, the scratch register
-    /// and the first floating point argument register, and does not call out
-    /// or use the native frame's locals.
+    /// Keeps call operands across a call to a stub or to the runtime.
+    /// Calls have a frame state and so a dump area.
+    fn with_saved_call_inputs(&mut self, inputs: impl Iterator<Item = Gpr> + Clone, emit: impl FnOnce(&mut Self)) {
+        let saved =
+            |codegen: &Self, register: Gpr| codegen.local_address(codegen.locals.dump + 8 * u32::from(register.0));
+        for register in inputs.clone() {
+            let address = saved(self, register);
+            self.masm.store64(&address, register);
+        }
+        emit(self);
+        for register in inputs {
+            let address = saved(self, register);
+            self.masm.load64(register, &address);
+        }
+    }
+
+    /// Initializes the frame on a slow path, publishing it too if requested.
+    /// Preserve any call inputs in the two registers the stub clobbers.
+    fn emit_initialize_slots_if_needed(&mut self, publish: bool, inputs: &[Gpr]) {
+        let initialized = self.masm.new_label();
+        self.branch_if_frame_initialized(initialized);
+        if publish {
+            self.emit_publish_frame();
+        }
+        let stub = *self
+            .frame_initialization_stub
+            .get_or_insert_with(|| self.masm.new_label());
+        let saved = inputs
+            .iter()
+            .copied()
+            .filter(|register| M::ARGUMENT_GPRS[..2].contains(register));
+        self.with_saved_call_inputs(saved, |codegen| codegen.masm.call(stub));
+        self.masm.bind(initialized);
+    }
+
+    /// Initializes the frame's slots without publishing it. Uses two argument
+    /// registers, the scratch register and the first floating point argument
+    /// register, and does not call out or use the native frame's locals.
     fn emit_frame_initialization_stub(&mut self) -> Result<(), CompileFailure> {
         let Some(label) = self.frame_initialization_stub else {
             return Ok(());
         };
         self.annotate(CodeAnnotation::Tail("frame initialization (shared by slow paths)"));
         self.masm.bind(label);
-        self.emit_frame_initialization(M::ARGUMENT_GPRS[0], M::ARGUMENT_GPRS[1], M::ARGUMENT_FPRS[0])?;
+        self.emit_initialize_slots(M::ARGUMENT_GPRS[0], M::ARGUMENT_GPRS[1], M::ARGUMENT_FPRS[0])?;
         self.masm.ret();
         Ok(())
     }
@@ -4341,13 +4378,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.emit_register_dump();
         // NB: Like the runtime, initializes a frame that nothing observed
         //     yet before writing the frame state into it.
-        let initialized = self.masm.new_label();
-        self.branch_if_frame_initialized(initialized);
-        let stub = *self
-            .frame_initialization_stub
-            .get_or_insert_with(|| self.masm.new_label());
-        self.masm.call(stub);
-        self.masm.bind(initialized);
+        self.emit_initialize_slots_if_needed(false, &[]);
         let value = M::RETURN_GPRS[0];
         let number = M::ARGUMENT_FPRS[0];
         for (slot, location) in &*values {

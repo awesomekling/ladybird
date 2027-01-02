@@ -388,13 +388,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let saved = slow_path_saved_registers_of::<M>(self.allocation.node(node));
         self.emit_save_across_call(node, &saved);
         if !inlined && self.graph.slow_paths_initializing_frame.contains(&node) {
-            let initialized = self.masm.new_label();
-            self.branch_if_frame_initialized(initialized);
-            let stub = *self
-                .frame_initialization_stub
-                .get_or_insert_with(|| self.masm.new_label());
-            self.masm.call(stub);
-            self.masm.bind(initialized);
+            self.emit_initialize_slots_if_needed(true, &[]);
         }
         // NB: In an inlined callee, the slow path runs in the published
         //     frames of the inlined calls.

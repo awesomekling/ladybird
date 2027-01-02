@@ -1,6 +1,6 @@
 // Direct calls leave the callee's frame unpublished. Its code publishes the
 // frame before anything else may see it: allocations only need it published,
-// calls need it initialized as well.
+// calls that use its slots need it initialized as well.
 
 function makePoint(x, y) {
     return { x, y };
