@@ -43,6 +43,11 @@
             html.replaceWith(svg);
             return () => svg.replaceWith(html);
         },
+        'the function "get isTrusted", which script has changed': () => {
+            const { get } = Object.getOwnPropertyDescriptor(new Event("event"), "isTrusted");
+            Object.defineProperty(get, "name", { value: "of script" });
+            return () => Object.defineProperty(get, "name", { value: "get isTrusted" });
+        },
         "a media element": () => {
             let audio = new Audio();
             return () => (audio = null);

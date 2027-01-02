@@ -4,6 +4,7 @@ script or a task that does not come to an end: keeps the page from being saved
 a worker: keeps the page from being saved
 a meter that has lost its range: keeps the page from being saved
 an svg element that is the document element: keeps the page from being saved
+the function "get isTrusted", which script has changed: keeps the page from being saved
 a media element: keeps the page from being saved
 a PerformanceObserver: keeps the page from being saved
 a navigation that a script handles: keeps the page from being saved

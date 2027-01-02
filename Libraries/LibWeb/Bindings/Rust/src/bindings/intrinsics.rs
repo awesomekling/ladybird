@@ -62,6 +62,15 @@ pub(crate) enum UnforgeableFunctionType {
     Setter,
 }
 
+impl UnforgeableFunctionType {
+    const fn length_and_prefix(self) -> (i32, &'static str) {
+        match self {
+            Self::Getter => (0, "get"),
+            Self::Setter => (1, "set"),
+        }
+    }
+}
+
 /// The key of an object that the bindings created in a realm: its kind and the value of Web::Bindings::InterfaceName
 /// of its interface or namespace.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -602,10 +611,7 @@ pub(crate) fn ensure_unforgeable_function(
         return function.downcast().expect("an unforgeable function is a function");
     }
 
-    let (length, prefix) = match function_type {
-        UnforgeableFunctionType::Getter => (0, "get"),
-        UnforgeableFunctionType::Setter => (1, "set"),
-    };
+    let (length, prefix) = function_type.length_and_prefix();
     let name = PropertyKey::from_utf8(attribute_name);
     let function: Gc<FunctionObject> = if let Some(descriptor) = direct_getter {
         DirectGetterFunction::create(vm, realm, behaviour, length, &name, descriptor, Some(prefix)).upcast()
@@ -617,6 +623,24 @@ pub(crate) fn ensure_unforgeable_function(
         .borrow_mut(vm)
         .insert(key, function.upcast());
     function
+}
+
+/// The names that the accessor functions of [LegacyUnforgeable] attributes had before script changed them.
+pub(crate) fn names_of_changed_unforgeable_functions(vm: &Vm, realm: Gc<Realm>) -> Vec<String> {
+    let data = realm_data(vm, realm);
+    let functions = data.intrinsics.unforgeable_functions.borrow();
+    let names = functions.iter().filter_map(|(key, function)| {
+        let UnforgeableFunctionKey(_, attribute_name, function_type) = key;
+        let (length, prefix) = function_type.length_and_prefix();
+        let name = format!("{prefix} {attribute_name}");
+        let has_name = |value: Value| value.is_string() && value.as_string().utf16_string() == *name;
+        // NB: A function with this shape has both as plain values, which script can only replace by others.
+        let is_as_made = function.shape() == realm.native_function_shape()
+            && function.get_direct(realm.native_function_length_offset()) == Value::from_i32(length)
+            && has_name(function.get_direct(realm.native_function_name_offset()));
+        (!is_as_made).then_some(name)
+    });
+    names.collect()
 }
 
 /// Defines a [LegacyUnforgeable] attribute on a wrapper, with the accessor functions that every wrapper in the realm
