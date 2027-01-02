@@ -2486,13 +2486,15 @@ TEST_CASE(frame_that_navigates_during_a_slow_back_does_not_ask_before_it_unloads
     // The traversal asked whether it could unload the documents before it loaded, and doesn't ask again.
     HistoryTest test;
     test.serve("/b", "<iframe src=/f1></iframe>");
-    test.serve("/f2", "<script>addEventListener('beforeunload', () => navigator.sendBeacon('/asked')); addEventListener('pagehide', () => navigator.sendBeacon('/unloaded'))</script>");
+    test.serve("/f2", "<script>addEventListener('beforeunload', () => navigator.sendBeacon('/asked')); addEventListener('pagehide', () => navigator.sendBeacon('/unloaded')); navigator.sendBeacon('/listening')</script>");
     test.load("/a"sv);
     test.load("/b"sv);
     test.hold("/a");
     test.press_and_wait_for_request(-1, "/a"sv);
     test.run("frame(0).location.href = '/f2'"sv);
     test.wait_for("the frame's navigation"sv, [&] { return test.displayed() == "/b /f2"sv; });
+    // The browser shows the document before its script runs.
+    test.wait_for_request("/listening"sv, 0);
     test.release();
     test.settle();
     test.wait_for_request("/unloaded"sv, 0);
