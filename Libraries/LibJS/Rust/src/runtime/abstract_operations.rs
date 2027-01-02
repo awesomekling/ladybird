@@ -26,7 +26,7 @@ use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::root::MarkedVec;
 use crate::interpreter::runtime_functions::unimplemented_runtime_function;
 use crate::interpreter::vm::{CompilationType, EvalMode, Vm};
-use crate::layout::cell::Gc;
+use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::execution_context::ScriptOrModule;
 use crate::layout::function_object::{EcmascriptFunctionObject, FunctionObject, RawNativeFunction};
 use crate::layout::value::Value;
@@ -879,9 +879,15 @@ pub fn get_this_environment(vm: &Vm) -> Gc<Environment> {
 
 // 9.14 CanBeHeldWeakly ( v ), https://tc39.es/proposal-symbols-as-weakmap-keys/#sec-canbeheldweakly-abstract-operation
 pub fn can_be_held_weakly(value: Value) -> bool {
+    weak_key(value).is_some()
+}
+
+/// CanBeHeldWeakly, returning the cell when the value can be used as a weak key.
+#[inline]
+pub(crate) fn weak_key(value: Value) -> Option<Gc<CellHeader>> {
     // 1. If Type(v) is Object, return true.
     if value.is_object() {
-        return true;
+        return Some(value.as_object().upcast());
     }
 
     // 2. If Type(v) is Symbol, then
@@ -889,11 +895,12 @@ pub fn can_be_held_weakly(value: Value) -> bool {
         // a. For each element e of the GlobalSymbolRegistry List (see 19.4.2.2), do
         //     i. If SameValue(e.[[Symbol]], v) is true, return false.
         // b. Return true.
-        return !value.as_symbol().is_global();
+        let symbol = value.as_symbol();
+        return (!symbol.is_global()).then(|| symbol.upcast());
     }
 
     // 3. Return false.
-    false
+    None
 }
 
 /// NB: Not an operation of the spec. Script is about to hold `value` weakly, which makes the identity of an object

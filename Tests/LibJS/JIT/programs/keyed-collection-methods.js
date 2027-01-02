@@ -118,12 +118,15 @@ const set = new Set([0, 1, NaN, "ab", 10n, objectKey, uniqueSymbol]);
 check("Set has", () => set, "has");
 check("Set add", () => new Set(set), "add", `(result === collection) + "/" + ${contents}`);
 check("Set delete", () => new Set(set), "delete", `result + "/" + ${contents}`);
-const weakMap = new WeakMap([
+const weakEntries = [
     [objectKey, "object"],
     [uniqueSymbol, "symbol"],
-]);
+];
+const weakMap = new WeakMap(weakEntries);
 check("WeakMap get", () => weakMap, "get", "", true);
+check("WeakMap getOrInsert", () => new WeakMap(weakEntries), "getOrInsert", `result + "/" + collection.get(key)`, true);
 check("WeakMap has", () => weakMap, "has", "", true);
+check("WeakMap delete", () => new WeakMap(weakEntries), "delete", `result + "/" + collection.has(key)`, true);
 check(
     "WeakMap set",
     () => new WeakMap(),
@@ -133,6 +136,13 @@ check(
 );
 const weakSet = new WeakSet([objectKey, uniqueSymbol]);
 check("WeakSet has", () => weakSet, "has", "", true);
+check(
+    "WeakSet delete",
+    () => new WeakSet([objectKey, uniqueSymbol]),
+    "delete",
+    `result + "/" + collection.has(key)`,
+    true
+);
 check(
     "WeakSet add",
     () => new WeakSet(),

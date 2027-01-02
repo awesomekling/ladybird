@@ -28,7 +28,10 @@ function remember(weakMap, weakSet, map, key) {
     weakMap.set(key, weakMap.has(key));
     map.delete(key);
     map.getOrInsert(key, weakSet);
-    return weakMap.get(key);
+    const value = weakMap.get(key);
+    weakMap.delete(key);
+    weakSet.delete(key);
+    return weakMap.getOrInsert(key, value);
 }
 jit.prepare(remember);
 const keys = [{}, {}, {}];
@@ -44,6 +47,9 @@ jit.compile(remember);
 // CHECK: CallIntrinsic MapPrototypeDelete ([[MAP:v[0-9]+]], [[KEY]])
 // CHECK: CallIntrinsic MapPrototypeGetOrInsert ([[MAP]], [[KEY]], [[WEAK_SET]])
 // CHECK: CallIntrinsic WeakMapLookup ([[WEAK_MAP]], [[KEY]])
+// CHECK: CallIntrinsic WeakMapPrototypeDelete ([[WEAK_MAP]], [[KEY]])
+// CHECK: CallIntrinsic WeakSetPrototypeDelete ([[WEAK_SET]], [[KEY]])
+// CHECK: CallIntrinsic WeakMapPrototypeGetOrInsert ([[WEAK_MAP]], [[KEY]], {{v[0-9]+}})
 
 // The size getters of Map and Set are called through their helpers too, after the check of the receiver's shape.
 // They are lookups, which exit where the helpers decline.

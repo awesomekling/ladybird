@@ -9,7 +9,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::{call, can_be_held_weakly, preserve_identity_of_value_held_weakly};
+use crate::runtime::abstract_operations::{call, preserve_identity_of_value_held_weakly, weak_key};
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
@@ -23,10 +23,14 @@ use crate::runtime::weak_map::WeakMap;
 
 /// %WeakMap.prototype.get%, which JIT code calls through a runtime helper.
 pub(crate) static GET_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakMapPrototype::get);
+/// %WeakMap.prototype.getOrInsert%, which JIT code calls through a runtime helper.
+pub(crate) static GET_OR_INSERT_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakMapPrototype::get_or_insert);
 /// %WeakMap.prototype.has%, which JIT code calls through a runtime helper.
 pub(crate) static HAS_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakMapPrototype::has);
 /// %WeakMap.prototype.set%, which JIT code calls through a runtime helper.
 pub(crate) static SET_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakMapPrototype::set);
+/// %WeakMap.prototype.delete%, which JIT code calls through a runtime helper.
+pub(crate) static DELETE_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakMapPrototype::delete_);
 
 define_prototype!(WeakMapPrototype);
 
@@ -39,9 +43,9 @@ impl WeakMapPrototype {
         object.define_static_properties(
             vm,
             static_property_table!([
-                method("delete", raw_native!(WeakMapPrototype::delete_), 1),
+                method("delete", DELETE_FUNCTION, 1),
                 method("get", GET_FUNCTION, 1),
-                method("getOrInsert", raw_native!(WeakMapPrototype::get_or_insert), 2),
+                method("getOrInsert", GET_OR_INSERT_FUNCTION, 2),
                 method(
                     "getOrInsertComputed",
                     raw_native!(WeakMapPrototype::get_or_insert_computed),
@@ -67,9 +71,9 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, return false.
-        if !can_be_held_weakly(key) {
+        let Some(cell) = weak_key(key) else {
             return Ok(Value::FALSE);
-        }
+        };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
@@ -77,7 +81,7 @@ impl WeakMapPrototype {
         //         ii. Set p.[[Value]] to empty.
         //         iii. Return true.
         // 5. Return false.
-        Ok(Value::from_bool(weak_map.weak_map_remove(vm, key.as_cell())))
+        Ok(Value::from_bool(weak_map.weak_map_remove(vm, cell)))
     }
 
     // 24.3.3.3 WeakMap.prototype.get ( key ), https://tc39.es/ecma262/#sec-weakmap.prototype.get
@@ -89,13 +93,13 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, return undefined.
-        if !can_be_held_weakly(key) {
+        let Some(cell) = weak_key(key) else {
             return Ok(Value::UNDEFINED);
-        }
+        };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-        if let Some(result) = weak_map.weak_map_get(key.as_cell()) {
+        if let Some(result) = weak_map.weak_map_get(cell) {
             return Ok(result);
         }
 
@@ -113,23 +117,16 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
-        if !can_be_held_weakly(key) {
+        let Some(result) = weak_map.weak_map_get_or_insert(vm, key, value) else {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::CannotBeHeldWeakly, &[&key]);
-        }
+        };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
-        if let Some(result) = weak_map.weak_map_get(key.as_cell()) {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(result);
-        }
-
+        //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
         // 5. Let p be the Record { [[Key]]: key, [[Value]]: value }.
         // 6. Append p to M.[[WeakMapData]].
-        preserve_identity_of_value_held_weakly(key);
-        weak_map.weak_map_set(vm, key.as_cell(), value);
-
         // 7. Return value.
-        Ok(value)
+        Ok(result)
     }
 
     // 4 WeakMap.prototype.getOrInsertComputed ( key, callback ), https://tc39.es/proposal-upsert/#sec-weakmap.prototype.getOrInsertComputed
@@ -142,9 +139,9 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, throw a TypeError exception.
-        if !can_be_held_weakly(key) {
+        let Some(cell) = weak_key(key) else {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::CannotBeHeldWeakly, &[&key]);
-        }
+        };
 
         // 4. If IsCallable(callback) is false, throw a TypeError exception.
         if !callback.is_function() {
@@ -152,7 +149,7 @@ impl WeakMapPrototype {
         }
 
         // 5. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
-        if let Some(result) = weak_map.weak_map_get(key.as_cell()) {
+        if let Some(result) = weak_map.weak_map_get(cell) {
             // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
             return Ok(result);
         }
@@ -169,7 +166,7 @@ impl WeakMapPrototype {
         // 9. Let p be the Record { [[Key]]: key, [[Value]]: value }.
         // 10. Append p to M.[[WeakMapData]].
         preserve_identity_of_value_held_weakly(key);
-        weak_map.weak_map_set(vm, key.as_cell(), value);
+        weak_map.weak_map_set(vm, cell, value);
 
         // 11. Return value.
         Ok(value)
@@ -184,13 +181,13 @@ impl WeakMapPrototype {
         let weak_map = typed_this_weak_map(vm)?;
 
         // 3. If CanBeHeldWeakly(key) is false, return false.
-        if !can_be_held_weakly(key) {
+        let Some(cell) = weak_key(key) else {
             return Ok(Value::FALSE);
-        }
+        };
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return true.
-        if weak_map.weak_map_get(key.as_cell()).is_some() {
+        if weak_map.weak_map_get(cell).is_some() {
             return Ok(Value::TRUE);
         }
 

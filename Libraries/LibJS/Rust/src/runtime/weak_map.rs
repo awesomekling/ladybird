@@ -17,6 +17,7 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::object::Object;
 use crate::layout::value::Value;
+use crate::runtime::abstract_operations::{preserve_identity_of_value_held_weakly, weak_key};
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, allocate_object};
 use crate::runtime::realm::Realm;
 use crate::runtime::shape::Shape;
@@ -125,6 +126,17 @@ impl WeakMap {
             return None;
         }
         values.0.get(&key).copied()
+    }
+
+    /// Returns None for keys that cannot be held weakly.
+    pub(crate) fn weak_map_get_or_insert(&self, vm: &Vm, key: Value, value: Value) -> Option<Value> {
+        let cell = weak_key(key)?;
+        if let Some(result) = self.weak_map_get(cell) {
+            return Some(result);
+        }
+        preserve_identity_of_value_held_weakly(key);
+        self.weak_map_set(vm, cell, value);
+        Some(value)
     }
 
     pub fn weak_map_set(&self, vm: &Vm, key: Gc<CellHeader>, value: Value) {

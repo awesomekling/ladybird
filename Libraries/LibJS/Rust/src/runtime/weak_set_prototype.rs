@@ -9,7 +9,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::can_be_held_weakly;
+use crate::runtime::abstract_operations::weak_key;
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
@@ -25,6 +25,8 @@ use crate::runtime::weak_set::WeakSet;
 pub(crate) static ADD_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakSetPrototype::add);
 /// %WeakSet.prototype.has%, which JIT code calls through a runtime helper.
 pub(crate) static HAS_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakSetPrototype::has);
+/// %WeakSet.prototype.delete%, which JIT code calls through a runtime helper.
+pub(crate) static DELETE_FUNCTION: RawNativeFunctionPointer = raw_native!(WeakSetPrototype::delete_);
 
 define_prototype!(WeakSetPrototype);
 
@@ -38,7 +40,7 @@ impl WeakSetPrototype {
             vm,
             static_property_table!([
                 method("add", ADD_FUNCTION, 1),
-                method("delete", raw_native!(WeakSetPrototype::delete_), 1),
+                method("delete", DELETE_FUNCTION, 1),
                 method("has", HAS_FUNCTION, 1),
                 intrinsic("constructor", |vm, realm| {
                     Value::from_object(realm.intrinsics().weak_set_constructor(vm))
@@ -81,16 +83,16 @@ impl WeakSetPrototype {
         let weak_set = typed_this_weak_set(vm)?;
 
         // 3. If CanBeHeldWeakly(value) is false, return false.
-        if !can_be_held_weakly(value) {
+        let Some(cell) = weak_key(value) else {
             return Ok(Value::FALSE);
-        }
+        };
 
         // 4. For each element e of S.[[WeakSetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, then
         //         i. Replace the element of S.[[WeakSetData]] whose value is e with an element whose value is empty.
         //         ii. Return true.
         // 5. Return false.
-        Ok(Value::from_bool(weak_set.weak_set_remove(vm, value.as_cell())))
+        Ok(Value::from_bool(weak_set.weak_set_remove(vm, cell)))
     }
 
     // 24.4.3.4 WeakSet.prototype.has ( value ), https://tc39.es/ecma262/#sec-weakset.prototype.has
@@ -102,13 +104,13 @@ impl WeakSetPrototype {
         let weak_set = typed_this_weak_set(vm)?;
 
         // 3. If CanBeHeldWeakly(value) is false, return false.
-        if !can_be_held_weakly(value) {
+        let Some(cell) = weak_key(value) else {
             return Ok(Value::FALSE);
-        }
+        };
 
         // 4. For each element e of S.[[WeakSetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, return true.
-        if weak_set.weak_set_has(value.as_cell()) {
+        if weak_set.weak_set_has(cell) {
             return Ok(Value::TRUE);
         }
 

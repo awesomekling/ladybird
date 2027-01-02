@@ -26,7 +26,7 @@ use crate::layout::cell::Gc;
 use crate::layout::function_object::NativeFunction;
 use crate::layout::object::{Object, TypedArrayBase};
 use crate::layout::value::Value;
-use crate::runtime::abstract_operations::{can_be_held_weakly, clamp_relative_index};
+use crate::runtime::abstract_operations::{clamp_relative_index, weak_key};
 use crate::runtime::array::{Array, ArraySearch};
 use crate::runtime::array_buffer::Order;
 use crate::runtime::array_buffer::{ArrayBuffer, ElementType, Shared, construct_array_buffer_of_length};
@@ -480,10 +480,13 @@ jit_intrinsics! {
         SetPrototypeDelete: native(set_prototype::DELETE_FUNCTION) helper(set_delete);
         WeakMapLookup: helper(weak_map_lookup);
         WeakMapPrototypeGet: native(weak_map_prototype::GET_FUNCTION) helper(weak_map_lookup);
+        WeakMapPrototypeGetOrInsert: native(weak_map_prototype::GET_OR_INSERT_FUNCTION) helper(weak_map_get_or_insert);
         WeakMapPrototypeHas: native(weak_map_prototype::HAS_FUNCTION) helper(weak_map_lookup);
         WeakMapPrototypeSet: native(weak_map_prototype::SET_FUNCTION) helper(weak_map_set);
+        WeakMapPrototypeDelete: native(weak_map_prototype::DELETE_FUNCTION) helper(weak_map_delete);
         WeakSetPrototypeHas: native(weak_set_prototype::HAS_FUNCTION) helper(weak_set_has);
         WeakSetPrototypeAdd: native(weak_set_prototype::ADD_FUNCTION) helper(weak_set_add);
+        WeakSetPrototypeDelete: native(weak_set_prototype::DELETE_FUNCTION) helper(weak_set_delete);
         MapPrototypeSize: native(map_prototype::SIZE_GETTER) helper(map_size);
         SetPrototypeSize: native(set_prototype::SIZE_GETTER) helper(set_size);
         TypedArrayPrototypeByteLength: native(typed_array_prototype::BYTE_LENGTH_GETTER)
@@ -2142,11 +2145,19 @@ extern "C" fn weak_map_lookup(_vm: &Vm, weak_map_value: u64, key: u64) -> EntryR
     let Some(weak_map) = this_object::<WeakMap>(weak_map_value) else {
         return EntryResult::DECLINED;
     };
-    let key = Value::from_bits(key);
-    if !can_be_held_weakly(key) {
-        return None.into();
-    }
-    weak_map.weak_map_get(key.as_cell()).into()
+    weak_key(Value::from_bits(key))
+        .and_then(|key| weak_map.weak_map_get(key))
+        .into()
+}
+
+/// `weak_map.getOrInsert(key, value)`, declining for an incompatible receiver or invalid key.
+#[jit_abi]
+extern "C" fn weak_map_get_or_insert(vm: &Vm, weak_map_value: u64, key: u64, value: u64) -> ValueResult {
+    let Some(weak_map) = this_object::<WeakMap>(weak_map_value) else {
+        return ValueResult::DECLINED;
+    };
+    let result = weak_map.weak_map_get_or_insert(vm, Value::from_bits(key), Value::from_bits(value));
+    ValueResult(result.unwrap_or(Value::EMPTY).0)
 }
 
 /// `weak_map.set(key, value)`, or the empty value if the `this` value is no WeakMap or the key cannot be held weakly,
@@ -2163,14 +2174,24 @@ extern "C" fn weak_map_set(vm: &Vm, weak_map_value: u64, key: u64, value: u64) -
     ValueResult(weak_map_value)
 }
 
+/// `weak_map.delete(key)`, declining for an incompatible receiver.
+#[jit_abi]
+extern "C" fn weak_map_delete(vm: &Vm, weak_map_value: u64, key: u64) -> ValueResult {
+    let Some(weak_map) = this_object::<WeakMap>(weak_map_value) else {
+        return ValueResult::DECLINED;
+    };
+    let removed = weak_key(Value::from_bits(key)).is_some_and(|key| weak_map.weak_map_remove(vm, key));
+    ValueResult(Value::from_bool(removed).0)
+}
+
 /// `weak_set.has(value)`, or the empty value if the `this` value is no WeakSet.
 #[jit_abi]
 extern "C" fn weak_set_has(_vm: &Vm, weak_set_value: u64, value: u64) -> LookupResult {
     let Some(weak_set) = this_object::<WeakSet>(weak_set_value) else {
         return LookupResult::DECLINED;
     };
-    let value = Value::from_bits(value);
-    LookupResult(Value::from_bool(can_be_held_weakly(value) && weak_set.weak_set_has(value.as_cell())).0)
+    let found = weak_key(Value::from_bits(value)).is_some_and(|value| weak_set.weak_set_has(value));
+    LookupResult(Value::from_bool(found).0)
 }
 
 /// `weak_set.add(value)`, or the empty value if the `this` value is no WeakSet or the value cannot be held weakly, which
@@ -2185,6 +2206,16 @@ extern "C" fn weak_set_add(vm: &Vm, weak_set_value: u64, value: u64) -> ValueRes
     };
     weak_set.weak_set_add(vm, value);
     ValueResult(weak_set_value)
+}
+
+/// `weak_set.delete(value)`, declining for an incompatible receiver.
+#[jit_abi]
+extern "C" fn weak_set_delete(vm: &Vm, weak_set_value: u64, value: u64) -> ValueResult {
+    let Some(weak_set) = this_object::<WeakSet>(weak_set_value) else {
+        return ValueResult::DECLINED;
+    };
+    let removed = weak_key(Value::from_bits(value)).is_some_and(|value| weak_set.weak_set_remove(vm, value));
+    ValueResult(Value::from_bool(removed).0)
 }
 
 /// `map.size`, or the empty value if the `this` value is no Map.

@@ -1665,14 +1665,20 @@ intrinsics! {
     WeakMapLookup: like(MapLookup);
     /// `WeakMap.prototype.get`.
     WeakMapPrototypeGet: like(MapLookup);
+    /// `WeakMap.prototype.getOrInsert`.
+    WeakMapPrototypeGetOrInsert: like(MapPrototypeGetOrInsert);
     /// `WeakMap.prototype.has`.
     WeakMapPrototypeHas: like(MapLookup);
     /// `WeakMap.prototype.set`.
     WeakMapPrototypeSet: like(MapPrototypeSet);
+    /// `WeakMap.prototype.delete`.
+    WeakMapPrototypeDelete: like(MapPrototypeDelete);
     /// `WeakSet.prototype.has`.
     WeakSetPrototypeHas: like(SetPrototypeHas);
     /// `WeakSet.prototype.add`.
     WeakSetPrototypeAdd: like(MapPrototypeDelete);
+    /// `WeakSet.prototype.delete`.
+    WeakSetPrototypeDelete: like(SetPrototypeDelete);
     /// The getter of `Map.prototype.size`.
     // NB: The helpers decline for receivers that are no collection of
     //     their kind, which the getters throw for, and count the
