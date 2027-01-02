@@ -132,6 +132,8 @@ unsafe extern "C" {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PageScales {
     pub device_pixels_per_css_pixel: f64,
+    /// The device pixels per CSS pixel without the zoom level.
+    pub device_pixel_ratio: f64,
     pub zoom_level: f64,
 }
 

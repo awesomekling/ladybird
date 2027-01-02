@@ -22,6 +22,7 @@ use std::collections::HashSet;
 
 use ak::Utf16View;
 use libgc_api::Trace;
+use libgfx_rust::IntRect;
 use liburl_rust::{BasicParseOptions, Url, basic_parse};
 use libwebcommon_rust::high_resolution_time::clocks::coarsened_shared_current_time;
 use libwebcommon_rust::html::cross_process_id::CrossProcessId;
@@ -41,6 +42,7 @@ use crate::bindings_hooks::bindings_hooks;
 use crate::crypto::crypto::generate_random_uuid;
 use crate::css::css_enums::visibility;
 use crate::dom::bindings::may_run_script_and_node as main_thread_and_node_of_call;
+use crate::dom::cssom_view::page_scales;
 use crate::dom::dispatch::{LOAD, fire_an_event};
 use crate::dom::element::as_element;
 use crate::dom::layout_invalidation::{
@@ -53,6 +55,7 @@ use crate::dom::node_ref::{NodeRef, RawNodeRef};
 use crate::dom::rare_extras::{ensure_rare_extras, rare_extras};
 use crate::dom::rooted_nodes::with_rooted_nodes;
 use crate::layout::used_values::FfiCssPixelSize;
+use crate::page::{Notice, tell_user_interface};
 use crate::painting::host::FfiNaturalSize;
 use crate::stage::MayRunScript;
 use crate::stage::script_calls;
@@ -60,15 +63,11 @@ use crate::stage::{MainThread, OnMainThread};
 
 unsafe extern "C" {
     // None of these runs script, or updates style or layout.
-    /// Lays the content document of `container` out again, and reports the state of `container` to the UI process.
-    fn web_html_navigable_container_viewport_scrolling_changed(container: RawNodeRef);
     /// Reports the state of `container`, which has a content navigable, to the UI process.
     fn web_html_navigable_container_report_state(container: RawNodeRef);
     /// Notes in the stats log whether the page shows the content navigable of `container`, and reports it to the UI
     /// process if that `changed`. Does nothing without a stats log.
     fn web_html_navigable_container_report_rendering_displayed(container: RawNodeRef, displayed: bool, changed: bool);
-    /// Reports `viewport` of the content navigable of `container` to the UI process.
-    fn web_html_navigable_container_report_viewport(container: RawNodeRef, viewport: &ReportedContentNavigableViewport);
     /// Writes the ID of the compositor context that the content navigable of `container` paints into to `context_id`,
     /// and returns whether it has one with something to show.
     fn web_html_composited_context_of_content_navigable(container: RawNodeRef, context_id: &mut u64) -> bool;
@@ -141,13 +140,12 @@ pub(super) enum InitialInsertion {
 }
 
 /// The rects, in device pixels, that a container last reported to the UI process for its content navigable.
-#[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ReportedContentNavigableViewport {
-    /// The x, y, width and height of the content box, in the viewport of the local root.
-    pub rect: [i32; 4],
-    /// The x, y, width and height of the part of the content box that the top-level viewport shows.
-    pub intersection: [i32; 4],
+    /// The content box, in the viewport of the local root.
+    pub rect: IntRect,
+    /// The part of the content box that the top-level viewport shows.
+    pub intersection: IntRect,
 }
 
 pub(crate) struct NavigableContainerState {
@@ -958,9 +956,14 @@ pub(super) fn scrolling_attribute_changed(main_thread: &mut MainThread<'_>, cont
     if state.suppresses_viewport_scrolling.replace(suppresses_scrolling) == suppresses_scrolling {
         return;
     }
-    if state.content_navigable.get().is_some() {
-        // SAFETY: The container is live, and has a content navigable.
-        unsafe { web_html_navigable_container_viewport_scrolling_changed(container) };
+    if let Some(content_navigable) = state.content_navigable.get() {
+        if let Some(document) = content_navigable
+            .as_local()
+            .and_then(LocalNavigableRef::active_document)
+        {
+            set_needs_layout_update(main_thread, document, LayoutUpdateReason::FrameScrollingAttributeChange);
+        }
+        report_container_state(main_thread, container);
     }
 }
 
@@ -1000,8 +1003,15 @@ pub(super) fn report_viewport(
     viewport: ReportedContentNavigableViewport,
 ) {
     let state = ensure_state(main_thread, container);
-    if state.reported_viewport.replace(Some(viewport)) != Some(viewport) {
-        // SAFETY: The container is live, and has a content navigable.
-        unsafe { web_html_navigable_container_report_viewport(container, &viewport) };
+    if state.reported_viewport.replace(Some(viewport)) != Some(viewport)
+        && let Some(navigable) = state.content_navigable.get()
+    {
+        let document = container.document();
+        let notice = Notice::ContentNavigableViewport {
+            navigable_id: navigable.id(),
+            viewport,
+            device_pixel_ratio: page_scales(document).device_pixel_ratio,
+        };
+        tell_user_interface(main_thread, document, notice);
     }
 }

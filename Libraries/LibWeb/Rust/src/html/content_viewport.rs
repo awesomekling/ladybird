@@ -8,6 +8,8 @@
 //! documents around its container, up to the local root, the outermost navigable around it whose document this process
 //! hosts.
 
+use libgfx_rust::IntRect;
+
 use super::navigable::LocalNavigableRef;
 use super::navigable_container::{
     ReportedContentNavigableViewport, composited_context_of_content_navigable, content_navigable,
@@ -332,14 +334,18 @@ fn report_content_navigable_viewport(main_thread: &mut MainThread<'_>, container
             page_scales(document).device_pixels_per_css_pixel
         });
     let viewport = ReportedContentNavigableViewport {
-        rect: [
-            in_device_pixels(origin.x, local_root_scale),
-            in_device_pixels(origin.y, local_root_scale),
-            in_device_pixels(viewport_size.width, device_pixels_per_css_pixel),
-            in_device_pixels(viewport_size.height, device_pixels_per_css_pixel),
-        ],
-        intersection: [visible.x, visible.y, visible.width, visible.height]
-            .map(|length| in_device_pixels(length, content_scale)),
+        rect: IntRect {
+            x: in_device_pixels(origin.x, local_root_scale),
+            y: in_device_pixels(origin.y, local_root_scale),
+            width: in_device_pixels(viewport_size.width, device_pixels_per_css_pixel),
+            height: in_device_pixels(viewport_size.height, device_pixels_per_css_pixel),
+        },
+        intersection: IntRect {
+            x: in_device_pixels(visible.x, content_scale),
+            y: in_device_pixels(visible.y, content_scale),
+            width: in_device_pixels(visible.width, content_scale),
+            height: in_device_pixels(visible.height, content_scale),
+        },
     };
     report_viewport(main_thread, container, viewport);
 }

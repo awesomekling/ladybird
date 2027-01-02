@@ -1636,6 +1636,7 @@ void web_dom_document_page_scales(Node* node, PageScales* scales)
 {
     auto& document = as<Document>(*node);
     scales->device_pixels_per_css_pixel = document.device_pixels_per_css_pixel();
+    scales->device_pixel_ratio = document.page().client().device_pixel_ratio();
     scales->zoom_level = document.page().client().zoom_level();
 }
 

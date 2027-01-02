@@ -80,9 +80,6 @@ unsafe extern "C" {
         receive: ReceiveNavigable,
     );
     fn web_html_local_navigable_report_state_to_remote_container(navigable: RawLocalNavigableRef);
-    /// Tells the Hub process that the navigation of `navigable` with the ID `navigation_id`, the raw word of a string,
-    /// stopped.
-    fn web_html_local_navigable_report_navigation_stopped(navigable: RawLocalNavigableRef, navigation_id: usize);
     fn web_html_local_navigable_should_block_pop_ups(navigable: RawLocalNavigableRef) -> bool;
     fn web_html_local_navigable_is_provisional(navigable: RawLocalNavigableRef) -> bool;
     fn web_html_document_cross_process_id(document: RawNodeRef, id: &mut CrossProcessId);
@@ -1649,8 +1646,7 @@ impl LocalNavigableRef {
         self.set_the_ongoing_navigation(main_thread, None);
         if let Some(OngoingNavigation::NavigationId(navigation_id)) = stopped_navigation {
             self.stop_delaying_load_events_for_navigation(&navigation_id);
-            // SAFETY: The navigable is live, and the string lives for the call.
-            unsafe { web_html_local_navigable_report_navigation_stopped(self, navigation_id.raw_identity()) };
+            (navigation_hooks::hooks(main_thread).report_stopped_navigation)(self, &navigation_id);
         }
     }
 
@@ -1658,8 +1654,7 @@ impl LocalNavigableRef {
     pub(crate) fn replace_ongoing_navigation(self, main_thread: &mut MayRunScript<'_>, navigation_id: &Utf16String) {
         self.take_navigation_parked_for_population(navigation_id);
         self.set_the_ongoing_navigation(main_thread, None);
-        // SAFETY: The navigable is live, and the string lives for the call.
-        unsafe { web_html_local_navigable_report_navigation_stopped(self, navigation_id.raw_identity()) };
+        (navigation_hooks::hooks(main_thread).report_stopped_navigation)(self, navigation_id);
     }
 
     /// Can run script.

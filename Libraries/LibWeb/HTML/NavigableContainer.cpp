@@ -256,15 +256,6 @@ void set_natural_size_of_content_document(NavigableContainer& container, CSS::Si
 // NB: What Rust/src/html/navigable_container.rs asks of C++.
 namespace Web::DOM::RustFFI {
 
-void web_html_navigable_container_viewport_scrolling_changed(Node* node)
-{
-    auto& container = as<HTML::NavigableContainer>(*node);
-    auto content_navigable = HTML::content_navigable(container);
-    if (auto* child = as_if<HTML::LocalNavigable>(*content_navigable); child && child->active_document())
-        child->active_document()->set_needs_layout_update(RustFFI::LayoutUpdateReason::FrameScrollingAttributeChange);
-    container.document().page().client().page_did_change_navigable_container_state(content_navigable->id(), HTML::replicated_container_state(container));
-}
-
 void web_html_set_viewport_of_content_navigable(Node* container, CSSPixelSize const* size, double zoom)
 {
     auto* navigable = as_if<HTML::LocalNavigable>(HTML::content_navigable(as<HTML::NavigableContainer>(*container)).ptr());
@@ -287,13 +278,6 @@ void web_html_navigable_container_report_rendering_displayed(Node* node, bool di
     set_rendering_pending_displayed(*content_navigable, displayed);
     if (changed)
         container.document().page().client().page_did_update_frame_stats_displayed(content_navigable->id(), displayed);
-}
-
-void web_html_navigable_container_report_viewport(Node* node, ReportedContentNavigableViewport const* viewport)
-{
-    auto& container = as<HTML::NavigableContainer>(*node);
-    auto to_rect = [](int const(&rect)[4]) { return DevicePixelRect { rect[0], rect[1], rect[2], rect[3] }; };
-    container.document().page().client().page_did_update_child_frame_viewport(HTML::content_navigable(container)->id(), to_rect(viewport->rect), to_rect(viewport->intersection));
 }
 
 bool web_html_composited_context_of_content_navigable(Node* node, u64* id)
