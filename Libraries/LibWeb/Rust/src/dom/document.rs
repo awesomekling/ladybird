@@ -1543,6 +1543,7 @@ pub enum UpdateLayoutReason {
     MouseEventOffset,
     NavigableSelectedText,
     NavigableViewportScroll,
+    PageSnapshot,
     ProcessScreenshot,
     RangeGetClientRects,
     RasterizeElement,
