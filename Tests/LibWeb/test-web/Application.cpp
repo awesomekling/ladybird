@@ -220,8 +220,8 @@ ErrorOr<void> Application::load_test_extensions()
 
 Optional<ByteString> Application::test_extension_directory(StringView name) const
 {
-    if (!run_extension_tests) {
-        outln("test-web: internals.loadTestExtension() requires --run-extension-tests and a test in WebExtensions/");
+    if (!run_extension_tests && browser_options().enable_page_snapshots == WebView::EnablePageSnapshots::No) {
+        outln("test-web: internals.loadTestExtension() requires --run-extension-tests and a test in WebExtensions/, or --enable-page-snapshots and one in snapshot/tabs/");
         return {};
     }
 

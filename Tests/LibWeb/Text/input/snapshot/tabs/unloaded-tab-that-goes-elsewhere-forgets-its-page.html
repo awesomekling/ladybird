@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    promiseTest(async () => {
+        const tab = await openHiddenTab();
+        await tab.show();
+        await tab.hide();
+
+        println(`Unloaded: ${await tab.unload()}`);
+        await tab.call("reload", tab.id);
+        println(`Reloaded: ${await tab.titleThatStartsWith("hidden")}, ${await tab.show()}`);
+        await tab.hide();
+
+        const secondPage = await tab.createPage("/second-page");
+        await tab.load(secondPage);
+        await tab.show();
+        await tab.hide();
+        println(`Unloaded: ${await tab.unload()}`);
+        await tab.call("goBack", tab.id);
+        println(`Went back: ${await tab.titleThatStartsWith("hidden", tab.url)}`);
+        await tab.call("goForward", tab.id);
+        println(`Went forward: ${await tab.titleThatStartsWith("hidden", secondPage)}`);
+        println(`After: ${await tab.show()}`);
+        for (const url of [tab.url, secondPage])
+            println(`Requests for ${new URL(url).pathname.split("/").at(-1)}: ${await tab.requestCount(url)}`);
+        await tab.close();
+    });
+</script>

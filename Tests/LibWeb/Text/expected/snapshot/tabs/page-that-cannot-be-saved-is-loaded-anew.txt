@@ -1,0 +1,5 @@
+a worker: unloaded: true, visible, seen 1x, requests: 2
+a listener for storage events: unloaded: true, visible, seen 1x, requests: 2
+a lock: unloaded: true, visible, seen 1x, requests: 2
+a script of an extension: unloaded: true, visible, seen 1x, requests: 2
+a private window: unloaded: true, visible, seen 1x, requests: 2

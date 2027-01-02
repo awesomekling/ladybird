@@ -1,0 +1,8 @@
+Unloaded: true
+Reloaded: hidden, seen 0x, visible, seen 1x
+Unloaded: true
+Went back: hidden, seen 0x
+Went forward: hidden, seen 0x
+After: visible, seen 1x
+Requests for page: 3
+Requests for second-page: 2

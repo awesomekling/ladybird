@@ -1,0 +1,7 @@
+Before: visible, seen 1x
+Unloaded for the first time: true
+After: visible, seen 2x
+Unloaded for the second time: true
+After: visible, seen 3x
+Requests for the page: 1
+Closed while it is unloaded: true

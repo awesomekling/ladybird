@@ -1282,6 +1282,8 @@ static ErrorOr<int> run_tests(Core::AnonymousBuffer const& theme, Web::DevicePix
     tests.remove_all_matching([&](auto const& test) {
         if (test.relative_path.starts_with("Text/input/WebExtensions/"sv) != app.run_extension_tests)
             return true;
+        if (test.relative_path.starts_with("Text/input/snapshot/tabs/"sv) && Application::browser_options().enable_page_snapshots == WebView::EnablePageSnapshots::No)
+            return true;
 
         static constexpr Array support_file_patterns {
             "*/wpt-import/*/support/*"sv,

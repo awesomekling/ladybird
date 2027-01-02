@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    promiseTest(async () => {
+        const startToUnload = async () => {
+            const server = httpTestServer().withEchoScope(uniqueID());
+            const response = { status: 200, headers: { "Content-Type": "text/plain" }, body: "" };
+            const slow = await server.createEcho("GET", "/slow", { ...response, delay_ms: 1000 });
+            const pageIsHidden = await server.createEcho("GET", "/page-is-hidden", response);
+            // NB: The page is not saved before its request is done, which leaves the time to need the tab.
+            const markup = `<script>
+                document.addEventListener("freeze", () => {
+                    document.title = "is being saved";
+                    fetch("${new URL(slow).pathname}");
+                }, { once: true });
+                addEventListener("pagehide", () => {
+                    fetch("${new URL(pageIsHidden).pathname}", { keepalive: true });
+                });
+            <\/script>`;
+            const tab = await openHiddenTab({ markup });
+            await tab.show();
+            await tab.hide();
+            const isUnloaded = tab.unload();
+            await tab.titleThatStartsWith("is being saved");
+            const pageIsToldOrUnloaded = async () => {
+                while (!(await tab.requestCount(pageIsHidden)) && !(await tab.wasUnloaded())) await timeout(10);
+            };
+            return { tab, isUnloaded, pageIsToldOrUnloaded };
+        };
+        // NB: On a busy machine the tab can be unloaded before it is needed.
+        const needTabWhilePageIsSaved = async needTab => {
+            for (;;) {
+                const unloading = await startToUnload();
+                const outcome = await needTab(unloading);
+                if (!(await unloading.tab.wasUnloaded())) return { tab: unloading.tab, outcome };
+                await unloading.tab.close();
+            }
+        };
+
+        {
+            const { tab, outcome } = await needTabWhilePageIsSaved(async ({ tab, isUnloaded }) => {
+                return `Shown: ${await tab.show()}, unloaded: ${await isUnloaded}`;
+            });
+            println(outcome);
+            await tab.hide();
+            println(`Unloaded later: ${await tab.unload()}, ${await tab.show()}`);
+            await tab.close();
+        }
+        for (const [site, hostname] of [["same"], ["other", uniqueLocalhostHostname("other-site")]]) {
+            const { tab, outcome } = await needTabWhilePageIsSaved(
+                async ({ tab, isUnloaded, pageIsToldOrUnloaded }) => {
+                    await tab.load(await tab.createPage("/second-page", { hostname }));
+                    await pageIsToldOrUnloaded();
+                    return `Went to a page of the ${site} site: ${await tab.show()}, unloaded: ${await isUnloaded}`;
+                }
+            );
+            println(outcome);
+            await tab.close();
+        }
+        {
+            const { tab, outcome } = await needTabWhilePageIsSaved(
+                async ({ tab, isUnloaded, pageIsToldOrUnloaded }) => {
+                    await tab.remove();
+                    await isUnloaded.catch(() => {});
+                    await pageIsToldOrUnloaded();
+                    return "Closed: the page heard of it";
+                }
+            );
+            println(outcome);
+            await tab.close();
+        }
+    });
+</script>

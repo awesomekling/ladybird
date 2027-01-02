@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    promiseTest(async () => {
+        const cases = {
+            "a worker": { markup: `<script>new Worker("data:text/javascript,onmessage = () => {}")<\/script>` },
+            "a listener for storage events": { markup: `<script>addEventListener("storage", () => {})<\/script>` },
+            "a lock": {
+                markup: `<script>
+                    navigator.locks.request("name", () => new Promise(() => {}));
+                <\/script>`,
+            },
+            "a script of an extension": {
+                prepare: tab => tab.call("executeScript", tab.id, { code: "document.body.onclick = () => {}" }),
+            },
+            "a private window": { isPrivate: true },
+        };
+        for (const [name, { prepare, ...options }] of Object.entries(cases)) {
+            const tab = await openHiddenTab(options);
+            await tab.show();
+            await tab.hide();
+            await prepare?.(tab);
+            const isUnloaded = await tab.unload();
+            const title = await tab.show();
+            println(`${name}: unloaded: ${isUnloaded}, ${title}, requests: ${await tab.requestCount(tab.url)}`);
+            await tab.close();
+        }
+    });
+</script>

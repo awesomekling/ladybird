@@ -1,0 +1,5 @@
+Shown: visible, seen 2x, unloaded: false
+Unloaded later: true, visible, seen 3x
+Went to a page of the same site: visible, seen 1x, unloaded: false
+Went to a page of the other site: visible, seen 1x, unloaded: false
+Closed: the page heard of it

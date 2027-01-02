@@ -18,7 +18,8 @@ directly with `Meta/ladybird.py run test-web`.
 
 A plain `test-web` run skips the tests in `Text/input/WebExtensions/`, since the extensions they load affect every
 other test in the same run. Run those on their own with
-`Meta/ladybird.py run test-web --run-extension-tests --results-dir test-dumps/extension-results`.
+`Meta/ladybird.py run test-web --run-extension-tests --results-dir test-dumps/extension-results`. It also skips the
+tests in `Text/input/snapshot/tabs/`, which only run with `--enable-page-snapshots`.
 
 A third way is to invoke `ctest` directly. The simplest method is to use the `Release` preset from `CMakePresets.json`:
 

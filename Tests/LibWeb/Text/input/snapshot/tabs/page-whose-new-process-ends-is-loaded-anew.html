@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    promiseTest(async () => {
+        const markup = `<script>
+            document.addEventListener("resume", () => internals.panicRenderStateForTesting());
+        <\/script>`;
+        const tab = await openHiddenTab({ markup });
+        await tab.show();
+        await tab.hide();
+        println(`Unloaded: ${await tab.unload()}`);
+        println(`After: ${await tab.show()}, requests: ${await tab.requestCount(tab.url)}`);
+        await tab.close();
+    });
+</script>

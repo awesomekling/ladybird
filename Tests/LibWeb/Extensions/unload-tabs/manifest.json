@@ -1,0 +1,7 @@
+{
+    "manifest_version": 2,
+    "name": "Unload tabs",
+    "version": "1",
+    "permissions": ["tabs", "<all_urls>"],
+    "web_accessible_resources": ["page.html"]
+}

@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    promiseTest(async () => {
+        const tab = await openHiddenTab();
+        println(`Before: ${await tab.show()}`);
+        for (const time of ["first", "second"]) {
+            await tab.hide();
+            println(`Unloaded for the ${time} time: ${await tab.unload()}`);
+            println(`After: ${await tab.show()}`);
+        }
+        println(`Requests for the page: ${await tab.requestCount(tab.url)}`);
+
+        await tab.hide();
+        println(`Closed while it is unloaded: ${await tab.unload()}`);
+        await tab.close();
+    });
+</script>
