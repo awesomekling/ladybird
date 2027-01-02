@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>The Range of the selection</title>
+    </head>
+    <body>
+        <p id="first">one two three</p>
+        <p id="second">four five six</p>
+        <script>
+            // The selection has the Range that script gave to it, and each of them follows the other and the nodes.
+            const selection = getSelection(),
+                range = new Range(),
+                free = new Range(),
+                one = first.firstChild,
+                four = second.firstChild;
+            range.setStart(one, 4);
+            range.setEnd(four, 4);
+            free.selectNodeContents(second);
+            selection.addRange(range);
+            selection.note = range.note = free.note = "of script";
+            let changes = 0;
+
+            const isItsRange = () => selection.getRangeAt(0) === range;
+            function afterLoad() {
+                document.onselectionchange = () => ++changes;
+                const found = {
+                    sameObjects: [selection === getSelection(), isItsRange()],
+                    notes: [selection.note, range.note, free.note],
+                    selected: [selection.toString(), selection.direction, free.toString()],
+                };
+                one.insertData(0, "zero ");
+                const inserted = [range.startOffset, selection.anchorOffset, selection.toString()];
+                range.setStart(one, 0);
+                const startIsSet = [isItsRange(), selection.toString()];
+                first.remove();
+                const nodeIsRemoved = [
+                    range.startContainer === document.body,
+                    range.startOffset === selection.anchorOffset,
+                    isItsRange(),
+                ];
+                return { ...found, inserted, startIsSet, nodeIsRemoved };
+            }
+            function isReadyFor(step) {
+                return step !== "later" || changes > 0;
+            }
+            function later() {
+                selection.extend(four, 9);
+                const extended = [isItsRange(), selection.toString(), range.toString()];
+                selection.removeAllRanges();
+                selection.addRange(free);
+                four.insertData(0, "three ");
+                const other = [selection.getRangeAt(0) === free, selection.toString()];
+                selection.removeRange(free);
+                return { extended, other, rangeCount: selection.rangeCount };
+            }
+        </script>
+    </body>
+</html>

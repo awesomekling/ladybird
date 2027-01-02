@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Typing in a date</title>
+    </head>
+    <body>
+        <input id="date" type="date" value="2026-12-30" />
+        <input id="time" type="time" />
+        <input id="exact" type="time" value="10:20:30" />
+        <script>
+            // Each part of a date is typed on its own, and a time has no value before all of its parts are there.
+            const heard = [];
+            for (const field of [date, time, exact])
+                for (const type of ["input", "change"]) field.addEventListener(type, () => heard.push(`${field.id} ${type}`));
+            function beforeSave() {
+                internals.sendKey(exact, "Backspace");
+                time.focus();
+                internals.sendText(time, "11");
+            }
+            function afterLoad() {
+                const found = { value: time.value, focused: document.activeElement === time, heard: heard.splice(0) };
+                internals.sendText(time, "45P");
+                internals.sendText(exact, "11");
+                return found;
+            }
+            function isReadyFor(step) {
+                if (step === "save") return exact.value === "";
+                return step !== "later" || (time.value !== "" && exact.value !== "");
+            }
+            function later() {
+                return { value: time.value, other: date.value, exact: exact.value, heard };
+            }
+        </script>
+    </body>
+</html>

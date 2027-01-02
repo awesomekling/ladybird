@@ -389,7 +389,7 @@ impl SavedElement {
 pub(in crate::dom) enum NodeFlags {
     #[snapshot(made_again = "as the node is inserted")]
     IsConnected = NODE_IS_CONNECTED,
-    #[snapshot(made_again = "from contenteditable attributes, and designMode refuses its document")]
+    #[snapshot(made_again = "from contenteditable attributes, and SavedEditing has it for the document")]
     InEditableSubtree = NODE_IN_EDITABLE_SUBTREE,
     #[snapshot(made_again = "with the registered observers")]
     HasRegisteredObservers = NODE_HAS_REGISTERED_OBSERVERS,

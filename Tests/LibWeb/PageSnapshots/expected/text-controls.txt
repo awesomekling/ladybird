@@ -1,0 +1,6 @@
+afterLoad, input: [false,"written before",0,7,"forward"]
+afterLoad, textarea: [false,"written before",0,7,"forward"]
+afterLoad, div: [true,"written before",0,7]
+later, input: [false,"! before",1,1,"none"]
+later, textarea: [true,"! before",1,1,"none"]
+later, div: [false,"! before"]

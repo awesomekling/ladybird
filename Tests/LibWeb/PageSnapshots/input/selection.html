@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Selection</title>
+    </head>
+    <body>
+        <p id="text" contenteditable>The quick brown fox</p>
+        <script>
+            // The selection and its direction go on following the document.
+            const { firstChild: node } = text,
+                heard = [];
+            let pressedKeys = 0;
+            text.onkeydown = () => ++pressedKeys;
+            function beforeSave() {
+                text.focus();
+                for (let i = 0; i < 9; ++i) internals.sendKey(text, "Right");
+                for (let i = 0; i < 3; ++i) internals.sendKey(text, "Left", internals.MOD_SHIFT);
+            }
+            function afterLoad() {
+                document.onselectionchange = () => heard.push("selectionchange");
+                text.oninput = ({ inputType, data }) => heard.push(`${inputType} ${data}`);
+                const selection = getSelection();
+                const before = {
+                    selection: [
+                        selection.toString(),
+                        selection.anchorOffset,
+                        selection.focusOffset,
+                        selection.direction,
+                    ],
+                    sameNode: selection.anchorNode === node && selection.getRangeAt(0).startContainer === node,
+                    focused: document.activeElement === text,
+                };
+                node.insertData(0, "__");
+                const moved = [selection.focusOffset, selection.anchorOffset];
+                document.execCommand("insertText", false, "NEW");
+                return { ...before, moved, text: text.textContent };
+            }
+            function isReadyFor(step) {
+                if (step === "save") return pressedKeys === 12;
+                return step !== "later" || heard.length >= 2;
+            }
+            function later() {
+                const { isCollapsed, focusOffset } = getSelection();
+                return { heard: [...new Set(heard)], caret: [isCollapsed, focusOffset] };
+            }
+        </script>
+    </body>
+</html>

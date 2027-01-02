@@ -1,0 +1,9 @@
+afterLoad, sameObjects: [true,true]
+afterLoad, notes: ["of script","of script","of script"]
+afterLoad, selected: ["two three\n\nfour","forward","four five six"]
+afterLoad, inserted: [9,9,"two three\n\nfour"]
+afterLoad, startIsSet: [true,"zero one two three\n\nfour"]
+afterLoad, nodeIsRemoved: [true,true,true]
+later, extended: [false,"four five","\n        four"]
+later, other: [true,"three four five six"]
+later, rangeCount: 0

@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>The Range of a selection in a text control</title>
+    </head>
+    <body>
+        <input id="field" value="written before" />
+        <script>
+            // Script only sees that something is selected in front of the control, by a Range that stays the same object
+            // when the selection leaves the control.
+            const selection = getSelection(),
+                place = () => [range.startContainer === document.body, document.body.childNodes[range.startOffset]?.id];
+            let range,
+                isClicked = false;
+            field.onclick = () => (isClicked = true);
+            function beforeSave() {
+                const { x, y, height } = field.getBoundingClientRect();
+                internals.click(x + 5, y + height / 2);
+            }
+            function rightBeforeSave() {
+                field.setSelectionRange(8, 14);
+                range = selection.getRangeAt(0);
+                range.note = "of script";
+            }
+            function afterLoad() {
+                const found = {
+                    sameObject: [selection.getRangeAt(0) === range, range.note],
+                    place: [...place(), range.collapsed],
+                    selected: [field.selectionStart, field.selectionEnd],
+                };
+                document.body.prepend("new");
+                const moved = place();
+                internals.sendText(field, "after");
+                return { ...found, moved };
+            }
+            function isReadyFor(step) {
+                if (step === "save") return isClicked;
+                return step !== "later" || field.value.endsWith("after");
+            }
+            function later() {
+                const current = selection.getRangeAt(0);
+                const typed = [field.value, field.selectionStart, current.startOffset === range.startOffset];
+                const index = current.startOffset;
+                field.remove();
+                document.body.prepend("newer");
+                const left = [selection.getRangeAt(0) === current, current.startOffset - index, selection.isCollapsed];
+                return { typed, left };
+            }
+        </script>
+    </body>
+</html>

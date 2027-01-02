@@ -24,6 +24,7 @@ use crate::dom::loaded_page::set_frozen_base_url;
 use crate::dom::node::NodeCell;
 use crate::dom::node_core::*;
 use crate::dom::node_directory::node_from_unique_id;
+use crate::dom::page_snapshot::saved_editing::SavedEditing;
 use crate::dom::strings::StringField;
 use crate::dom::visual_viewport::{DocumentVisualViewport, ViewportSizes};
 use crate::html::document_lifecycle::set_visibility_state_silently;
@@ -288,7 +289,7 @@ pub(in crate::dom) enum DocumentFlags {
     HasMutationListener = DOCUMENT_HAS_MUTATION_LISTENER,
     #[snapshot(in_part = DocumentHead::content_type)]
     IsHtmlDocument = DOCUMENT_IS_HTML_DOCUMENT,
-    #[snapshot(refused = "edits that the user can undo")]
+    #[snapshot(made_again = "as the user edits, who can't undo what was before")]
     HasEditingHistory = DOCUMENT_HAS_EDITING_HISTORY,
     #[snapshot(waits_for = "a script that replaces text")]
     PreservesSelectionOffsetsDuringIdenticalReplacement =
@@ -297,12 +298,12 @@ pub(in crate::dom) enum DocumentFlags {
 
 #[derive(SnapshotFlags)]
 #[repr(u8)]
-pub(in crate::dom) enum DocumentEditingFlags {
-    #[snapshot(refused = "a state of execCommand()")]
+pub(crate) enum DocumentEditingFlags {
+    #[snapshot(in_part = SavedEditing::command_overrides)]
     HasCommandOverrides = DOCUMENT_EDITING_HAS_COMMAND_OVERRIDES,
-    #[snapshot(refused = "a state of execCommand()")]
+    #[snapshot("CSS styling flag")]
     CssStylingFlag = DOCUMENT_EDITING_CSS_STYLING_FLAG,
-    #[snapshot(refused = "a state of execCommand()")]
+    #[snapshot("default single-line container is p")]
     DefaultSingleLineContainerIsP = DOCUMENT_EDITING_DEFAULT_SINGLE_LINE_CONTAINER_IS_P,
     #[snapshot(waits_for = "an editing command that runs")]
     InsideExecCommand = DOCUMENT_EDITING_INSIDE_EXEC_COMMAND,
@@ -319,7 +320,7 @@ pub(in crate::dom) enum DocumentEditingFlags {
 pub(in crate::dom) enum DocumentExtraFlags {
     #[snapshot(made_again = "with the document")]
     CustomElementRegistryIsGlobal = DOCUMENT_EXTRA_CUSTOM_ELEMENT_REGISTRY_IS_GLOBAL,
-    #[snapshot(refused = "a document that the user has edited")]
+    #[snapshot(in_part = SavedEditing::had_user_edits)]
     HadUserEdits = DOCUMENT_EXTRA_HAD_USER_EDITS,
     #[snapshot(made_again = "as style runs again")]
     HasScrollStateQueryContainers = DOCUMENT_EXTRA_HAS_SCROLL_STATE_QUERY_CONTAINERS,
@@ -348,11 +349,11 @@ pub(in crate::dom) enum DocumentStyleFlags {
     HasElementWithAutoDirectionality = DOCUMENT_STYLE_HAS_ELEMENT_WITH_AUTO_DIRECTIONALITY,
     #[snapshot(made_again = "as style runs again")]
     NotesArrivalsWithoutWaitingChildren = DOCUMENT_STYLE_NOTES_ARRIVALS_WITHOUT_WAITING_CHILDREN,
-    #[snapshot(made_again = "as the mouse moves, and an element that it is over refuses its document")]
+    #[snapshot(made_again = "as the mouse moves")]
     HasHadPointerBoundaryTarget = DOCUMENT_STYLE_HAS_HAD_POINTER_BOUNDARY_TARGET,
     #[snapshot(made_again = "as the spelling is checked again")]
     HasSpellingMarkers = DOCUMENT_STYLE_HAS_SPELLING_MARKERS,
-    #[snapshot(made_again = "as the user edits, and an element that has the focus refuses its document")]
+    #[snapshot(made_again = "as the document is told of its focus")]
     EditingFollowsCaret = DOCUMENT_STYLE_EDITING_FOLLOWS_CARET,
 }
 

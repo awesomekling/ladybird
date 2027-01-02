@@ -1,2 +1,2 @@
-The user typed: true
-There is something else, too: true
+What the user typed can be saved: true
+There is something else: true

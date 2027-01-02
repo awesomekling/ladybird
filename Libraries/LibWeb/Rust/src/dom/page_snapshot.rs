@@ -8,12 +8,15 @@
 
 pub mod reference_to_node;
 pub mod saved_document;
+pub mod saved_editing;
+pub mod saved_focus;
 pub mod saved_form_controls;
 pub mod saved_inline_style;
 pub mod saved_link_element;
 pub mod saved_listeners;
 pub mod saved_node;
 pub mod saved_script_element;
+pub mod saved_selection;
 pub mod saved_style_element;
 
 use core::cell::Cell;
@@ -32,7 +35,6 @@ use super::prefix::{
     CharacterDataPrefix, DocumentFragmentPrefix, DocumentPrefix, ElementPrefix, HTMLElementPrefix, NodePrefix,
     TextPrefix, prefix_of,
 };
-use super::range::page_snapshot::has_range_of_selection;
 use super::slots::{NodeListField, manual_slot_assignment};
 use super::strings::{FlyStringField, OptionalStringField, StringField};
 use super::trace::{ForeignCellMember, InterfaceObjectMember, WrappableMember};
@@ -65,9 +67,15 @@ pub fn refuse_what_user_agent_does_not_make_again(node: NodeRef, writer: &mut Wr
 /// Refuses the page for everything about the node that no file has. This is the only way to write a node, so that no part
 /// of one is forgotten: each field of the prefix of its class says what becomes of it.
 pub fn refuse_what_files_lack_of_node(node: NodeRef, writer: &mut Writer<'_>) {
+    if is_in_shadow_tree_of_user_agent(node) {
+        writer.refuse("a part of an element that the browser has made for it");
+    }
     refuse_what_files_lack_of_prefix(node, writer);
     if manual_slot_assignment(node).is_some_and(|slot| !is_in_shadow_tree_of_user_agent(slot)) {
         writer.refuse("a node that script has assigned to a slot");
+    }
+    if node.is_document() {
+        saved_selection::refuse_selection_across_trees(node, writer);
     }
     if node.is_element() {
         // SAFETY: Nodes are only written on the main thread.
@@ -81,9 +89,6 @@ fn refuse_what_files_lack_of_prefix(node: NodeRef, writer: &mut Writer<'_>) {
     unsafe {
         if node.is_document() {
             prefix_of::<DocumentPrefix, _>(node.cell()).refuse_what_files_lack(writer);
-            if has_range_of_selection(node) {
-                writer.refuse("a selection");
-            }
         } else if class.is_a(NodeClassId::HTMLElement) {
             prefix_of::<HTMLElementPrefix, _>(node.cell()).refuse_what_files_lack(writer);
         } else if class.is_a(NodeClassId::Element) {

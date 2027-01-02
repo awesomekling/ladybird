@@ -170,7 +170,7 @@ pub(crate) fn has_text_fragment_ranges(document: NodeRef) -> bool {
 }
 
 /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#target-element
-fn set_target_element(main_thread: &mut MainThread<'_>, document: NodeRef, element: Option<NodeRef>) {
+pub(crate) fn set_target_element(main_thread: &mut MainThread<'_>, document: NodeRef, element: Option<NodeRef>) {
     let old_target_element = document.document_core().target_element();
     if old_target_element == element {
         return;

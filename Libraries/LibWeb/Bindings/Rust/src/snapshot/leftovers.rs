@@ -16,8 +16,10 @@ use libjs_rust::api::snapshot::{RealmWriter, collect_garbage_before_writing, hea
 use libjs_rust::api::{CellHeader, Gc, Object, Promise, PromiseCapability, PromiseState, Vm};
 use libsnapshot_rust::Writer;
 use libweb_rust::dom::bindings::event_target_of_node;
+use libweb_rust::dom::page_snapshot::saved_editing::nodes_to_undo_edits_with;
 use libweb_rust::dom::page_snapshot::saved_listeners::event_listener_list;
 use libweb_rust::dom::page_snapshot::saved_node::objects_of_attributes;
+use libweb_rust::dom::page_snapshot::saved_selection::range_that_script_does_not_see;
 use libweb_rust::dom::page_snapshot::{is_in_shadow_tree_of_user_agent, refuse_what_user_agent_does_not_make_again};
 
 use super::{EMBEDDER, PageWriter, name_of_cell, nodes, objects_of_window, wrappers};
@@ -127,6 +129,9 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
     let heap = page.vm.heap().handle();
     let are_in_shadow_trees_of_user_agent = cells_of_shadow_trees_of_user_agent(page, writer);
     let was_met = |cell: Gc<CellHeader>| writer.place_of(cell.as_non_null().cast()).is_some();
+    let are_only_there_to_undo_edits = cells_only_there_to_undo_edits(page, &was_met);
+    let range_that_script_does_not_see =
+        range_that_script_does_not_see(on_main_thread(page.vm), page.document.cell()).map(header);
 
     let (cells_of_libweb, cells_of_language): (Vec<_>, Vec<_>) = page
         .cells_when_writing_began
@@ -146,7 +151,10 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
     for cell in cells_of_libweb {
         let name = name_of_cell(cell);
         let is_in = |names: &[&str]| names.contains(&name.as_str());
-        if !is_in(HAVE_OBJECTS_THAT_SCRIPT_HAS_NOT_SEEN) && !are_in_shadow_trees_of_user_agent.contains(&cell) {
+        if !is_in(HAVE_OBJECTS_THAT_SCRIPT_HAS_NOT_SEEN)
+            && !are_only_there_to_undo_edits.contains(&cell)
+            && !are_in_shadow_trees_of_user_agent.contains(&cell)
+        {
             have_what_script_has_seen.push(cell);
         }
         let is_decided_about = is_in(AROUND_THE_PAGE)
@@ -154,7 +162,9 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
             || is_in(PARTS_OF_OTHERS)
             || kept_by_nodes_without_an_object.contains(&cell)
             || are_in_shadow_trees_of_user_agent.contains(&cell)
-            || objects_of_window.contains(&cell);
+            || objects_of_window.contains(&cell)
+            || are_only_there_to_undo_edits.contains(&cell)
+            || range_that_script_does_not_see == Some(cell);
         if !is_decided_about && !was_met(cell) && !have_met_wrappers.contains(&cell) {
             lost.insert(name);
         }
@@ -222,6 +232,23 @@ fn cells_of_shadow_trees_of_user_agent(page: &PageWriter<'_>, writer: &mut Write
         }
     }
     cells
+}
+
+/// The nodes that left the document, and that nothing but an edit that the user can undo keeps, with what they keep. The
+/// user of a loaded page can't undo what was before.
+fn cells_only_there_to_undo_edits(
+    page: &PageWriter<'_>,
+    was_met: &dyn Fn(Gc<CellHeader>) -> bool,
+) -> HashSet<Gc<CellHeader>> {
+    let cx = on_main_thread(page.vm);
+    let nodes = nodes_to_undo_edits_with(cx, page.document.cell()).into_iter();
+    let nodes = nodes.filter(|node| !was_met(nodes::cell_of(node.cell())));
+    nodes
+        .flat_map(|node| {
+            let objects = objects_of_attributes(cx, node.cell()).into_iter().map(header);
+            objects.chain([nodes::cell_of(node.cell())])
+        })
+        .collect()
 }
 
 fn is_of_libweb(cell: Gc<CellHeader>) -> bool {

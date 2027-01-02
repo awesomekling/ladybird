@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>A caret that crosses a short line</title>
+        <style>
+            textarea,
+            div {
+                font: 16px monospace;
+            }
+        </style>
+    </head>
+    <body>
+        <textarea id="area" rows="3">
+0123456789
+ab
+0123456789</textarea
+        >
+        <div id="editor" contenteditable>0123456789<br />ab<br />0123456789</div>
+        <script>
+            // The caret goes on to the column that it had before the short line.
+            let pressedKeys = 0;
+            addEventListener("keydown", () => ++pressedKeys);
+            function beforeSave() {
+                area.focus();
+                area.setSelectionRange(8, 8);
+                internals.sendKey(area, "Down");
+                editor.focus();
+                for (let i = 0; i < 8; ++i) internals.sendKey(editor, "Right");
+                internals.sendKey(editor, "Down");
+            }
+            function isReadyFor(step) {
+                return pressedKeys === { beforeSave: 0, save: 10, later: 11, evenLater: 12 }[step];
+            }
+            const caretInEditor = () => [getSelection().focusNode.data, getSelection().focusOffset];
+            function afterLoad() {
+                const found = { area: area.selectionStart, editor: caretInEditor() };
+                internals.sendKey(editor, "Down");
+                return found;
+            }
+            function later() {
+                const editor = caretInEditor();
+                internals.sendKey(area, "Down");
+                return { editor };
+            }
+            function evenLater() {
+                return { area: area.selectionStart };
+            }
+        </script>
+    </body>
+</html>

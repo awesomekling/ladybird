@@ -19,8 +19,10 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libgc_api::Trace;
+use libsnapshot_rust::Snapshot;
 
 use crate::dom::document::{UpdateLayoutReason, update_layout};
+use crate::dom::document_highlights;
 use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_core::{NodeMember, NodeType};
@@ -49,10 +51,13 @@ pub type BoundaryPoint = (NodeRef, u32);
 pub type BoundaryPointCell<'a> = (&'a NodeCell, u32);
 
 /// https://w3c.github.io/selection-api/#dfn-direction
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Snapshot)]
 pub enum SelectionDirection {
+    #[snapshot("forwards")]
     Forwards,
+    #[snapshot("backwards")]
     Backwards,
+    #[snapshot("directionless")]
     Directionless,
 }
 
@@ -465,6 +470,30 @@ impl SelectionCore {
         let range_for_script = create_range_for_script(main_thread, range_start);
         let composed_range = hooks::create_range(main_thread, start.0, start.1, end.0, end.1);
         self.set_range(main_thread, Some(range), range_for_script, Some(composed_range));
+    }
+
+    /// Has the selection of a loaded page be what it was: `range` as script sees it, and with `points_in_shadow_tree` what
+    /// the user selected in a shadow tree of the user agent. This is no change, so nobody hears of it.
+    pub(crate) fn restore(
+        &self,
+        main_thread: &mut MainThread<'_>,
+        range: &RangeCell,
+        points_in_shadow_tree: Option<(BoundaryPoint, BoundaryPoint)>,
+        direction: SelectionDirection,
+        focus_affinity: u8,
+    ) {
+        self.range.set(NonNull::from(range).cast());
+        if let Some((start, end)) = points_in_shadow_tree {
+            self.set_range_for_script(Some(NonNull::from(range)));
+            let range = hooks::create_range(main_thread, start.0, start.1, end.0, end.1);
+            self.range.set(range.cast());
+        }
+        if let Some(range) = range_of_member(&self.range) {
+            set_is_associated_with_selection(range, true);
+        }
+        self.direction.set(direction);
+        self.focus_affinity.set(focus_affinity);
+        document_highlights::selection_changed(main_thread, self.document());
     }
 
     fn set_range(

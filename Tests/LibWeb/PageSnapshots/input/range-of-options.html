@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>A range of options</title>
+    </head>
+    <body>
+        <select id="list" multiple size="6">
+            <option>a</option>
+            <option>b</option>
+            <option>c</option>
+            <option>d</option>
+            <option>e</option>
+        </select>
+        <script>
+            // The user goes on extending a range of options from where it starts, also where the page got another option
+            // that no list box has shown yet.
+            const selected = () => [...list.selectedOptions].map(({ text }) => text).join("");
+            const click = (option, modifiers) => {
+                const { x, y } = option.getBoundingClientRect();
+                internals.click(x + 5, y + 5, 1, internals.BUTTON_LEFT, modifiers);
+            };
+            function beforeSave() {
+                click(list.options[3], internals.MOD_NONE);
+                click(list.options[1], internals.MOD_SHIFT);
+            }
+            document.addEventListener("freeze", () => list.prepend(new Option("new")));
+            function isReadyFor(step) {
+                return selected() === { beforeSave: "", save: "bcd", later: "cd", evenLater: "de" }[step];
+            }
+            function afterLoad() {
+                const found = selected();
+                internals.sendKey(list, "Down", internals.MOD_SHIFT);
+                return found;
+            }
+            function later() {
+                const extendedByKey = selected();
+                click(list.lastElementChild, internals.MOD_SHIFT);
+                return { extendedByKey };
+            }
+            function evenLater() {
+                return { extendedByClick: selected() };
+            }
+        </script>
+    </body>
+</html>

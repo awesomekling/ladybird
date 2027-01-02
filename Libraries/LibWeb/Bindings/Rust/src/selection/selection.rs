@@ -33,7 +33,7 @@ use crate::dom::node_iterator::node_of_wrapper;
 use crate::dom::range::{Range, range_exception};
 use crate::dom::static_range::StaticRange;
 
-fn object_of_range(range: &RangeCell) -> Ref<Range> {
+pub(crate) fn object_of_range(range: &RangeCell) -> Ref<Range> {
     // SAFETY: The range of a selection is a live Range.
     unsafe { cell_from_abi(core::ptr::from_ref(range).cast_mut().cast()) }
 }

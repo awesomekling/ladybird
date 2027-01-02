@@ -162,6 +162,10 @@ pub(crate) fn focus_change_steps(main_thread: &mut MayRunScript<'_>, input: Node
     match change {
         FocusChange::Received => did_receive_focus(main_thread, input),
         FocusChange::Lost => did_lose_focus(main_thread, input),
+        FocusChange::Restored => {
+            date_time_fields::update_elements(main_thread, input);
+            show_focus(main_thread, input);
+        }
     }
 }
 
@@ -176,15 +180,7 @@ fn did_receive_focus(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
         date_time_fields::focus_changed(main_thread, input, true, given_by_pointer);
     }
 
-    update_text_overflow(main_thread, input, true);
-
-    // NB: The caret of a focused input is painted in its text node, which an input with no value has not made yet.
-    if ensure_text_node(main_thread, input).is_none() {
-        return;
-    }
-    repaint_text(main_thread, input);
-
-    if facts & INPUT_FACT_HAS_SELECTABLE_TEXT != 0 {
+    if show_focus(main_thread, input) && facts & INPUT_FACT_HAS_SELECTABLE_TEXT != 0 {
         if given_by_keyboard {
             set_the_selection_range(
                 main_thread,
@@ -198,6 +194,18 @@ fn did_receive_focus(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
             remove_all_ranges_of(main_thread, document);
         }
     }
+}
+
+/// Has the text of `input` show that the input has the focus. Returns whether it has a text node for the caret.
+fn show_focus(main_thread: &mut MayRunScript<'_>, input: NodeRef) -> bool {
+    update_text_overflow(main_thread, input, true);
+
+    // NB: The caret of a focused input is painted in its text node, which an input with no value has not made yet.
+    if ensure_text_node(main_thread, input).is_none() {
+        return false;
+    }
+    repaint_text(main_thread, input);
+    true
 }
 
 fn did_lose_focus(main_thread: &mut MayRunScript<'_>, input: NodeRef) {

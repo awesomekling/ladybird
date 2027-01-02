@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Focus that script asks to show</title>
+    </head>
+    <body>
+        <button id="clicked">clicked</button>
+        <button id="focused">focused</button>
+        <script>
+            // After a click, a button only shows that it has the focus if script asks for it.
+            let hasBeenClicked = false;
+            clicked.onclick = () => (hasBeenClicked = true);
+            const showsFocus = () => [document.activeElement.id, document.activeElement.matches(":focus-visible")];
+            function beforeSave() {
+                const { x, y } = clicked.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+            }
+            function isReadyFor(step) {
+                return step !== "save" || hasBeenClicked;
+            }
+            function rightBeforeSave() {
+                focused.focus({ focusVisible: true });
+            }
+            function afterLoad() {
+                const found = showsFocus();
+                focused.blur();
+                focused.focus();
+                return { found, withoutAsking: showsFocus() };
+            }
+        </script>
+    </body>
+</html>

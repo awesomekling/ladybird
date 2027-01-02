@@ -47,6 +47,7 @@ use std::collections::VecDeque;
 
 use ak::Utf16StringUnits;
 use libgc_api::{Trace, Visitor};
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 
 use crate::dom::character_data;
 use crate::dom::clone::{Cloning, clone_a_node};
@@ -56,8 +57,11 @@ use crate::dom::element::set_inline_style_property;
 use crate::dom::hooks::{self, HookException};
 use crate::dom::insert::insert;
 use crate::dom::node_class::NodeClassId;
-use crate::dom::node_core::{DOCUMENT_HAS_EDITING_HISTORY, NodeMember, NodeType};
+use crate::dom::node_core::{
+    DOCUMENT_EDITING_HAS_COMMAND_OVERRIDES, DOCUMENT_HAS_EDITING_HISTORY, NodeMember, NodeType,
+};
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_editing::SavedEditing;
 use crate::dom::pre_insert::{ChildrenToExclude, PreInsertValidity, ensure_pre_insert_validity_of};
 use crate::dom::range::{RangeCell, RelativeBoundaryPointPosition, StartOrEnd, position_of_boundary_point};
 use crate::dom::remove::remove;
@@ -262,6 +266,27 @@ unsafe impl Trace for EditStep {
                 new_node.trace(visitor);
             }
             EditStep::ReplaceData { node, .. } | EditStep::SetAttribute { element: node, .. } => node.trace(visitor),
+        }
+    }
+}
+
+impl EditStep {
+    fn nodes(&self) -> [Option<NodeRef>; 3] {
+        match self {
+            EditStep::InsertNode {
+                node,
+                parent,
+                reference_child: other,
+            }
+            | EditStep::RemoveNode {
+                node,
+                parent,
+                old_next_sibling: other,
+            } => [node.get(), parent.get(), other.get()],
+            EditStep::SplitText { node, new_node, .. } => [node.get(), new_node.get(), None],
+            EditStep::ReplaceData { node, .. } | EditStep::SetAttribute { element: node, .. } => {
+                [node.get(), None, None]
+            }
         }
     }
 }
@@ -576,6 +601,16 @@ unsafe impl Trace for UndoStep {
 }
 
 impl UndoStep {
+    fn nodes(&self) -> impl Iterator<Item = NodeRef> {
+        let of_selections = [&self.starting_selection, &self.ending_selection]
+            .into_iter()
+            .flat_map(|selection| [&selection.anchor_node, &selection.focus_node, &selection.text_control]);
+        let of_edit_steps = self.edit_steps.iter().flat_map(EditStep::nodes).flatten();
+        of_edit_steps
+            .chain(of_selections.filter_map(HeldNode::get))
+            .chain(self.editing_host.get())
+    }
+
     fn editing_host(&self) -> NodeRef {
         self.editing_host.node()
     }
@@ -743,20 +778,25 @@ impl HistoryState {
 /// stacks in Blink and Gecko: each entry is an UndoStep that knows how to reverse and replay itself, together with the
 /// selections to restore around it. Only mutations performed by editing commands enter the history; script-driven DOM
 /// mutation is invisible to it.
+#[derive(SnapshotInParts)]
 pub(crate) struct EditingHistory {
+    #[snapshot(made_again = "as the user edits, who can't undo what was before")]
     state: RefCell<HistoryState>,
     /// The state overrides and value overrides of the commands, which only the functions below borrow, and never
     /// across a call that can change them.
+    #[snapshot(in_part = SavedEditing::command_overrides)]
     overrides: RefCell<CommandOverrides>,
 }
 
 /// The state overrides and value overrides of the inline formatting commands of a document.
 /// https://w3c.github.io/editing/docs/execCommand/#state-override
 /// https://w3c.github.io/editing/docs/execCommand/#value-override
-#[derive(Default)]
-struct CommandOverrides {
+#[derive(Clone, Default, Snapshot)]
+pub(crate) struct CommandOverrides {
     /// The state overrides, in the order in which they were last set.
+    #[snapshot("states")]
     states: Vec<(Command, bool)>,
+    #[snapshot("values")]
     values: Vec<(Command, ak::Utf16String)>,
 }
 
@@ -792,6 +832,16 @@ fn history_of(document: &NodeRef) -> Option<&EditingHistory> {
         return None;
     }
     core.editing().get().map(|editing| &editing.history)
+}
+
+/// The nodes that the steps to undo and redo hold, which can be in no tree any more.
+pub(crate) fn nodes_of_steps(document: NodeRef) -> Vec<NodeRef> {
+    let Some(history) = history_of(&document) else {
+        return Vec::new();
+    };
+    let state = history.state.borrow();
+    let steps = state.undo_stack.iter().map(|step| &**step).chain(&state.redo_stack);
+    steps.flat_map(UndoStep::nodes).collect()
 }
 
 /// The editing history of `document`, which is allocated if it has none yet.
@@ -1702,6 +1752,21 @@ pub(crate) fn set_state_override(document: NodeRef, command: Command, state: Opt
         overrides.states.push((command, state));
     }
     note_command_overrides(document, &overrides);
+}
+
+pub(crate) fn command_overrides(document: NodeRef) -> CommandOverrides {
+    history_of(&document).map_or_else(CommandOverrides::default, |history| history.overrides.borrow().clone())
+}
+
+/// For a loaded page, once nothing changes its selection any more.
+pub(crate) fn restore_command_overrides(document: NodeRef, overrides: CommandOverrides) {
+    note_command_overrides(document, &overrides);
+    if document
+        .document_core()
+        .has_editing_flag(DOCUMENT_EDITING_HAS_COMMAND_OVERRIDES)
+    {
+        ensure_history(&document).overrides.replace(overrides);
+    }
 }
 
 /// Notes in the core of `document` whether it has any of `overrides`.

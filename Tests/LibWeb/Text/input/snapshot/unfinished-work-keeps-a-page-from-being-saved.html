@@ -101,9 +101,24 @@
                 await isHandled;
             };
         },
-        "a selection": () => {
-            getSelection().selectAllChildren(document.body);
-            return () => getSelection().removeAllRanges();
+        "text that an input method composes": () => {
+            const input = document.body.appendChild(document.createElement("input"));
+            input.focus();
+            internals.setMarkedTextFromInputMethod("half a word");
+            return () => {
+                internals.unmarkTextFromInputMethod();
+                input.remove();
+            };
+        },
+        "a selection that starts and ends in different trees": () => {
+            const host = document.body.appendChild(document.createElement("div"));
+            const shadowRoot = host.attachShadow({ mode: "open" });
+            shadowRoot.append("text");
+            getSelection().setBaseAndExtent(document.body, 0, shadowRoot.firstChild, 2);
+            return () => {
+                getSelection().removeAllRanges();
+                host.remove();
+            };
         },
         "a TextDecoder that may have got a part of a character": () => {
             let decoder = new TextDecoder();

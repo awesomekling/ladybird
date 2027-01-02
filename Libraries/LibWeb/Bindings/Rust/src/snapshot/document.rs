@@ -20,6 +20,9 @@ use libweb_rust::dom::page_snapshot::saved_document::{
     DocumentHead, DocumentTimes, MonotonicClock, has_box_at_fallback_position, has_last_remembered_size,
     has_random_style, is_scrolled, lay_out_loaded_page,
 };
+use libweb_rust::dom::page_snapshot::saved_editing::SavedEditing;
+use libweb_rust::dom::page_snapshot::saved_focus::SavedFocus;
+use libweb_rust::dom::page_snapshot::saved_selection::SavedSelection;
 use libweb_rust::dom::page_snapshot::saved_style_element::refuse_style_sheets_without_their_text;
 use libweb_rust::html::meta::referrer_policy_follows_from_meta_elements;
 
@@ -28,7 +31,10 @@ use super::nodes::{self, SavedTree};
 use super::observers::{SavedObserversOfDocument, SavedRegisteredObservers};
 use super::policies::{SavedPolicy, expect_policies, policies_of, refuse_policies_of_meta_elements};
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
+use crate::bindings::interface::Ref;
 use crate::bindings::world::on_main_thread;
+use crate::dom::abstract_range::cell_of_range;
+use crate::dom::range::Range;
 use crate::html::custom_element_registry::registry_of;
 use crate::html::preload_entry::refuse_preloaded_resources;
 use crate::html::shared_responses::refuse_responses_that_requests_wait_for;
@@ -36,6 +42,7 @@ use crate::html::timers::unsafe_shared_current_time;
 use crate::intersection_observer::document_intersection_observers::refuse_what_files_lack_of_intersection_observers;
 use crate::navigation_timing::performance_timing::estimated_monotonic_time_of_the_unix_epoch;
 use crate::page::unfinished_work::refuse_unfinished_work;
+use crate::selection::selection::object_of_range;
 
 unsafe extern "C" {
     fn web_dom_document_what_no_file_has(document: *mut c_void) -> *const c_char;
@@ -60,6 +67,13 @@ struct SavedDocument {
     policies: Vec<SavedPolicy>,
     #[snapshot("tree")]
     tree: SavedTree,
+    #[snapshot("editing")]
+    editing: SavedEditing,
+    /// With its range as script sees it.
+    #[snapshot("selection")]
+    selection: Option<(Ref<Range>, SavedSelection)>,
+    #[snapshot("focus")]
+    focus: SavedFocus,
     #[snapshot("listeners")]
     listeners: SavedListeners,
     #[snapshot("observers")]
@@ -130,6 +144,11 @@ impl SavedCell for SavedDocument {
             had_system_focus: page.document.page().had_system_focus_when_frozen(),
             policies: policies_of(&page.document),
             tree: SavedTree::of(document),
+            editing: SavedEditing::of(on_main_thread(page.vm), document),
+            // SAFETY: The selection keeps its range alive.
+            selection: SavedSelection::of(on_main_thread(page.vm), document)
+                .map(|(range, selection)| (object_of_range(unsafe { range.as_ref() }), selection)),
+            focus: SavedFocus::of(document),
             listeners: SavedListeners::of(NonNull::from(document.cell()).cast()),
             registered_observers: SavedRegisteredObservers::of(page, document.cell()),
             observers: SavedObserversOfDocument::of(page),
@@ -142,7 +161,14 @@ impl SavedCell for SavedDocument {
     }
 
     fn restore(self, document: NodeRef, page: &PageLoader<'_>) -> Result<(), Refusal> {
-        let Self { head, times, .. } = self;
+        let Self {
+            head,
+            times,
+            editing,
+            selection,
+            focus,
+            ..
+        } = self;
         expect_policies(&self.policies, &page.document)?;
         let (width, height) = head.viewport_size;
         page.viewport_size_of_styles.set(FfiCssPixelSize {
@@ -156,6 +182,22 @@ impl SavedCell for SavedDocument {
             let (cx, document) = (on_main_thread(page.vm), page.document.cell());
             head.restore(cx, document)?;
             times.restore(cx, document, clock())?;
+            editing.restore_before_insertion(cx, document);
+            page.in_stage(Stage::Interaction, move |page| {
+                let (cx, document) = (on_main_thread(page.vm), page.document.cell());
+                if let Some((range, selection)) = selection {
+                    selection.restore(cx, document, cell_of_range(&range))?;
+                }
+                focus.restore(cx, document);
+                editing.restore_command_overrides(cx, document);
+                Ok(())
+            });
+            page.in_stage(Stage::OnceLoaded, |page| {
+                let (cx, document) = (on_main_thread(page.vm), page.document.cell());
+                SavedFocus::tell_what_follows_it(cx, document);
+                SavedEditing::tell_browser_of_user_edits(cx, document);
+                Ok(())
+            });
             // NB: The elements give the document its style sheets in the same stage, so this waits until they are done.
             page.in_stage(Stage::StyleSheets, |page| {
                 page.in_stage(Stage::StyleSheets, |page| {

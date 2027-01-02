@@ -1,0 +1,3 @@
+afterLoad, designMode: "on"
+afterLoad, next: [true,"#00ff00"]
+afterLoad, text: "a<font color=\"#00ff00\"><b>c</b></font> b"

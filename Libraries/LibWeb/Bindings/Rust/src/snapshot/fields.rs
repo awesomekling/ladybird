@@ -9,9 +9,10 @@
 use core::ptr::NonNull;
 
 use libjs_rust::api::snapshot::header;
-use libjs_rust::api::{ForeignCellSlot, Gc, Object};
-use libsnapshot_rust::{Loader, Refusal, SnapshotField, StandsFor, Wire, Writer};
+use libjs_rust::api::{ForeignCellSlot, Gc, GcRefCell, Object};
+use libsnapshot_rust::{Loader, Refusal, Snapshot, SnapshotField, StandsFor, Wire, Writer};
 use libweb_rust::dom::node_ref::NodeRef;
+use libweb_rust::dom::page_snapshot::is_in_shadow_tree_of_user_agent;
 use libweb_rust::dom::page_snapshot::reference_to_node::ReferenceToNode;
 
 use super::{PageLoader, nodes};
@@ -65,6 +66,35 @@ impl SnapshotField for CppCell {
     fn read(loader: &mut Loader<'_>) -> Result<Self, Refusal> {
         let ReferenceToNode(node) = ReferenceToNode::read(loader)?;
         Ok(Self::of_node(node.cell()))
+    }
+}
+
+/// The target of a timed event. It is not in the file if it is in a shadow tree of the user agent, as no entry ever shows
+/// such a node.
+#[derive(Snapshot)]
+pub(crate) struct SavedTargetOfTimedEvent(#[snapshot("node")] Option<CppCell>);
+
+impl StandsFor<Option<CppCell>> for SavedTargetOfTimedEvent {
+    fn of(target: &Option<CppCell>, _: &mut Writer<'_>) -> Self {
+        let is_shown = |target: &&CppCell| {
+            let node = nodes::as_node(header(target.non_null()));
+            !node.is_some_and(is_in_shadow_tree_of_user_agent)
+        };
+        Self(target.as_ref().filter(is_shown).cloned())
+    }
+
+    fn into_field(self, _: &mut Loader<'_>) -> Result<Option<CppCell>, Refusal> {
+        Ok(self.0)
+    }
+}
+
+impl StandsFor<GcRefCell<Option<CppCell>>> for SavedTargetOfTimedEvent {
+    fn of(target: &GcRefCell<Option<CppCell>>, writer: &mut Writer<'_>) -> Self {
+        Self::of(&*target.borrow(), writer)
+    }
+
+    fn into_field(self, _: &mut Loader<'_>) -> Result<GcRefCell<Option<CppCell>>, Refusal> {
+        Ok(GcRefCell::new(self.0))
     }
 }
 

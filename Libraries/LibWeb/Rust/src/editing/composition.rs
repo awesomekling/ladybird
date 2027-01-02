@@ -16,6 +16,7 @@ use ak::unicode_utils::{is_utf16_high_surrogate, is_utf16_low_surrogate};
 use ak::{Utf16String, Utf16StringUnits};
 use libgc_api::{Trace, Visitor};
 use libipc_rust::wire::{Decode, Encode};
+use libsnapshot_rust::field::AtRest;
 
 use crate::dom::bindings::{InputType, OnMainThread};
 use crate::dom::bindings::{main_thread_and_node, may_run_script_and_node};
@@ -65,6 +66,12 @@ pub(crate) struct Composition {
     /// The most recent marked text: what compositionend reports as the final result when the input method finishes the
     /// composition without committing new text.
     last_marked_text: RefCell<Utf16String>,
+}
+
+impl AtRest for Composition {
+    fn is_at_rest(&self) -> bool {
+        !self.is_in_progress.get() && self.marked.borrow().is_none()
+    }
 }
 
 impl Composition {

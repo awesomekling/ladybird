@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Typing</title>
+    </head>
+    <body>
+        <input id="field" placeholder="empty" /><input id="other" />
+        <script>
+            // The user goes on typing where the caret was, in the field that had the focus.
+            const heard = [];
+            for (const type of ["focus", "blur", "beforeinput", "input", "change"])
+                field.addEventListener(type, ({ data }) => heard.push(data ? `${type} ${data}` : type));
+            function beforeSave() {
+                const { x, y } = field.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+                internals.sendText(field, "Hello wrld");
+                for (let i = 0; i < 3; ++i) internals.sendKey(field, "Left");
+            }
+            function isReadyFor(step) {
+                if (step === "save") return field.value.length === 10 && field.selectionStart === 7;
+                return step === "beforeSave" || field.value.length === (step === "later" ? 11 : 10);
+            }
+            function afterLoad() {
+                const found = {
+                    value: field.value,
+                    focused: document.activeElement === field && document.hasFocus(),
+                    matches: [":focus", ":focus-visible", ":placeholder-shown"].map(selector => field.matches(selector)),
+                    caret: [field.selectionStart, field.selectionEnd],
+                    heardWhileAway: heard.splice(0).slice(-1),
+                };
+                internals.sendText(field, "o");
+                return found;
+            }
+            function later() {
+                const typed = [field.value, field.selectionStart];
+                internals.sendKey(field, "Backspace");
+                return { typed };
+            }
+            // The value is the one that was saved, but not the one that the field had before the user began to type.
+            function evenLater() {
+                other.focus();
+                return { heard, change: document.activeElement === other };
+            }
+        </script>
+    </body>
+</html>

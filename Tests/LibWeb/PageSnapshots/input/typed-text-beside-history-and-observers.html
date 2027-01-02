@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Typed text beside history and observers</title>
+    </head>
+    <body>
+        <form>
+            <textarea id="draft"></textarea>
+            <output id="letters"></output>
+        </form>
+        <div style="height: 3000px"></div>
+        <p id="end">the end</p>
+        <script>
+            // The page counts the letters of a draft, keeps it in its history, and looks at what the user sees. The user
+            // comes back to the middle of a word, goes on there, and then goes back in the history.
+            const heard = [];
+            history.scrollRestoration = "manual";
+            new MutationObserver(() => heard.push(`letters: ${letters.value}`)).observe(letters, { childList: true });
+            new IntersectionObserver(([{ isIntersecting }]) => heard.push(`end: ${isIntersecting}`)).observe(end);
+            draft.addEventListener("input", () => {
+                letters.value = draft.value.length;
+                history.replaceState({ draft: draft.value }, "", `#${draft.value.length}`);
+            });
+            addEventListener("popstate", ({ state }) => {
+                draft.value = state.draft;
+                end.scrollIntoView();
+            });
+
+            function beforeSave() {
+                history.replaceState({ draft: "an older draft" }, "", "#older");
+                history.pushState(null, "");
+                internals.sendText(draft, "Hello word");
+                draft.setSelectionRange(9, 9);
+            }
+            function isReadyFor(step) {
+                const last = {
+                    beforeSave: "end: false",
+                    save: "letters: 10",
+                    later: "letters: 11",
+                    evenLater: "end: true",
+                };
+                return heard.includes(last[step]);
+            }
+            const describe = () => ({
+                draft: [draft.value, draft.selectionStart, document.activeElement.id],
+                history: [location.hash, history.state, navigation.currentEntry.index],
+                letters: letters.value,
+            });
+            function afterLoad() {
+                heard.length = 0;
+                const before = describe();
+                internals.sendText(draft, "l");
+                return before;
+            }
+            function later() {
+                const typed = { ...describe(), heard: heard.splice(0) };
+                history.back();
+                return typed;
+            }
+            function evenLater() {
+                return { ...describe(), heard };
+            }
+        </script>
+    </body>
+</html>

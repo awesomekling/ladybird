@@ -1,0 +1,7 @@
+afterLoad, selection: ["ick",9,6,"backward"]
+afterLoad, sameNode: true
+afterLoad, focused: true
+afterLoad, moved: [8,11]
+afterLoad, text: "__The quNEW brown fox"
+later, heard: ["insertText NEW","selectionchange"]
+later, caret: [true,11]

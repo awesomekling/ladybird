@@ -667,7 +667,7 @@ pub(crate) fn update(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
 }
 
 /// Has the elements of the fields of `input` show the numbers the fields hold, and which field is active.
-fn update_elements(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
+pub(crate) fn update_elements(main_thread: &mut MayRunScript<'_>, input: NodeRef) {
     let Some(state) = state(input) else {
         return;
     };

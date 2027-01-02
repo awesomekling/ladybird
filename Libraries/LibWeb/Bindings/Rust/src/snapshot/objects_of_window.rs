@@ -9,18 +9,21 @@
 
 use libjs_rust::api::snapshot::HiddenObjects;
 use libjs_rust::api::{CellHeader, Gc, Object, PropertyKey, Realm, Vm, host_data_of, wrappable_of};
+use libweb_rust::selection::core::selection_of_document;
 
 use super::window::window_of;
 use super::wrappers::{ReferenceToWrapper, implementation_of};
 use super::{PageLoader, PageWriter, is_cpp_cell, nodes};
 use crate::bindings::event_target::CppEventTarget;
-use crate::bindings::interface::{Interface, InterfaceCell};
+use crate::bindings::interface::{Interface, InterfaceCell, interface_cell, wrap_in_realm};
 use crate::bindings::intrinsics::{ensure_iterator_prototype_object, iterator_prototype_object_if_made};
 use crate::bindings::realm_data::wrapper_world_of;
+use crate::bindings::world::on_main_thread;
 use crate::bindings::wrapper::{main_world_wrapper, preserve_wrapper_and_allow_cached_additions};
 use crate::domurl::url_search_params::URLSearchParams;
 use crate::fetch::headers::Headers;
 use crate::html::storage::StorageType;
+use crate::selection::selection::Selection;
 use crate::xhr::form_data::FormData;
 
 pub(super) const HIDDEN_OBJECTS: HiddenObjects = HiddenObjects {
@@ -30,6 +33,8 @@ pub(super) const HIDDEN_OBJECTS: HiddenObjects = HiddenObjects {
 };
 
 const WINDOW_PROXY: &str = "WindowProxy";
+/// What the document has selected is in the record of the document.
+const SELECTION: &str = "getSelection()";
 
 /// The prototypes of iterators, which a realm makes once script asks for the first such iterator. Nothing else leads to
 /// them.
@@ -58,6 +63,7 @@ const NAMES: &[&str] = &[
     "crypto.subtle",
     "document",
     "external",
+    SELECTION,
     "history",
     "indexedDB",
     "localStorage",
@@ -105,6 +111,15 @@ fn find(name: &'static str, vm: &Vm, realm: Gc<Realm>) -> Option<Gc<Object>> {
     }
     if let Some(interface) = interface_of_iterator_prototype(name) {
         return Some(ensure_iterator_prototype_object(vm, realm, interface));
+    }
+    if name == SELECTION {
+        let document = window_of(realm).associated_document();
+        let selection = selection_of_document(on_main_thread(vm), document.cell())?;
+        return Some(wrap_in_realm(
+            vm,
+            realm,
+            interface_cell(&selection).object::<Selection>(),
+        ));
     }
     let is_realm_to_compare_with = !wrapper_world_of(vm, realm).is_main_world();
     if is_realm_to_compare_with && is_storage_that_page_has_not_asked_for(name, realm) {

@@ -22,12 +22,14 @@ use core::cell::Cell;
 use core::ffi::c_void;
 
 use libgc_api::{Trace, Visitor};
+use libsnapshot_rust::{SnapshotInParts, Writer};
 
 use crate::dom::bindings::{OnMainThread, may_run_script_and_node};
 use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_core::{DOCUMENT_EDITING_INSIDE_SCRIPT_EDIT_ON_ITS_OWN, DOCUMENT_STYLE_EDITING_FOLLOWS_CARET};
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_focus::SavedFocus;
 use crate::editing::composition::Composition;
 use crate::editing::history::EditingHistory;
 use crate::editing::spelling::{self, Spelling};
@@ -62,11 +64,17 @@ pub const EDITING_TASK_WRITING_SUGGESTION_REQUEST: u8 = 1 << 2;
 pub const EDITING_TASK_WRITING_SUGGESTION_SELECTION_CHECK: u8 = 1 << 3;
 
 /// The editing state of a document.
+#[derive(SnapshotInParts)]
 pub(crate) struct DocumentEditing {
+    #[snapshot(in_part = SavedFocus::control_selection_set_by_script)]
     pub(crate) focused_control_selection_set_by_script: Cell<bool>,
+    #[snapshot(in_parts)]
     pub(crate) history: EditingHistory,
+    #[snapshot(made_again = "as the document is told of its focus")]
     pub(crate) spelling: Spelling,
+    #[snapshot(made_again = "as the user types")]
     pub(crate) suggestions: WritingSuggestions,
+    #[snapshot(refused = "text that an input method composes")]
     pub(crate) composition: Composition,
 }
 
@@ -76,9 +84,11 @@ pub struct DocumentEditingField {
     editing: Cell<*mut c_void>,
 }
 
-impl libsnapshot_rust::field::AtRest for DocumentEditingField {
-    fn is_at_rest(&self) -> bool {
-        self.get().is_none()
+impl SnapshotInParts for DocumentEditingField {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
+        if let Some(editing) = self.get() {
+            editing.refuse_what_files_lack(writer);
+        }
     }
 }
 

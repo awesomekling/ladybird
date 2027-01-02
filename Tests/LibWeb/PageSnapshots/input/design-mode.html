@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Design mode</title>
+    </head>
+    <body>
+        <p id="text">a b</p>
+        <script>
+            // Script can make a document editable, and choose how the next text will look.
+            document.designMode = "on";
+            let hasPressedKey = false;
+            document.onkeydown = () => (hasPressedKey = true);
+            function beforeSave() {
+                const { x, y } = text.getBoundingClientRect();
+                internals.click(x + 1, y + 5);
+                internals.sendKey(document.body, "Right");
+            }
+            function isReadyFor(step) {
+                return step !== "save" || hasPressedKey;
+            }
+            function rightBeforeSave() {
+                document.execCommand("bold");
+                document.execCommand("foreColor", false, "#00ff00");
+            }
+            function afterLoad() {
+                const found = {
+                    designMode: document.designMode,
+                    next: [document.queryCommandState("bold"), document.queryCommandValue("foreColor")],
+                };
+                document.execCommand("insertText", false, "c");
+                return { ...found, text: text.innerHTML };
+            }
+        </script>
+    </body>
+</html>

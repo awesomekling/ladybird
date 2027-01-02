@@ -1,0 +1,6 @@
+afterLoad, hasBeenActive: true
+afterLoad, counts: [["pointerdown",1],["click",1],["keydown",2],["input",2],["dblclick",0]]
+afterLoad, interactions: 4
+afterLoad, firstInput: [["pointerdown","button"]]
+later, counts: 3
+later, interactions: 4

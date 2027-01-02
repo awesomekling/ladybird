@@ -1387,7 +1387,7 @@ pub(crate) fn boundary_points_intersect_node(start: (Node<'_>, u32), end: (Node<
 }
 
 /// https://dom.spec.whatwg.org/#staticrange-valid
-fn static_range_is_valid(main_thread: &MainThread<'_>, range: &RangeCore) -> bool {
+pub(crate) fn static_range_is_valid(main_thread: &MainThread<'_>, range: &RangeCore) -> bool {
     let (start_node, start_offset) = range.start(main_thread);
     let (end_node, end_offset) = range.end(main_thread);
 

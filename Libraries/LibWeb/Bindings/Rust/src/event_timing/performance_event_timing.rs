@@ -23,6 +23,7 @@ use crate::css::css_rule::wrap_cpp_cell;
 use crate::paint_timing::paint_timing::is_exposed_for_paint_timing;
 use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, PerformanceEntry};
 use crate::performance_timeline::performance_observer::PerformanceObserverInit;
+use crate::snapshot::fields::SavedTargetOfTimedEvent;
 
 /// https://w3c.github.io/event-timing/#sec-performance-event-timing
 #[derive(Snapshot, Trace)]
@@ -38,7 +39,7 @@ pub(crate) struct PerformanceEventTiming {
     #[snapshot("cancelable")]
     cancelable: bool,
     /// https://w3c.github.io/event-timing/#eventtarget
-    #[snapshot("target")]
+    #[snapshot("target", with = SavedTargetOfTimedEvent)]
     event_target: GcRefCell<Option<CppCell>>,
     #[gc(untraced)]
     #[snapshot("target selector")]
@@ -75,7 +76,7 @@ pub(crate) struct PendingEventTiming {
     pub(crate) duration: Option<f64>,
     #[snapshot("cancelable")]
     cancelable: bool,
-    #[snapshot("target")]
+    #[snapshot("target", with = SavedTargetOfTimedEvent)]
     event_target: Option<CppCell>,
     #[gc(untraced)]
     #[snapshot("target selector")]

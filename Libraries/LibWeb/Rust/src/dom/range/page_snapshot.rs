@@ -77,15 +77,3 @@ pub unsafe fn add_range_of_loaded_page(
     unsafe { register_live_range(cell, core) };
     Ok(())
 }
-
-/// Whether the document has a selection with a range, https://w3c.github.io/selection-api/#dfn-selection
-pub(crate) fn has_range_of_selection(document: NodeRef) -> bool {
-    let mut has_one = false;
-    let live_ranges = document.document_core().live_ranges();
-    // SAFETY: As in for_each_live_range(), and nothing else reads the DOM while it is written.
-    unsafe {
-        live_ranges
-            .for_each_core(|range: &LiveRangeCore| has_one |= range.range.has_flag(RANGE_IS_ASSOCIATED_WITH_SELECTION));
-    }
-    has_one
-}

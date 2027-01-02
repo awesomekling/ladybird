@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Events that the user caused</title>
+    </head>
+    <body>
+        <button id="button">Press</button>
+        <input id="field" />
+        <script>
+            // The browser knows that the user was here, and how long the page took to answer.
+            function beforeSave() {
+                const { x, y } = button.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+                internals.sendText(field, "ab");
+            }
+            function isReadyFor(step) {
+                return step !== "save" || field.value === "ab";
+            }
+            function afterLoad() {
+                const { hasBeenActive } = navigator.userActivation;
+                const counts = ["pointerdown", "click", "keydown", "input", "dblclick"].map(type => [
+                    type,
+                    performance.eventCounts.get(type),
+                ]);
+                const firstInput = performance.getEntriesByType("first-input").map(({ name, target }) => [name, target?.id]);
+                internals.sendText(field, "c");
+                return { hasBeenActive, counts, interactions: performance.interactionCount, firstInput };
+            }
+            function later() {
+                return { counts: performance.eventCounts.get("keydown"), interactions: performance.interactionCount };
+            }
+        </script>
+    </body>
+</html>

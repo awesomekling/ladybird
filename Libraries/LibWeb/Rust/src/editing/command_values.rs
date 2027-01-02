@@ -8,6 +8,8 @@
 //! style attribute they inspect.
 //! https://w3c.github.io/editing/docs/execCommand/#inline-formatting-commands
 
+use libsnapshot_rust::Snapshot;
+
 use crate::css::color_resolution::{EMPTY_INPUT, Rgba, to_color};
 use crate::css::computed_color::for_style;
 use crate::css::css_enums::keyword;
@@ -33,20 +35,33 @@ use crate::stage::MayRunScript;
 
 /// A command whose value the algorithms below read.
 /// https://w3c.github.io/editing/docs/execCommand/#inline-formatting-commands
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snapshot)]
 pub(crate) enum Command {
+    #[snapshot("backColor")]
     BackColor,
+    #[snapshot("bold")]
     Bold,
+    #[snapshot("createLink")]
     CreateLink,
+    #[snapshot("fontName")]
     FontName,
+    #[snapshot("fontSize")]
     FontSize,
+    #[snapshot("foreColor")]
     ForeColor,
+    #[snapshot("hiliteColor")]
     HiliteColor,
+    #[snapshot("italic")]
     Italic,
+    #[snapshot("strikethrough")]
     Strikethrough,
+    #[snapshot("subscript")]
     Subscript,
+    #[snapshot("superscript")]
     Superscript,
+    #[snapshot("underline")]
     Underline,
+    #[snapshot("unlink")]
     Unlink,
 }
 

@@ -9,6 +9,7 @@
 use ak::Utf16String;
 use libjs_rust::api::{CellHeader, Gc, Realm, Value};
 use libsnapshot_rust::{AnyCell, Kind, Loader, Refusal, Snapshot, SnapshotInParts, Writer};
+use libweb_rust::dom::bindings::SavedCloseWatcherManager;
 use libweb_rust::dom::page_snapshot::KIND_OF_WINDOW;
 use libweb_rust::html::environments::refuse_what_files_lack_of_settings_object;
 use libweb_rust::html::window::WindowPrefix;
@@ -29,6 +30,7 @@ use crate::bindings::world::StoredValue;
 use crate::event_timing::event_timing::SavedEventTiming;
 use crate::html::navigator::Navigator;
 use crate::html::navigator_mixins::SavedLanguages;
+use crate::html::window::SavedUserActivation;
 use crate::html::window_or_worker_global_scope::{global_scope_objects, global_scope_objects_if_any};
 use crate::paint_timing::paint_timing::SavedPaintTiming;
 use crate::performance_timeline::performance_timeline::PerformanceTimeline;
@@ -78,6 +80,10 @@ pub(crate) struct SavedWindow {
     pub(crate) trusted_types: Option<Ref<TrustedTypePolicyFactory>>,
     #[snapshot("session history")]
     pub(crate) session_history: SavedSessionHistory,
+    #[snapshot("user activation")]
+    pub(crate) user_activation: SavedUserActivation,
+    #[snapshot("close watcher manager")]
+    close_watcher_manager: SavedCloseWatcherManager,
 }
 
 impl SavedCell for SavedWindow {
@@ -125,6 +131,8 @@ impl SavedCell for SavedWindow {
                 .map_or(StoredValue::NULL, |types| Value::from_object(types).into()),
             trusted_types: objects.and_then(|objects| objects.trusted_types.get()),
             session_history: SavedSessionHistory::of(page),
+            user_activation: window.state().saved_user_activation(),
+            close_watcher_manager: window.state().close_watcher_manager().saved(),
         }
     }
 
@@ -159,6 +167,9 @@ impl SavedCell for SavedWindow {
                 .set(self.trusted_types);
         }
         self.session_history.restore(page);
+        window.state().restore_user_activation(self.user_activation);
+        let state = window.state();
+        state.close_watcher_manager().restore(&self.close_watcher_manager);
         Ok(())
     }
 }

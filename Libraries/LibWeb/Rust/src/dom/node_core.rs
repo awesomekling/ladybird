@@ -42,9 +42,10 @@ use super::event_target::{EventTargetMember, EventTargetRef};
 use super::id_map::IdMapField;
 use super::node_ref::NodeRef;
 use super::page_snapshot::saved_document::{
-    DocumentEditingFlags, DocumentExtraFlags, DocumentFlags, DocumentHead, DocumentOpenFlags, DocumentStyleFlags,
-    DocumentTimes,
+    DocumentExtraFlags, DocumentFlags, DocumentHead, DocumentOpenFlags, DocumentStyleFlags, DocumentTimes,
 };
+use super::page_snapshot::saved_editing::SavedEditing;
+use super::page_snapshot::saved_focus::SavedFocus;
 use super::page_snapshot::saved_node::NodeFlags;
 use super::selector_query::SelectorQueryCacheField;
 use super::slots::NodeListField;
@@ -1052,8 +1053,8 @@ pub struct DocumentCore {
     #[snapshot(flags = DocumentStyleFlags)]
     style_flags: Cell<u8>,
     /// The DOCUMENT_EDITING_* flags, which the editing algorithms keep, in what was padding before the Window.
-    #[snapshot(flags = DocumentEditingFlags)]
-    editing_flags: Cell<u8>,
+    #[snapshot(in_part = SavedEditing::flags)]
+    pub(crate) editing_flags: Cell<u8>,
     /// The document's Window, which is its relevant global object while it has a browsing context.
     #[snapshot(made_again = "with the document")]
     window: WindowMember,
@@ -1064,7 +1065,7 @@ pub struct DocumentCore {
     /// The live ranges whose start node's node document is the document, see range.rs.
     /// https://dom.spec.whatwg.org/#concept-live-range
     #[gc(untraced = "the document holds its live ranges weakly")]
-    #[snapshot(made_again = "by the ranges that script holds, and the range of a selection refuses the page")]
+    #[snapshot(made_again = "by the ranges that the selection and scripts hold")]
     live_ranges: WeakCoreListField,
     /// The NodeIterator objects whose root's node document is the document, see traversal.rs.
     /// https://dom.spec.whatwg.org/#nodeiterator
@@ -1104,7 +1105,7 @@ pub struct DocumentCore {
     #[snapshot(made_again = "with the document")]
     heap: usize,
     /// The document's editing history, spellchecker and writing suggestions, see editing/document_editing.rs.
-    #[snapshot(refused = "edits, or text that is checked for its spelling")]
+    #[snapshot(in_parts)]
     editing: DocumentEditingField,
     /// What the document knows of the animations associated with its elements.
     #[snapshot(made_again = "with the document, and any animation refuses its element")]
@@ -1115,7 +1116,7 @@ pub struct DocumentCore {
     /// The selection associated with the document, whatever its browsing context, which the bindings make as C++
     /// initializes the document, and which never changes after, see selection/core.rs.
     /// https://w3c.github.io/selection-api/#dfn-selection
-    #[snapshot(made_again = "with the document, and the range of a selection is among the live ranges")]
+    #[snapshot(made_again = "with the document, and SavedSelection has what is selected")]
     pub(crate) selection: InterfaceCellMember,
     /// The custom element registry of the document, in what was padding after the selection.
     /// https://dom.spec.whatwg.org/#document-custom-element-registry
@@ -1123,10 +1124,10 @@ pub struct DocumentCore {
     custom_element_registry: CustomElementRegistryMember,
     /// The focused area of the document, or null where its viewport is focused, see html/focus.rs.
     /// https://html.spec.whatwg.org/multipage/interaction.html#focused-area-of-the-document
-    #[snapshot(refused = "an element that has the focus")]
+    #[snapshot(in_part = SavedFocus::focused_area)]
     focused_area: NodeMember,
     /// https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation-starting-point
-    #[snapshot(refused = "a place where the next press of Tab starts")]
+    #[snapshot(in_part = SavedFocus::sequential_focus_navigation_starting_point)]
     sequential_focus_navigation_starting_point: NodeMember,
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#unload-counter
     #[snapshot(waits_for = "a document that is left")]
@@ -1179,7 +1180,7 @@ pub struct DocumentCore {
     #[snapshot(refused = "a document that a content filter changed")]
     pub(crate) changed_by_content_blocker: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#target-element
-    #[snapshot(refused = "an element that the fragment of the URL leads to")]
+    #[snapshot(in_part = SavedFocus::target_element)]
     target_element: NodeMember,
     /// https://html.spec.whatwg.org/multipage/scripting.html#associated-inert-template-document
     #[snapshot(refused = "a template element")]

@@ -1,0 +1,6 @@
+afterLoad, sameObject: [true,"of script"]
+afterLoad, place: [true,"field",true]
+afterLoad, selected: [8,14]
+afterLoad, moved: [true,"field"]
+later, typed: ["written after",13,true]
+later, left: [true,1,true]

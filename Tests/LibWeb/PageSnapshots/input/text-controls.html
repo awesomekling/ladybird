@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Text that the user selects in controls</title>
+        <style>
+            .control {
+                display: block;
+                box-sizing: border-box;
+                width: 400px;
+                height: 40px;
+                font: 20px monospace;
+            }
+        </style>
+    </head>
+    <body>
+        <input class="control" value="written before" />
+        <textarea class="control">written before</textarea>
+        <div class="control" contenteditable>written before</div>
+        <script>
+            const SHIFT = "\uE008";
+            const ARROW_LEFT = "\uE012";
+            const press = key => ({ type: "keyDown", value: key });
+            const release = key => ({ type: "keyUp", value: key });
+            const useKeyboard = (...actions) =>
+                internals.performActions(JSON.stringify({ actions: [{ type: "key", id: "keyboard", actions }] }));
+            const dragMouse = (from, to, y) =>
+                internals.performActions(
+                    JSON.stringify({
+                        actions: [
+                            {
+                                type: "pointer",
+                                id: "mouse",
+                                parameters: { pointerType: "mouse" },
+                                actions: [
+                                    { type: "pointerMove", x: from, y },
+                                    { type: "pointerDown", button: 0 },
+                                    { type: "pointerMove", x: to, y },
+                                    { type: "pointerUp", button: 0 },
+                                ],
+                            },
+                        ],
+                    })
+                );
+
+            function describe(control) {
+                const hasFocus = document.activeElement === control;
+                if (control.value === undefined) {
+                    const { anchorOffset, focusOffset } = getSelection();
+                    return [hasFocus, control.textContent, ...(hasFocus ? [anchorOffset, focusOffset] : [])];
+                }
+                const { value, selectionStart, selectionEnd, selectionDirection } = control;
+                return [hasFocus, value, selectionStart, selectionEnd, selectionDirection];
+            }
+
+            const [input, textarea, editable] = document.querySelectorAll(".control");
+            const describeAll = () => ({ input: describe(input), textarea: describe(textarea), div: describe(editable) });
+            let hasTypedOn = false;
+
+            async function beforeSave() {
+                const extendBackwards = Array(7)
+                    .fill([press(ARROW_LEFT), release(ARROW_LEFT)])
+                    .flat();
+                for (const control of [input, textarea, editable]) {
+                    const { left, right, top } = control.getBoundingClientRect();
+                    await dragMouse(Math.round(left) + 1, Math.round(right) - 5, Math.round(top) + 15);
+                    await useKeyboard(press(SHIFT), ...extendBackwards, release(SHIFT));
+                }
+            }
+
+            function afterLoad() {
+                const whatCameBack = describeAll();
+                (async () => {
+                    for (const control of [editable, input, textarea]) {
+                        if (document.activeElement !== control) control.focus();
+                        await useKeyboard(press("!"), release("!"));
+                    }
+                    hasTypedOn = true;
+                })();
+                return whatCameBack;
+            }
+
+            function isReadyFor(step) {
+                return step !== "later" || hasTypedOn;
+            }
+
+            function later() {
+                return describeAll();
+            }
+        </script>
+    </body>
+</html>

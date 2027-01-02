@@ -14,7 +14,7 @@ use crate::dom::entry_node::EntryNode;
 use core::cell::Cell;
 use core::cell::OnceCell;
 use core::ptr::NonNull;
-use libsnapshot_rust::SnapshotInParts;
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 
 use libgc_api::Trace;
 use libwebcommon_rust::html::sandboxing_flag_set::SandboxingFlagSet;
@@ -55,6 +55,7 @@ use crate::dom::node_core::NodeType;
 use crate::dom::node_directory::unique_id;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::node_ref::RawNodeRef;
+use crate::dom::page_snapshot::saved_focus::SavedFocus;
 use crate::dom::queries::containing_shadow_root;
 use crate::dom::queries::flat_tree_parent;
 use crate::dom::queries::is_before;
@@ -126,18 +127,16 @@ crate::stage::main_thread_ffi_entries!(without_host);
 
 /// What causes a focus, as HTML::FocusTrigger numbers them.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Decode, Encode, Snapshot)]
 pub enum FocusTrigger {
+    #[snapshot("click")]
     Click,
+    #[snapshot("key")]
     Key,
+    #[snapshot("script")]
     Script,
+    #[snapshot("other")]
     Other,
-}
-
-impl libsnapshot_rust::field::AtRest for FocusTrigger {
-    fn is_at_rest(&self) -> bool {
-        *self == Self::Other
-    }
 }
 
 /// Whether the focusing steps scroll the element they focus into view.
@@ -1419,31 +1418,31 @@ pub(crate) fn active_element(document_or_shadow_root: NodeRef) -> Option<NodeRef
 
 /// What a document keeps of focus besides its focused area.
 #[derive(SnapshotInParts)]
-struct DocumentFocus {
+pub(crate) struct DocumentFocus {
     /// Whether the focused area of the document is a navigable container that was focused itself rather than through
     /// focus in its contents.
-    #[snapshot(refused = "an element that had the focus")]
+    #[snapshot(refused = "a frame that has the focus")]
     focused_container_has_explicit_focus: Cell<bool>,
     #[snapshot(waits_for = "an element that loses the focus")]
     blurring_for_navigable_change: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/interaction.html#autofocus-processed-flag
-    #[snapshot(refused = "an element that got the focus as the page loaded")]
-    autofocus_processed_flag: Cell<bool>,
+    #[snapshot(in_part = SavedFocus::autofocus_processed_flag)]
+    pub(crate) autofocus_processed_flag: Cell<bool>,
     /// https://html.spec.whatwg.org/multipage/interaction.html#autofocus-candidates
-    #[snapshot(waits_for = "an element that gets the focus as the page loads")]
-    autofocus_candidates: NodeListField,
+    #[snapshot(in_part = SavedFocus::autofocus_candidates)]
+    pub(crate) autofocus_candidates: NodeListField,
     /// What last moved focus in the document.
-    #[snapshot(refused = "an element that had the focus")]
-    last_focus_trigger: Cell<FocusTrigger>,
+    #[snapshot(in_part = SavedFocus::last_trigger)]
+    pub(crate) last_focus_trigger: Cell<FocusTrigger>,
     /// Whether the user last moved focus with a pointing device and hasn't used the keyboard since.
-    #[snapshot(refused = "an element that had the focus")]
-    last_user_focus_was_by_pointer: Cell<bool>,
+    #[snapshot(in_part = SavedFocus::last_user_focus_was_by_pointer)]
+    pub(crate) last_user_focus_was_by_pointer: Cell<bool>,
     /// The element that the last focus move focused, if that was a focus() call with a focusVisible option.
-    #[snapshot(refused = "an element that had the focus")]
-    focus_visibility_request_target: NodeMember,
+    #[snapshot(in_part = SavedFocus::requested_focus_visibility)]
+    pub(crate) focus_visibility_request_target: NodeMember,
     /// The focusVisible option of that focus() call.
-    #[snapshot(refused = "an element that had the focus")]
-    requested_focus_visibility: Cell<bool>,
+    #[snapshot(in_part = SavedFocus::requested_focus_visibility)]
+    pub(crate) requested_focus_visibility: Cell<bool>,
 }
 
 impl Default for DocumentFocus {
@@ -1484,7 +1483,7 @@ unsafe impl Trace for DocumentFocusField {
     }
 }
 
-fn document_focus<'a>(document: NodeRef) -> Option<&'a DocumentFocus> {
+pub(crate) fn document_focus<'a>(document: NodeRef) -> Option<&'a DocumentFocus> {
     rare_extras(document)?
         .rarer()?
         .document_focus
@@ -1493,7 +1492,7 @@ fn document_focus<'a>(document: NodeRef) -> Option<&'a DocumentFocus> {
         .map(|focus| &**focus)
 }
 
-fn ensure_document_focus<'a>(main_thread: &mut MainThread<'_>, document: NodeRef) -> &'a DocumentFocus {
+pub(crate) fn ensure_document_focus<'a>(main_thread: &mut MainThread<'_>, document: NodeRef) -> &'a DocumentFocus {
     ensure_rare_extras(main_thread, document)
         .ensure_rarer()
         .document_focus
@@ -1564,6 +1563,9 @@ pub extern "C" fn rust_html_note_keyboard_interaction(document: EntryNode<'_>) {
 pub(crate) enum FocusChange {
     Received,
     Lost,
+    /// The element had the focus as its page was saved, and has to show so again. What it does as it receives the focus
+    /// is done.
+    Restored,
 }
 
 /// Runs the steps for `element` as it becomes the focused area of its document, or stops being it.
@@ -1775,8 +1777,17 @@ pub(crate) fn set_focused_area(
     focused_area_changed(main_thread, document);
 }
 
+/// Gives `document`, which was loaded from a file, the focused area that it had, before anything else knows of it.
+/// focused_area_changed() is still to be called.
+pub(crate) fn restore_focused_area(main_thread: &mut MayRunScript<'_>, document: NodeRef, focused_area: NodeRef) {
+    change_focused_area(main_thread, document, None, Some(focused_area), true);
+    if focused_area.is_element() {
+        run_focus_change_steps(main_thread, focused_area, FocusChange::Restored);
+    }
+}
+
 /// Runs the steps for the focused area of `document` once it changed.
-fn focused_area_changed(main_thread: &mut MayRunScript<'_>, document: NodeRef) {
+pub(crate) fn focused_area_changed(main_thread: &mut MayRunScript<'_>, document: NodeRef) {
     document.document_core().reset_cursor_blink_cycle();
     request_document_repaint(main_thread, document, DisplayListInvalidation::PaintCommands);
     report_accessibility_focus(main_thread, document);

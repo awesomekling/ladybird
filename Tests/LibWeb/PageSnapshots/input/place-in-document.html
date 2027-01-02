@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Place in the document</title>
+    </head>
+    <body>
+        <input id="first" />
+        <p id="target">the user clicked here</p>
+        <input id="next" />
+        <script>
+            // The fragment of the URL has its target, and the Tab key goes on from where the user clicked.
+            function beforeSave() {
+                location.hash = "target";
+                const { x, y } = target.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+            }
+            function isReadyFor(step) {
+                return step !== "later" || document.activeElement !== document.body;
+            }
+            function afterLoad() {
+                const found = {
+                    target: [document.querySelector(":target")?.id, location.hash],
+                    active: document.activeElement === document.body,
+                };
+                internals.sendKey(document.body, "Tab");
+                return found;
+            }
+            function later() {
+                return { active: document.activeElement.id };
+            }
+        </script>
+    </body>
+</html>

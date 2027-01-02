@@ -1,0 +1,7 @@
+afterLoad, value: ""
+afterLoad, focused: true
+afterLoad, heard: ["exact input","exact change"]
+later, value: "23:45"
+later, other: "2026-12-30"
+later, exact: "11:20:30"
+later, heard: ["time input","time change","exact input","exact change","exact input","exact change"]

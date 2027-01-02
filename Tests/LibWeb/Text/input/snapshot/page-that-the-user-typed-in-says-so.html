@@ -7,8 +7,8 @@
     asyncTest(async done => {
         internals.sendText(editor, "typed");
         const reasons = await whyPageCannotBeSaved();
-        println(`The user typed: ${reasons.includes("a document that the user has edited")}`);
-        println(`There is something else, too: ${reasons.includes("the element canvas")}`);
+        println(`What the user typed can be saved: ${!reasons.includes("edited")}`);
+        println(`There is something else: ${reasons.includes("the element canvas")}`);
         done();
     });
 </script>

@@ -27,6 +27,8 @@ use core::cell::Cell;
 use core::cell::UnsafeCell;
 
 use libgc_api::Trace;
+use libsnapshot_rust::field::AtRest;
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 
 use crate::dom::bindings::event_target_is_window;
 use crate::dom::dispatch::{CANCEL, EVENT_INIT_CANCELABLE, fire_an_event};
@@ -103,23 +105,38 @@ struct CloseWatcher {
     is_running_cancel_action: Cell<bool>,
 }
 
+/// What the file of a page has of its close watcher manager.
+#[derive(Snapshot)]
+pub struct SavedCloseWatcherManager {
+    #[snapshot("allowed number of groups")]
+    allowed_number_of_groups: u32,
+    #[snapshot("next user interaction allows a new group")]
+    next_user_interaction_allows_a_new_group: bool,
+}
+
 /// https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-manager
+#[derive(SnapshotInParts)]
 pub struct CloseWatcherManager {
     /// https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-manager-groups
-    groups: UnsafeCell<Vec<Vec<CloseWatcher>>>,
+    #[snapshot(refused = "a close watcher")]
+    groups: CloseWatcherGroups,
     /// https://html.spec.whatwg.org/multipage/interaction.html#allowed-number-of-groups
+    #[snapshot(in_part = SavedCloseWatcherManager::allowed_number_of_groups)]
     allowed_number_of_groups: Cell<u32>,
     /// https://html.spec.whatwg.org/multipage/interaction.html#next-user-interaction-allows-a-new-group
+    #[snapshot(in_part = SavedCloseWatcherManager::next_user_interaction_allows_a_new_group)]
     next_user_interaction_allows_a_new_group: Cell<bool>,
     /// The id of the next close watcher the manager establishes.
+    #[snapshot(made_again = "as close watchers are established")]
     next_id: Cell<u64>,
 }
 
-impl libsnapshot_rust::field::AtRest for CloseWatcherManager {
+struct CloseWatcherGroups(UnsafeCell<Vec<Vec<CloseWatcher>>>);
+
+impl AtRest for CloseWatcherGroups {
     fn is_at_rest(&self) -> bool {
         // SAFETY: Nothing changes the groups meanwhile.
-        let has_no_groups = unsafe { (*self.groups.get()).is_empty() };
-        has_no_groups && self.allowed_number_of_groups.get() == 1 && self.next_user_interaction_allows_a_new_group.get()
+        unsafe { (*self.0.get()).is_empty() }
     }
 }
 
@@ -127,7 +144,7 @@ impl Default for CloseWatcherManager {
     fn default() -> Self {
         Self {
             // Groups, a list of lists of close watchers, initially empty.
-            groups: UnsafeCell::new(Vec::new()),
+            groups: CloseWatcherGroups(UnsafeCell::new(Vec::new())),
             // Allowed number of groups, a number, initially 1.
             allowed_number_of_groups: Cell::new(1),
             // Next user interaction allows a new group, a boolean, initially true.
@@ -138,6 +155,19 @@ impl Default for CloseWatcherManager {
 }
 
 impl CloseWatcherManager {
+    pub fn saved(&self) -> SavedCloseWatcherManager {
+        SavedCloseWatcherManager {
+            allowed_number_of_groups: self.allowed_number_of_groups.get(),
+            next_user_interaction_allows_a_new_group: self.next_user_interaction_allows_a_new_group.get(),
+        }
+    }
+
+    pub fn restore(&self, saved: &SavedCloseWatcherManager) {
+        self.allowed_number_of_groups.set(saved.allowed_number_of_groups);
+        self.next_user_interaction_allows_a_new_group
+            .set(saved.next_user_interaction_allows_a_new_group);
+    }
+
     /// https://html.spec.whatwg.org/multipage/interaction.html#notify-the-close-watcher-manager-about-user-activation
     pub fn notify_about_user_activation(&self) {
         // 1. Let manager be window's close watcher manager.
@@ -157,14 +187,14 @@ impl CloseWatcherManager {
     fn groups(&self) -> &Vec<Vec<CloseWatcher>> {
         // SAFETY: Only the main thread writes the groups, through groups_mut(), whose borrow ends before anything reads
         //         them again. Tracing reads them while the main thread is stopped.
-        unsafe { &*self.groups.get() }
+        unsafe { &*self.groups.0.get() }
     }
 
     /// The groups, written for as long as the borrow lasts, during which nothing may call out of this module.
     #[allow(clippy::mut_from_ref)]
     fn groups_mut(&self) -> &mut Vec<Vec<CloseWatcher>> {
         // SAFETY: See groups(); no other borrow of the groups is held while this one is.
-        unsafe { &mut *self.groups.get() }
+        unsafe { &mut *self.groups.0.get() }
     }
 
     /// The close watcher with `id`, if it is active.
@@ -188,7 +218,7 @@ impl CloseWatcherManager {
 unsafe impl Trace for CloseWatcherManager {
     fn trace<'c>(&'c self, visitor: &mut libgc_api::Visitor<'c>) {
         // SAFETY: Tracing runs while the main thread, which alone writes the groups, is stopped.
-        let groups = unsafe { &*self.groups.get() };
+        let groups = unsafe { &*self.groups.0.get() };
         for close_watcher in groups.iter().flatten() {
             // SAFETY: See above.
             unsafe {

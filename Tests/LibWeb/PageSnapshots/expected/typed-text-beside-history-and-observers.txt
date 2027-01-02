@@ -1,0 +1,11 @@
+afterLoad, draft: ["Hello word",9,"draft"]
+afterLoad, history: ["#10",{"draft":"Hello word"},1]
+afterLoad, letters: "10"
+later, draft: ["Hello world",10,"draft"]
+later, history: ["#11",{"draft":"Hello world"},1]
+later, letters: "11"
+later, heard: ["letters: 11"]
+evenLater, draft: ["an older draft",14,"draft"]
+evenLater, history: ["#older",{"draft":"an older draft"},0]
+evenLater, letters: "11"
+evenLater, heard: ["end: true"]

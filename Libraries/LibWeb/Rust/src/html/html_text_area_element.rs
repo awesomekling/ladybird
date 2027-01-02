@@ -610,6 +610,7 @@ pub(crate) fn focus_change_steps(main_thread: &mut MayRunScript<'_>, text_area: 
             repaint_text(main_thread, text_area);
             commit_user_edit(main_thread, text_area);
         }
+        FocusChange::Restored => repaint_text(main_thread, text_area),
     }
 }
 

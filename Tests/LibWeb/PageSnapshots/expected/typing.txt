@@ -1,0 +1,8 @@
+afterLoad, value: "Hello wrld"
+afterLoad, focused: true
+afterLoad, matches: [true,true,false]
+afterLoad, caret: [7,7]
+afterLoad, heardWhileAway: ["input d"]
+later, typed: ["Hello world",8]
+evenLater, heard: ["beforeinput o","input o","beforeinput","input","change","blur"]
+evenLater, change: true

@@ -1,0 +1,3 @@
+afterLoad: "bcd"
+later, extendedByKey: "cd"
+evenLater, extendedByClick: "de"

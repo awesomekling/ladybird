@@ -1,0 +1,4 @@
+afterLoad, area: 13
+afterLoad, editor: ["ab",2]
+later, editor: ["0123456789",8]
+evenLater, area: 22

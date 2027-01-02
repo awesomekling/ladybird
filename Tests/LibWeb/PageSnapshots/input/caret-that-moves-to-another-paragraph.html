@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>The caret of an editor moves to another paragraph</title>
+    </head>
+    <body>
+        <div id="editor" contenteditable>
+            <p id="first">one</p>
+            <p id="second">two</p>
+        </div>
+        <script>
+            function paragraphsPaintedAgainWhenCaretMovesTo({ firstChild: text }) {
+                internals.recordDisplayListForTesting(false, false, true);
+                internals.beginDisplayListTrace();
+                getSelection().collapse(text, 1);
+                internals.recordDisplayListForTesting(false, false, true);
+                const trace = internals.takeDisplayListTrace().split("\n");
+                return [first, second]
+                    .filter(({ id }) => trace.some(line => line.includes(`#${id}`) && line.endsWith("RECORD")))
+                    .map(({ id }) => id);
+            }
+            function beforeSave() {
+                const { x, y } = first.getBoundingClientRect();
+                internals.click(x + 5, y + 5);
+            }
+            function afterLoad() {
+                return {
+                    toSecond: paragraphsPaintedAgainWhenCaretMovesTo(second),
+                    toFirst: paragraphsPaintedAgainWhenCaretMovesTo(first),
+                };
+            }
+        </script>
+    </body>
+</html>

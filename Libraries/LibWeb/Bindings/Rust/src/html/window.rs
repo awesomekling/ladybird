@@ -22,7 +22,7 @@ use libjs_rust::api::{
     EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, MarkedVec, PropertyDescriptor, PropertyKey,
     RecordedCell, Trace, Value, Vm, is_host_instance_of,
 };
-use libsnapshot_rust::SnapshotInParts;
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 use liburl_rust::origin::Origin;
 use liburl_rust::{FfiOrigin, Url};
 use libweb_rust::computed_style_read::computed_style_declarations;
@@ -118,6 +118,18 @@ unsafe extern "C" {
     fn web_html_create_window() -> NonNull<c_void>;
 }
 
+/// What the file of a page has of https://html.spec.whatwg.org/multipage/interaction.html#user-activation-data-model.
+#[derive(Snapshot)]
+pub(crate) struct SavedUserActivation {
+    /// Since the time origin of the window, which the loaded window has as well.
+    #[snapshot("last activation timestamp")]
+    last_activation_timestamp: f64,
+    #[snapshot("has history-action activation")]
+    has_history_action_activation: bool,
+    #[snapshot("has sticky activation")]
+    has_sticky_activation: bool,
+}
+
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#window
 #[derive(Trace, SnapshotInParts)]
 pub(crate) struct Window {
@@ -137,7 +149,7 @@ pub(crate) struct Window {
     media_devices: RecordedCell<Option<Ref<MediaDevices>>>,
 
     // https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-manager
-    #[snapshot(refused = "a close watcher")]
+    #[snapshot(in_parts)]
     close_watcher_manager: CloseWatcherManager,
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#window-navigation-api
@@ -145,15 +157,15 @@ pub(crate) struct Window {
     navigation: RecordedCell<Option<Ref<Navigation>>>,
 
     // https://html.spec.whatwg.org/multipage/interaction.html#user-activation-data-model
-    #[snapshot(made_again = "with has_sticky_activation, which refuses a page that had one")]
+    #[snapshot(in_part = SavedUserActivation::last_activation_timestamp)]
     last_activation_timestamp: Cell<f64>,
 
     // https://html.spec.whatwg.org/multipage/interaction.html#has-history-action-activation
-    #[snapshot(refused = "a page that the user has clicked or typed in")]
+    #[snapshot(in_part = SavedUserActivation::has_history_action_activation)]
     has_history_action_activation: Cell<bool>,
 
     // https://html.spec.whatwg.org/multipage/interaction.html#has-sticky-activation
-    #[snapshot(refused = "a page that the user has clicked or typed in")]
+    #[snapshot(in_part = SavedUserActivation::has_sticky_activation)]
     has_sticky_activation: Cell<bool>,
 
     // The system clipboard data that the paste event this window is dispatching pastes, if it pastes the clipboard.
@@ -617,6 +629,25 @@ impl Window {
         if let Some(window) = document.and_then(CppDocument::window) {
             window.state().notify_about_user_activation();
         }
+    }
+
+    pub(crate) fn close_watcher_manager(&self) -> &CloseWatcherManager {
+        &self.close_watcher_manager
+    }
+
+    pub(crate) fn saved_user_activation(&self) -> SavedUserActivation {
+        SavedUserActivation {
+            last_activation_timestamp: self.last_activation_timestamp.get(),
+            has_history_action_activation: self.has_history_action_activation.get(),
+            has_sticky_activation: self.has_sticky_activation.get(),
+        }
+    }
+
+    pub(crate) fn restore_user_activation(&self, saved: SavedUserActivation) {
+        self.last_activation_timestamp.set(saved.last_activation_timestamp);
+        self.has_history_action_activation
+            .set(saved.has_history_action_activation);
+        self.has_sticky_activation.set(saved.has_sticky_activation);
     }
 
     // https://html.spec.whatwg.org/multipage/interaction.html#activation-notification

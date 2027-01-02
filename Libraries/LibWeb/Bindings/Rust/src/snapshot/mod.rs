@@ -143,6 +143,8 @@ pub(crate) enum Stage {
     /// The state of elements.
     Elements,
     StyleSheets,
+    /// Where the user is in the document. Each part of it relies on the state of elements.
+    Interaction,
     /// Listeners and handlers, so that nothing before this is heard.
     Listeners,
     Timers,
@@ -185,7 +187,13 @@ impl<'a> PageLoader<'a> {
         self.run_stage(Stage::BeforeInsertion)?;
         self.run_stage(Stage::Attributes)?;
         nodes::put_trees_together(self)?;
-        for stage in [Stage::Elements, Stage::StyleSheets, Stage::Listeners, Stage::Timers] {
+        for stage in [
+            Stage::Elements,
+            Stage::StyleSheets,
+            Stage::Interaction,
+            Stage::Listeners,
+            Stage::Timers,
+        ] {
             self.run_stage(stage)?;
         }
         refuse_what_loading_made_happen(self.vm, &self.was_under_way)?;
