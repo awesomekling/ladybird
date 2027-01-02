@@ -22,6 +22,7 @@ pub(crate) mod notifications;
 #[expect(clippy::module_inception, reason = "it mirrors Page/Page.h")]
 pub(crate) mod page;
 pub(crate) mod page_client;
+pub(crate) mod page_info;
 pub(crate) mod pickers;
 pub(crate) mod platform_image;
 pub(crate) mod pointers;

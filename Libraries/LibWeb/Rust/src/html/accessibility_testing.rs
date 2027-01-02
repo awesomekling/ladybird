@@ -11,6 +11,7 @@ use core::fmt::Write;
 use std::collections::{HashMap, HashSet};
 
 use ak::Utf16String;
+use liburl_rust::url::ExcludeFragment;
 
 use crate::dom::document::{self, UpdateLayoutReason};
 use crate::dom::element::as_element;
@@ -19,8 +20,9 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::push_units;
 use crate::html::accessibility_changes::ChangeTracker;
 use crate::html::accessibility_data::{
-    CHECKED_STATE_CHECKED, CHECKED_STATE_MIXED, CHECKED_STATE_NOT_APPLICABLE, EXPANDED_STATE_EXPANDED,
-    EXPANDED_STATE_NOT_APPLICABLE, NodeData, PRESSED_STATE_MIXED, PRESSED_STATE_NOT_APPLICABLE, PRESSED_STATE_PRESSED,
+    CHECKED_STATE_CHECKED, CHECKED_STATE_MIXED, CHECKED_STATE_NOT_APPLICABLE, CHECKED_STATE_UNCHECKED,
+    EXPANDED_STATE_COLLAPSED, EXPANDED_STATE_EXPANDED, EXPANDED_STATE_NOT_APPLICABLE, NodeData, PRESSED_STATE_MIXED,
+    PRESSED_STATE_NOT_APPLICABLE, PRESSED_STATE_NOT_PRESSED, PRESSED_STATE_PRESSED,
 };
 use crate::html::accessibility_tree::{self, KeptDataUse, accessible_text, build_tree_change, node_data_of_tree};
 use crate::html::accessible_name::TextSources;
@@ -51,6 +53,121 @@ fn role_of(node: &NodeData) -> &'static str {
 pub(crate) fn dump_tree(main_thread: &mut MayRunScript<'_>, document: NodeRef) -> Utf16String {
     update_layout(main_thread, document);
     accessibility_tree::tree_as_json(main_thread, document)
+}
+
+/// The accessibility tree of `document`, with a line for each node, indented by its depth.
+pub(crate) fn dump_lines(main_thread: &mut MayRunScript<'_>, document: NodeRef) -> String {
+    update_layout(main_thread, document);
+    let url = document.document_core().url.get();
+    let document_url = url.serialize(ExcludeFragment::Yes);
+    let mut out = String::new();
+    // NB: Nodes come after their parents.
+    let mut depths: HashMap<i64, usize> = HashMap::new();
+    for node in node_data_of_tree(main_thread, document, KeptDataUse::WhileConsumed) {
+        let depth = depths.get(&node.parent_id).map_or(0, |depth| depth + 1);
+        depths.insert(node.id, depth);
+        write_line(&mut out, &node, depth, document_url).expect("writing to a string succeeds");
+    }
+    out
+}
+
+fn write_line(out: &mut String, node: &NodeData, depth: usize, document_url: &str) -> core::fmt::Result {
+    let kept = &node.kept;
+    let details = kept.details.as_deref().cloned().unwrap_or_default();
+    write!(out, "{:indentation$}{}", "", role_of(node), indentation = depth * 2)?;
+
+    // NB: A link to a fragment of the document resolves to the document's own URL, whose path differs from machine to
+    //     machine, so only the fragment is written of it.
+    let url = text_of(&details.url);
+    let url = url.strip_prefix(document_url).unwrap_or(&url).to_string();
+    for (name, value, is_written) in [
+        ("name", text_of(&kept.name), !kept.name.is_empty()),
+        (
+            "description",
+            text_of(&details.description),
+            !details.description.is_empty(),
+        ),
+        ("value", text_of(&details.value), !details.value.is_empty()),
+        ("url", url, !details.url.is_empty()),
+        ("lang", text_of(&details.language), !details.language.is_empty()),
+        (
+            "accesskey",
+            text_of(&details.keybinding),
+            !details.keybinding.is_empty(),
+        ),
+    ] {
+        if is_written {
+            write!(out, " {name}=\"{value}\"")?;
+        }
+    }
+
+    let level = if kept.heading_level > 0 {
+        kept.heading_level
+    } else {
+        kept.hierarchical_level
+    };
+    if level > 0 {
+        write!(out, " level={level}")?;
+    }
+    if let Some(live) = details.live {
+        write!(out, " live=\"{live}\"")?;
+    }
+    if let Some(value) = details.value_numeric {
+        write!(out, " value={}", ak::float_format::format_f64(value))?;
+        for (name, limit) in [("min", details.value_minimum), ("max", details.value_maximum)] {
+            if let Some(limit) = limit {
+                write!(out, " {name}={}", ak::float_format::format_f64(limit))?;
+            }
+        }
+    }
+    for (name, count, is_written) in [
+        ("colspan", details.column_span, details.column_span != 1),
+        ("rowspan", details.row_span, details.row_span != 1),
+        ("cell_col", details.cell_column_index, details.cell_column_index >= 0),
+        ("rows", details.table_row_count, details.table_row_count >= 0),
+        ("cols", details.table_column_count, details.table_column_count >= 0),
+    ] {
+        if is_written {
+            write!(out, " {name}={count}")?;
+        }
+    }
+    for (word, is_written) in [
+        ("checked", kept.checked_state == CHECKED_STATE_CHECKED),
+        ("unchecked", kept.checked_state == CHECKED_STATE_UNCHECKED),
+        ("mixed", kept.checked_state == CHECKED_STATE_MIXED),
+        ("expanded", kept.expanded_state == EXPANDED_STATE_EXPANDED),
+        ("collapsed", kept.expanded_state == EXPANDED_STATE_COLLAPSED),
+        ("focused", node.is_focused),
+        ("disabled", kept.is_disabled),
+        ("selected", kept.is_selected),
+        ("editable", kept.is_editable),
+    ] {
+        if is_written {
+            write!(out, " {word}")?;
+        }
+    }
+    if let Some(selection) = node.text_control_selection
+        && selection.start_utf16 != selection.end_utf16
+    {
+        write!(out, " selection={}-{}", selection.start_utf16, selection.end_utf16)?;
+    }
+    for (word, is_written) in [
+        ("password", kept.is_password),
+        ("multiline", kept.is_multi_line),
+        ("readonly", kept.is_read_only),
+        ("required", kept.is_required),
+        ("invalid", kept.is_invalid),
+        ("multiselectable", kept.is_multi_selectable),
+        ("pressed", kept.pressed_state == PRESSED_STATE_PRESSED),
+        ("unpressed", kept.pressed_state == PRESSED_STATE_NOT_PRESSED),
+        ("mixed", kept.pressed_state == PRESSED_STATE_MIXED),
+    ] {
+        if is_written {
+            write!(out, " {word}")?;
+        }
+    }
+    out.push('\n');
+    Ok(())
 }
 
 /// The position where each character of `node` starts, as the node data reports it.

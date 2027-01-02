@@ -1,0 +1,14 @@
+// Copyright (c) 2026-present, the Ladybird developers.
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The dumps of a page that the Browser can ask for, for tests and for reports of problems with a website.
+[Flags, RustDerive=Copy]
+enum WebView::PageInfoType : u8 {
+    Text = 0x01,
+    LayoutTree = 0x02,
+    GCGraph = 0x04,
+    StackingContextTree = 0x08,
+    AccessibilityTree = 0x10,
+    DisplayList = 0x20,
+}

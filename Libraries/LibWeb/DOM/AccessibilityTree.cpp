@@ -130,14 +130,6 @@ static void append_node(void* raw_sink, RustFFI::AccessibilityNodeFields const* 
     sink.change.nodes.append(move(node));
 }
 
-Vector<WebView::AccessibilityNodeData> Document::build_accessibility_node_data()
-{
-    Layout::ForcedReadScope read { *this };
-    AccessibilityNodeDataSink sink;
-    RustFFI::rust_accessibility_tree_build_node_data(this, &sink, append_node);
-    return move(sink.change.nodes);
-}
-
 Document::AccessibilityTreeChange Document::build_accessibility_tree_change(bool whole_tree)
 {
     Layout::ForcedReadScope read { *this };

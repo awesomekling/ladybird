@@ -25,5 +25,5 @@ TEST_CASE(internal_page_info_keeps_its_bytes_when_the_renderer_overwrites_the_sh
     auto const& decoded = as<Messages::WebContentServer::RequestInternalPageInfoResponse>(*message);
 
     memset(shared_buffer.data<u8>(), 0xff, shared_buffer.size());
-    EXPECT(decoded.info()->bytes() == page_info.bytes());
+    EXPECT(decoded.info().bytes() == page_info.bytes());
 }

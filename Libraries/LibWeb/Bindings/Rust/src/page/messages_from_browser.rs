@@ -7,10 +7,12 @@
 //! What the Browser tells a page or asks of it, in the messages of WebContentServer that name Rust as their receiver.
 
 use ak::{Span, Utf16FlyString, Utf16String};
-use libipc_rust::Reply;
+use libcore_rust::anonymous_buffer::AnonymousBuffer;
 use libipc_rust::cpp_connection::RawMessage;
 use libipc_rust::wire::{self, ByteString, Misbehavior, Utf8String};
+use libipc_rust::{BufferCopiedOnReceipt, Reply};
 use libjs_rust::api::{ConsoleLogLevel, Vm};
+use libweb_rust::devtools_layout::owners_of_visual_context_nodes;
 use libweb_rust::dom::bindings::{self as dom_bindings, AccessibilityReport, accessibility_report};
 use libweb_rust::dom::devtools_tree::inspect_dom_tree;
 use libweb_rust::dom::fullscreen::fully_exit_fullscreen_of_document;
@@ -309,6 +311,39 @@ impl web_content_server::Stub for PageStateRef {
                 accessibility_tree: (&tree).into(),
             });
         }
+        Ok(())
+    }
+
+    fn request_internal_page_info(
+        &mut self,
+        message: RequestInternalPageInfo,
+        reply: Reply<RequestInternalPageInfoResponse>,
+    ) -> Handled {
+        let info =
+            AnonymousBuffer::create_with_bytes(&self.dump(message.r#type)).expect("there is memory for the dump");
+        reply.send(RequestInternalPageInfoResponse {
+            info: BufferCopiedOnReceipt::ToSend(info),
+        });
+        Ok(())
+    }
+
+    fn describe_owners_of_visual_context_nodes(
+        &mut self,
+        message: DescribeOwnersOfVisualContextNodes,
+        reply: Reply<DescribeOwnersOfVisualContextNodesResponse>,
+    ) -> Handled {
+        let vm = Vm::of_this_thread();
+        let (spatial, effect) = (&message.spatial_node_indices, &message.effect_node_indices);
+        let owners = self
+            .top_level_document(vm)
+            .and_then(|document| owners_of_visual_context_nodes(on_main_thread(vm), document.cell(), spatial, effect));
+        // NB: Zero is the epoch of no tree.
+        let (structural_epoch, owners) =
+            owners.unwrap_or_else(|| (0, vec![String::new(); spatial.len() + effect.len()]));
+        reply.send(DescribeOwnersOfVisualContextNodesResponse {
+            structural_epoch,
+            owners: owners.into_iter().map(Utf8String::from).collect(),
+        });
         Ok(())
     }
 

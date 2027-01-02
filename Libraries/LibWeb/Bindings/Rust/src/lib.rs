@@ -227,6 +227,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/Debugger.rs"));
     include!(concat!(env!("OUT_DIR"), "/DictionaryLookup.rs"));
     include!(concat!(env!("OUT_DIR"), "/Geolocation.rs"));
+    include!(concat!(env!("OUT_DIR"), "/PageInfo.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentServer.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentTestClient.rs"));
@@ -280,6 +281,7 @@ mod ipc_types {
         IntSize as Gfx_IntSize,
     };
     use libhttp_rust::ipc_types::{HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie, HTTP_Cookie_VersionedCookie};
+    use libipc_rust::BufferCopiedOnReceipt as IPC_BufferCopiedOnReceipt;
     use libipc_rust::url::Url as URL_URL;
     use libipc_rust::wire::Utf8String as Web_HTML_EnvironmentId;
     use libscreencapture_rust::ipc_types::{

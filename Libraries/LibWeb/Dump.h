@@ -13,9 +13,6 @@
 
 namespace Web {
 
-// The layout tree of the node as it is, or none where it has no layout node.
-WEB_API Optional<Utf16String> dump_layout_tree(DOM::Node const&);
-
 // The node and everything below it as JSON, for DevTools.
 WEB_API Utf16String serialize_dom_tree(DOM::Node const&);
 // Whether the layout that serialize_dom_tree() reads is up to date, where a rendering update brings it up to date.

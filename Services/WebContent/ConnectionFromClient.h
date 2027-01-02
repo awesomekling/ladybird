@@ -47,7 +47,6 @@
 #include <LibWebCommon/WebView/DOMNodeProperties.h>
 #include <LibWebCommon/WebView/Debugger.h>
 #include <LibWebCommon/WebView/Geolocation.h>
-#include <LibWebCommon/WebView/PageInfo.h>
 #include <WebContent/Forward.h>
 #include <WebContent/WebContentClientEndpoint.h>
 #include <WebContent/WebContentServerEndpoint.h>
@@ -255,8 +254,6 @@ private:
     virtual void take_dom_node_screenshot(Web::PageId page_id, Compositing::ScreenshotRequestId, Web::UniqueNodeID node_id) override;
     virtual void screenshot_finished(Web::PageId page_id, Compositing::ScreenshotRequestId) override;
 
-    virtual void request_internal_page_info(Web::PageId page_id, WebView::PageInfoType, IPC::Reply<Optional<IPC::BufferCopiedOnReceipt>> reply) override;
-    virtual void describe_owners_of_visual_context_nodes(Web::PageId page_id, Vector<u32> spatial_node_indices, Vector<u32> effect_node_indices, IPC::Reply<u64, Vector<String>> reply) override;
 
     virtual void generate_text_fragment_url(Web::PageId page_id, u64 generation_id, IPC::Reply<Optional<URL::URL>> reply) override;
 

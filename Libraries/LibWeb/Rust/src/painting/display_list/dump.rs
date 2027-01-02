@@ -23,6 +23,7 @@ use super::recorder::{RecordNotes, RecordOrigin};
 use super::storage::{ChunkIndexInList, DisplayListStorage};
 use crate::css::style::tree::StyleNodeID;
 use crate::dom::entry_node::EntryHost;
+use crate::dom::node_ref::NodeRef;
 use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::NodeSlotId;
 use crate::painting::drawn_image::DrawnImage;
@@ -185,66 +186,22 @@ fn viewport_row(host: &DocumentHost, read: &BegunRead) -> NodeSlotId {
         .unwrap_or(NodeSlotId::INVALID)
 }
 
-/// What describing the owners of nodes of the visual context tree asks the document. The fields are private: the
-/// callbacks are reached only through the method below, which takes the main thread token.
-///
-/// NB: The callbacks are typed as safe functions because the table only comes from the host through an export whose
-///     safety contract keeps them callable, and the private fields let nothing else call them.
-///
-/// Only a ScriptHook can run script, or update style or layout.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiVisualContextNodeOwnerCallbacks {
-    context: *mut c_void,
-    /// Takes the description of the owner of the node at `position` among the nodes asked of.
-    take_owner: extern "C" fn(context: *mut c_void, position: usize, bytes: *const u8, byte_count: usize),
-}
-
-impl FfiVisualContextNodeOwnerCallbacks {
-    fn take_owner(&self, _: &MainThread, description: &str, position: usize) {
-        // The C++ host copies the description it takes synchronously.
-        (self.take_owner)(self.context, position, description.as_ptr(), description.len());
-    }
-}
-
-/// Describes the boxes that own the nodes of the visual context tree of `host`'s document, prepared up to date, that
-/// `spatial_node_indices` and then `effect_node_indices` name: `take_owner` gets the description of each live owner,
-/// by the position of its node among those asked of. Answers the structural epoch of the tree, or zero where the
-/// document has none, when nothing is described.
-///
-/// # Safety
-///
-/// `host` must be a live document host, on its document's thread. Each pointer and count of indices must make a
-/// valid slice for this call, `document` must be the live document of `host`, and the callbacks are called
-/// synchronously.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn painting_describe_owners_of_visual_context_nodes(
-    document: &crate::dom::node::NodeCell,
-    host: EntryHost<'_>,
-    read: &crate::render_state::BegunRead,
-    spatial_node_indices: *const u32,
-    spatial_node_count: usize,
-    effect_node_indices: *const u32,
-    effect_node_count: usize,
-    callbacks: FfiVisualContextNodeOwnerCallbacks,
-) -> u64 {
-    let (main_thread, host) = host.enter();
-    let document = crate::dom::node_ref::NodeRef::from_cell(document, &main_thread);
-    // SAFETY: As above.
-    let Some(visual_context_tree) = (unsafe { crate::painting::ffi::main_visual_context_tree(host, read) }) else {
-        return 0;
-    };
-    // SAFETY: Guaranteed by the entry point's contract.
-    let slice_of = |indices: *const u32, count: usize| unsafe { ak::slice_from_raw_parts(indices, count) }.to_vec();
-    let nodes: Vec<(SlotKind, u32)> = slice_of(spatial_node_indices, spatial_node_count)
-        .into_iter()
-        .map(|index| (SlotKind::Spatial, index))
-        .chain(
-            slice_of(effect_node_indices, effect_node_count)
-                .into_iter()
-                .map(|index| (SlotKind::Effect, index)),
-        )
-        .collect();
+/// Describes the boxes that own the nodes of the visual context tree of `host`'s document `document`, prepared up to
+/// date, that `spatial_node_indices` and then `effect_node_indices` name, each by its position among them, and empty for
+/// a node without a live owner. Answers the structural epoch of the tree too, or none where the document has no tree.
+pub(crate) fn describe_owners_of_visual_context_nodes(
+    main_thread: &MainThread<'_>,
+    document: NodeRef,
+    host: &DocumentHost,
+    read: &BegunRead,
+    spatial_node_indices: &[u32],
+    effect_node_indices: &[u32],
+) -> Option<(u64, Vec<String>)> {
+    // SAFETY: The host is live, and the token shows that this is its document's thread.
+    let visual_context_tree = unsafe { crate::painting::ffi::main_visual_context_tree(host, read) }?;
+    let nodes_of = |kind, indices: &[u32]| indices.iter().map(move |&index| (kind, index)).collect::<Vec<_>>();
+    let mut nodes = nodes_of(SlotKind::Spatial, spatial_node_indices);
+    nodes.extend(nodes_of(SlotKind::Effect, effect_node_indices));
     let live_owners = crate::painting::ffi::read_arena(
         host,
         read,
@@ -261,13 +218,15 @@ pub unsafe extern "C" fn painting_describe_owners_of_visual_context_nodes(
                 .collect::<Vec<_>>()
         },
     );
-    for (position, owner) in live_owners.into_iter().enumerate() {
-        if let Some(owner) = owner {
-            let description = crate::dom::box_description::describe_box(&main_thread, document, host, read, owner);
-            callbacks.take_owner(&main_thread, &description, position);
-        }
-    }
-    visual_context_tree.structural_epoch
+    let describe = |owner: Option<NodeSlotId>| {
+        owner.map_or_else(String::new, |owner| {
+            crate::dom::box_description::describe_box(main_thread, document, host, read, owner)
+        })
+    };
+    Some((
+        visual_context_tree.structural_epoch,
+        live_owners.into_iter().map(describe).collect(),
+    ))
 }
 
 /// The dump of the display list that `host`'s document recorded last, with the nodes it names of the document's visual

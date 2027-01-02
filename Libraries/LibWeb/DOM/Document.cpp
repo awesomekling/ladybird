@@ -1503,7 +1503,7 @@ GC::Ptr<HTML::CustomElementRegistry> Document::custom_element_registry() const
     // 3. Return this’s custom element registry.
 }
 
-Utf16String Document::dump_display_list(Painting::DisplayListDumpOptions const& options)
+Utf16String Document::dump_display_list(Layout::RustFFI::FfiDisplayListDumpOptions const& options)
 {
     Layout::ForcedReadScope read { *this };
     update_layout(UpdateLayoutReason::DumpDisplayList);

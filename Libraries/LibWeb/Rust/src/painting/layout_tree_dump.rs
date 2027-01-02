@@ -7,7 +7,6 @@
 use crate::css::css_enums::{flex_direction, positioning};
 use crate::dom::cssom_view::{forced_read, layout_node};
 use crate::dom::document::serialized_document_url;
-use crate::dom::entry_node::EntryNode;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::NodeType;
 use crate::dom::node_ref::NodeRef;
@@ -87,13 +86,6 @@ pub(crate) fn layout_tree_dump(main_thread: &mut MainThread<'_>, node: NodeRef) 
     let mut output = Vec::new();
     dump_layout_tree(main_thread, node, 0, &mut output)
         .then(|| Utf16String::from_wtf8(&output).expect("a dump is WTF-8"))
-}
-
-/// See [`layout_tree_dump`]. Answers the raw word of a string that the caller takes, or 0 for none.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_node_dump_layout_tree(node: EntryNode<'_>) -> usize {
-    let (mut main_thread, node) = node.enter();
-    layout_tree_dump(&mut main_thread, node).map_or(0, Utf16String::into_raw)
 }
 
 /// Appends the dump of the layout tree of `node`, indented by `indent`, to `output`, with those of the

@@ -256,7 +256,7 @@ fn has_style_work_a_read_waits_for(main_thread: &mut MainThread<'_>, document: N
 /// Whether anything the document's style depends on may have moved since its last style update. Every source of style
 /// work leaves a flag, an entry in a set, or a fact the style engine reports as it is recorded, so the answer takes no
 /// walk of the document and no job on its render state.
-pub(super) fn has_style_work(main_thread: &mut MainThread<'_>, document: NodeRef, read: &BegunRead) -> bool {
+pub(crate) fn has_style_work(main_thread: &mut MainThread<'_>, document: NodeRef, read: &BegunRead) -> bool {
     let host = host_of(document);
     // NB: Writes queued since the last job may have moved what the engine answers of itself, which only a job on the
     //     render state finds out. They are style work as far as this check knows, and the update that follows asks.

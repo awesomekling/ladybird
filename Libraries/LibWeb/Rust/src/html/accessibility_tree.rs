@@ -2344,29 +2344,6 @@ pub(crate) fn build_tree_change(
     }
 }
 
-/// Has `append` add each node of the accessibility tree of `document` to `list`, in tree order.
-///
-/// # Safety
-///
-/// The document must be live, with its layout up to date, `append` callable with `list`, and the call must be made on
-/// the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_accessibility_tree_build_node_data(
-    document: EntryNode<'_>,
-    list: *mut c_void,
-    append: unsafe extern "C" fn(list: *mut c_void, node: &AccessibilityNodeFields<'_>),
-) {
-    let (mut main_thread, document) = document.enter_to_run_script();
-    // SAFETY: Guaranteed by the caller.
-    let mut list = unsafe { NodeDataList::new(list, append) };
-    build_node_data(
-        &mut main_thread,
-        document,
-        KeptDataUse::WhileConsumed,
-        &mut |data, _, _| list.append(&data),
-    );
-}
-
 /// Has `append` add each node of the accessibility tree of `document` whose data changed since the last call to `list`,
 /// in tree order, and then `append_removed_ids` the IDs of the nodes that are gone. Answers whether the change is the
 /// whole tree, as for the first call, and where `whole_tree` asks for it.

@@ -87,7 +87,6 @@ namespace Web::CSS {
 
 namespace Web::Painting {
 
-struct DisplayListDumpOptions;
 struct ElementSnapshot;
 
 }
@@ -434,8 +433,6 @@ public:
 
     bool is_allowed_to_use_feature(PolicyControlledFeature) const;
 
-    Vector<WebView::AccessibilityNodeData> build_accessibility_node_data();
-
     // A change to the accessibility tree of a document since it was last asked for one.
     struct AccessibilityTreeChange {
         bool is_whole_tree { false };
@@ -546,7 +543,7 @@ public:
     void fully_exit_fullscreen();
     void exit_fullscreen(HTML::CrossProcessId const& requesting_navigable_id);
 
-    Utf16String dump_display_list(Painting::DisplayListDumpOptions const&);
+    Utf16String dump_display_list(Layout::RustFFI::FfiDisplayListDumpOptions const&);
     // Captures the image of an element for a view transition into `image`, an `Option<ViewTransitionImage>` of Rust's.
     // The layout must be up to date.
     // https://drafts.csswg.org/css-view-transitions-1/#capture-the-image

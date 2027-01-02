@@ -12,14 +12,6 @@
 
 namespace Web {
 
-Optional<Utf16String> dump_layout_tree(DOM::Node const& node)
-{
-    auto dump = Layout::RustFFI::rust_dom_node_dump_layout_tree(&node);
-    if (!dump)
-        return {};
-    return Utf16String::adopt_raw(dump);
-}
-
 Utf16String serialize_dom_tree(DOM::Node const& node)
 {
     return Utf16String::adopt_raw(DOM::RustFFI::rust_devtools_serialize_dom_tree(&node));

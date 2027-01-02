@@ -663,6 +663,11 @@ void web_internals_update_layout_of_hosted_documents(GC::Cell& node)
         navigable->update_layout_of_hosted_inclusive_descendant_documents(DOM::UpdateLayoutReason::Debugging);
 }
 
+FlatPtr web_internals_dump_display_list(DOM::Document& document, Layout::RustFFI::FfiDisplayListDumpOptions const& options)
+{
+    return document.dump_display_list(options).into_raw();
+}
+
 FlatPtr web_internals_dump_gc_graph()
 {
     return dump_string_to_utf16(GC::Heap::the().dump_graph().serialized()).into_raw();
@@ -974,11 +979,6 @@ bool web_internals_still_images_await_pixels(HTML::Window& window)
     return compositor && Compositor::RustFFI::compositor_connection_still_images_await_pixels_for_testing(compositor);
 }
 
-u64 web_internals_describe_owners_of_visual_context_nodes(HTML::Window& window)
-{
-    return Painting::describe_owners_of_visual_context_nodes(window.associated_document(), {}, {}).structural_epoch;
-}
-
 void web_internals_begin_input_trace(HTML::Window& window)
 {
     window.page().input_trace().begin();
@@ -1193,27 +1193,6 @@ WebIDL::Promise* web_internals_advance_permission_clock(HTML::Window& window, u6
 FlatPtr web_internals_decoded_image_frame_size(GC::Cell& image)
 {
     return Utf16String::from_utf8(decoded_image_frame_size(as<DOM::Element>(image))).into_raw();
-}
-
-FlatPtr web_internals_dump_display_list(HTML::Window& window, bool owners, bool text, bool fonts, bool record_ids, bool chunks, bool raw_node_indices, bool jsonl)
-{
-    Painting::DisplayListDumpOptions options {
-        .owners = owners,
-        .text = text,
-        .fonts = fonts,
-        .record_ids = record_ids,
-        .chunks = chunks,
-        .raw_node_indices = raw_node_indices,
-        .jsonl = jsonl,
-    };
-    return window.associated_document().dump_display_list(options).into_raw();
-}
-
-FlatPtr web_internals_dump_display_list_for_changes(HTML::Window& window, bool raw_node_indices, i64& document_id)
-{
-    auto& document = window.associated_document();
-    document_id = document.unique_id().value();
-    return document.dump_display_list({ .raw_node_indices = raw_node_indices, .jsonl = true }).into_raw();
 }
 
 void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSteps steps)

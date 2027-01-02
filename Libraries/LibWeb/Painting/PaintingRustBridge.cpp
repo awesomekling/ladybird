@@ -106,7 +106,7 @@ VERIFY_SHARED_FFI_TYPE(Optional<Gfx::AffineTransform>);
 VERIFY_SHARED_FFI_TYPE(Optional<u32>);
 #undef VERIFY_SHARED_FFI_TYPE
 
-Utf16String serialize_painting_dump(Layout::BegunRead const& read, DOM::Document const& document, DisplayListDumpOptions const& options)
+Utf16String serialize_painting_dump(Layout::BegunRead const& read, DOM::Document const& document, Layout::RustFFI::FfiDisplayListDumpOptions const& options)
 {
     Layout::RustFFI::FfiPaintingDumpCallbacks callbacks {
         .gain_map_size = [](void const* image_frame, Gfx::IntSize* size) {
@@ -116,49 +116,7 @@ Utf16String serialize_painting_dump(Layout::BegunRead const& read, DOM::Document
     };
     auto navigable = document.navigable();
     Gfx::IntRect device_viewport_rect { {}, navigable ? navigable->viewport_size_in_device_pixels() : Gfx::IntSize {} };
-    Layout::RustFFI::FfiDisplayListDumpOptions ffi_options {
-        .owners = options.owners,
-        .text = options.text,
-        .fonts = options.fonts,
-        .record_ids = options.record_ids,
-        .chunks = options.chunks,
-        .raw_node_indices = options.raw_node_indices,
-        .jsonl = options.jsonl,
-    };
-    return Utf16String::adopt_raw(Layout::RustFFI::painting_dump(&document, document.render_host(), &read, device_viewport_rect, ffi_options, callbacks));
-}
-
-OwnersOfVisualContextNodes describe_owners_of_visual_context_nodes(DOM::Document const& document, ReadonlySpan<u32> spatial_node_indices, ReadonlySpan<u32> effect_node_indices)
-{
-    struct DescribeContext {
-        Vector<String> owners;
-    } context;
-    context.owners.resize(spatial_node_indices.size() + effect_node_indices.size());
-
-    Layout::ForcedReadScope read_scope { document };
-    Layout::BegunRead const& read = read_scope;
-    // NB: Bringing the tree up to date describes the paint servers it paints with, which the elements its boxes refer to
-    //     have to have styles for. With style work pending, those can be elements no style update has styled yet, so
-    //     this answers for no tree, which the view asks of again with the next frame, rather than updating style for a
-    //     debugging aid.
-    if (!document.has_committed_viewport_box() || document.has_style_work(read))
-        return { .structural_epoch = 0, .owners = move(context.owners) };
-
-    Layout::RustFFI::FfiVisualContextNodeOwnerCallbacks callbacks {
-        .context = &context,
-        .take_owner = [](void* context_pointer, size_t position, u8 const* bytes, size_t byte_count) {
-            auto& context = *static_cast<DescribeContext*>(context_pointer);
-            VERIFY(position < context.owners.size());
-            context.owners[position] = String::from_utf8_with_replacement_character(StringView { bytes, byte_count }); },
-    };
-    auto structural_epoch = Layout::RustFFI::painting_describe_owners_of_visual_context_nodes(&document, document.render_host(), &read,
-        spatial_node_indices.data(), spatial_node_indices.size(), effect_node_indices.data(), effect_node_indices.size(), callbacks);
-    return { .structural_epoch = structural_epoch, .owners = move(context.owners) };
-}
-
-Utf16String dump_stacking_context_tree(Layout::BegunRead const& read, DOM::Document const& document)
-{
-    return Utf16String::adopt_raw(Layout::RustFFI::render_state_dump_stacking_context_tree(&document, document.render_host(), &read));
+    return Utf16String::adopt_raw(Layout::RustFFI::painting_dump(&document, document.render_host(), &read, device_viewport_rect, options, callbacks));
 }
 
 void commit_unrecorded_frame(Layout::BegunRead const& read, DOM::Document& document, Compositor::FlightPresentation presentation)

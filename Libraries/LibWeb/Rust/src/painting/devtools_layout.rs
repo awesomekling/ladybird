@@ -6,9 +6,11 @@
 
 //! The grid and flex containers of a document as JSON, for the layout inspector of DevTools.
 
+use super::display_list::dump::describe_owners_of_visual_context_nodes;
 use crate::css::style::style_nodes::node_for_style_node;
+use crate::css::style::style_update::has_style_work;
 use crate::css::style::tree::StyleNodeID;
-use crate::dom::bindings::{OnMainThread, may_run_script_and_node};
+use crate::dom::bindings::{OnMainThread, main_thread_and_node, may_run_script_and_node};
 use crate::dom::cssom_view::forced_read;
 use crate::dom::devtools_tree::box_of;
 use crate::dom::document::{UpdateLayoutReason, update_layout};
@@ -213,6 +215,37 @@ fn append_grid_layouts(main_thread: &mut MayRunScript<'_>, root: NodeRef, grid_l
             append_grid_layouts(main_thread, content_document, grid_layouts);
         }
     }
+}
+
+/// Describes the boxes that own the nodes of the visual context tree of `document`, as
+/// [`describe_owners_of_visual_context_nodes`](super::display_list::dump::describe_owners_of_visual_context_nodes) does.
+pub fn owners_of_visual_context_nodes(
+    cx: impl OnMainThread,
+    document: &NodeCell,
+    spatial_node_indices: &[u32],
+    effect_node_indices: &[u32],
+) -> Option<(u64, Vec<String>)> {
+    let (mut main_thread, document) = main_thread_and_node(cx, document);
+    if !document.cpp_flags().is_rendered() {
+        return None;
+    }
+    let host = document.document_core().style_engine_host()?;
+    let read = host.begun_read_of_script_call(forced_read());
+    // NB: Bringing the tree up to date describes the paint servers it paints with, which the elements its boxes refer to
+    //     have to have styles for. With style work pending, those can be elements no style update has styled yet, so
+    //     this answers for no tree, which the view asks of again with the next frame, rather than updating style for a
+    //     debugging aid.
+    if has_style_work(&mut main_thread, document, read) {
+        return None;
+    }
+    describe_owners_of_visual_context_nodes(
+        &main_thread,
+        document,
+        host,
+        read,
+        spatial_node_indices,
+        effect_node_indices,
+    )
 }
 
 /// The array of the grid containers at and below `root`, those in the frames below it included.

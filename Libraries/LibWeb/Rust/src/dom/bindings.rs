@@ -1738,6 +1738,8 @@ pub enum AccessibilityReport {
     Tree,
     /// The position where each character of a node starts.
     CharacterOffsets,
+    /// The tree as lines that are indented by the depth of their node, for the expectations of test-web.
+    Lines,
     /// The data that the platform accessibility bridges consume of a node and its subtree.
     NodeData,
     /// Where the names and descriptions that a document keeps differ from computing them again.
@@ -1764,6 +1766,7 @@ pub fn accessibility_report(cx: impl OnMainThread, this: &NodeCell, report: Acce
     let main_thread = &mut main_thread;
     let report = match report {
         AccessibilityReport::Tree => return accessibility_testing::dump_tree(main_thread, node),
+        AccessibilityReport::Lines => accessibility_testing::dump_lines(main_thread, node),
         AccessibilityReport::CharacterOffsets => accessibility_testing::character_offsets(main_thread, node),
         AccessibilityReport::NodeData => accessibility_testing::dump_node_data(main_thread, node),
         AccessibilityReport::KeptTextMismatches => accessibility_testing::kept_text_mismatches(main_thread, node),

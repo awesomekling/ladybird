@@ -41,8 +41,11 @@ use libscreencapture_rust::ipc_types::{
 };
 use liburl_rust::url::{ExcludeFragment, HostKind};
 use liburl_rust::{BasicParseOptions, RustUrl, Url, basic_parse};
+use libweb_rust::FfiDisplayListDumpOptions;
+use libweb_rust::devtools_layout::owners_of_visual_context_nodes;
 use libweb_rust::dom::bindings::{self as dom_bindings, AccessibilityReport, MediaFlag};
 use libweb_rust::dom::node::NodeCell;
+use libweb_rust::dom::node_directory::unique_id_of;
 use libweb_rust::dom::render_state_testing::{self, FrameHold, StyleRecordsDumpFacts};
 use libweb_rust::html::decoded_image::AnimatedImageFactsForTesting;
 use libweb_rust::html::navigable_container::content_navigable_id;
@@ -127,6 +130,7 @@ use crate::page::media_context_menu::{
 };
 use crate::page::media_elements::document_is_playing_audio;
 use crate::page::page_client::response_to;
+use crate::page::page_info;
 use crate::page::state::{PageState, PageStateRef};
 use crate::page::text_services::{TextService, editing_services};
 use crate::permissions::permissions::PermissionName;
@@ -362,9 +366,6 @@ unsafe extern "C" {
     fn web_internals_get_https_echo_server_port() -> u16;
     fn web_internals_is_known_hsts_host(window: *mut c_void, domain: usize) -> *mut c_void;
     fn web_internals_copy_context_menu_image(window: *mut c_void);
-    /// Brings the layout of the document of the node and of the documents nested in it up to date.
-    fn web_internals_update_layout_of_hosted_documents(node: *mut c_void);
-    fn web_internals_dump_gc_graph() -> usize;
     fn web_internals_heap_census() -> usize;
     fn web_internals_flush_session_history_traversal_queue(window: *mut c_void) -> *mut c_void;
     fn web_internals_pump_gamepad_events(window: *mut c_void);
@@ -397,7 +398,6 @@ unsafe extern "C" {
     fn web_internals_still_images_await_pixels(window: *mut c_void) -> bool;
     fn web_internals_discard_pixels_of_still_images(window: *mut c_void, includes_needed_pixels: bool) -> u64;
     fn web_internals_set_delay_before_decoding_still_images_smaller(window: *mut c_void, milliseconds: u32);
-    fn web_internals_describe_owners_of_visual_context_nodes(window: *mut c_void) -> u64;
     fn web_internals_begin_input_trace(window: *mut c_void);
     fn web_internals_record_display_list_for_testing(
         window: *mut c_void,
@@ -432,23 +432,6 @@ unsafe extern "C" {
     fn web_internals_set_permission(window: *mut c_void, name: usize, state: usize) -> *mut c_void;
     fn web_internals_advance_permission_clock(window: *mut c_void, milliseconds: u64) -> *mut c_void;
     fn web_internals_decoded_image_frame_size(image: *mut c_void) -> usize;
-    fn web_internals_dump_display_list(
-        window: *mut c_void,
-        owners: bool,
-        text: bool,
-        fonts: bool,
-        record_ids: bool,
-        chunks: bool,
-        raw_node_indices: bool,
-        jsonl: bool,
-    ) -> usize;
-    /// The dump of the display list as JSON lines, an AK::Utf16String that the callee gives up, and the ID of the
-    /// document that it is of.
-    fn web_internals_dump_display_list_for_changes(
-        window: *mut c_void,
-        raw_node_indices: bool,
-        document_id: &mut i64,
-    ) -> usize;
     /// Lends the JSON value that the text is to the steps, unless it is none.
     fn web_internals_lend_json(text: usize, context: *mut c_void, steps: JsonNodeSteps);
 }
@@ -998,9 +981,7 @@ impl InputTraceRecord {
 
 /// The dump of the layout tree of the node, whose own layout is not brought up to date.
 fn dump_layout_tree(cx: impl dom_bindings::OnMainThread, node: &NodeCell) -> Utf16String {
-    // SAFETY: The node is live.
-    unsafe { web_internals_update_layout_of_hosted_documents(core::ptr::from_ref(node).cast_mut().cast()) };
-    render_state_testing::dump_layout_tree(cx, node).unwrap_or_else(|| Utf16String::from_ascii(b"(no layout node)"))
+    page_info::dump_layout_tree(cx, node).unwrap_or_else(|| Utf16String::from_ascii(b"(no layout node)"))
 }
 
 struct DisplayListDumpForChanges {
@@ -3532,8 +3513,7 @@ impl Internals {
     }
 
     pub(crate) fn dump_gc_graph(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        // SAFETY: The callee gives up the string.
-        Ok(unsafe { Utf16String::from_raw_owned(web_internals_dump_gc_graph()) })
+        Ok(page_info::dump_gc_graph())
     }
 
     pub(crate) fn heap_census(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
@@ -4095,9 +4075,9 @@ impl Internals {
         Ok(())
     }
 
-    pub(crate) fn describe_owners_of_visual_context_nodes(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<u64> {
-        // SAFETY: The window is live.
-        Ok(unsafe { web_internals_describe_owners_of_visual_context_nodes(self.window.as_ptr()) })
+    pub(crate) fn describe_owners_of_visual_context_nodes(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<u64> {
+        let owners = owners_of_visual_context_nodes(cx, self.window.associated_document().cell(), &[], &[]);
+        Ok(owners.map_or(0, |(structural_epoch, _)| structural_epoch))
     }
 
     pub(crate) fn begin_input_trace(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<()> {
@@ -4836,36 +4816,39 @@ impl Internals {
         _: &BrandedCallContext<'_>,
         options: DisplayListDumpOptions,
     ) -> WebIdlResult<Utf16String> {
-        let jsonl = options.format == DisplayListDumpFormat::Jsonl;
-        // SAFETY: The window is live, and the callee gives up the string.
-        Ok(unsafe {
-            Utf16String::from_raw_owned(web_internals_dump_display_list(
-                self.window.as_ptr(),
-                options.owners,
-                options.text,
-                options.fonts,
-                options.record_ids,
-                options.chunks,
-                options.raw_node_indices,
-                jsonl,
-            ))
-        })
+        let options = FfiDisplayListDumpOptions {
+            owners: options.owners,
+            text: options.text,
+            fonts: options.fonts,
+            record_ids: options.record_ids,
+            chunks: options.chunks,
+            raw_node_indices: options.raw_node_indices,
+            jsonl: options.format == DisplayListDumpFormat::Jsonl,
+        };
+        Ok(page_info::dump_display_list(
+            &self.window.associated_document(),
+            &options,
+        ))
     }
 
     pub(crate) fn dump_display_list_changes(
         &self,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         options: DisplayListDumpOptions,
     ) -> WebIdlResult<Utf16String> {
-        let mut document_id = 0;
-        // SAFETY: The window is live, and the callee gives up the string.
-        let jsonl = unsafe {
-            Utf16String::from_raw_owned(web_internals_dump_display_list_for_changes(
-                self.window.as_ptr(),
-                options.raw_node_indices,
-                &mut document_id,
-            ))
+        let document = self.window.associated_document();
+        let document_id = unique_id_of(cx, document.cell());
+        // NB: The JSON lines have everything that the other options add.
+        let options = FfiDisplayListDumpOptions {
+            owners: true,
+            text: true,
+            fonts: true,
+            record_ids: true,
+            chunks: true,
+            raw_node_indices: options.raw_node_indices,
+            jsonl: true,
         };
+        let jsonl = page_info::dump_display_list(&document, &options);
         let previous = self
             .display_list_dump_for_changes
             .replace(Some(DisplayListDumpForChanges {

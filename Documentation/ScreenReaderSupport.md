@@ -827,7 +827,7 @@ Running the tests requires the Accessibility (TCC) permission to be granted to t
 `Forward.h`
 - Forward declaration for `AccessibilityNodeData`.
 
-`WebView/PageInfo.h`
+`WebView/PageInfo.ipc`
 - Adds `AccessibilityTree` to the `PageInfoType` enum (used by `test-web` for accessibility tree dumps).
 
 ### `Libraries/LibWebView/`

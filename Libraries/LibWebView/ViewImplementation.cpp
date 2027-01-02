@@ -7267,18 +7267,16 @@ void ViewImplementation::did_receive_screenshot(Badge<ViewImplementation>, Gfx::
 NonnullRefPtr<Core::Promise<String>> ViewImplementation::request_internal_page_info(PageInfoType type)
 {
     auto promise = Core::Promise<String>::construct();
-    page().async_request_internal_page_info(type, m_page_requests.track([promise](IPC::ReplyOr<Optional<IPC::BufferCopiedOnReceipt>> reply) {
+    page().async_request_internal_page_info(type, m_page_requests.track([promise](IPC::ReplyOr<IPC::BufferCopiedOnReceipt> reply) {
         if (reply.is_error()) {
             promise->reject(IPC::error_from_reply_error(reply.error()));
             return;
         }
         auto const& info = reply.value();
-        if (!info.has_value())
-            promise->resolve("(no page)"_string);
-        else if (!info->is_valid())
+        if (!info.is_valid())
             promise->reject(Error::from_string_literal("Unable to copy the page info"));
         else
-            promise->resolve(String::from_utf8_with_replacement_character(StringView { info->bytes() }));
+            promise->resolve(String::from_utf8_with_replacement_character(StringView { info.bytes() }));
     }));
     return promise;
 }

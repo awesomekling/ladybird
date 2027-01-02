@@ -14,7 +14,6 @@
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/PaintConfig.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
-#include <LibWeb/Painting/DisplayListDumpOptions.h>
 #include <LibWeb/Painting/DisplayListRecording.h>
 #include <LibWeb/Painting/PaintableTypes.h>
 
@@ -28,8 +27,6 @@ struct FlightPresentation;
 namespace Web::Painting {
 
 WEB_API void set_paint_viewport_scrollbars(bool enabled);
-
-WEB_API Utf16String dump_stacking_context_tree(Layout::BegunRead const&, DOM::Document const&);
 
 struct ElementSnapshot {
     Compositor::Snapshot snapshot;
@@ -56,17 +53,7 @@ WEB_API void render_vector_images(Layout::BegunRead const&, DOM::Document&);
 // Publishes the recording, which has landed and stands.
 WEB_API void publish_rust_display_list_recording(Layout::BegunRead const&, DOM::Document&);
 // Dumps the display list the document recorded last.
-WEB_API Utf16String serialize_painting_dump(Layout::BegunRead const&, DOM::Document const&, DisplayListDumpOptions const&);
-
-struct OwnersOfVisualContextNodes {
-    // Zero for a document without a visual context tree.
-    u64 structural_epoch { 0 };
-    // By the position of each node among the spatial nodes and then the effect nodes asked of, empty for a node without
-    // a live owner.
-    Vector<String> owners;
-};
-// Describes the boxes that own the nodes of the document's visual context tree, as the boxes describe themselves.
-WEB_API OwnersOfVisualContextNodes describe_owners_of_visual_context_nodes(DOM::Document const&, ReadonlySpan<u32> spatial_node_indices, ReadonlySpan<u32> effect_node_indices);
+WEB_API Utf16String serialize_painting_dump(Layout::BegunRead const&, DOM::Document const&, Layout::RustFFI::FfiDisplayListDumpOptions const&);
 
 // Has the compositor rasterize one image frame drawn into the destination rectangle, in device pixels, into `target`.
 WEB_API bool rasterize_image_frame(Compositor::CompositorHost const&, Gfx::DecodedImageFrame const&, Gfx::FloatRect const& dest_rect, Gfx::ScalingMode, NonnullRefPtr<Gfx::Bitmap> target);

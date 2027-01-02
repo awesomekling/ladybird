@@ -18,13 +18,6 @@ namespace Web::HTML {
 
 // NB: libweb_rust runs the steps of HTML elements, see Rust/src/html/html_element.rs.
 
-// https://html.spec.whatwg.org/multipage/dom.html#get-the-text-steps
-Utf16String get_the_text_steps(HTMLElement const& element)
-{
-    // NB: libweb_rust runs the steps, see Rust/src/html/inner_text.rs.
-    return Utf16String::adopt_raw(DOM::RustFFI::rust_html_get_the_text_steps(&element));
-}
-
 // NB: Reports the problems with the constraints of the element to the user, as the report validity steps and the
 //     interactive validation of the constraints of a form do.
 bool show_validation_message(HTMLElement& element)

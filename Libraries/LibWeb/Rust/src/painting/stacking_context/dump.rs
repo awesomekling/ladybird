@@ -5,7 +5,6 @@
  */
 
 use crate::css::css_pixels::CssPixelRect;
-use crate::dom::entry_node::EntryHost;
 use crate::dom::node_ref::NodeRef;
 use crate::layout::LayoutNodeArena;
 use crate::layout::node_data::NodeSlotId;
@@ -48,19 +47,6 @@ pub(crate) fn dump_stacking_context_tree(
         }
     }
     output
-}
-
-/// The dump of [`dump_stacking_context_tree`], as the raw word of a string that the caller takes.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_dump_stacking_context_tree(
-    document: &crate::dom::node::NodeCell,
-    host: EntryHost<'_>,
-    read: &BegunRead,
-) -> usize {
-    let (mut main_thread, host) = host.enter();
-    let document = NodeRef::from_cell(document, &main_thread);
-    let output = dump_stacking_context_tree(&mut main_thread, document, host, read);
-    ak::Utf16String::from_utf8(&output).into_raw()
 }
 
 /// One line of a stacking context dump: how deep the context is, and what its row says of it, or none for a row that

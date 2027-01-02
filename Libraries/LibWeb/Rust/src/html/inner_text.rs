@@ -7,7 +7,6 @@
 //! The innerText and outerText IDL attributes of HTML elements.
 //! https://html.spec.whatwg.org/multipage/dom.html#the-innertext-idl-attribute
 
-use crate::dom::entry_node::EntryNode;
 use ak::Utf16StringUnits;
 
 use crate::dom::character_data::replace_data;
@@ -904,11 +903,4 @@ fn get_the_text_steps_of(main_thread: &mut MayRunScript<'_>, element: NodeRef) -
         }
     }
     ak::Utf16String::from_utf16(&builder)
-}
-
-/// Returns the raw word of the text that the get the text steps give for `element`, owned.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_get_the_text_steps(element: EntryNode<'_>) -> usize {
-    let (mut main_thread, element) = element.enter_to_run_script();
-    get_the_text_steps_of(&mut main_thread, element).into_raw()
 }
