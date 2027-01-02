@@ -8,17 +8,8 @@
 
 //! Storage endpoints, https://storage.spec.whatwg.org/#storage-endpoint
 
-use core::ffi::c_void;
-
 use crate::storage_api::storage_area_mirror::StorageEndpointType;
 use crate::storage_api::storage_bottle::StorageType;
-
-unsafe extern "C" {
-    fn web_storage_api_for_each_registered_endpoint(
-        endpoints: *mut c_void,
-        on_endpoint: unsafe extern "C" fn(*mut c_void, u8, bool, bool, u64),
-    );
-}
 
 // https://storage.spec.whatwg.org/#storage-endpoint
 //
@@ -39,39 +30,35 @@ pub(crate) struct StorageEndpoint {
     pub(crate) quota: Option<u64>,
 }
 
-unsafe extern "C" fn on_endpoint(
-    endpoints: *mut c_void,
-    identifier: u8,
-    is_session: bool,
-    has_quota: bool,
-    quota: u64,
-) {
-    let identifier = match identifier {
-        0 => StorageEndpointType::Caches,
-        1 => StorageEndpointType::IndexedDB,
-        2 => StorageEndpointType::LocalStorage,
-        3 => StorageEndpointType::ServiceWorkerRegistrations,
-        4 => StorageEndpointType::SessionStorage,
-        _ => panic!("LibWeb passes a registered storage endpoint"),
-    };
-    // SAFETY: endpoints is the vector of the caller, which outlives the call.
-    unsafe { &mut *endpoints.cast::<Vec<StorageEndpoint>>() }.push(StorageEndpoint {
-        identifier,
-        storage_type: if is_session {
-            StorageType::Session
-        } else {
-            StorageType::Local
-        },
-        quota: has_quota.then_some(quota),
-    });
-}
-
 impl StorageEndpoint {
-    /// https://storage.spec.whatwg.org/#registered-storage-endpoints
-    pub(crate) fn registered_endpoints() -> Vec<Self> {
-        let mut endpoints = Vec::new();
-        // SAFETY: The vector outlives the call, which copies the registered endpoints from LibWebCommon.
-        unsafe { web_storage_api_for_each_registered_endpoint((&raw mut endpoints).cast(), on_endpoint) };
-        endpoints
+    const fn new(identifier: StorageEndpointType, storage_type: StorageType, quota: Option<u64>) -> Self {
+        Self {
+            identifier,
+            storage_type,
+            quota,
+        }
     }
+
+    /// https://storage.spec.whatwg.org/#registered-storage-endpoints
+    ///
+    /// NB: The Browser holds the writes to the same quotas, see StorageEndpoint.h in LibWebCommon.
+    pub(crate) const REGISTERED: [Self; 5] = [
+        Self::new(StorageEndpointType::Caches, StorageType::Local, None),
+        Self::new(StorageEndpointType::IndexedDB, StorageType::Local, None),
+        Self::new(
+            StorageEndpointType::LocalStorage,
+            StorageType::Local,
+            Some(5 * 1024 * 1024),
+        ),
+        Self::new(
+            StorageEndpointType::ServiceWorkerRegistrations,
+            StorageType::Local,
+            None,
+        ),
+        Self::new(
+            StorageEndpointType::SessionStorage,
+            StorageType::Session,
+            Some(5 * 1024 * 1024),
+        ),
+    ];
 }

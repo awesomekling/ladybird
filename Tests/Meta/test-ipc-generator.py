@@ -768,6 +768,19 @@ class TestIPCRustGenerator(unittest.TestCase):
 
         self.assertNotIn("Stub", self.generate("endpoint Test { [RustSender] update(u32 value) =| }"))
 
+    def test_unrouted_messages_of_a_routed_endpoint_received_in_rust_get_a_stub_of_their_own(self) -> None:
+        generated = self.generate(
+            "endpoint Test routed by u64 page_id {"
+            " [RustReceiver] update(u64 page_id) =| [RustReceiver] changed(u32 value) =| }"
+        )
+        routed, unrouted = generated.split("pub trait Stub")[1].split("pub trait UnroutedStub")
+        self.assertIn("pub fn dispatch<S: Stub + ?Sized>", routed)
+        self.assertIn("pub fn dispatch_unrouted<S: UnroutedStub + ?Sized>", unrouted)
+        self.assertIn("stub.update(", routed)
+        self.assertNotIn("stub.changed(", routed)
+        self.assertIn("stub.changed(", unrouted)
+        self.assertNotIn("stub.update(", unrouted)
+
     def test_endpoints_naming_rust_for_every_message_get_a_handler_beside_the_stub(self) -> None:
         generated = self.generate("endpoint Test { [RustReceiver, RustSender] update(u32 value) =| }")
         self.assertIn("pub trait Stub", generated)

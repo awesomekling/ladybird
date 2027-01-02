@@ -7,7 +7,7 @@
 //! The Storage Standard, https://storage.spec.whatwg.org/
 
 #[cfg(not(test))]
-pub(crate) mod exports;
+pub(crate) mod storage_area_messages;
 pub(crate) mod storage_area_mirror;
 #[cfg(not(test))]
 pub(crate) mod storage_bottle;

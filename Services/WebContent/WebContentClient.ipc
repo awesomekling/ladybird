@@ -190,11 +190,11 @@ endpoint WebContentClient routed by Web::PageId page_id
 
     [NotRouted, RustSender] did_request_media_device_salt(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => (ByteString salt)
     [NotRouted, RustSender] did_request_storage_usage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => (u64 usage)
-    [NotRouted] connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id) => (Optional<Web::StorageAPI::StorageAreaId> area_id, Vector<Utf16String> keys, Vector<Utf16String> values, u64 usage)
-    disconnect_from_storage_area(Web::StorageAPI::StorageAreaId area_id) =|
-    set_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, Utf16String value, String url) =|
-    remove_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, String url) =|
-    clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String url) =|
+    [NotRouted, RustSender] connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id) => (Optional<Web::StorageAPI::StorageAreaId> area_id, Vector<Utf16String> keys, Vector<Utf16String> values, u64 usage)
+    [RustSender] disconnect_from_storage_area(Web::StorageAPI::StorageAreaId area_id) =|
+    [RustSender] set_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, Utf16String value, String url) =|
+    [RustSender] remove_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String key, String url) =|
+    [RustSender] clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String url) =|
     [NotRouted] connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) => (Optional<u64> client_id)
     indexed_db_request(u64 client_id, ByteBuffer request) =|
     disconnect_from_indexed_db(u64 client_id) =|

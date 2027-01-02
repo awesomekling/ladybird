@@ -113,13 +113,12 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
     // down right away, rather than handle startup messages and make sync requests on a closed connection.
     set_peer_owns_this_process(true);
 
-    Web::StorageAPI::set_storage_area_mirror_client(this);
+    Web::Page::set_connection_to_browser(*this);
     Web::IndexedDB::set_indexed_db_client(this);
 }
 
 ConnectionFromClient::~ConnectionFromClient()
 {
-    Web::StorageAPI::set_storage_area_mirror_client(nullptr);
     Web::IndexedDB::set_indexed_db_client(nullptr);
 }
 
@@ -427,6 +426,14 @@ ErrorOr<OwnPtr<IPC::MessageBuffer>> ConnectionFromClient::handle_raw(Web::PageId
         return nullptr;
     }
     auto outcome = message.hand_to_rust([&](auto raw_message) { page->page().handle_message_from_browser(raw_message); });
+    if (outcome.misbehavior.has_value())
+        did_misbehave(message.message_name(), *outcome.misbehavior);
+    return move(outcome.response);
+}
+
+ErrorOr<OwnPtr<IPC::MessageBuffer>> ConnectionFromClient::handle_raw(IPC::RawMessage& message)
+{
+    auto outcome = message.hand_to_rust(Web::Page::handle_message_about_no_page);
     if (outcome.misbehavior.has_value())
         did_misbehave(message.message_name(), *outcome.misbehavior);
     return move(outcome.response);
@@ -1363,61 +1370,6 @@ void ConnectionFromClient::debug_request(Web::PageId page_id, ByteString request
         page->page().set_user_style({});
         return;
     }
-}
-
-Web::StorageAPI::StorageAreaConnection ConnectionFromClient::connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId const& environment_id)
-{
-    auto response = send_sync_but_allow_failure<Messages::WebContentClient::ConnectToStorageArea>(page_id, storage_endpoint, environment_id);
-    if (!response) {
-        dbgln("WebContent client disconnected during ConnectToStorageArea. Exiting peacefully.");
-        Core::Process::terminate_immediately(0);
-    }
-    return { response->area_id(), response->take_keys(), response->take_values(), response->usage() };
-}
-
-void ConnectionFromClient::disconnect_from_storage_area(Web::StorageAPI::StorageAreaId area_id)
-{
-    async_disconnect_from_storage_area(area_id);
-}
-
-void ConnectionFromClient::set_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String const& key, Utf16String const& value, String const& document_url)
-{
-    async_set_storage_item(area_id, key, value, document_url);
-}
-
-void ConnectionFromClient::remove_storage_item(Web::StorageAPI::StorageAreaId area_id, Utf16String const& key, String const& document_url)
-{
-    async_remove_storage_item(area_id, key, document_url);
-}
-
-void ConnectionFromClient::clear_storage_area(Web::StorageAPI::StorageAreaId area_id, String const& document_url)
-{
-    async_clear_storage_area(area_id, document_url);
-}
-
-void ConnectionFromClient::storage_area_changed(Web::StorageAPI::StorageAreaId area_id, Optional<Utf16String> key, Optional<Utf16String> old_value, Optional<Utf16String> new_value, String url)
-{
-    Web::StorageAPI::storage_area_did_change(area_id, key, old_value, new_value, url);
-}
-
-void ConnectionFromClient::storage_area_write_acknowledged(Web::StorageAPI::StorageAreaId area_id)
-{
-    Web::StorageAPI::storage_area_did_acknowledge_write(area_id);
-}
-
-void ConnectionFromClient::storage_area_write_refused(Web::StorageAPI::StorageAreaId area_id, Vector<Utf16String> keys, Vector<Utf16String> values)
-{
-    Web::StorageAPI::storage_area_did_refuse_write(area_id, move(keys), move(values));
-}
-
-void ConnectionFromClient::storage_area_write_failed(Web::StorageAPI::StorageAreaId area_id)
-{
-    Web::StorageAPI::storage_area_did_fail_write(area_id);
-}
-
-void ConnectionFromClient::storage_area_reset(Web::StorageAPI::StorageAreaId area_id, Vector<Utf16String> keys, Vector<Utf16String> values)
-{
-    Web::StorageAPI::storage_area_did_reset(area_id, move(keys), move(values));
 }
 
 Optional<u64> ConnectionFromClient::connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId const& environment_id)

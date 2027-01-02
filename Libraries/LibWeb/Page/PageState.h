@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <LibIPC/FfiConnection.h>
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/Page/Page.h>
@@ -74,6 +75,10 @@ DOM::Document* web_page_locked_pointer(GC::ForeignCell&, CSSPixelPoint& visual_v
 
 // Defined in Bindings/Rust/src/page/messages_from_browser.rs.
 void web_page_handle_message_from_browser(GC::ForeignCell&, IPC::FfiRawMessage);
+
+// Defined in Bindings/Rust/src/browser.rs.
+void web_handle_message_from_browser(IPC::FfiRawMessage);
+void web_set_connection_to_browser(IPC::FfiConnection);
 
 // Defined in Bindings/Rust/src/html/autoplay.rs.
 void web_html_set_autoplay_policy(HTML::AutoplayPolicy);

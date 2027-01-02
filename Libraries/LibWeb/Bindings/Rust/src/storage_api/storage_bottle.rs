@@ -11,8 +11,7 @@
 use std::rc::Rc;
 
 use ak::Utf16String;
-use libgc_api::visitor::EdgeStores;
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Trace, Visitor, Vm};
+use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Trace, Vm};
 
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::global_object::window_from_global_object;
@@ -33,26 +32,19 @@ pub(crate) enum StorageType {
 ///
 /// NB: The bottle's map lives in the browser process; what a bottle here holds is this process's mirror of it, shared
 ///     with every other bottle in the process for the same area. Each bottle object is one storage proxy map over it.
+#[derive(Trace)]
 pub(crate) struct StorageBottle {
-    environment: CppEnvironmentSettingsObject,
+    #[gc(untraced)]
     environment_id: String,
+    #[gc(untraced)]
     page_id: u64,
     // https://storage.spec.whatwg.org/#storage-bottle-quota
     // A storage bottle also has a quota, which is null or a number representing a conservative estimate of the total
     // amount of bytes it can hold. Null indicates the lack of a limit.
+    #[gc(untraced)]
     quota: Option<u64>,
+    #[gc(untraced)]
     mirror: Rc<StorageAreaMirror>,
-}
-
-// SAFETY: The settings object is the only cell a bottle holds.
-unsafe impl Trace for StorageBottle {
-    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
-        self.environment.trace(visitor);
-    }
-
-    fn edge_stores() -> EdgeStores {
-        EdgeStores::of_field(|bottle: &Self| &bottle.environment)
-    }
 }
 
 impl StorageBottle {
@@ -64,7 +56,6 @@ impl StorageBottle {
         // a session bottle's mirror is found by its page as well as its storage key.
         let session_page = (endpoint.identifier == StorageEndpointType::SessionStorage).then_some(page_id);
         Self {
-            environment: environment.clone(),
             environment_id: environment.id(),
             page_id,
             quota: endpoint.quota,
@@ -76,7 +67,6 @@ impl StorageBottle {
         Requester {
             page_id: self.page_id,
             environment_id: &self.environment_id,
-            environment: self.environment.as_ptr(),
         }
     }
 
@@ -196,8 +186,8 @@ fn obtain_a_storage_bottle_map(
     // 7. Let bottle be bucket’s bottle map[identifier].
     // NB: The bucket's bottle map holds a bottle for each registered storage endpoint whose types contain type, with
     //     that endpoint's quota.
-    let endpoint = StorageEndpoint::registered_endpoints()
-        .into_iter()
+    let endpoint = StorageEndpoint::REGISTERED
+        .iter()
         .find(|endpoint| endpoint.identifier == identifier)
         .expect("the storage endpoint is registered");
     assert!(
@@ -208,7 +198,7 @@ fn obtain_a_storage_bottle_map(
     // 8. Let proxyMap be a new storage proxy map whose backing map is bottle’s map.
     // 9. Append proxyMap to bottle’s proxy map reference set.
     // 10. Return proxyMap.
-    Some(StorageBottle::create(environment, &endpoint, &storage_key))
+    Some(StorageBottle::create(environment, endpoint, &storage_key))
 }
 
 /// https://storage.spec.whatwg.org/#obtain-a-local-storage-bottle-map

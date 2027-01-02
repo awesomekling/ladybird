@@ -155,7 +155,6 @@ set(SOURCES
     ServiceWorker/HandleFetch.cpp
     ServiceWorker/RustIntegration.cpp
     ServiceWorker/ServiceWorkerGlobalScope.cpp
-    StorageAPI/StorageAreaMirrorClient.cpp
     StorageAPI/StorageKey.cpp
     Streams/ReadableStream.cpp
     SVG/SVGDecodedImageData.cpp

@@ -2010,18 +2010,29 @@ def write_rust_receiver_trait(out: TextIO, name: str, received: List[Message], p
 
 
 def write_rust_stub(out: TextIO, endpoint: Endpoint) -> None:
-    # The receiver of the messages that Rust decodes, as the C++ stub of the endpoint is of the others.
+    # The receivers of the messages that Rust decodes, as the C++ stub of the endpoint is of the others: one for those
+    # about an object of a routed endpoint, and one for those about the connection itself.
     received = [message for message in endpoint.messages if message.is_received_in_rust()]
+    if endpoint.route is None:
+        write_rust_dispatcher(out, "Stub", "dispatch", received)
+        return
+    routed = [message for message in received if endpoint.routes(message)]
+    unrouted = [message for message in received if not endpoint.routes(message)]
+    write_rust_dispatcher(out, "Stub", "dispatch", routed)
+    write_rust_dispatcher(out, "UnroutedStub", "dispatch_unrouted", unrouted)
+
+
+def write_rust_dispatcher(out: TextIO, trait: str, function: str, received: List[Message]) -> None:
     if not received:
         return
 
     result = "::std::result::Result"
-    write_rust_receiver_trait(out, "Stub", received)
+    write_rust_receiver_trait(out, trait, received)
 
     out.write(f"""
     /// Decodes a message of this endpoint, allowing unused bytes and attachments as C++ does, hands it to the stub, and
     /// answers with the encoded response of a synchronous message.
-    pub fn dispatch<S: Stub + ?Sized>(stub: &mut S, bytes: &[u8], attachments: ::std::vec::Vec<::libipc_rust::Attachment>, _reply_to: ::libipc_rust::ReplyTo) -> {result}<::std::option::Option<::libipc_rust::wire::EncodedMessage>, ::libipc_rust::wire::DispatchError> {{
+    pub fn {function}<S: {trait} + ?Sized>(stub: &mut S, bytes: &[u8], attachments: ::std::vec::Vec<::libipc_rust::Attachment>, _reply_to: ::libipc_rust::ReplyTo) -> {result}<::std::option::Option<::libipc_rust::wire::EncodedMessage>, ::libipc_rust::wire::DispatchError> {{
         let mut decoder = ::libipc_rust::wire::Decoder::new(bytes, attachments);
         let (magic, id) = ::libipc_rust::wire::decode_message_header(&mut decoder)?;
         if magic != ENDPOINT_MAGIC {{

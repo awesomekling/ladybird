@@ -27,7 +27,6 @@
 #include <LibWeb/IndexedDB/IndexedDBClient.h>
 #include <LibWeb/Loader/FileRequest.h>
 #include <LibWeb/Page/Page.h>
-#include <LibWeb/StorageAPI/StorageAreaMirrorClient.h>
 #include <LibWebCommon/Bindings/Navigation.h>
 #include <LibWebCommon/Bindings/NavigationType.h>
 #include <LibWebCommon/CSS/PreferredColorScheme.h>
@@ -63,7 +62,6 @@ namespace WebContent {
 
 class ConnectionFromClient final
     : public IPC::ConnectionFromClient<WebContentClientEndpoint, WebContentServerEndpoint>
-    , public Web::StorageAPI::StorageAreaMirrorClient
     , public Web::IndexedDB::IndexedDBClient
     , public Web::Compositor::CompositorConnectionClient {
     C_OBJECT(ConnectionFromClient);
@@ -112,6 +110,7 @@ private:
     virtual void update_remote_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedNavigableState) override;
     virtual void update_local_root_container_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState) override;
     virtual ErrorOr<OwnPtr<IPC::MessageBuffer>> handle_raw(Web::PageId, IPC::RawMessage&) override;
+    virtual ErrorOr<OwnPtr<IPC::MessageBuffer>> handle_raw(IPC::RawMessage&) override;
 
     virtual void close_server() override;
     virtual void start_worker_thread(IPC::ChannelEnd<WebWorkerServerEndpoint> worker_end, Web::HTML::AgentType agent_type) override;
@@ -177,19 +176,6 @@ private:
     virtual void pinch_event(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> navigable_id, Web::PinchEvent, u64 after_keyboard_dispatch_id) override;
     virtual void set_page_options(Web::PageId, WebView::PageOptions) override;
     virtual void debug_request(Web::PageId page_id, ByteString, ByteString) override;
-    // Web::StorageAPI::StorageAreaMirrorClient: the mirrors' link to the browser process, which owns the storage.
-    virtual Web::StorageAPI::StorageAreaConnection connect_to_storage_area(Web::PageId, Web::StorageAPI::StorageEndpointType, Web::HTML::EnvironmentId const&) override;
-    virtual void disconnect_from_storage_area(Web::StorageAPI::StorageAreaId) override;
-    virtual void set_storage_item(Web::StorageAPI::StorageAreaId, Utf16String const& key, Utf16String const& value, String const& document_url) override;
-    virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String const& key, String const& document_url) override;
-    virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String const& document_url) override;
-
-    virtual void storage_area_changed(Web::StorageAPI::StorageAreaId area_id, Optional<Utf16String> key, Optional<Utf16String> old_value, Optional<Utf16String> new_value, String url) override;
-    virtual void storage_area_write_acknowledged(Web::StorageAPI::StorageAreaId area_id) override;
-    virtual void storage_area_write_refused(Web::StorageAPI::StorageAreaId area_id, Vector<Utf16String> keys, Vector<Utf16String> values) override;
-    virtual void storage_area_write_failed(Web::StorageAPI::StorageAreaId area_id) override;
-    virtual void storage_area_reset(Web::StorageAPI::StorageAreaId area_id, Vector<Utf16String> keys, Vector<Utf16String> values) override;
-
     virtual Optional<u64> connect_to_indexed_db(Web::PageId, Web::HTML::EnvironmentId const&) override;
     virtual void indexed_db_request(u64 client_id, ReadonlyBytes request) override;
     virtual void disconnect_from_indexed_db(u64 client_id) override;

@@ -1677,12 +1677,12 @@ static void split_items(Vector<StorageItem> const& items, Vector<Utf16String>& k
 
 void WebContentClient::storage_area_changed(Web::StorageAPI::StorageAreaId area_id, Optional<Utf16String> const& key, Optional<Utf16String> const& old_value, Optional<Utf16String> const& new_value, String const& url)
 {
-    async_storage_area_changed(area_id, key, old_value, new_value, url);
+    async_storage_area_changed(area_id.value(), key, old_value, new_value, url);
 }
 
 void WebContentClient::storage_area_write_acknowledged(Web::StorageAPI::StorageAreaId area_id)
 {
-    async_storage_area_write_acknowledged(area_id);
+    async_storage_area_write_acknowledged(area_id.value());
 }
 
 void WebContentClient::storage_area_write_refused(Web::StorageAPI::StorageAreaId area_id, Vector<StorageItem> items)
@@ -1690,12 +1690,12 @@ void WebContentClient::storage_area_write_refused(Web::StorageAPI::StorageAreaId
     Vector<Utf16String> keys;
     Vector<Utf16String> values;
     split_items(items, keys, values);
-    async_storage_area_write_refused(area_id, move(keys), move(values));
+    async_storage_area_write_refused(area_id.value(), move(keys), move(values));
 }
 
 void WebContentClient::storage_area_write_failed(Web::StorageAPI::StorageAreaId area_id)
 {
-    async_storage_area_write_failed(area_id);
+    async_storage_area_write_failed(area_id.value());
 }
 
 void WebContentClient::storage_area_reset(Web::StorageAPI::StorageAreaId area_id, Vector<StorageItem> items)
@@ -1703,7 +1703,7 @@ void WebContentClient::storage_area_reset(Web::StorageAPI::StorageAreaId area_id
     Vector<Utf16String> keys;
     Vector<Utf16String> values;
     split_items(items, keys, values);
-    async_storage_area_reset(area_id, move(keys), move(values));
+    async_storage_area_reset(area_id.value(), move(keys), move(values));
 }
 
 Messages::WebContentClient::DidRequestNewWebViewResponse WebContentClient::did_request_new_web_view(Web::PageId page_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, Web::HTML::CrossProcessId current_navigable_id, Utf16String name, bool no_opener, Optional<URL::URL> current_document_base_url)

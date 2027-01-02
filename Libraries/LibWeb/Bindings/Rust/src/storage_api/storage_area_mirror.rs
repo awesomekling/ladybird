@@ -6,7 +6,6 @@
 
 //! This process's copies of the maps of storage bottles, https://storage.spec.whatwg.org/#storage-bottle
 
-use core::ffi::c_void;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -86,8 +85,6 @@ pub(crate) struct StorageAreaConnection {
 pub(crate) struct Requester<'a> {
     pub(crate) page_id: u64,
     pub(crate) environment_id: &'a str,
-    /// The environment settings object, which only the client reads, to name the environment to the owner.
-    pub(crate) environment: *mut c_void,
 }
 
 /// The process's one link to the storage areas' owner. WebContent connects it to the browser process; a process
@@ -917,7 +914,6 @@ mod tests {
         Requester {
             page_id,
             environment_id,
-            environment: core::ptr::null_mut(),
         }
     }
 

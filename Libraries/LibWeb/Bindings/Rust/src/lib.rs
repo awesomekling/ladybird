@@ -51,6 +51,8 @@ mod strings_without_ak;
     reason = "the generated bindings use only the conversions their interfaces need"
 )]
 pub(crate) mod bindings;
+#[cfg(not(test))]
+pub(crate) mod browser;
 pub(crate) mod canvas_2d;
 #[cfg(not(test))]
 pub(crate) mod clipboard;
@@ -235,7 +237,7 @@ mod ipc_types {
 
     use core::primitive::{
         i64 as Web_UniqueNodeID, u8 as Web_CSS_PseudoElement, u8 as WebView_ConsoleLogLevel,
-        u32 as Web_Gamepad_GamepadHandle, u64 as Web_PageId,
+        u32 as Web_Gamepad_GamepadHandle, u64 as Web_PageId, u64 as Web_StorageAPI_StorageAreaId,
     };
 
     use crate::bindings::interface::NavigatorCompatibilityMode as Web_NavigatorCompatibilityMode;

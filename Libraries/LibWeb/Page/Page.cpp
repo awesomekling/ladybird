@@ -1490,6 +1490,16 @@ void Page::handle_message_from_browser(IPC::FfiRawMessage message)
     web_page_handle_message_from_browser(m_state, message);
 }
 
+void Page::handle_message_about_no_page(IPC::FfiRawMessage message)
+{
+    web_handle_message_from_browser(message);
+}
+
+void Page::set_connection_to_browser(IPC::ConnectionBase& connection)
+{
+    web_set_connection_to_browser(connection.to_ffi_with_one_reference());
+}
+
 void Page::restore_all_media_element_video_sinks()
 {
     web_page_register_video_sinks(m_state);
