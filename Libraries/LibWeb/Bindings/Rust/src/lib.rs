@@ -259,6 +259,7 @@ mod ipc_types {
     use crate::indexed_db::devtools::InspectionRequest as Web_IndexedDB_InspectionRequest;
     use crate::infra::json::JsonValue;
     use crate::internals::internals::SpellingMenuItem as Web_SpellingMenuActionForTesting;
+    use crate::media_session::active_media_session::ReportedState as Web_MediaSession_MediaSessionState;
     use crate::media_session::media_session::MediaSessionAction as Web_Bindings_MediaSessionAction;
     use crate::notifications_api::notification::NotificationDirection as Web_Bindings_NotificationDirection;
     use crate::page::console::{

@@ -53,7 +53,6 @@
 #include <LibWeb/Layout/ForcedReadScope.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
@@ -243,57 +242,6 @@ static GC::Ref<WebIDL::Promise> apply_snapshot_then_resolve(HTML::Window& window
     return promise;
 }
 
-static StringView media_session_playback_state_to_string(Bindings::MediaSessionPlaybackState state)
-{
-    switch (state) {
-    case Bindings::MediaSessionPlaybackState::None:
-        return "none"sv;
-    case Bindings::MediaSessionPlaybackState::Paused:
-        return "paused"sv;
-    case Bindings::MediaSessionPlaybackState::Playing:
-        return "playing"sv;
-    }
-    VERIFY_NOT_REACHED();
-}
-
-static JsonValue media_session_state_report(Optional<Web::MediaSession::MediaSessionState> const& state)
-{
-    if (!state.has_value())
-        return {};
-
-    JsonObject object;
-    object.set("activationCounter"sv, state->activation_counter);
-    object.set("title"sv, state->title);
-    object.set("artist"sv, state->artist);
-    object.set("album"sv, state->album);
-    object.set("playbackState"sv, media_session_playback_state_to_string(state->playback_state));
-
-    JsonValue artwork;
-    if (state->artwork) {
-        JsonObject artwork_object;
-        artwork_object.set("width"sv, state->artwork->width());
-        artwork_object.set("height"sv, state->artwork->height());
-        artwork = move(artwork_object);
-    }
-    object.set("artwork"sv, move(artwork));
-
-    JsonValue position;
-    if (state->position.has_value()) {
-        JsonObject position_object;
-        position_object.set("duration"sv, state->position->duration);
-        position_object.set("playbackRate"sv, state->position->playback_rate);
-        position_object.set("position"sv, state->position->position);
-        position = move(position_object);
-    }
-    object.set("position"sv, move(position));
-
-    JsonArray actions;
-    for (auto action : state->supported_actions)
-        actions.must_append(Utf16String::adopt_raw(MediaSession::web_rust_media_session_action_to_string(action)).to_utf8());
-    object.set("supportedActions"sv, move(actions));
-    return object;
-}
-
 static StringView context_menu_kind_to_string(Page::ContextMenuRequest::Kind kind)
 {
     switch (kind) {
@@ -393,16 +341,6 @@ void web_internals_image_animation_state(HTML::Window& window, DOM::RustFFI::Ani
     object.set("loopCount"sv, facts.loop_count);
     object.set("clientCount"sv, facts.client_count);
     WebDriver::lend_json_nodes(object, context, steps);
-}
-
-void web_internals_media_session_state(MediaSession::StateABI const* state, void* context, WebDriver::JSONNodeSteps steps)
-{
-    WebDriver::lend_json_nodes(media_session_state_report(MediaSession::state_from_abi(state)), context, steps);
-}
-
-void web_internals_now_playing_state_for_testing(HTML::Window& window, void* context, WebDriver::JSONNodeSteps steps)
-{
-    WebDriver::lend_json_nodes(media_session_state_report(window.page().client().page_did_request_now_playing_state_for_testing()), context, steps);
 }
 
 void web_internals_pinch(HTML::Window& window, double x, double y, double scale_delta, WebIDL::UnsignedShort modifiers)

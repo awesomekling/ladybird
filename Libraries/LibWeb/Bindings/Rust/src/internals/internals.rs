@@ -118,7 +118,7 @@ use crate::media_capture::audio_devices::{
 use crate::media_capture::camera_server::camera_stream_count_for_testing;
 use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrackKind};
 use crate::media_capture::track_audio::AudioFrames;
-use crate::media_session::active_media_session::{self, FfiMediaSessionState};
+use crate::media_session::active_media_session::{self, ReportedState};
 use crate::media_session::media_session::{MediaSessionAction, MediaSessionActionDetails};
 use crate::notifications_api::notification::Notification;
 use crate::page::accessibility;
@@ -293,12 +293,6 @@ unsafe extern "C" {
     );
 
     fn web_internals_take_context_menu_request(window: *mut c_void, context: *mut c_void, steps: JsonNodeSteps);
-    fn web_internals_media_session_state(
-        state: Option<&FfiMediaSessionState>,
-        context: *mut c_void,
-        steps: JsonNodeSteps,
-    );
-    fn web_internals_now_playing_state_for_testing(window: *mut c_void, context: *mut c_void, steps: JsonNodeSteps);
 
     fn web_internals_image_animation_state(
         window: *mut c_void,
@@ -437,23 +431,21 @@ fn can_deliver_audio_frames(track: AnyMediaStreamTrack, sample_rate: u32, sample
         && sample_count / channels <= sample_rate as usize
 }
 
-/// The report that the given C++ function lends, as a script reads it, whose objects have the prototype, with the
+/// The report that the given C++ function lends, as a script reads it: made of objects without a prototype, with the
 /// result of the function. The unique ID of a node at one of the node keys of the report stands for the node, which C++
 /// keeps alive while it lends the report.
 pub(crate) fn report_value<R>(
     cx: &BrandedCallContext<'_>,
-    prototype: Option<Gc<Object>>,
     node_keys: &[&str],
     lend: impl FnOnce(*mut c_void, JsonNodeSteps) -> R,
 ) -> (Value, R) {
-    let (report, result) = lent_report(cx, prototype, node_keys, lend);
+    let (report, result) = lent_report(cx, node_keys, lend);
     (report.expect("C++ lends the report"), result)
 }
 
 /// As report_value(), but for a C++ function that may lend no report.
 fn lent_report<R>(
     cx: &BrandedCallContext<'_>,
-    prototype: Option<Gc<Object>>,
     node_keys: &[&str],
     lend: impl FnOnce(*mut c_void, JsonNodeSteps) -> R,
 ) -> (Option<Value>, R) {
@@ -461,7 +453,7 @@ fn lent_report<R>(
     let realm = cx.realm();
     let mut report = None;
     let mut steps = |nodes: &[JsonNode<'_>]| {
-        let value = json_to_js_value(vm, realm, &Json::of_nodes(&mut nodes.iter()), prototype);
+        let value = json_to_js_value(vm, realm, &Json::of_nodes(&mut nodes.iter()), None);
         if !node_keys.is_empty() && value.is_object() {
             replace_node_ids(cx, value.as_object(), node_keys);
         }
@@ -580,9 +572,10 @@ fn wheel_route_report<'w>(
 }
 
 /// The state of a media session as a script reads it, made of ordinary objects, or null.
-fn media_session_state(cx: &BrandedCallContext<'_>, lend: impl FnOnce(*mut c_void, JsonNodeSteps)) -> Value {
+fn media_session_state<'w>(cx: &mut BrandedCallContext<'w>, state: Option<&ReportedState>) -> world::Value<'w> {
     let prototype = cx.realm().intrinsics().object_prototype(cx.vm());
-    report_value(cx, Some(prototype), &[], lend).0
+    let state = state.map_or(Json::Null, ReportedState::to_json);
+    json_to_js_value(cx.vm(), cx.realm(), &state, Some(prototype)).to_world_value(cx)
 }
 
 /// The objects that the DevTools methods keep.
@@ -1067,7 +1060,7 @@ impl Internals {
         let window = self.window.as_ptr();
         let scroller = scroller.map_or(core::ptr::null_mut(), |scroller| scroller.cell().as_ptr());
         // SAFETY: The window and the scroller are live, and the steps outlive the call.
-        let (report, ()) = lent_report(cx, None, &[], |context, steps| unsafe {
+        let (report, ()) = lent_report(cx, &[], |context, steps| unsafe {
             web_internals_compositor_scroll_state(window, scroller, context, steps);
         });
         let report = match report {
@@ -1172,7 +1165,7 @@ impl Internals {
     ) -> WebIdlResult<Option<world::Value<'w>>> {
         let window = self.window.as_ptr();
         // SAFETY: The window is live, and the steps outlive the call.
-        let (report, ()) = report_value(cx, None, &["target"], |context, steps| unsafe {
+        let (report, ()) = report_value(cx, &["target"], |context, steps| unsafe {
             web_internals_take_context_menu_request(window, context, steps);
         });
         Ok(report.is_object().then(|| report.to_world_value(cx)))
@@ -1183,25 +1176,16 @@ impl Internals {
         cx: &mut BrandedCallContext<'w>,
     ) -> WebIdlResult<world::Value<'w>> {
         let page = PageState::of_document(&self.window.associated_document());
-        // SAFETY: The state and the steps outlive the call.
-        let report = active_media_session::with_state(page, cx.vm(), |state| {
-            media_session_state(cx, |context, steps| unsafe {
-                web_internals_media_session_state(state, context, steps);
-            })
-        });
-        Ok(report.to_world_value(cx))
+        let state = active_media_session::active_state(page, cx.vm());
+        Ok(media_session_state(cx, state.as_ref()))
     }
 
     pub(crate) fn now_playing_state_for_testing<'w>(
         &self,
         cx: &mut BrandedCallContext<'w>,
     ) -> WebIdlResult<world::Value<'w>> {
-        let window = self.window.as_ptr();
-        // SAFETY: The window is live, and the steps outlive the call.
-        Ok(media_session_state(cx, |context, steps| unsafe {
-            web_internals_now_playing_state_for_testing(window, context, steps);
-        })
-        .to_world_value(cx))
+        let response = ask_test_client(cx, |page_id| DidRequestNowPlayingStateForTesting { page_id })?;
+        Ok(media_session_state(cx, response.state.as_ref()))
     }
 
     pub(crate) fn hit_test<'w>(
@@ -1265,7 +1249,7 @@ impl Internals {
 
         let window = self.window.as_ptr();
         // SAFETY: The window is live, and the facts and the steps outlive the call.
-        let (report, ()) = lent_report(cx, None, &[], |context, steps| unsafe {
+        let (report, ()) = lent_report(cx, &[], |context, steps| unsafe {
             web_internals_image_animation_state(window, &facts, context, steps);
         });
         Ok(report.expect("C++ lends the report").to_world_value(cx))

@@ -135,7 +135,6 @@ set(SOURCES
     Loader/ResourceLoader.cpp
     MediaClient/Client.cpp
     MediaCapture/MediaDevices.cpp
-    MediaSession/MediaSession.cpp
     MixedContent/SettingsObject.cpp
     Page/EventHandler.cpp
     Page/Page.cpp

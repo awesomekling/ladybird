@@ -1480,13 +1480,6 @@ void PageClient::page_did_request_traversable_close(bool prompt_to_unload)
     client().async_request_traversable_close(m_id, prompt_to_unload);
 }
 
-Optional<Web::MediaSession::MediaSessionState> PageClient::page_did_request_now_playing_state_for_testing()
-{
-    if (auto* test_connection = client().test_connection())
-        return test_connection->did_request_now_playing_state_for_testing(m_id);
-    return {};
-}
-
 void PageClient::page_did_spoof_document_origin_for_testing(Web::HTML::EnvironmentSettingsObject const& environment, URL::Origin const& origin)
 {
     if (auto* test_connection = client().test_connection())
@@ -1715,11 +1708,6 @@ void PageClient::page_did_change_input_method_context()
 Audio::PlaybackGroupId PageClient::audio_playback_group()
 {
     return Audio::PlaybackGroupId { m_id.value() };
-}
-
-void PageClient::page_did_change_media_session_state(Optional<Web::MediaSession::MediaSessionState> const& state)
-{
-    client().async_did_change_media_session_state(m_id, state);
 }
 
 void PageClient::page_did_change_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)

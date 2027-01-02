@@ -14,8 +14,10 @@ use std::collections::HashMap;
 
 use ak::Utf16String;
 use ak::time::MonotonicTime;
+use libcompositing_rust::ipc_types::Gfx_ShareableBitmap;
 use libfetch_rust::infrastructure::http::request::{CredentialsMode, Destination, Mode};
 use libgfx_rust::image_frame::ImageFrameHandle;
+use libipc_rust::wire::{Decode, Encode, Utf8String};
 use libjs_rust::api::{CellRoot, GcRefCell, GcWeak, MarkedVec, Trace, Vm};
 use liburl_rust::Url;
 use libweb_rust::dom::bindings::{self as dom_bindings, MediaFlag, MediaNumber, MediaSteps};
@@ -43,16 +45,13 @@ use crate::html::fetch_client::FetchClient;
 use crate::html::html_media_element::play_with_promise;
 use crate::html::navigator::Navigator;
 use crate::html::window::{NotifyPageClient, Window};
-use crate::page::platform_image::{decode_first_frame, scale_down_to_fit};
+use crate::ipc_types::web_content_client::messages::DidChangeMediaSessionState;
+use crate::page::platform_image::{decode_first_frame, scale_down_to_fit, shareable_copy};
 use crate::page::state::{PageState, PageStateRef};
+use crate::webdriver::json::{Json, JsonObject};
 
 /// The longest side of the artwork that the platform is given, artwork_maximum_side in MediaSessionState.h.
 const ARTWORK_MAXIMUM_SIDE: i32 = 512;
-
-unsafe extern "C" {
-    /// Reports the state of the active media session of the page, or null if it has none.
-    fn web_page_did_change_media_session_state(page: *mut c_void, state: Option<&FfiMediaSessionState>);
-}
 
 /// A media element that the media session actions control. The IDs are the unique IDs of the nodes.
 struct ControlledElement {
@@ -129,45 +128,85 @@ struct MediaSessionState {
     supported_actions: u32,
 }
 
-/// NB: Laid out as MediaSession::StateAbi. The strings are the raw words of UTF-16 strings, and the artwork is a
-///     Gfx::DecodedImageFrame or null, all lent. The supported actions are a mask of the bits that they are the indices
-///     of.
-#[repr(C)]
-pub struct FfiMediaSessionState {
+/// The state as the Browser is told of it, MediaSession::MediaSessionState in LibWebCommon.
+#[derive(Encode, Decode)]
+pub(crate) struct ReportedState {
     activation_counter: u64,
-    title: usize,
-    artist: usize,
-    album: usize,
-    artwork: *const c_void,
-    supported_actions: u32,
+    title: Utf8String,
+    artist: Utf8String,
+    album: Utf8String,
     playback_state: MediaSessionPlaybackState,
-    has_position: bool,
-    duration: f64,
-    playback_rate: f64,
-    position: f64,
-    last_position_updated_time_ns: i64,
+    position: Option<PositionState>,
+    supported_actions: Vec<MediaSessionAction>,
+    artwork: Option<Gfx_ShareableBitmap>,
+}
+
+impl ReportedState {
+    /// The state as the tests read it.
+    pub(crate) fn to_json(&self) -> Json {
+        let text = |text: &Utf8String| Json::String(text.as_bytes().to_vec());
+        let object = |members: Vec<(&str, Json)>| {
+            let members = members.into_iter();
+            Json::Object(JsonObject(
+                members.map(|(key, value)| (key.as_bytes().to_vec(), value)).collect(),
+            ))
+        };
+        let artwork = self.artwork.as_ref().and_then(Option::as_ref);
+        object(vec![
+            (
+                "activationCounter",
+                Json::Integer(self.activation_counter.cast_signed()),
+            ),
+            ("title", text(&self.title)),
+            ("artist", text(&self.artist)),
+            ("album", text(&self.album)),
+            ("playbackState", Json::string(self.playback_state.as_str())),
+            (
+                "artwork",
+                artwork.map_or(Json::Null, |artwork| {
+                    object(vec![
+                        ("width", Json::Integer(artwork.size.width.into())),
+                        ("height", Json::Integer(artwork.size.height.into())),
+                    ])
+                }),
+            ),
+            (
+                "position",
+                self.position.map_or(Json::Null, |position| {
+                    object(vec![
+                        ("duration", Json::Number(position.duration)),
+                        ("playbackRate", Json::Number(position.playback_rate)),
+                        ("position", Json::Number(position.position)),
+                    ])
+                }),
+            ),
+            (
+                "supportedActions",
+                Json::Array(
+                    self.supported_actions
+                        .iter()
+                        .map(|action| Json::string(action.as_str()))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
 }
 
 impl MediaSessionState {
-    fn to_ffi(&self) -> FfiMediaSessionState {
-        FfiMediaSessionState {
+    fn to_report(&self) -> ReportedState {
+        ReportedState {
             activation_counter: self.activation_counter,
-            title: self.title.raw_identity(),
-            artist: self.artist.raw_identity(),
-            album: self.album.raw_identity(),
-            artwork: self
-                .artwork
-                .as_ref()
-                .map_or(core::ptr::null(), ImageFrameHandle::as_raw),
-            supported_actions: self.supported_actions,
+            title: (&self.title).into(),
+            artist: (&self.artist).into(),
+            album: (&self.album).into(),
             playback_state: self.playback_state,
-            has_position: self.position.is_some(),
-            duration: self.position.map_or(0.0, |position| position.duration),
-            playback_rate: self.position.map_or(0.0, |position| position.playback_rate),
-            position: self.position.map_or(0.0, |position| position.position),
-            last_position_updated_time_ns: self
-                .position
-                .map_or(0, |position| position.last_position_updated_time.nanoseconds()),
+            position: self.position,
+            supported_actions: MediaSessionAction::ALL
+                .into_iter()
+                .filter(|action| self.supported_actions & action.bit() != 0)
+                .collect(),
+            artwork: self.artwork.as_ref().map(shareable_copy),
         }
     }
 
@@ -870,10 +909,9 @@ fn compute_state(page: PageStateRef, vm: &Vm) -> Option<MediaSessionState> {
     })
 }
 
-/// Lends the state of the active media session of the page, if it has one, to the steps.
-pub(crate) fn with_state<R>(page: PageStateRef, vm: &Vm, steps: impl FnOnce(Option<&FfiMediaSessionState>) -> R) -> R {
-    let state = compute_state(page, vm);
-    steps(state.as_ref().map(MediaSessionState::to_ffi).as_ref())
+/// The state of the active media session of the page, if it has one.
+pub(crate) fn active_state(page: PageStateRef, vm: &Vm) -> Option<ReportedState> {
+    compute_state(page, vm).as_ref().map(MediaSessionState::to_report)
 }
 
 fn report_state(page: PageStateRef, vm: &Vm) {
@@ -886,9 +924,10 @@ fn report_state(page: PageStateRef, vm: &Vm) {
         _ => false,
     };
     if !is_reported {
-        let ffi_state = state.as_ref().map(MediaSessionState::to_ffi);
-        // SAFETY: The page is live, and the state is lent for the call.
-        unsafe { web_page_did_change_media_session_state(page.page(), ffi_state.as_ref()) };
+        page.client.post_to_browser(DidChangeMediaSessionState {
+            page_id: page.client.id(),
+            state: state.as_ref().map(MediaSessionState::to_report),
+        });
         active_session.last_reported_state.replace(state);
     }
 

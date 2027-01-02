@@ -8,7 +8,6 @@
 
 use core::cell::Cell;
 
-use ak::Utf16String;
 use ak::time::MonotonicTime;
 use libipc_rust::wire::{Decode, Encode};
 use libjs_rust::api::{GcRefCell, Must, PrimitiveString, PropertyKey, Trace, Value, Vm};
@@ -27,11 +26,22 @@ use crate::page::state::PageState;
 
 // https://w3c.github.io/mediasession/#enumdef-mediasessionplaybackstate
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub(crate) enum MediaSessionPlaybackState {
     None,
     Paused,
     Playing,
+}
+
+impl MediaSessionPlaybackState {
+    /// The string of the enumeration value.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Paused => "paused",
+            Self::Playing => "playing",
+        }
+    }
 }
 
 // https://w3c.github.io/mediasession/#enumdef-mediasessionaction
@@ -58,13 +68,33 @@ pub(crate) enum MediaSessionAction {
 }
 
 impl MediaSessionAction {
+    pub(super) const ALL: [Self; 17] = [
+        Self::Play,
+        Self::Pause,
+        Self::Seekbackward,
+        Self::Seekforward,
+        Self::Previoustrack,
+        Self::Nexttrack,
+        Self::Skipad,
+        Self::Stop,
+        Self::Seekto,
+        Self::Togglemicrophone,
+        Self::Togglecamera,
+        Self::Togglescreenshare,
+        Self::Hangup,
+        Self::Previousslide,
+        Self::Nextslide,
+        Self::Enterpictureinpicture,
+        Self::Voiceactivity,
+    ];
+
     /// The bit of the action in a mask of actions.
     pub(super) fn bit(self) -> u32 {
         1 << self as u32
     }
 
     /// The string of the enumeration value.
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Play => "play",
             Self::Pause => "pause",
@@ -95,7 +125,7 @@ pub(crate) struct MediaPositionState {
 }
 
 // https://w3c.github.io/mediasession/#position-state
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Encode, Decode)]
 pub(super) struct PositionState {
     pub(super) duration: f64,
     pub(super) playback_rate: f64,
@@ -305,12 +335,6 @@ impl MediaSession {
         self.state_changed();
         Ok(())
     }
-}
-
-/// The string of the action, which the caller owns.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_media_session_action_to_string(action: MediaSessionAction) -> usize {
-    Utf16String::from_utf8(action.as_str()).into_raw()
 }
 
 /// The members of a MediaSessionActionDetails that handling a media session action gives.
