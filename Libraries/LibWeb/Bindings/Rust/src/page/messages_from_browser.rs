@@ -20,7 +20,7 @@ use super::editing_commands::{self, web_page_update_input_method_state};
 use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
-use super::{fullscreen, geolocation, media_context_menu, text_services, translation};
+use super::{dictionary_lookup, fullscreen, geolocation, media_context_menu, text_services, translation};
 use crate::bindings::world::on_main_thread;
 use crate::clipboard::clipboard_actions::ContentToPaste;
 use crate::cookie_store::cookie_store::CookieStore;
@@ -192,6 +192,16 @@ impl web_content_server::Stub for PageStateRef {
     fn get_selected_text(&mut self, _: GetSelectedText, reply: Reply<GetSelectedTextResponse>) -> Handled {
         let selection = ByteString(Utf8String::from(&editing_commands::selected_text(*self)).into_bytes());
         reply.send(GetSelectedTextResponse { selection });
+        Ok(())
+    }
+
+    fn get_dictionary_lookup(
+        &mut self,
+        message: GetDictionaryLookup,
+        reply: Reply<GetDictionaryLookupResponse>,
+    ) -> Handled {
+        let lookup = dictionary_lookup::look_up(*self, message.position);
+        reply.send(GetDictionaryLookupResponse { lookup });
         Ok(())
     }
 

@@ -234,7 +234,6 @@ DOM::RustFFI::EventResult web_page_pointers_handle_drag_and_drop(GC::ForeignCell
 void web_page_pointers_record_mouse_position(GC::ForeignCell&, MouseInput const&, bool handles_outdated_input);
 void web_page_pointers_mouse_state(GC::ForeignCell const&, MouseState&);
 i64 web_page_pointers_element_id_at(GC::ForeignCell&, CSSPixelPoint visual_viewport_position);
-DOM::Range* web_page_pointers_dictionary_lookup_range_at(GC::ForeignCell&, CSSPixelPoint visual_viewport_position);
 bool web_page_find_context_menu_target(ContextMenu const&, ContextMenuTarget&);
 void web_page_pointers_select_text_for_context_menu(GC::ForeignCell&, ContextMenu const&, DOM::Node const* link, ContextMenuText&);
 void web_page_pointers_open_keyboard_context_menu(GC::ForeignCell&, u32 modifiers, PointerInputOutcome&);

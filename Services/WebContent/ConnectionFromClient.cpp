@@ -96,7 +96,6 @@
 #include <LibWebCommon/WebDriver/Error.h>
 #include <LibWebCommon/WebExtensions/MatchPatternSet.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
-#include <LibWebCommon/WebView/DictionaryLookup.h>
 #include <WebContent/ConnectionFromClient.h>
 #include <WebContent/DevToolsDebugger.h>
 #include <WebContent/PageClient.h>
@@ -2554,12 +2553,6 @@ void ConnectionFromClient::generate_text_fragment_url(Web::PageId page_id, u64 g
     if (auto page = this->page(page_id); page.has_value())
         generated_url = page->generate_text_fragment_url(generation_id);
     reply(generated_url);
-}
-
-void ConnectionFromClient::get_dictionary_lookup(Web::PageId page_id, Optional<Web::DevicePixelPoint> position, IPC::Reply<Optional<WebView::DictionaryLookup>> reply)
-{
-    auto page = this->page(page_id);
-    reply(page.has_value() ? page->page().dictionary_lookup(position) : Optional<WebView::DictionaryLookup> {});
 }
 
 void ConnectionFromClient::set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites)

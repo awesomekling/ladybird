@@ -494,11 +494,6 @@ UniqueNodeID EventHandler::element_id_at_mouse_position(CSSPixelPoint position)
     return web_page_pointers_element_id_at(pointers(), position);
 }
 
-GC::Ptr<DOM::Range> EventHandler::dictionary_lookup_range_at(CSSPixelPoint visual_viewport_position)
-{
-    return web_page_pointers_dictionary_lookup_range_at(pointers(), visual_viewport_position);
-}
-
 void EventHandler::run_activation_behavior(DOM::Node const& node, unsigned button, unsigned modifiers)
 {
     if (auto const* link = node.enclosing_link_element()) {

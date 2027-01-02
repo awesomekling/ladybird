@@ -280,7 +280,7 @@ endpoint WebContentServer routed by Web::PageId page_id
 
     [RustReceiver] get_selected_text(Web::PageId page_id) => async (ByteString selection)
     generate_text_fragment_url(Web::PageId page_id, u64 generation_id) => async (Optional<URL::URL> url)
-    get_dictionary_lookup(Web::PageId page_id, Optional<Web::DevicePixelPoint> position) => async (Optional<WebView::DictionaryLookup> lookup)
+    [RustReceiver] get_dictionary_lookup(Web::PageId page_id, Optional<Web::DevicePixelPoint> position) => async (Optional<WebView::DictionaryLookup> lookup)
     [RustReceiver] copy_selection(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> only_document) =|
     [RustReceiver] cut_selection(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> only_document) =|
     [RustReceiver] select_all(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> only_document) =|

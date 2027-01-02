@@ -76,7 +76,6 @@ public:
     GC::Ptr<GC::ForeignCell> pointers_if_created() const { return m_pointers; }
     bool should_ignore_device_input_event() const;
 
-    GC::Ptr<DOM::Range> dictionary_lookup_range_at(CSSPixelPoint visual_viewport_position);
     void update_hover_at_last_known_mouse_position();
     void update_hover_from_embedder(Optional<CSSPixelPoint> position, CSSPixelPoint screen_position, unsigned buttons, unsigned modifiers);
     void did_change_browser_zoom(double previous_device_pixels_per_css_pixel);

@@ -1273,15 +1273,6 @@ u64 web_internals_task_queue_length()
     return HTML::main_thread_event_loop().task_queue().size_slow();
 }
 
-FlatPtr web_internals_dictionary_lookup_at(HTML::Window& window, double x, double y)
-{
-    auto& page = window.page();
-    auto lookup = page.dictionary_lookup(page.css_to_device_point({ x, y }));
-    if (!lookup.has_value())
-        return 0;
-    return Utf16String::from_utf8(lookup->text).into_raw();
-}
-
 void web_internals_gc()
 {
     GC::Heap::the().collect_garbage();
