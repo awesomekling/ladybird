@@ -22,6 +22,7 @@ use libunicode_rust::character_types::{
 use crate::bindings::conversions::{ToJs, buffer_source_type_of};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::event_target::CppEventTarget;
+use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{
     Interface, Ref, implementation_if, implementation_of, with_temporary_execution_context_and_callbacks,
 };
@@ -431,6 +432,15 @@ pub(crate) fn upgrade_a_database(
                 on_complete,
             ),
             |vm, &(realm, request, connection, transaction, old_version, version, on_complete), ()| {
+                // AD-HOC: A document that left its navigable runs no upgradeneeded handler, but has yet to unload, which is
+                //         what aborts its transactions. Abort now rather than commit an empty upgrade before that.
+                let document_is_inactive = window_from_global_object(realm.global_object())
+                    .is_some_and(|window| !window.associated_document().is_fully_active());
+                if document_is_inactive {
+                    let error = AnyDOMException::create("AbortError", "The document is not active");
+                    abort_a_transaction(vm, transaction, Some(error));
+                }
+
                 // Bind the request and transaction even after an abort: The queued abort task expects that binding.
                 if transaction.is_finished() {
                     request.set_transaction(Some(transaction));
