@@ -45,8 +45,6 @@ use crate::dom::element_visibility::{
 use crate::dom::event_listeners::has_event_listener_of_type_in;
 use crate::dom::event_target::EventTargetRef;
 use crate::dom::highlight_states::next_in_pre_order;
-use crate::dom::hooks;
-use crate::dom::hooks::FocusAction;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::DOCUMENT_HIGHLIGHT_SELECTION_STYLE_NEEDS_UPDATE;
@@ -100,6 +98,7 @@ use crate::html::radio_button_group::push_radio_button_group_members_in_any_orde
 use crate::html::script::script_blocking_style_sheet_set_is_empty;
 use crate::html::scroll_into_view::{ScrollIntoViewAlignment, ScrollIntoViewMode, scroll_element_into_view};
 use crate::html::summary;
+use crate::page::{Notice, tell_user_interface};
 use crate::painting::ffi::{layout_row_paintable_wheel_scrollable_axes, render_state_has_paintable_row};
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
@@ -2722,7 +2721,7 @@ pub(crate) fn run_focusing_steps(
         //    to the content navigable's active document.
         // NB: The active document of a navigable another process hosts is there, and that process runs these steps for
         //     it. The container stands for it in the rest of these steps, as the focused area of its node document.
-        let mut remote_container = None;
+        let mut remote_navigable_id = None;
         if let Some(container) = explicitly_focused_container
             && let Some(content_navigable) = content_navigable(container)
         {
@@ -2733,7 +2732,7 @@ pub(crate) fn run_focusing_steps(
                 new_focus_target = active_document;
                 pins.push(new_focus_target);
             } else {
-                remote_container = Some(container);
+                remote_navigable_id = Some(content_navigable.id());
             }
         }
 
@@ -2781,13 +2780,12 @@ pub(crate) fn run_focusing_steps(
             }
             return;
         }
-        if let Some(container) = remote_container {
-            hooks::focus_action(
-                main_thread,
-                container,
-                FocusAction::RequestFocusingStepsForRemoteNavigable,
-                focus_trigger as u8,
-            );
+        if let Some(navigable_id) = remote_navigable_id {
+            let notice = Notice::RequestsFocusingSteps {
+                navigable_id,
+                focus_trigger,
+            };
+            tell_user_interface(main_thread, document, notice);
         }
         let Some(root) = focus_root(document) else {
             return;
@@ -3183,12 +3181,11 @@ fn navigate_focus_sequentially_from(
                 return false;
             };
             let Some(container) = navigable.container() else {
-                hooks::focus_action(
-                    main_thread,
-                    starting_point_document,
-                    FocusAction::RequestSequentialFocusNavigationInRemoteParent,
-                    (direction == SequentialFocusDirection::Forward) as u8,
-                );
+                let notice = Notice::RequestsSequentialFocusNavigationOutOf {
+                    navigable_id: navigable.id(),
+                    forward: direction == SequentialFocusDirection::Forward,
+                };
+                tell_user_interface(main_thread, starting_point_document, notice);
                 return true;
             };
             pins.push(container);
@@ -3217,13 +3214,14 @@ fn focus_sequential_navigation_candidate(
         return;
     }
     if candidate.class_id().is_a(NodeClassId::NavigableContainer) {
-        if content_navigable(candidate).is_some_and(|navigable| navigable.as_local().is_none()) {
-            hooks::focus_action(
-                main_thread,
-                candidate,
-                FocusAction::RequestSequentialFocusNavigationInRemoteNavigable,
-                (direction == SequentialFocusDirection::Forward) as u8,
-            );
+        if let Some(navigable) = content_navigable(candidate)
+            && navigable.as_local().is_none()
+        {
+            let notice = Notice::RequestsSequentialFocusNavigationInto {
+                navigable_id: navigable.id(),
+                forward: direction == SequentialFocusDirection::Forward,
+            };
+            tell_user_interface(main_thread, candidate.document(), notice);
         }
         return;
     }

@@ -266,21 +266,6 @@ void PageClient::request_close_of_remote_traversable(Web::HTML::RemoteNavigable&
     client().async_did_request_close_of_traversable(m_id, navigable.id(), source.id(), move(source_snapshot_params));
 }
 
-void PageClient::request_focusing_steps_for_remote_navigable(Web::HTML::RemoteNavigable& navigable, Web::HTML::FocusTrigger focus_trigger)
-{
-    client().async_did_request_focusing_steps_for_navigable(m_id, navigable.id(), focus_trigger);
-}
-
-void PageClient::request_sequential_focus_navigation_in_remote_navigable(Web::HTML::RemoteNavigable& navigable, bool forward)
-{
-    client().async_did_request_sequential_focus_navigation_into_navigable(m_id, navigable.id(), forward);
-}
-
-void PageClient::request_sequential_focus_navigation_in_remote_parent(Web::HTML::LocalNavigable& navigable, bool forward)
-{
-    client().async_did_request_sequential_focus_navigation_out_of_navigable(m_id, navigable.id(), forward);
-}
-
 void PageClient::request_window_focus_of_remote_navigable(Web::HTML::RemoteNavigable& navigable)
 {
     client().async_did_request_window_focus_of_navigable(m_id, navigable.id());

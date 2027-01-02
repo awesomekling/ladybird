@@ -20,7 +20,9 @@ use crate::ipc_types::web_content_client::messages::{
     DidChangePictureInPicturePlayerControlsVisibility, DidChangeScreenWakeLockState, DidChangeThemeColor,
     DidChangeTitle, DidCompletelyFinishLoading, DidDispatchDomContentLoaded,
     DidDispatchDomContentLoadedForServiceWorkerJobs, DidEnterTooltipArea, DidFocusWebAuthenticationField,
-    DidLeaveTooltipArea, DidSetTextFragmentIndicationVisibility, DidUpdateEditingHistoryState,
+    DidLeaveTooltipArea, DidRequestFocusingStepsForNavigable, DidRequestSequentialFocusNavigationIntoNavigable,
+    DidRequestSequentialFocusNavigationOutOfNavigable, DidSetTextFragmentIndicationVisibility,
+    DidUpdateEditingHistoryState,
 };
 
 /// WebView::MAX_PAGE_TITLE_LENGTH, the most code units of a title that the Browser takes.
@@ -106,6 +108,28 @@ pub(super) fn tell_user_interface(document: &NodeCell, notice: Notice) {
         }
         Notice::PictureInPicturePlayerControlsVisibility(shown) => {
             client.post_to_browser(DidChangePictureInPicturePlayerControlsVisibility { page_id, shown });
+        }
+        Notice::RequestsFocusingSteps {
+            navigable_id,
+            focus_trigger,
+        } => client.post_to_browser(DidRequestFocusingStepsForNavigable {
+            page_id,
+            navigable_id,
+            focus_trigger,
+        }),
+        Notice::RequestsSequentialFocusNavigationInto { navigable_id, forward } => {
+            client.post_to_browser(DidRequestSequentialFocusNavigationIntoNavigable {
+                page_id,
+                navigable_id,
+                forward,
+            });
+        }
+        Notice::RequestsSequentialFocusNavigationOutOf { navigable_id, forward } => {
+            client.post_to_browser(DidRequestSequentialFocusNavigationOutOfNavigable {
+                page_id,
+                navigable_id,
+                forward,
+            });
         }
         Notice::HoldsScreenWakeLock(holds) => {
             let old_count = page.screen_wake_lock_count.get();
