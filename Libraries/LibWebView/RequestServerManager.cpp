@@ -606,6 +606,11 @@ void RequestServerManager::update_default_proxy()
     Application::the().update_webrtc_network_access();
 }
 
+bool RequestServerManager::has_tab_with_proxy() const
+{
+    return any_of(m_instances, [](auto const& instance) { return instance->proxy().has_value() && !instance->proxy()->is_direct(); });
+}
+
 void RequestServerManager::proxy_connection_changed(Badge<TabProxy>, TabProxy const& proxy)
 {
     for (auto& instance : Vector { m_instances }) {

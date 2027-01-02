@@ -184,6 +184,8 @@ public:
     HTTP::ProxyConfiguration default_proxy_configuration() const;
     // Null if the user chose none.
     TabProxy* default_proxy() const { return m_default_proxy.ptr(); }
+    // Whether any tab goes through a proxy of its own.
+    bool has_tab_with_proxy() const;
     void update_default_proxy();
     void proxy_connection_changed(Badge<TabProxy>, TabProxy const&);
 

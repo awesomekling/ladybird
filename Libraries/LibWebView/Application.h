@@ -983,6 +983,8 @@ private:
     bool m_loads_extensions_at_start { false };
     bool m_network_prediction_enabled { true };
     bool m_webrtc_may_use_network { true };
+    // The same for a tab that is set to use no proxy.
+    bool m_webrtc_may_use_network_without_proxy { true };
     void update_proxy_configuration_set_by_extension();
     Optional<HTTP::ProxyConfiguration> m_proxy_configuration_set_by_extension;
     bool m_proxy_configuration_may_have_changed { false };

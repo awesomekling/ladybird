@@ -976,6 +976,7 @@ void Application::initialize_extensions(ProfileOwnership ownership)
     auto uuids_path = LexicalPath::join(profile().paths().data, "Extensions"sv, "ExtensionUUIDs.json"sv).string();
     m_extension_registry = make<ExtensionRegistry>(move(uuids_path), ui_locale);
     m_webrtc_may_use_network = webrtc_may_use_network({});
+    m_webrtc_may_use_network_without_proxy = webrtc_may_use_network(HTTP::Proxy::direct());
     m_extension_registry->reserve_browser_shortcuts(browser_shortcuts());
     m_extension_registry->set_allow_unsigned(settings().config_variable_as_bool(ConfigVariableID::AllowUnsignedExtensions));
 
@@ -5054,10 +5055,13 @@ void Application::update_webrtc_network_access()
     if (!m_extension_registry)
         return;
     // NB: A WebRTCClient keeps the network access that it was launched with, so the next one gets what holds now.
-    if (auto may_use_network = webrtc_may_use_network({}); may_use_network != m_webrtc_may_use_network) {
-        m_webrtc_may_use_network = may_use_network;
-        terminate_webrtc_client_processes();
-    }
+    auto may_use_network = webrtc_may_use_network({});
+    auto may_use_network_without_proxy = webrtc_may_use_network(HTTP::Proxy::direct());
+    if (may_use_network == m_webrtc_may_use_network && may_use_network_without_proxy == m_webrtc_may_use_network_without_proxy)
+        return;
+    m_webrtc_may_use_network = may_use_network;
+    m_webrtc_may_use_network_without_proxy = may_use_network_without_proxy;
+    terminate_webrtc_client_processes();
 }
 
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/types/BrowserSetting/onChange
