@@ -317,9 +317,10 @@ impl Verifier<'_, '_> {
         {
             return Content::UnwrittenSlot(slot);
         }
-        match self.graph.constant_value(value) {
-            Some(bits) => Content::Constant(bits, super::constant_repr(self.graph, value)),
-            None => Content::Value(value),
+        let node = self.graph.node(self.graph.unrefined(value));
+        match node.op {
+            Op::Constant(bits) => Content::Constant(bits, node.repr.unwrap_or(Repr::Tagged)),
+            _ => Content::Value(value),
         }
     }
 

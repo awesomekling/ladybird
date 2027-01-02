@@ -253,11 +253,6 @@ pub enum Location {
     Frame(u32),
 }
 
-/// The representation of the constant `value`.
-fn constant_repr(graph: &Graph<'_>, value: NodeId) -> Repr {
-    graph.node(graph.unrefined(value)).repr.unwrap_or(Repr::Tagged)
-}
-
 impl Default for Location {
     fn default() -> Self {
         Location::Register(0)
@@ -819,10 +814,19 @@ impl<'w> Allocator<'_, 'w> {
         victim
     }
 
+    /// Refinements are gone before register allocation, so a constant is always its own node.
+    fn constant_location(&self, value: NodeId) -> Option<Location> {
+        let node = self.graph.node(value);
+        let Op::Constant(bits) = node.op else {
+            return None;
+        };
+        Some(Location::Constant(bits, node.repr.unwrap_or(Repr::Tagged)))
+    }
+
     /// Where a value can be read from right now.
     fn current_location(&self, value: NodeId) -> Location {
-        if let Some(bits) = self.graph.constant_value(value) {
-            return Location::Constant(bits, constant_repr(self.graph, value));
+        if let Some(location) = self.constant_location(value) {
+            return location;
         }
         // NB: Exits find virtual objects through their properties.
         if matches!(self.graph.node(value).op, Op::VirtualObject { .. }) {
@@ -864,7 +868,7 @@ impl<'w> Allocator<'_, 'w> {
         let constrained_inputs = node.inputs.len().min(constraints.inputs.len());
         let constraint_of = |allocator: &Self, index: usize| {
             allocator.registers.resolve(constraints.inputs.get(index), || {
-                allocator.graph.constant_value(node.inputs[index]).is_some()
+                allocator.constant_location(node.inputs[index]).is_some()
             })
         };
         let mut blocked = RegisterMask::default();
@@ -913,10 +917,9 @@ impl<'w> Allocator<'_, 'w> {
             let input = node.inputs[index];
             let constraint = constraint_of(self, index);
             if constraint == InputConstraint::RegisterOrConstant
-                && let Some(bits) = self.graph.constant_value(input)
+                && let Some(location) = self.constant_location(input)
             {
-                self.allocation.locations[inputs_start + index] =
-                    Location::Constant(bits, constant_repr(self.graph, input));
+                self.allocation.locations[inputs_start + index] = location;
                 continue;
             }
             if matches!(constraint, InputConstraint::Anywhere | InputConstraint::Fixed(_)) {
