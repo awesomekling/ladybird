@@ -250,9 +250,10 @@ CanonicalBrowsingContext& CanonicalBrowsingContext::top_level_browsing_context()
 
 RefPtr<CanonicalBrowsingContext> CanonicalBrowsingContext::opener_browsing_context() const
 {
-    if (!m_opener_browsing_context || m_opener_browsing_context->has_been_discarded())
+    auto opener = m_opener_browsing_context.strong_ref();
+    if (!opener || opener->has_been_discarded())
         return nullptr;
-    return m_opener_browsing_context;
+    return opener;
 }
 
 void CanonicalBrowsingContext::set_opener_browsing_context(RefPtr<CanonicalBrowsingContext> opener)

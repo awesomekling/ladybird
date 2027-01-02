@@ -1143,8 +1143,7 @@ StringView CanonicalTraversable::browser_history_traversal_stage_to_string(Brows
 CanonicalTraversable::~CanonicalTraversable()
 {
     // https://html.spec.whatwg.org/multipage/document-sequences.html#discard-a-browsing-context
-    // The closed tab's browsing context is discarded, and removed from its group. It lives on as the opener browsing
-    // context of the browsing contexts it opened.
+    // The closed tab's browsing context is discarded, and removed from its group.
     if (auto entry = active_session_history_entry(); entry && entry->document_state->document)
         entry->document_state->document->browsing_context().remove();
 

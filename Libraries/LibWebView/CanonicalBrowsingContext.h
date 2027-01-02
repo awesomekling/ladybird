@@ -13,6 +13,7 @@
 #include <AK/RefPtr.h>
 #include <AK/Utf16String.h>
 #include <AK/WeakPtr.h>
+#include <AK/Weakable.h>
 #include <LibURL/Origin.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
@@ -25,7 +26,9 @@
 namespace WebView {
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#browsing-context
-class WEBVIEW_API CanonicalBrowsingContext final : public RefCounted<CanonicalBrowsingContext> {
+class WEBVIEW_API CanonicalBrowsingContext final
+    : public RefCounted<CanonicalBrowsingContext>
+    , public Weakable<CanonicalBrowsingContext> {
 public:
     struct BrowsingContextAndDocument {
         NonnullRefPtr<CanonicalBrowsingContext> browsing_context;
@@ -88,7 +91,8 @@ private:
 
     bool m_is_auxiliary { false };
 
-    RefPtr<CanonicalBrowsingContext> m_opener_browsing_context;
+    // NB: Openers can form a loop. The active document of an opener that has not been discarded owns it.
+    WeakPtr<CanonicalBrowsingContext> m_opener_browsing_context;
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#opener-origin-at-creation
     Optional<URL::Origin> m_opener_origin_at_creation;
