@@ -148,13 +148,18 @@ static constexpr auto time_to_answer = time_to_come_to_rest + AK::Duration::from
 
 void PageKeeper::save(Function<void(Optional<String> why_not_saved)> on_done)
 {
+    if (m_is_saving)
+        return on_done("the page is being saved already"_string);
     m_page_is_from_snapshot_list = false;
     m_is_saving = true;
     on_done = [this, on_done = move(on_done)](Optional<String> why_not_saved) {
         m_is_saving = false;
         on_done(move(why_not_saved));
     };
-    m_view.run_after_queued_history_steps([this, on_done = move(on_done)] mutable {
+    auto was_abandoned = [this, abandoned_save_count = m_abandoned_save_count] { return m_abandoned_save_count != abandoned_save_count; };
+    m_view.run_after_queued_history_steps([this, was_abandoned, on_done = move(on_done)] mutable {
+        if (was_abandoned())
+            return;
         if (auto why = why_page_cannot_be_saved(); why.has_value())
             return on_done(why);
         auto file = create_file_without_a_name();
@@ -164,12 +169,12 @@ void PageKeeper::save(Function<void(Optional<String> why_not_saved)> on_done)
         Web::SavedPageKey key;
         fill_with_random(key);
         NonnullRefPtr page = m_view.page();
-        auto on_answer = [this, page, file = move(file.value().reader), key, document_ids = m_view.traversable().active_document_ids(), on_done = move(on_done)](IPC::ReplyOr<Optional<String>> why_not_saved) mutable {
+        auto on_answer = [this, page, file = move(file.value().reader), key, was_abandoned, document_ids = m_view.traversable().active_document_ids(), on_done = move(on_done)](IPC::ReplyOr<Optional<String>> why_not_saved) mutable {
             if (why_not_saved.is_error()) {
                 auto error = why_not_saved.error();
                 if (error == IPC::ReplyError::Abandoned)
                     return on_done("the process does not have the page any more"_string);
-                if (error == IPC::ReplyError::PeerDisconnected) {
+                if (error == IPC::ReplyError::PeerDisconnected || was_abandoned()) {
                     m_is_saving = false;
                     return;
                 }
@@ -187,8 +192,8 @@ void PageKeeper::save(Function<void(Optional<String> why_not_saved)> on_done)
                 return on_done(why_not_saved.release_value());
 
             // NB: The connection that the reply came from is on the stack, and ends with the page.
-            Core::deferred_invoke([view = m_view.make_weak_ptr(), this, page = move(page), file = move(file), key, document_ids = move(document_ids), on_done = move(on_done)] mutable {
-                if (!view)
+            Core::deferred_invoke([view = m_view.make_weak_ptr(), this, page = move(page), file = move(file), key, was_abandoned, document_ids = move(document_ids), on_done = move(on_done)] mutable {
+                if (!view || was_abandoned())
                     return;
                 auto why = why_saved_page_cannot_be_unloaded(document_ids);
                 if (why.has_value()) {
@@ -209,7 +214,12 @@ void PageKeeper::save(Function<void(Optional<String> why_not_saved)> on_done)
 
 void PageKeeper::let_page_go_on()
 {
+    ++m_abandoned_save_count;
+    if (!may_hold_page_still())
+        return;
+    m_is_saving = false;
     m_page = nullptr;
+    m_requests.cancel_all();
     m_view.page().async_resume_saved_page();
 }
 
