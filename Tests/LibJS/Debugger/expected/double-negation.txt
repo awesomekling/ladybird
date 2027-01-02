@@ -1,0 +1,4 @@
+Paused at <ladybird>/Tests/LibJS/Debugger/input/double-negation.js:7:1 (entry)
+1: <ladybird>/Tests/LibJS/Debugger/input/double-negation.js:4 (resolved)
+Paused at <ladybird>/Tests/LibJS/Debugger/input/double-negation.js:4:9 (breakpoint)
+42

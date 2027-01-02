@@ -2518,6 +2518,11 @@ impl Generator<'_> {
         }
     }
 
+    pub(super) fn double_negation(&mut self) {
+        let (value, first_temporary) = self.pop_operand();
+        self.push_result_of(first_temporary, |dst| op::ToBoolean { dst, value });
+    }
+
     pub(super) fn unary(&mut self, operator: UnaryOp) {
         let (src, first_temporary) = self.pop_operand();
         let constant = match operator {

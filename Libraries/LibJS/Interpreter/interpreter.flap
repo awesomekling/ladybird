@@ -1081,11 +1081,6 @@ inline fn runtime_strict_equality(lhs: Value, rhs: Value) -> u64 {
     result
 }
 
-inline fn box_boolean(value: u64) -> Value {
-    let bits = value | BOOLEAN_FALSE;
-    reinterpret_u64_as_value(bits)
-}
-
 inline fn load_utf16_string_data_code_unit(
     utf16_data: Utf16StringData,
     index: u32,
@@ -1999,51 +1994,47 @@ handler Decrement(
     dst: inout Operand
 ) = update_operand(dst, checked_sub, sub_f64, decrement, arith_feedback);
 
-handler Not(
-    dst: out Operand,
-    src: in Operand
-) {
-    let value = load(src);
-    let store_true = || {
-        store(dst, Value<True>);
+inline fn store_truthiness(dst: out Operand, value: Value, when_true: Value, when_false: Value) {
+    let if_true = || {
+        store(dst, when_true);
         dispatch_next;
     };
-    let store_false = || {
-        store(dst, Value<False>);
+    let if_false = || {
+        store(dst, when_false);
         dispatch_next;
     };
     # FIXME: Branch through a distinct continuation to retain the Boolean-first
     #        layout until value-match placement uses profile information.
-    let store_false_from_boolean = || {
-        goto store_false;
+    let true_from_boolean = || {
+        goto if_true;
     };
 
     match value {
         Value<bool> => {
-            # FIXME: Toggle bit 0 and store boolean inputs directly once result
-            #        sinks can preserve that strictly better fast-path layout.
-            branch_bits_clear(value, 1, store_true);
-            goto store_false_from_boolean;
+            branch_bits_clear(value, 1, if_false);
+            goto true_from_boolean;
         },
 
         Value<i32> => {
-            branch_zero32(value, store_true);
-            goto store_false;
+            branch_zero32(value, if_false);
+            goto if_true;
         },
 
         _ => {
-            truthiness_of_other_values(value, store_false, store_true);
+            truthiness_of_other_values(value, if_true, if_false);
         },
     }
 }
 
+handler Not(
+    dst: out Operand,
+    src: in Operand
+) = store_truthiness(dst, load(src), Value<False>, Value<True>);
+
 handler ToBoolean(
     dst: out Operand,
     value: in Operand
-) {
-    store(dst, box_boolean(runtime_truthiness(load(value))));
-    dispatch_next;
-}
+) = store_truthiness(dst, load(value), Value<True>, Value<False>);
 
 handler Catch(
     value_feedback: ValueFeedbackIndex,

@@ -1,4 +1,4 @@
-$58647f30 negated-tests.js:43:1
+$55a08e20 negated-tests.js:43:1
   Registers: 8
   Blocks:    1
   Constants:
@@ -6,6 +6,7 @@ $58647f30 negated-tests.js:43:1
     [1] = Int32(0)
     [2] = Int32(1)
     [3] = Int32(2)
+    [4] = Null
 
 block0:
   [   0] Enter
@@ -27,7 +28,9 @@ block0:
   [  74] Call call_feedback:6, dst:reg5, callee:reg6, this_value:Undefined, arguments:[Int32(0)]
   [  7c] GetGlobal value_feedback:7, dst:reg6, `notAnd`
   [  84] Call call_feedback:7, dst:reg5, callee:reg6, this_value:Undefined, arguments:[Int32(0), Int32(1)]
-  [  8d] End value:reg5
+  [  8d] GetGlobal value_feedback:8, dst:reg6, `doubleNegation`
+  [  95] Call call_feedback:8, dst:reg5, callee:reg6, this_value:Undefined, arguments:[Null]
+  [  9d] End value:reg5
 
 
 ifNot$c4831cfb negated-tests.js:4:11
@@ -182,3 +185,17 @@ block1:
 
 block2:
   [   d] Return value:reg5
+
+
+doubleNegation$9c27a485 negated-tests.js:53:5
+  Registers: 6
+  Blocks:    1
+  Constants:
+    [0] = Bool(true)
+    [1] = Bool(false)
+
+block0:
+  [   0] Enter
+  [   1] ToBoolean dst:reg5, value:arg0
+  [   4] NewArray dst:reg5, elements:[reg5, Bool(false), Bool(true)]
+  [   a] Return value:reg5

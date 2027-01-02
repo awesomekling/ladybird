@@ -313,6 +313,17 @@ impl Generator<'_> {
                 tag::UNARY => {
                     let operator = UnaryOp::from_token(b);
                     match operator {
+                        UnaryOp::Not
+                            if row + 1 < end_row
+                                && tags[row + 1] == tag::UNARY
+                                && b_column[row + 1] == b
+                                && positions[row + 1] + 1 == position
+                                && matches!(self.top_value_kind(), ValKind::Value(value) if !value.is_constant()) =>
+                        {
+                            row += 1;
+                            self.current_source_offset = SourceOffset(positions[row]);
+                            self.double_negation();
+                        }
                         UnaryOp::Typeof if tree.node_tag(tree.skip_parens(NodeId(a))) == tag::IDENT_TYPEOF => {}
                         UnaryOp::Delete => match tree.node_tag(tree.skip_parens(NodeId(a))) {
                             tag::IDENT_DELETE => {}

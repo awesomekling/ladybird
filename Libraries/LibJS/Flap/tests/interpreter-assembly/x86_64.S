@@ -2848,21 +2848,21 @@ asm_handler_Not:
     cmp ax, 32761
     jne .Lasm_Not.ssa_block_6
     test edi, 1
-    jz .Lasm_Not.ssa_block_1
-    jmp .Lasm_Not.ssa_block_2
+    jz .Lasm_Not.ssa_block_2
+    jmp .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_6:
     cmp ax, 32762
     jne .Lasm_Not.ssa_block_5
     test edi, edi
-    jz .Lasm_Not.ssa_block_1
-    jmp .Lasm_Not.ssa_block_2
+    jz .Lasm_Not.ssa_block_2
+    jmp .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_5:
     cmp ax, 65529
     je .Lasm_Not.ssa_block_11
     mov rcx, rax
     and cx, 65534
     cmp cx, 32766
-    je .Lasm_Not.ssa_block_1
+    je .Lasm_Not.ssa_block_2
     cmp ax, 65530
     jne .Lasm_Not.ssa_block_10
     movabs r11, 34359738367
@@ -2870,23 +2870,23 @@ asm_handler_Not:
     add rdi, r15
     mov eax, DWORD PTR [rdi + 12]
     test eax, eax
-    jz .Lasm_Not.ssa_block_1
-    jmp .Lasm_Not.ssa_block_2
+    jz .Lasm_Not.ssa_block_2
+    jmp .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_11:
     movabs r11, 34359738367
     and rdi, r11
     add rdi, r15
     movzx eax, WORD PTR [rdi + 12]
     test eax, 8192
-    jz .Lasm_Not.ssa_block_2
-.Lasm_Not.ssa_block_1:
+    jz .Lasm_Not.ssa_block_1
+.Lasm_Not.ssa_block_2:
     movabs r11, 9221401712017801217
     movzx eax, BYTE PTR [r14 + r13 + 1]
     mov QWORD PTR [rbx + rax * 8], r11
     add r13d, 3
     movzx eax, BYTE PTR [r14 + r13]
     jmp [r12 + rax * 8]
-.Lasm_Not.ssa_block_2:
+.Lasm_Not.ssa_block_1:
     movabs r11, 9221401712017801216
     movzx eax, BYTE PTR [r14 + r13 + 1]
     mov QWORD PTR [rbx + rax * 8], r11
@@ -2899,13 +2899,53 @@ asm_handler_Not_hot_end:
 asm_handler_ToBoolean:
     movzx eax, BYTE PTR [r14 + r13 + 2]
     mov rdi, QWORD PTR [rbx + rax * 8]
-    call CSYM(asm_helper_to_boolean)
-    cmp rax, 2
-    jae .Lasm_ToBoolean.assert_predicate_failure_3
-    movabs rcx, 9221401712017801216
-    or rax, rcx
-    movzx r11d, BYTE PTR [r14 + r13 + 1]
-    mov QWORD PTR [rbx + r11 * 8], rax
+    mov rax, rdi
+    shr rax, 48
+    cmp ax, 32761
+    jne .Lasm_ToBoolean.ssa_block_6
+    test edi, 1
+    jz .Lasm_ToBoolean.ssa_block_2
+    jmp .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_6:
+    cmp ax, 32762
+    jne .Lasm_ToBoolean.ssa_block_5
+    test edi, edi
+    jz .Lasm_ToBoolean.ssa_block_2
+    jmp .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_5:
+    cmp ax, 65529
+    je .Lasm_ToBoolean.ssa_block_11
+    mov rcx, rax
+    and cx, 65534
+    cmp cx, 32766
+    je .Lasm_ToBoolean.ssa_block_2
+    cmp ax, 65530
+    jne .Lasm_ToBoolean.ssa_block_10
+    movabs r11, 34359738367
+    and rdi, r11
+    add rdi, r15
+    mov eax, DWORD PTR [rdi + 12]
+    test eax, eax
+    jz .Lasm_ToBoolean.ssa_block_2
+    jmp .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_11:
+    movabs r11, 34359738367
+    and rdi, r11
+    add rdi, r15
+    movzx eax, WORD PTR [rdi + 12]
+    test eax, 8192
+    jz .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_2:
+    movabs r11, 9221401712017801216
+    movzx eax, BYTE PTR [r14 + r13 + 1]
+    mov QWORD PTR [rbx + rax * 8], r11
+    add r13d, 3
+    movzx eax, BYTE PTR [r14 + r13]
+    jmp [r12 + rax * 8]
+.Lasm_ToBoolean.ssa_block_1:
+    movabs r11, 9221401712017801217
+    movzx eax, BYTE PTR [r14 + r13 + 1]
+    mov QWORD PTR [rbx + rax * 8], r11
     add r13d, 3
     movzx eax, BYTE PTR [r14 + r13]
     jmp [r12 + rax * 8]
@@ -9534,10 +9574,18 @@ asm_handler_Not_cold:
     cmp rax, 2
     jae .Lasm_Not.assert_predicate_failure_13
     test rax, rax
-    jnz .Lasm_Not.ssa_block_2
-    jmp .Lasm_Not.ssa_block_1
+    jnz .Lasm_Not.ssa_block_1
+    jmp .Lasm_Not.ssa_block_2
 asm_handler_Not_cold_end:
 asm_handler_ToBoolean_cold:
+# Cold paths for ToBoolean
+.Lasm_ToBoolean.ssa_block_10:
+    call CSYM(asm_helper_to_boolean)
+    cmp rax, 2
+    jae .Lasm_ToBoolean.assert_predicate_failure_13
+    test rax, rax
+    jnz .Lasm_ToBoolean.ssa_block_1
+    jmp .Lasm_ToBoolean.ssa_block_2
 asm_handler_ToBoolean_cold_end:
 asm_handler_Catch_cold:
 asm_handler_Catch_cold_end:
@@ -16894,7 +16942,7 @@ asm_assertion_failure_traps:
     ud2
 .Lasm_Not.assert_predicate_failure_13:
     ud2
-.Lasm_ToBoolean.assert_predicate_failure_3:
+.Lasm_ToBoolean.assert_predicate_failure_13:
     ud2
 .Lasm_Return.assert_predicate_failure_39:
     ud2

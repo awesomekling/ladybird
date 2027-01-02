@@ -2848,34 +2848,34 @@ asm_handler_Not:
     mov w9, #32761
     cmp w1, w9
     b.ne .Lasm_Not.ssa_block_6
-    tbz x0, #0, .Lasm_Not.ssa_block_1
-    b .Lasm_Not.ssa_block_2
+    tbz x0, #0, .Lasm_Not.ssa_block_2
+    b .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_6:
     cmp w1, w22
     b.ne .Lasm_Not.ssa_block_5
-    cbz w0, .Lasm_Not.ssa_block_1
-    b .Lasm_Not.ssa_block_2
+    cbz w0, .Lasm_Not.ssa_block_2
+    b .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_5:
     cmp w1, w25
     b.eq .Lasm_Not.ssa_block_11
     and w2, w1, #0xfffe
     mov w9, #32766
     cmp w2, w9
-    b.eq .Lasm_Not.ssa_block_1
+    b.eq .Lasm_Not.ssa_block_2
     mov w9, #65530
     cmp w1, w9
     b.ne .Lasm_Not.ssa_block_10
     and x0, x0, #0x7ffffffff
     add x0, x0, x24
     ldr w0, [x0, #12]
-    cbz w0, .Lasm_Not.ssa_block_1
-    b .Lasm_Not.ssa_block_2
+    cbz w0, .Lasm_Not.ssa_block_2
+    b .Lasm_Not.ssa_block_1
 .Lasm_Not.ssa_block_11:
     and x0, x0, #0x7ffffffff
     add x0, x0, x24
     ldrh w0, [x0, #12]
-    tbz x0, #13, .Lasm_Not.ssa_block_2
-.Lasm_Not.ssa_block_1:
+    tbz x0, #13, .Lasm_Not.ssa_block_1
+.Lasm_Not.ssa_block_2:
     ldrb w9, [x21, #1]
     movz x10, #0x1, lsl #0
     movk x10, #0x7ff9, lsl #48
@@ -2883,7 +2883,7 @@ asm_handler_Not:
     ldrb w9, [x21, #3]!
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_Not.ssa_block_2:
+.Lasm_Not.ssa_block_1:
     ldrb w9, [x21, #1]
     movz x10, #0x7ff9, lsl #48
     str x10, [x27, x9, lsl #3]
@@ -2896,13 +2896,49 @@ asm_handler_Not_hot_end:
 asm_handler_ToBoolean:
     ldrb w0, [x21, #2]
     ldr x0, [x27, x0, lsl #3]
-    bl CSYM(asm_helper_to_boolean)
-    cmp x0, #2
-    b.hs .Lasm_ToBoolean.assert_predicate_failure_3
-    movz x1, #0x7ff9, lsl #48
-    orr x0, x0, x1
+    lsr x1, x0, #48
+    mov w9, #32761
+    cmp w1, w9
+    b.ne .Lasm_ToBoolean.ssa_block_6
+    tbz x0, #0, .Lasm_ToBoolean.ssa_block_2
+    b .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_6:
+    cmp w1, w22
+    b.ne .Lasm_ToBoolean.ssa_block_5
+    cbz w0, .Lasm_ToBoolean.ssa_block_2
+    b .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_5:
+    cmp w1, w25
+    b.eq .Lasm_ToBoolean.ssa_block_11
+    and w2, w1, #0xfffe
+    mov w9, #32766
+    cmp w2, w9
+    b.eq .Lasm_ToBoolean.ssa_block_2
+    mov w9, #65530
+    cmp w1, w9
+    b.ne .Lasm_ToBoolean.ssa_block_10
+    and x0, x0, #0x7ffffffff
+    add x0, x0, x24
+    ldr w0, [x0, #12]
+    cbz w0, .Lasm_ToBoolean.ssa_block_2
+    b .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_11:
+    and x0, x0, #0x7ffffffff
+    add x0, x0, x24
+    ldrh w0, [x0, #12]
+    tbz x0, #13, .Lasm_ToBoolean.ssa_block_1
+.Lasm_ToBoolean.ssa_block_2:
     ldrb w9, [x21, #1]
-    str x0, [x27, x9, lsl #3]
+    movz x10, #0x7ff9, lsl #48
+    str x10, [x27, x9, lsl #3]
+    ldrb w9, [x21, #3]!
+    ldr x10, [x19, x9, lsl #3]
+    br x10
+.Lasm_ToBoolean.ssa_block_1:
+    ldrb w9, [x21, #1]
+    movz x10, #0x1, lsl #0
+    movk x10, #0x7ff9, lsl #48
+    str x10, [x27, x9, lsl #3]
     ldrb w9, [x21, #3]!
     ldr x10, [x19, x9, lsl #3]
     br x10
@@ -9088,10 +9124,17 @@ asm_handler_Not_cold:
     bl CSYM(asm_helper_to_boolean)
     cmp x0, #2
     b.hs .Lasm_Not.assert_predicate_failure_13
-    cbnz x0, .Lasm_Not.ssa_block_2
-    b .Lasm_Not.ssa_block_1
+    cbnz x0, .Lasm_Not.ssa_block_1
+    b .Lasm_Not.ssa_block_2
 asm_handler_Not_cold_end:
 asm_handler_ToBoolean_cold:
+// Cold paths for ToBoolean
+.Lasm_ToBoolean.ssa_block_10:
+    bl CSYM(asm_helper_to_boolean)
+    cmp x0, #2
+    b.hs .Lasm_ToBoolean.assert_predicate_failure_13
+    cbnz x0, .Lasm_ToBoolean.ssa_block_1
+    b .Lasm_ToBoolean.ssa_block_2
 asm_handler_ToBoolean_cold_end:
 asm_handler_Catch_cold:
 asm_handler_Catch_cold_end:
@@ -16197,7 +16240,7 @@ asm_assertion_failure_traps:
     brk #0
 .Lasm_Not.assert_predicate_failure_13:
     brk #0
-.Lasm_ToBoolean.assert_predicate_failure_3:
+.Lasm_ToBoolean.assert_predicate_failure_13:
     brk #0
 .Lasm_Return.assert_predicate_failure_39:
     brk #0

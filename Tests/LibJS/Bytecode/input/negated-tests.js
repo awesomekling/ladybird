@@ -48,3 +48,9 @@ whileNot({});
 doWhileNot(1, 2);
 conditionalNot(0);
 notAnd(0, 1);
+
+function doubleNegation(x) {
+    return [!!x, !!0, !!"x"];
+}
+
+doubleNegation(null);
