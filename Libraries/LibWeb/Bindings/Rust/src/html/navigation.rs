@@ -1266,6 +1266,7 @@ impl Navigation {
         let serialized_state = api_method_tracker.serialized_state.borrow_mut().take();
         if let Some(serialized_state) = serialized_state {
             nhe.session_history_entry().set_navigation_api_state(serialized_state);
+            self.report_navigation_api_state_to_the_browser_process(nhe);
         }
 
         // 3. Resolve apiMethodTracker's committed promise with nhe.
@@ -2176,10 +2177,6 @@ impl Navigation {
                     .current_entry_of()
                     .expect("a navigation with entries has a current entry");
                 self.notify_about_the_committed_to_entry(vm, tracker, current_entry);
-                // NB: The entry of a push or replace is reported with its state once it is finalized.
-                if navigation_type == NavigationType::Reload {
-                    self.report_navigation_api_state_to_the_browser_process(current_entry);
-                }
             }
 
             // 9. Let navigateEvent be navigation's ongoing navigate event.

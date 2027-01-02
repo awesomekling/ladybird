@@ -1,0 +1,52 @@
+<!doctype html>
+<script src="../include.js"></script>
+<a id="link" href="#by-link">Link</a>
+<script>
+    // Each entry has to be in the session history of the browser before a listener replaces it, or pushes another one.
+    const describe = () => `${location.search}${location.hash} ${JSON.stringify(history.state)}`;
+    const traverse = delta =>
+        new Promise(resolve => {
+            addEventListener("popstate", () => setTimeout(resolve), { once: true });
+            history.go(delta);
+        });
+
+    async function goBackAndForthAfter(name, target, type, method, navigate) {
+        history.pushState(`before ${name}`, "", `?${name}`);
+        const lengthBefore = history.length;
+        target.addEventListener(type, () => history[method](`${method} in ${type}`, "", location.href), { once: true });
+        navigate();
+        println(`${name}: ${describe()}, ${history.length - lengthBefore} more`);
+        await traverse(-1);
+        println(`${name}, back: ${describe()}`);
+        await traverse(1);
+        println(`${name}, forward: ${describe()}`);
+    }
+
+    promiseTest(async () => {
+        await new Promise(resolve => addEventListener("load", () => setTimeout(resolve), { once: true }));
+        const follow = () => link.click();
+        const push = () => history.pushState("pushed", "", "#pushed");
+        await goBackAndForthAfter("link", window, "popstate", "replaceState", follow);
+        await goBackAndForthAfter("link-2", navigation, "currententrychange", "replaceState", follow);
+        await goBackAndForthAfter("link-3", window, "popstate", "pushState", follow);
+        await goBackAndForthAfter("push", navigation, "currententrychange", "replaceState", push);
+        await goBackAndForthAfter("push-2", navigation, "currententrychange", "pushState", push);
+
+        // An intercepted navigation gives its entry the state after its listeners ran. A frame that comes back to the
+        // entry from another document gets the state from the browser.
+        const frame = document.createElement("iframe");
+        const loaded = () => new Promise(resolve => (frame.onload = () => setTimeout(resolve)));
+        frame.src = "../../data/iframe-test-content-1.html";
+        document.body.append(frame);
+        await loaded();
+        frame.contentWindow.navigation.onnavigate = event => event.intercept();
+        await frame.contentWindow.navigation.navigate("#intercepted", { state: "of the navigation", history: "push" }).finished;
+        frame.contentWindow.navigation.onnavigate = null;
+        frame.contentWindow.location = "../../data/iframe-test-content-1.html?next";
+        await loaded();
+        history.back();
+        await loaded();
+        const { location: urlOfFrame, navigation: navigationOfFrame } = frame.contentWindow;
+        println(`frame that came back: ${urlOfFrame.hash} ${navigationOfFrame.currentEntry.getState()}`);
+    });
+</script>

@@ -2,7 +2,7 @@
 <script src="../include.js"></script>
 <script>
     // Updates must reach the canonical entry while the pushed entry still waits for its queued finalization, and from a
-    // currententrychange handler, which runs before pushState() queues it.
+    // currententrychange handler, which runs inside of pushState().
     // The name belongs to the shared document state, while scroll restoration belongs to the entry.
     const traverse = delta => new Promise(resolve => {
         window.addEventListener("popstate", resolve, { once: true });

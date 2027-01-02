@@ -1361,12 +1361,27 @@ impl CppNavigable {
             dom_bindings::set_document_latest_entry(cx, active_document().cell(), active_entry.clone());
         }
 
+        // 17. Let traversable be navigable's traversable navigable.
+        // 18. Append the following session history synchronous navigation steps involving navigable to traversable:
+        // AD-HOC: This comes before step 15, whose event handlers can replace historyEntry, or push another entry after it.
+        //         Their steps have to follow the ones that give traversable historyEntry.
+        //     1. Finalize a same-document navigation given traversable, navigable, historyEntry, entryToReplace,
+        //        historyHandling, and userInvolvement.
+        self.finalize_a_same_document_navigation(
+            &history_entry,
+            entry_to_replace,
+            history_handling,
+            user_involvement,
+            &active_entry,
+            SameDocumentNavigationKind::Fragment,
+        );
+
         // 15. Update document for history step application given navigable's active document, historyEntry, true,
         //     scriptHistoryLength, scriptHistoryIndex, and historyHandling.
         update_document_for_history_step_application(
             vm,
             &active_document(),
-            history_entry.clone(),
+            history_entry,
             true,
             script_history_length,
             script_history_index,
@@ -1414,21 +1429,8 @@ impl CppNavigable {
         }
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid
-        // 17. Let traversable be navigable's traversable navigable.
-        // 18. Append the following session history synchronous navigation steps involving navigable to traversable:
-        //     1. Finalize a same-document navigation given traversable, navigable, historyEntry, entryToReplace,
-        //        historyHandling, and userInvolvement.
-        self.finalize_a_same_document_navigation(
-            &history_entry,
-            entry_to_replace,
-            history_handling,
-            user_involvement,
-            &active_entry,
-            SameDocumentNavigationKind::Fragment,
-        );
-
-        //     2. Invoke WebDriver BiDi fragment navigated with navigable and a new WebDriver BiDi navigation status whose
-        //        id is navigationId, url is url, and status is "complete".
+        // 18.2. Invoke WebDriver BiDi fragment navigated with navigable and a new WebDriver BiDi navigation status whose
+        //       id is navigationId, url is url, and status is "complete".
         navigation_event(self, "browsingContext.fragmentNavigated", Some(navigation_id), url);
     }
 
@@ -1938,20 +1940,10 @@ pub(crate) fn perform_url_and_history_update_steps(
         .as_local_navigable_ref()
         .set_active_session_history_entry(new_entry.clone());
 
-    // 12. Update the navigation API entries for a same-document navigation given document's relevant global object's
-    //     navigation API, newEntry, and historyHandling.
-    let window = document.window().expect("the document has a Window");
-    window
-        .state()
-        .navigation(vm)
-        .update_the_navigation_api_entries_for_a_same_document_navigation(
-            vm,
-            new_entry.clone(),
-            history_handling.into(),
-        );
-
     // 13. Let traversable be navigable's traversable navigable.
     // 14. Append the following session history synchronous navigation steps involving navigable to traversable:
+    // AD-HOC: This comes before step 12, whose event handlers can replace newEntry, or push another entry after it. Their
+    //         steps have to follow the ones that give traversable newEntry.
     //     1. Finalize a same-document navigation given traversable, navigable, newEntry, entryToReplace,
     //        historyHandling, and "none".
     navigable.finalize_a_same_document_navigation(
@@ -1963,7 +1955,15 @@ pub(crate) fn perform_url_and_history_update_steps(
         kind,
     );
 
-    //     2. Invoke WebDriver BiDi history updated with navigable.
+    // 12. Update the navigation API entries for a same-document navigation given document's relevant global object's
+    //     navigation API, newEntry, and historyHandling.
+    let window = document.window().expect("the document has a Window");
+    window
+        .state()
+        .navigation(vm)
+        .update_the_navigation_api_entries_for_a_same_document_navigation(vm, new_entry, history_handling.into());
+
+    // 14.2. Invoke WebDriver BiDi history updated with navigable.
     // NB: The Hub process names the navigable and its URL, which is its active document's URL.
     navigation_event(
         &navigable,

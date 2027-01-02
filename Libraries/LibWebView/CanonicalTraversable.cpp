@@ -1037,7 +1037,7 @@ void CanonicalTraversable::set_navigable_target_name(CanonicalNavigable& navigab
     if (navigable.active_document().id() != document_id)
         return;
 
-    // A currententrychange handler can set window.name before the new entry has reached the Hub.
+    // A currententrychange handler can set window.name while the new entry still waits in the queue.
     navigable.active_session_history_entry()->document_state->navigable_target_name = move(name);
     navigable.send_replicated_state();
     session_history_changed();

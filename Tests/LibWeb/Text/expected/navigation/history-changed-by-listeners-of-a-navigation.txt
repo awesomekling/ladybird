@@ -1,0 +1,16 @@
+link: ?link#by-link "replaceState in popstate", 1 more
+link, back: ?link "before link"
+link, forward: ?link#by-link "replaceState in popstate"
+link-2: ?link-2#by-link "replaceState in currententrychange", 1 more
+link-2, back: ?link-2 "before link-2"
+link-2, forward: ?link-2#by-link "replaceState in currententrychange"
+link-3: ?link-3#by-link "pushState in popstate", 2 more
+link-3, back: ?link-3#by-link null
+link-3, forward: ?link-3#by-link "pushState in popstate"
+push: ?push#pushed "replaceState in currententrychange", 1 more
+push, back: ?push "before push"
+push, forward: ?push#pushed "replaceState in currententrychange"
+push-2: ?push-2#pushed "pushState in currententrychange", 2 more
+push-2, back: ?push-2#pushed "pushed"
+push-2, forward: ?push-2#pushed "pushState in currententrychange"
+frame that came back: #intercepted of the navigation
