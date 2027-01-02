@@ -15,7 +15,7 @@ use libgc_api::walk::{for_each_cell, for_each_edge_of, for_each_explicit_root};
 use libjs_rust::api::snapshot::{RealmWriter, collect_garbage_before_writing, header};
 use libjs_rust::api::{CellHeader, Gc, Object, Promise, PromiseCapability, PromiseState, Vm};
 use libsnapshot_rust::Writer;
-use libweb_rust::dom::bindings::event_target_of_node;
+use libweb_rust::dom::bindings::{document_is_decoded_svg, document_window, event_target_of_node};
 use libweb_rust::dom::page_snapshot::saved_editing::nodes_to_undo_edits_with;
 use libweb_rust::dom::page_snapshot::saved_listeners::event_listener_list;
 use libweb_rust::dom::page_snapshot::saved_node::objects_of_attributes;
@@ -25,6 +25,7 @@ use libweb_rust::dom::page_snapshot::{is_in_shadow_tree_of_user_agent, refuse_wh
 use super::{EMBEDDER, PageWriter, name_of_cell, nodes, objects_of_window, wrappers};
 use crate::bindings::intrinsics::names_of_changed_unforgeable_functions;
 use crate::bindings::world::on_main_thread;
+use crate::html::shared_resource_request::as_shared_resource_request;
 use crate::intersection_observer::observers_of_documents::observer_for_lazy_loading_elements;
 
 /// The classes of the browser around the page, which the loaded page has one of its own of. What the page has under way
@@ -43,6 +44,7 @@ const AROUND_THE_PAGE: &[&str] = &[
     "PageClient",
     "PageState",
     "Pointers",
+    "SVGPageClient",
     "TaskQueue",
     "WebLocksAgentObjects",
     "WindowProxy",
@@ -131,6 +133,7 @@ const PROMISE_TO_SETTLE: &str = "a promise that something is still to settle";
 pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &mut Writer<'_>) {
     let page = PageWriter::of_realm_writer(realm_writer);
     let heap = page.vm.heap().handle();
+    let are_in_svg_images = cells_in_svg_images(page);
     let are_in_shadow_trees_of_user_agent = cells_of_shadow_trees_of_user_agent(page, writer);
     let was_met = |cell: Gc<CellHeader>| writer.place_of(cell.as_non_null().cast()).is_some();
     let are_only_there_to_undo_edits = cells_only_there_to_undo_edits(page, &was_met);
@@ -168,6 +171,7 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
             || is_in(PARTS_OF_OTHERS)
             || kept_by_nodes_without_an_object.contains(&cell)
             || are_in_shadow_trees_of_user_agent.contains(&cell)
+            || are_in_svg_images.contains(&cell)
             || objects_of_window.contains(&cell)
             || are_for_lazy_loading_elements.contains(&cell)
             || are_only_there_to_undo_edits.contains(&cell)
@@ -209,6 +213,29 @@ pub(super) fn refuse_what_was_not_met(realm_writer: &RealmWriter<'_>, writer: &m
     for name in names_of_changed_unforgeable_functions(page.vm, realm_writer.realm) {
         writer.refuse(format!("the function \"{name}\", which script has changed"));
     }
+}
+
+/// The nodes of the documents of SVG images with their window, and the images that they show. A loaded page makes them again
+/// from the files of the images.
+fn cells_in_svg_images(page: &PageWriter<'_>) -> HashSet<Gc<CellHeader>> {
+    let cx = on_main_thread(page.vm);
+    let mut cells = HashSet::new();
+    for &cell in &page.cells_when_writing_began {
+        if let Some(document) = nodes::as_node(cell).map(|node| node.document())
+            && document_is_decoded_svg(cx, document.cell())
+        {
+            cells.insert(cell);
+            cells.extend(document_window(cx, document.cell()).map(|window| header(window.cast())));
+        }
+        if !(EMBEDDER.has_no_class)(cell)
+            && let Some(request) = as_shared_resource_request(cell)
+            && document_is_decoded_svg(cx, request.document().cell())
+        {
+            cells.insert(cell);
+            cells.extend(request.image_data().map(|image| header(image.cell().cast())));
+        }
+    }
+    cells
 }
 
 /// The nodes that the user agent made for the shadow trees of elements, and what they keep. A loaded page makes them again

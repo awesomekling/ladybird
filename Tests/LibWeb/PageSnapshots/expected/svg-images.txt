@@ -1,0 +1,7 @@
+afterLoad, generated: 17
+afterLoad, withStyle: [true,30,10,30,10,"1 2 3 255"]
+afterLoad, withRatio: [true,75,150,50,100,"0 255 0 255"]
+afterLoad, withUse: [true,8,8,8,8,"255 0 0 255"]
+afterLoad, broken: [true,0]
+later, withImage: [true,8,8,8,8,"0 0 255 255"]
+later, events: []

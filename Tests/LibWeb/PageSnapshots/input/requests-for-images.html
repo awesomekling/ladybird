@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Images that come back without a request</title>
+        <style>
+            div {
+                width: 20px;
+                height: 20px;
+            }
+        </style>
+        <script src="../../Text/input/include.js"></script>
+    </head>
+    <body>
+        <img id="image" />
+        <img id="failed" />
+        <div id="background"></div>
+        <div id="ofLinkedSheet"></div>
+        <script>
+            // Nothing in the page tells whether an image came from the server once more, but the server counts.
+            const server = httpTestServer().withEchoScope(location.hostname);
+            const urls = {};
+            const counts = {};
+            const events = [];
+            let areCounted = false;
+            const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"></svg>`;
+            const create = async (name, response) => {
+                urls[name] = await server.createEcho("GET", `/${name}`, response);
+                return urls[name];
+            };
+            const countRequests = async () => {
+                for (const [name, url] of Object.entries(urls)) {
+                    const response = await fetch(server.recordedRequestCountURL(url));
+                    counts[name] = Number(await response.text());
+                }
+                areCounted = true;
+            };
+            async function beforeSave() {
+                const headers = { "Content-Type": "image/svg+xml" };
+                image.onload = failed.onerror = ({ type, target }) => events.push(`${target.id}: ${type}`);
+                background.style.backgroundImage = `url("${await create("background", { status: 200, headers, body: svg })}")`;
+                const url = await create("linked-sheet", { status: 200, headers, body: svg });
+                const link = document.createElement("link");
+                link.rel = "stylesheet";
+                link.href = `data:text/css,%23ofLinkedSheet { background-image: url("${url}") }`;
+                await new Promise(resolve => {
+                    link.onload = resolve;
+                    document.head.append(link);
+                });
+                image.src = await create("image", { status: 200, headers, body: svg });
+                failed.src = await create("failed", { status: 404, headers: {}, body: "" });
+            }
+            function isReadyFor(step) {
+                if (step === "save") return events.length === 2 && !internals.hasPendingImageLoads;
+                return step !== "later" || areCounted;
+            }
+            function rightBeforeSave() {
+                events.length = 0;
+            }
+            function afterLoad() {
+                countRequests();
+                return [image.complete, image.naturalWidth, failed.complete, failed.naturalWidth];
+            }
+            function later() {
+                return { ...counts, events };
+            }
+        </script>
+    </body>
+</html>

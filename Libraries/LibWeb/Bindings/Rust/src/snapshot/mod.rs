@@ -129,7 +129,7 @@ pub(crate) struct PageLoader<'a> {
     steps_of_stages: [RefCell<Vec<StepsOfStage>>; Stage::COUNT],
     stage: Cell<Option<Stage>>,
     viewport_size_of_styles: Cell<FfiCssPixelSize>,
-    was_under_way: UnderWay,
+    was_under_way: RefCell<UnderWay>,
 }
 
 /// NB: Nothing is collected before the last stage is over, so the steps can hold cells.
@@ -175,6 +175,17 @@ impl<'a> PageLoader<'a> {
         self.steps_of_stages[stage as usize].borrow_mut().push(Box::new(steps));
     }
 
+    /// Runs `make`, which makes something with a document of its own, whose tasks are not ones of the page.
+    fn beside_the_page<T>(&self, make: impl FnOnce() -> T) -> T {
+        let was_under_way = UnderWay::now(self.vm);
+        let made = make();
+        let came_since = UnderWay::now(self.vm).without(&was_under_way);
+        let mut is_allowed = self.was_under_way.borrow_mut();
+        is_allowed.sources_of_tasks.extend(came_since.sources_of_tasks);
+        is_allowed.number_of_microtasks += came_since.number_of_microtasks;
+        made
+    }
+
     fn run_stage(&self, stage: Stage) -> Result<(), Refusal> {
         self.stage.set(Some(stage));
         loop {
@@ -199,7 +210,7 @@ impl<'a> PageLoader<'a> {
         ] {
             self.run_stage(stage)?;
         }
-        refuse_what_loading_made_happen(self.vm, &self.was_under_way)?;
+        refuse_what_loading_made_happen(self.vm, &self.was_under_way.borrow())?;
         self.run_stage(Stage::OnceLoaded)?;
         document::lay_out(self);
         Ok(())
@@ -384,20 +395,24 @@ impl UnderWay {
             number_of_microtasks: number_of_microtasks(vm),
         }
     }
+
+    fn without(mut self, earlier: &Self) -> Self {
+        for source in &earlier.sources_of_tasks {
+            if let Some(index) = self.sources_of_tasks.iter().position(|other| other == source) {
+                self.sources_of_tasks.swap_remove(index);
+            }
+        }
+        self.number_of_microtasks = self.number_of_microtasks.saturating_sub(earlier.number_of_microtasks);
+        self
+    }
 }
 
 /// All that a page does was done before it was saved, so nothing may happen because it gets back what it had.
 fn refuse_what_loading_made_happen(vm: &Vm, was_under_way: &UnderWay) -> Result<(), Refusal> {
-    let is_under_way = UnderWay::now(vm);
-    let mut sources_of_old_tasks = was_under_way.sources_of_tasks.clone();
-    let mut effects = Vec::new();
-    for source in is_under_way.sources_of_tasks {
-        match sources_of_old_tasks.iter().position(|old| *old == source) {
-            Some(index) => drop(sources_of_old_tasks.swap_remove(index)),
-            None => effects.push(format!("a task from source {source}")),
-        }
-    }
-    if is_under_way.number_of_microtasks > was_under_way.number_of_microtasks {
+    let came_since = UnderWay::now(vm).without(was_under_way);
+    let describe = |source: &i32| format!("a task from source {source}");
+    let mut effects: Vec<_> = came_since.sources_of_tasks.iter().map(describe).collect();
+    if came_since.number_of_microtasks != 0 {
         effects.push("a microtask".to_string());
     }
     match effects.is_empty() {
@@ -490,7 +505,7 @@ fn load_page(vm: &Vm, document: &CppDocument, file: &[u8]) -> Result<(), Refusal
             steps_of_stages: [const { RefCell::new(Vec::new()) }; Stage::COUNT],
             stage: Cell::new(None),
             viewport_size_of_styles: Cell::default(),
-            was_under_way: UnderWay::now(vm),
+            was_under_way: RefCell::new(UnderWay::now(vm)),
         };
         let embedder = EmbedderWithPage {
             embedder: &EMBEDDER,

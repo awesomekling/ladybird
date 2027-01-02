@@ -1,0 +1,30 @@
+visible
+    seen 1x
+    draft: Hello word
+    caret: 9 in draft
+    letters: 10
+    history: Hello word of 2
+    scrolled: 500
+    image: 24x16
+    heard: load letters
+Unloaded: true
+visible
+    seen 2x
+    draft: Hello word
+    caret: 9 in draft
+    letters: 10
+    history: Hello word of 2
+    scrolled: 500
+    image: 24x16
+    heard:
+Unloaded: true
+visible
+    seen 3x
+    draft: Hello world
+    caret: 10 in draft
+    letters: 11
+    history: Hello world of 2
+    scrolled: 500
+    image: 24x16
+    heard: letters
+Requests for the page: 1, for the image: 1

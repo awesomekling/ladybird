@@ -66,6 +66,10 @@ unsafe extern "C" {
         on_decoded: unsafe extern "C" fn(NonNull<c_void>, Option<DecodedImageDataRef>),
         destroy_context: unsafe extern "C" fn(NonNull<c_void>),
     );
+    /// The SVG image at `url` whose file has the bytes, or none if that has no image. What the document of the image loads
+    /// itself is there later.
+    fn web_svg_make_image(document: *mut c_void, url: &RustUrl, bytes: ak::Span<'_, u8>)
+    -> Option<DecodedImageDataRef>;
     /// Gives the compositor of the document's page, if it has one, a channel of its own to the image decoder of the agent.
     fn web_html_connect_compositor_to_image_decoder(document: *mut c_void);
 
@@ -102,8 +106,15 @@ struct RenderedFrame {
     frame: ImageFrameHandle,
 }
 
+struct SvgFile {
+    url: Url,
+    bytes: Box<[u8]>,
+}
+
 /// What the cell holds for an SVG image.
 struct Vector {
+    /// What the image was made from, as a saved page makes it from that again.
+    file: OnceCell<SvgFile>,
     /// The SVG::SVGSVGElement at the root of the image's document, which the facts name.
     root: CppCell,
     natural_size: Cell<Option<FfiNaturalSize>>,
@@ -160,8 +171,9 @@ impl ExternalMemorySize for DecodedImageData {
             Content::AnimatedBitmap(animated) => animated.image.external_memory_size(),
             Content::Vector(vector) => {
                 let frames = vector.rendered_frames.borrow();
+                let size_of_file = vector.file.get().map_or(0, |file| file.bytes.len());
                 frames.iter().fold(
-                    frames.capacity() * core::mem::size_of::<RenderedFrame>(),
+                    size_of_file + frames.capacity() * core::mem::size_of::<RenderedFrame>(),
                     |size, rendered| size.saturating_add(rendered.frame.size_in_bytes()),
                 )
             }
@@ -208,6 +220,10 @@ fn facts(kind: DecodedImageKind, natural_size: (i32, i32), content: *const c_voi
 impl Vector {
     fn root(&self) -> NonNull<c_void> {
         self.root.non_null()
+    }
+
+    fn set_file(&self, file: SvgFile) {
+        assert!(self.file.set(file).is_ok(), "an image has one file");
     }
 
     // https://svgwg.org/svg2-draft/coords.html#SizingSVGInCSS
@@ -475,6 +491,10 @@ pub(crate) enum ImageToDecode {
         frame_durations: Vec<u32>,
         loop_count: u32,
     },
+    Svg {
+        file: Vec<u8>,
+        url: Url,
+    },
 }
 
 pub(crate) fn as_image_data(cell: Gc<CellHeader>) -> Option<DataRef> {
@@ -487,10 +507,6 @@ fn bytes_of(file: &AnonymousBuffer) -> Option<Vec<u8>> {
 }
 
 impl DecodedImageData {
-    pub(crate) fn is_svg_image(&self) -> bool {
-        matches!(self.content, Content::Vector(_))
-    }
-
     pub(crate) fn is_cors_cross_origin(&self) -> bool {
         self.facts.is_cors_cross_origin.get()
     }
@@ -499,7 +515,7 @@ impl DecodedImageData {
         self.facts.is_cors_cross_origin.set(is_cors_cross_origin);
     }
 
-    /// None for an SVG image, or if nothing is left that the image can be decoded from.
+    /// None if nothing is left that the image can be decoded from.
     pub(crate) fn image_to_decode(&self) -> Option<ImageToDecode> {
         match &self.content {
             Content::Bitmap(image) => Some(ImageToDecode::Still {
@@ -515,7 +531,10 @@ impl DecodedImageData {
                     loop_count,
                 })
             }
-            Content::Vector(_) => None,
+            Content::Vector(vector) => vector.file.get().map(|file| ImageToDecode::Svg {
+                file: file.bytes.to_vec(),
+                url: file.url.clone(),
+            }),
         }
     }
 }
@@ -553,6 +572,16 @@ impl ImageToDecode {
                     first_frame: Some(first_frame),
                 };
                 (image, file)
+            }
+            Self::Svg { file, url } => {
+                // SAFETY: The document is live, and the URL and the bytes are lent for the call.
+                let image =
+                    unsafe { web_svg_make_image(document.as_ptr(), &RustUrl::from_url(&url), ak::Span::new(&file)) }?;
+                data_from_ref(image).vector().set_file(SvgFile {
+                    url,
+                    bytes: file.into(),
+                });
+                return Some(image);
             }
         };
         if file.size() == 0 {
@@ -682,6 +711,7 @@ pub unsafe extern "C" fn web_rust_decoded_image_data_create_vector(root: NonNull
         facts,
         clients: Rc::new(ImageClients::default()),
         content: Content::Vector(Box::new(Vector {
+            file: OnceCell::new(),
             // SAFETY: Guaranteed by the caller.
             root: unsafe { CppCell::from_raw(root.as_ptr()) },
             natural_size: Cell::new(None),
@@ -793,7 +823,25 @@ pub(crate) fn vector_frame(image_data: DataRef, size: (i32, i32), color_scheme: 
 /// completely, or with none if it cannot be decoded.
 ///
 /// NB: The document may never load completely, and keeps `on_decoded` until then. So that must hold cells weakly.
-pub(crate) fn decode_svg_image<OnDecoded: FnOnce(Option<DecodedImageDataRef>) + 'static>(
+pub(crate) fn decode_svg_image(
+    document: &CppDocument,
+    url: &Url,
+    bytes: &[u8],
+    on_decoded: impl FnOnce(Option<DecodedImageDataRef>) + 'static,
+) {
+    let file = SvgFile {
+        url: url.clone(),
+        bytes: bytes.into(),
+    };
+    start_decoding_svg_image(document, url, bytes, move |image_data| {
+        if let Some(image_data) = image_data {
+            data_from_ref(image_data).vector().set_file(file);
+        }
+        on_decoded(image_data);
+    });
+}
+
+fn start_decoding_svg_image<OnDecoded: FnOnce(Option<DecodedImageDataRef>) + 'static>(
     document: &CppDocument,
     url: &Url,
     bytes: &[u8],

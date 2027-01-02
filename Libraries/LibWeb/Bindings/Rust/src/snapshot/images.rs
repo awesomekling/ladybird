@@ -12,6 +12,7 @@ use libjs_rust::api::snapshot::{KindWithHead, header, next_cell};
 use libjs_rust::api::{CellHeader, Gc};
 use libsnapshot_rust::stream::{ByteReader, ByteWriter};
 use libsnapshot_rust::{AnyCell, Kind, Loader, Refusal, Rule, Snapshot, SnapshotInParts, Writer};
+use liburl_rust::url::{BasicParseOptions, basic_parse};
 use libweb_rust::dom::page_snapshot::saved_images::{DECODED_IMAGE_DATA, SHARED_RESOURCE_REQUEST};
 use libweb_rust::html::decoded_image::DecodedImageDataRef;
 
@@ -42,7 +43,8 @@ pub(super) const IMAGE_DATA_WITH_HEAD: KindWithHead = KindWithHead {
     },
     make: |loader, input| {
         let page = PageLoader::of_realm_loader(loader);
-        let image = read_image(input)?.decode(page.vm, &page.document);
+        let image = read_image(input)?;
+        let image = page.beside_the_page(|| image.decode(page.vm, &page.document));
         let image = image.ok_or_else(|| Refusal::damaged("an image that can't be decoded"))?;
         Ok(header(image.cell().cast()))
     },
@@ -64,6 +66,7 @@ mod type_of_image {
     pub(super) const NONE: u8 = 0;
     pub(super) const STILL: u8 = 1;
     pub(super) const ANIMATED: u8 = 2;
+    pub(super) const SVG: u8 = 3;
 }
 
 fn write_image(image: Option<ImageToDecode>, output: &mut ByteWriter) {
@@ -93,6 +96,11 @@ fn write_image(image: Option<ImageToDecode>, output: &mut ByteWriter) {
             output.unsigned(loop_count.into());
             output.length_and_bytes(&file);
         }
+        Some(ImageToDecode::Svg { file, url }) => {
+            output.byte(type_of_image::SVG);
+            output.name(url.as_str());
+            output.length_and_bytes(&file);
+        }
     }
 }
 
@@ -110,6 +118,11 @@ fn read_image(input: &mut ByteReader<'_>) -> Result<ImageToDecode, Refusal> {
         type_of_image::ANIMATED => ImageToDecode::Animated {
             frame_durations: (0..input.count()?).map(|_| input.index()).collect::<Result<_, _>>()?,
             loop_count: input.index()?,
+            file: input.length_and_bytes()?.to_vec(),
+        },
+        type_of_image::SVG => ImageToDecode::Svg {
+            url: basic_parse(input.name()?, BasicParseOptions::new())
+                .ok_or_else(|| Refusal::damaged("the URL of an image is none"))?,
             file: input.length_and_bytes()?.to_vec(),
         },
         _ => return Err(Refusal::damaged("an image has no type")),
@@ -132,9 +145,7 @@ impl SavedCell for SavedImageData {
     }
 
     fn refuse_what_files_lack(image: DataRef, _: &PageWriter<'_>, writer: &mut Writer<'_>) {
-        if image.is_svg_image() {
-            writer.refuse("an SVG image");
-        } else if image.image_to_decode().is_none() {
+        if image.image_to_decode().is_none() {
             writer.refuse("an image whose file is gone");
         }
     }

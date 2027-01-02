@@ -1,0 +1,77 @@
+<!doctype html>
+<script src="../../include.js"></script>
+<script src="hidden-tab.js"></script>
+<script>
+    // The user types a draft, leaves the tab, and goes on in the middle of the draft once the tab is back.
+    const markup = url => `
+        <form style="position: fixed; top: 0">
+            <textarea id="draft"></textarea><output id="letters"></output>
+        </form>
+        <img id="image" style="margin-top: 200px">
+        <div style="height: 5000px"></div>
+        <script>
+            const heard = [];
+            let loaded;
+            image.onload = event => {
+                loaded = event;
+                heard.push("load");
+            };
+            image.src = "${url}";
+            new MutationObserver(() => heard.push("letters")).observe(letters, { childList: true });
+            draft.oninput = () => {
+                letters.value = draft.value.length;
+                history.replaceState({ draft: draft.value }, "");
+            };
+            const type = text => document.execCommand("insertText", false, text);
+            const describe = () => [
+                "draft: " + draft.value,
+                "caret: " + draft.selectionStart + " in " + document.activeElement.id,
+                "letters: " + letters.value,
+                "history: " + history.state.draft + " of " + navigation.entries().length,
+                "scrolled: " + scrollY,
+                "image: " + loaded.target.naturalWidth + "x" + image.naturalHeight,
+                "heard: " + heard.splice(0).join(" "),
+            ];
+            function start() {
+                history.pushState(null, "");
+                draft.focus();
+                type("Hello word");
+                draft.setSelectionRange(9, 9);
+                scrollTo(0, 500);
+            }
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden) return;
+                if (timesSeen === 1) start();
+                // Observers hear of a change a moment later.
+                queueMicrotask(() => {
+                    document.title += ", " + describe().join(", ");
+                    if (timesSeen === 2) type("l");
+                });
+            });
+        <\/script>`;
+
+    promiseTest(async () => {
+        const server = httpTestServer().withEchoScope(uniqueID());
+        const image = await server.createEcho("GET", "/image", {
+            status: 200,
+            headers: { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" },
+            body: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"></svg>`,
+        });
+        const tab = await openHiddenTab({ markup: markup(image) });
+        const showAndPrint = async timesSeen => {
+            await tab.show();
+            const title = await tab.titleThatStartsWith(`visible, seen ${timesSeen}x, `);
+            println(title.replaceAll(", ", "\n    "));
+        };
+        await showAndPrint(1);
+        for (const timesSeen of [2, 3]) {
+            await tab.hide();
+            println(`Unloaded: ${await tab.unload()}`);
+            await showAndPrint(timesSeen);
+        }
+        println(
+            `Requests for the page: ${await tab.requestCount(tab.url)}, for the image: ${await tab.requestCount(image)}`
+        );
+        await tab.close();
+    });
+</script>
