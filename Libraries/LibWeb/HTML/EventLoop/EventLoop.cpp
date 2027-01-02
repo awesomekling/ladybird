@@ -1813,6 +1813,7 @@ void web_html_notify_about_rejected_promises(EventLoop&);
 void web_html_notify_about_rejected_promises_of_settings_object(EnvironmentSettingsObject&);
 void web_html_flush_rendering_pending();
 DOM::Document* web_html_decoded_svg_responsible_document(EnvironmentSettingsObject&);
+void web_html_run_animation_frame_steps(GC::Function<void(double)>&, double now);
 }
 
 static_assert(sizeof(MicrotaskCheckpointState) == 48);
@@ -1858,6 +1859,11 @@ DOM::Document* web_html_decoded_svg_responsible_document(EnvironmentSettingsObje
 {
     auto document = settings_object.responsible_document();
     return document && document->is_decoded_svg() ? document.ptr() : nullptr;
+}
+
+void web_html_run_animation_frame_steps(GC::Function<void(double)>& steps, double now)
+{
+    steps.function()(now);
 }
 
 // Step 4 of https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint

@@ -1359,42 +1359,8 @@ Optional<Web::Permissions::PermissionSnapshot> PageClient::page_did_advance_perm
     return response->take_snapshot();
 }
 
-void PageClient::page_did_request_alert(Web::HTML::CrossProcessId document_id, Utf16String const& message, GC::Ref<GC::Function<void()>> callback)
+void PageClient::page_did_open_dialog()
 {
-    client().async_did_request_alert(m_id, document_id, message, m_requests.track([callback = GC::Root { callback }](IPC::ReplyOr<void>) {
-        callback->function()();
-    }));
-
-    if (m_webdriver)
-        m_webdriver->page_did_open_dialog({});
-}
-
-void PageClient::page_did_request_before_unload(Web::HTML::CrossProcessId check_id, String const& source, GC::Ref<GC::Function<void(bool)>> callback)
-{
-    client().async_did_request_before_unload(m_id, check_id, source, m_requests.track([callback = GC::Root { callback }](IPC::ReplyOr<bool> reply) {
-        callback->function()(reply.value_or(true));
-    }));
-
-    if (m_webdriver)
-        m_webdriver->page_did_open_dialog({});
-}
-
-void PageClient::page_did_request_confirm(Web::HTML::CrossProcessId document_id, Utf16String const& message, GC::Ref<GC::Function<void(bool)>> callback)
-{
-    client().async_did_request_confirm(m_id, document_id, message, m_requests.track([callback = GC::Root { callback }](IPC::ReplyOr<bool> reply) {
-        callback->function()(reply.value_or(false));
-    }));
-
-    if (m_webdriver)
-        m_webdriver->page_did_open_dialog({});
-}
-
-void PageClient::page_did_request_prompt(Web::HTML::CrossProcessId document_id, Utf16String const& message, Utf16String const& default_, GC::Ref<GC::Function<void(Optional<Utf16String>)>> callback)
-{
-    client().async_did_request_prompt(m_id, document_id, message, default_, m_requests.track([callback = GC::Root { callback }](IPC::ReplyOr<Optional<Utf16String>> reply) {
-        callback->function()(reply.value_or({}));
-    }));
-
     if (m_webdriver)
         m_webdriver->page_did_open_dialog({});
 }
@@ -1402,16 +1368,6 @@ void PageClient::page_did_request_prompt(Web::HTML::CrossProcessId document_id, 
 void PageClient::page_did_request_set_prompt_text(Utf16String const& text)
 {
     client().async_did_request_set_prompt_text(m_id, text);
-}
-
-void PageClient::page_did_request_accept_dialog()
-{
-    client().async_did_request_accept_dialog(m_id);
-}
-
-void PageClient::page_did_request_dismiss_dialog()
-{
-    client().async_did_request_dismiss_dialog(m_id);
 }
 
 Vector<HTTP::Cookie::Cookie> PageClient::page_did_request_all_cookies_webdriver(URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context)

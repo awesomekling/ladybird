@@ -290,8 +290,6 @@ private:
     virtual void evaluate_console_input(Web::PageId page_id, String source, IPC::Reply<WebView::DebuggerEvaluationResult> reply) override;
     virtual void run_javascript(Web::PageId page_id, String) override;
 
-    virtual void did_open_dialog_in_another_process(Web::PageId page_id, Web::Page::PendingDialog dialog, Utf16String message) override;
-
     virtual void copy_context_menu_image(Web::PageId page_id) override;
 
     virtual void take_document_screenshot(Web::PageId page_id, Compositing::ScreenshotRequestId, bool from_the_viewport) override;

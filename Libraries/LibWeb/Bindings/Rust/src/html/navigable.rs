@@ -473,6 +473,18 @@ impl CppNavigable {
         self.as_navigable_ref().active_document_origin()
     }
 
+    /// Where the active document comes from, as a dialog shows it to the user.
+    pub(crate) fn source_shown_to_user(&self) -> String {
+        let origin = self
+            .active_document_origin()
+            .expect("a navigable has an active document");
+        if !origin.is_opaque() {
+            return origin.serialize();
+        }
+        let url = self.as_navigable_ref().active_document_url();
+        format!("{}://", url.expect("a navigable has an active document").scheme())
+    }
+
     pub(crate) fn active_window_has_sticky_activation(&self) -> bool {
         if !self.is_local() {
             return self.as_navigable_ref().remote_active_window_has_sticky_activation();

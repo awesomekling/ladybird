@@ -140,6 +140,7 @@ pub fn termination_nesting_level() -> u32 {
 pub struct DocumentLifecycleHooks {
     /// Sets the execution ready flag of the relevant settings object of the document's Window, and tells the browser.
     pub set_execution_ready_flag: fn(document: &NodeCell),
+    pub confirm_unload: ScriptHook<fn(document: &NodeCell, check_id: &CrossProcessId) -> bool>,
     /// Has the page translate a nested document that completely finished loading, if the page is being translated.
     pub did_completely_finish_loading: fn(document: &NodeCell),
     /// Has the media elements of the document, which stops being active, leave the media session of the page.
@@ -201,8 +202,6 @@ script_calls! {
     fn web_dom_document_cancel_navigation_fetch(document: RawNodeRef) -> bool;
     /// Answers whether any fetch was ongoing.
     fn web_dom_document_cancel_other_fetches(document: RawNodeRef) -> bool;
-    /// `check_id` is an HTML::CrossProcessId.
-    fn web_html_confirm_unload(document: RawNodeRef, check_id: &CrossProcessId) -> bool;
     pub(crate) fn web_html_run_function(function: NonNull<c_void>);
 }
 
@@ -1131,8 +1130,7 @@ pub(super) fn steps_to_fire_beforeunload(
         // FIXME: 4. If userPromptHandler is "none":
         // 1. Ask the user to confirm that they wish to unload the document, and pause while waiting for the user's
         //    response.
-        // SAFETY: The document is live.
-        let confirmed = unsafe { web_html_confirm_unload(main_thread, document, check_id) };
+        let confirmed = hooks(main_thread).confirm_unload.get(main_thread)(document.cell(), check_id);
 
         // 2. If the user did not confirm the page navigation, then set unloadPromptCanceled to true.
         if !confirmed {

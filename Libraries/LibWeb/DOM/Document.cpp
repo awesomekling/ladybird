@@ -1768,21 +1768,6 @@ void web_dom_document_set_unload_of_replaced_document(Node* document, void* unlo
     };
 }
 
-bool web_html_confirm_unload(Node* document, HTML::CrossProcessId const* check_id)
-{
-    auto& page = document->document().page();
-    auto top_level_traversable = page.top_level_traversable();
-    auto top_level_origin = top_level_traversable->active_document_origin();
-    auto top_level_url = top_level_traversable->active_document_url();
-    VERIFY(top_level_origin.has_value());
-    VERIFY(top_level_url.has_value());
-    auto source = top_level_origin->is_opaque()
-        ? MUST(String::formatted("{}://", top_level_url->scheme()))
-        : top_level_origin->serialize();
-    HTML::TemporaryExecutionContext context { HTML::relevant_settings_object(*document) };
-    return page.did_request_before_unload(*check_id, source, *HTML::relevant_agent(*document).event_loop);
-}
-
 void web_dom_document_node_navigable_changed(Node* document, HTML::Navigable* previous_navigable, HTML::Navigable* navigable)
 {
     as<Document>(*document).node_navigable_did_change(previous_navigable, navigable);

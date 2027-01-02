@@ -82,6 +82,12 @@ impl web_content_server::Stub for PageStateRef {
         Ok(())
     }
 
+    fn did_open_dialog_in_another_process(&mut self, message: DidOpenDialogInAnotherProcess) -> Handled {
+        let vm = Vm::of_this_thread();
+        PageState::did_open_dialog_in_another_process(self, vm, message.dialog, message.message.into());
+        Ok(())
+    }
+
     fn run_focusing_steps_for_navigable(&mut self, message: RunFocusingStepsForNavigable) -> Handled {
         if let Some(document) = self.active_document_of_hosted_navigable(message.navigable_id) {
             let cx = on_main_thread(Vm::of_this_thread());

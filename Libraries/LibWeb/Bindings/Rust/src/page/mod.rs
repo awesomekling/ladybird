@@ -6,6 +6,7 @@
 
 //! What a tab does across the documents that one process hosts of it, for Page/Page.cpp.
 
+pub(crate) mod dialogs;
 pub(crate) mod dictionary_lookup;
 pub(crate) mod document_cookie;
 pub(crate) mod editing_commands;

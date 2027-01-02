@@ -17,6 +17,7 @@ use libsnapshot_rust::Writer;
 use libsnapshot_rust::field::AtRest;
 use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
+use super::dialogs::Dialogs;
 use super::find_in_page::FindInPage;
 use super::fullscreen::Fullscreen;
 use super::geolocation::GeolocationRequests;
@@ -62,6 +63,7 @@ pub(crate) struct PageState {
     /// The versions of the cookies of each domain that a document of the tab read, see `document_cookie`.
     #[gc(untraced)]
     pub(super) cookie_versions: RefCell<Option<SharedMemoryMapping>>,
+    pub(super) dialogs: Dialogs,
     #[gc(untraced)]
     did_start_using_gamepads: Cell<bool>,
     /// The find-in-page session, once the page was searched.
@@ -117,6 +119,7 @@ impl PageState {
             client: _,
             // NB: The loaded page gets the versions from its own view.
             cookie_versions: _,
+            dialogs: _,
             // NB: Who uses gamepads has a Gamepad or listens for them, and either refuses the page.
             did_start_using_gamepads: _,
             find_in_page,
@@ -160,6 +163,9 @@ impl PageState {
             if !is_at_rest {
                 writer.refuse(what);
             }
+        }
+        if self.pending_dialog().is_some() {
+            writer.refuse_for_now("a dialog that is open");
         }
         if text_services.has_requests_in_flight() {
             writer.refuse_for_now("a check of text that is under way");
@@ -246,6 +252,7 @@ pub extern "C" fn web_page_state_create(
         active_media_session: ActiveMediaSession::default(),
         client: CppPageClient::from_lent(client),
         cookie_versions: RefCell::default(),
+        dialogs: Dialogs::default(),
         did_start_using_gamepads: Cell::default(),
         find_in_page: GcRefCell::default(),
         fullscreen: Fullscreen::default(),

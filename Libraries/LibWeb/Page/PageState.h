@@ -41,6 +41,12 @@ void web_page_exit_fullscreen(DOM::Document&, HTML::CrossProcessId const& reques
 bool web_page_fullscreen_container(DOM::Node& container, HTML::CrossProcessId const& requesting_navigable_id, Fullscreen::RequestType);
 void web_page_set_viewport_is_fullscreen(GC::ForeignCell&, bool is_fullscreen);
 
+// Defined in Bindings/Rust/src/page/dialogs.rs.
+PendingDialog web_page_pending_dialog(GC::ForeignCell&);
+FlatPtr web_page_pending_dialog_text(GC::ForeignCell&);
+void web_page_close_dialog(GC::ForeignCell&, bool accept, GC::Ref<GC::Function<void()>> on_closed);
+void web_page_abandon_dialogs(GC::ForeignCell&);
+
 // Defined in Bindings/Rust/src/page/media_context_menu.rs.
 MediaContextMenuABI web_page_open_media_context_menu(DOM::Node&);
 
