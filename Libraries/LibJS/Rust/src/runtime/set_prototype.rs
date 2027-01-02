@@ -20,7 +20,6 @@ use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::iterator::iterator_close;
-use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::native_function::{RawNativeFunction, raw_native};
 use crate::runtime::object::{
     MayInterfereWithIndexedPropertyAccess, ORDINARY_OBJECT_METHODS, PropertyKind, define_object_class,
@@ -147,8 +146,6 @@ impl SetPrototype {
         let set = typed_this_set(vm)?;
 
         // 3. Set value to CanonicalizeKeyedCollectionKey(value).
-        let value = canonicalize_keyed_collection_key(value);
-
         // 4. For each element e of S.[[SetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, then
         //         i. Return S.
@@ -182,8 +179,6 @@ impl SetPrototype {
         let set = typed_this_set(vm)?;
 
         // 3. Set value to CanonicalizeKeyedCollectionKey(value).
-        let value = canonicalize_keyed_collection_key(value);
-
         // 4. For each element e of S.[[SetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, then
         //         i. Replace the element of S.[[SetData]] whose value is e with an element whose value is empty.
@@ -235,7 +230,7 @@ impl SetPrototype {
             // ii. If next is not DONE, then
             for next in keys_iterator.values(vm) {
                 // 1. Set next to CanonicalizeKeyedCollectionKey(next).
-                let next = canonicalize_keyed_collection_key(next?);
+                let next = next?;
 
                 // 2. Let valueIndex be SetDataIndex(resultSetData, next).
                 // 3. If valueIndex is not NOT-FOUND, then
@@ -311,8 +306,6 @@ impl SetPrototype {
         let set = typed_this_set(vm)?;
 
         // 3. Set value to CanonicalizeKeyedCollectionKey(value).
-        let value = canonicalize_keyed_collection_key(value);
-
         // 4. For each element e of S.[[SetData]], do
         //     a. If e is not empty and SameValue(e, value) is true, return true.
         // 5. Return false.
@@ -368,7 +361,7 @@ impl SetPrototype {
             // ii. If next is not DONE, then
             for next in keys_iterator.values(vm) {
                 // 1. Set next to CanonicalizeKeyedCollectionKey(next).
-                let next = canonicalize_keyed_collection_key(next?);
+                let next = next?;
 
                 // 2. Let inThis be SetDataHas(O.[[SetData]], next).
                 let in_this = set.set_has(next);
@@ -431,7 +424,7 @@ impl SetPrototype {
             // ii. If next is not DONE, then
             for next in keys_iterator.values(vm) {
                 // 1. If SetDataHas(O.[[SetData]], next) is true, then
-                if set.set_has(canonicalize_keyed_collection_key(next?)) {
+                if set.set_has(next?) {
                     // a. Perform ? IteratorClose(keysIter, NormalCompletion(UNUSED)).
                     iterator_close(vm, &keys_iterator, Completion::normal(Value::UNDEFINED))
                         .into_throw_completion_or()?;
@@ -506,7 +499,7 @@ impl SetPrototype {
         // b. If next is not DONE, then
         for next in keys_iterator.values(vm) {
             // i. If SetDataHas(O.[[SetData]], next) is false, then
-            if !set.set_has(canonicalize_keyed_collection_key(next?)) {
+            if !set.set_has(next?) {
                 // 1. Perform ? IteratorClose(keysIter, NormalCompletion(UNUSED)).
                 iterator_close(vm, &keys_iterator, Completion::normal(Value::UNDEFINED)).into_throw_completion_or()?;
 
@@ -555,7 +548,7 @@ impl SetPrototype {
         // b. If next is not DONE, then
         for next in keys_iterator.values(vm) {
             // i. Set next to CanonicalizeKeyedCollectionKey(next).
-            let next = canonicalize_keyed_collection_key(next?);
+            let next = next?;
 
             // ii. Let resultIndex be SetDataIndex(resultSetData, next).
             // iii. If resultIndex is not-found, let alreadyInResult be false. Otherwise let alreadyInResult be true.
@@ -599,7 +592,7 @@ impl SetPrototype {
         // b. If next is not DONE, then
         for next in keys_iterator.values(vm) {
             // i. Set next to CanonicalizeKeyedCollectionKey(next).
-            let next = canonicalize_keyed_collection_key(next?);
+            let next = next?;
 
             // ii. If SetDataHas(resultSetData, next) is false, then
             //     1. Append next to resultSetData.

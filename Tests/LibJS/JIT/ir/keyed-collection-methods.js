@@ -1,6 +1,6 @@
-// The methods of Set, WeakMap and WeakSet that look up, add and remove entries, and Map.prototype.delete, become
-// calls of their runtime helpers where the call sites saw only them, like Map.prototype.get and has. The helpers
-// exit where the builtin would throw for the receiver or for a key that cannot be held weakly.
+// The methods of Map, Set, WeakMap and WeakSet that look up, add and remove entries become calls of their runtime
+// helpers where the call sites saw only them. The helpers exit where the builtin would throw for the receiver or
+// for a key that cannot be held weakly.
 
 function toggle(set, key) {
     return set.has(key) ? set.delete(key) : set.add(key) === set;
@@ -27,6 +27,7 @@ function remember(weakMap, weakSet, map, key) {
     if (!weakSet.has(key)) weakSet.add(key);
     weakMap.set(key, weakMap.has(key));
     map.delete(key);
+    map.getOrInsert(key, weakSet);
     return weakMap.get(key);
 }
 jit.prepare(remember);
@@ -40,7 +41,8 @@ jit.compile(remember);
 // CHECK: CallIntrinsic WeakSetPrototypeAdd ([[WEAK_SET]], [[KEY]])
 // CHECK: [[HAS:v[0-9]+]] = CallIntrinsic WeakMapLookup ([[WEAK_MAP:v[0-9]+]], [[KEY]])
 // CHECK: CallIntrinsic WeakMapPrototypeSet ([[WEAK_MAP]], [[KEY]], {{v[0-9]+}})
-// CHECK: CallIntrinsic MapPrototypeDelete ({{v[0-9]+}}, [[KEY]])
+// CHECK: CallIntrinsic MapPrototypeDelete ([[MAP:v[0-9]+]], [[KEY]])
+// CHECK: CallIntrinsic MapPrototypeGetOrInsert ([[MAP]], [[KEY]], [[WEAK_SET]])
 // CHECK: CallIntrinsic WeakMapLookup ([[WEAK_MAP]], [[KEY]])
 
 // The size getters of Map and Set are called through their helpers too, after the check of the receiver's shape.

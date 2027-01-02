@@ -18,7 +18,6 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::intrinsics::Intrinsics;
 use crate::runtime::iterator::get_iterator_values;
-use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::native_function::{NativeFunction, define_constructor};
 use crate::runtime::realm::Realm;
 use crate::runtime::regexp_constructor::is_raw_native_function_running;
@@ -93,7 +92,7 @@ impl SetConstructor {
             // c. Let status be Completion(Call(adder, set, « next »)).
             // d. IfAbruptCloseIterator(status, iteratorRecord).
             if adder_is_intrinsic {
-                set.set_add(vm, canonicalize_keyed_collection_key(next));
+                set.set_add(vm, next);
                 return None;
             }
             call_function_object(vm, adder, Value::from_object(set), &[next])

@@ -1631,6 +1631,8 @@ intrinsics! {
     MapLookup: helper(Value; [Value] => Entry, reads(COLLECTIONS));
     /// `Map.prototype.get`.
     MapPrototypeGet: like(MapLookup);
+    /// `Map.prototype.getOrInsert`.
+    MapPrototypeGetOrInsert: like(MapPrototypeSet);
     /// `Map.prototype.has`.
     MapPrototypeHas: like(MapLookup);
     /// `Map.prototype.set`.

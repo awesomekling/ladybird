@@ -11,7 +11,6 @@ use crate::layout::value::Value;
 use crate::runtime::abstract_operations::{
     SYMBOL_SPECIES_GETTER, call_function_object, get_prototype_from_constructor, require_object_coercible,
 };
-use crate::runtime::array::Array;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Completion, ThrowCompletionOr};
 use crate::runtime::error::ErrorKind;
@@ -19,11 +18,9 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::intrinsics::Intrinsics;
 use crate::runtime::iterator::{add_entries_from_iterable, get_iterator_values};
-use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map::Map;
 use crate::runtime::map_prototype;
 use crate::runtime::native_function::{NativeFunction, define_constructor, raw_native};
-use crate::runtime::property_attributes::DEFAULT_ATTRIBUTES;
 use crate::runtime::realm::Realm;
 use crate::runtime::regexp_constructor::is_raw_native_function_running;
 use crate::runtime::static_properties::{getter, length, method, prototype, static_property_table, string};
@@ -92,7 +89,7 @@ impl MapConstructor {
 
         add_entries_from_iterable(vm, iterable, |key, value| {
             if adder_is_intrinsic {
-                map.map_set(vm, canonicalize_keyed_collection_key(key), value);
+                map.map_set(vm, key, value);
             } else {
                 call_function_object(vm, adder, Value::from_object(map), &[key, value])?;
             }
@@ -138,15 +135,8 @@ impl MapConstructor {
             // h. Else,
             //    i. Assert: keyCoercion is collection.
             //    ii. Set key to CanonicalizeKeyedCollectionKey(key).
-            let key = canonicalize_keyed_collection_key(key);
-
             // i. Perform AddValueToKeyedGroup(groups, key, value).
-            if let Some(elements) = map.map_get(key) {
-                elements.as_object().indexed_append(value, DEFAULT_ATTRIBUTES);
-            } else {
-                let elements = Array::create_from(vm, realm, &[value]);
-                map.map_set(vm, key, Value::from_object(elements));
-            }
+            map.add_value_to_keyed_group(vm, realm, key, value);
 
             // j. Set k to k + 1.
             k += 1;

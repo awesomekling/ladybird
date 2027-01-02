@@ -51,4 +51,16 @@ describe("correct behavior", () => {
         });
         expect(invoked).toBeFalse();
     });
+
+    test("the callback can add the key and grow the map", () => {
+        const map = new Map();
+        const result = map.getOrInsertComputed(-0, key => {
+            expect(key).toBe(0);
+            for (let i = 0; i < 32; ++i) map.set(i, i);
+            return 42;
+        });
+        expect(result).toBe(42);
+        expect(map.get(0)).toBe(42);
+        expect(map.size).toBe(32);
+    });
 });

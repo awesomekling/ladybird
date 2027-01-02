@@ -87,7 +87,7 @@ impl Set {
     }
 
     pub fn set_add(&self, vm: &Vm, key: Value) {
-        Storage::modify(&self.storage, vm, |storage| storage.set(key, NoValue));
+        Storage::insert_if_absent(&self.storage, vm, key, || NoValue);
     }
 
     pub(super) fn try_add_entries_from(&self, vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> bool {
@@ -147,7 +147,6 @@ enum Has {
 }
 
 impl SetRecord {
-    /// All callers take the key from a Set, so it is already canonical.
     pub(super) fn has(&self, vm: &Vm, key: Value) -> ThrowCompletionOr<bool> {
         match self.has {
             Has::Set(set) => Ok(set.set_has(key)),

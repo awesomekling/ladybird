@@ -53,7 +53,6 @@ use crate::runtime::function_object::FunctionObject;
 use crate::runtime::function_prototype::FunctionPrototype;
 use crate::runtime::function_prototype::source_text_of_function;
 use crate::runtime::global_object::GlobalObject;
-use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map::Map;
 use crate::runtime::map_constructor::MapConstructor;
 use crate::runtime::map_iterator::MapIterator;
@@ -474,6 +473,7 @@ jit_intrinsics! {
         MapLookup: helper(map_lookup);
         MapPrototypeGet: native(map_prototype::GET_FUNCTION) helper(map_lookup);
         MapPrototypeHas: native(map_prototype::HAS_FUNCTION) helper(map_lookup);
+        MapPrototypeGetOrInsert: native(map_prototype::GET_OR_INSERT_FUNCTION) helper(map_get_or_insert);
         MapPrototypeSet: native(map_prototype::SET_FUNCTION) helper(map_set);
         MapPrototypeDelete: native(map_prototype::DELETE_FUNCTION) helper(map_delete);
         SetPrototypeHas: native(set_prototype::HAS_FUNCTION) helper(set_has);
@@ -2085,42 +2085,44 @@ fn this_object<T: GcCell + Extends<Object>>(value: u64) -> Option<Gc<T>> {
     value.as_object().downcast::<T>()
 }
 
-/// The Map a `this` value is, if it is one.
-fn map(value: u64) -> Option<Gc<Map>> {
-    this_object::<Map>(value)
-}
-
 /// The value of the entry of a Map with the key `key`, if the `this` value is a Map.
 #[jit_abi]
 extern "C" fn map_lookup(_vm: &Vm, map_value: u64, key: u64) -> EntryResult {
-    let Some(map) = map(map_value) else {
+    let Some(map) = this_object::<Map>(map_value) else {
         return EntryResult::DECLINED;
     };
-    map.map_get(canonicalize_keyed_collection_key(Value::from_bits(key)))
-        .into()
+    map.map_get(Value::from_bits(key)).into()
+}
+
+/// `map.getOrInsert(key, value)`, or the empty value for an incompatible receiver.
+#[jit_abi]
+extern "C" fn map_get_or_insert(vm: &Vm, map_value: u64, key: u64, value: u64) -> ValueResult {
+    let Some(map) = this_object::<Map>(map_value) else {
+        return ValueResult::DECLINED;
+    };
+    ValueResult(
+        map.map_get_or_insert(vm, Value::from_bits(key), Value::from_bits(value))
+            .0,
+    )
 }
 
 /// `map.set(key, value)`, or the empty value for an incompatible receiver.
 #[jit_abi]
 extern "C" fn map_set(vm: &Vm, map_value: u64, key: u64, value: u64) -> ValueResult {
-    let Some(map) = map(map_value) else {
+    let Some(map) = this_object::<Map>(map_value) else {
         return ValueResult::DECLINED;
     };
-    map.map_set(
-        vm,
-        canonicalize_keyed_collection_key(Value::from_bits(key)),
-        Value::from_bits(value),
-    );
+    map.map_set(vm, Value::from_bits(key), Value::from_bits(value));
     ValueResult(map_value)
 }
 
 /// `map.delete(key)`, or the empty value if the `this` value is no Map.
 #[jit_abi]
 extern "C" fn map_delete(vm: &Vm, map_value: u64, key: u64) -> ValueResult {
-    let Some(map) = map(map_value) else {
+    let Some(map) = this_object::<Map>(map_value) else {
         return ValueResult::DECLINED;
     };
-    ValueResult(Value::from_bool(map.map_remove(vm, canonicalize_keyed_collection_key(Value::from_bits(key)))).0)
+    ValueResult(Value::from_bool(map.map_remove(vm, Value::from_bits(key))).0)
 }
 
 /// `set.has(value)`, or the empty value if the `this` value is no Set.
@@ -2129,7 +2131,7 @@ extern "C" fn set_has(_vm: &Vm, set_value: u64, value: u64) -> LookupResult {
     let Some(set) = this_object::<Set>(set_value) else {
         return LookupResult::DECLINED;
     };
-    LookupResult(Value::from_bool(set.set_has(canonicalize_keyed_collection_key(Value::from_bits(value)))).0)
+    LookupResult(Value::from_bool(set.set_has(Value::from_bits(value))).0)
 }
 
 /// `set.add(value)`, or the empty value if the `this` value is no Set.
@@ -2138,7 +2140,7 @@ extern "C" fn set_add(vm: &Vm, set_value: u64, value: u64) -> ValueResult {
     let Some(set) = this_object::<Set>(set_value) else {
         return ValueResult::DECLINED;
     };
-    set.set_add(vm, canonicalize_keyed_collection_key(Value::from_bits(value)));
+    set.set_add(vm, Value::from_bits(value));
     ValueResult(set_value)
 }
 
@@ -2148,7 +2150,7 @@ extern "C" fn set_delete(vm: &Vm, set_value: u64, value: u64) -> ValueResult {
     let Some(set) = this_object::<Set>(set_value) else {
         return ValueResult::DECLINED;
     };
-    ValueResult(Value::from_bool(set.set_remove(vm, canonicalize_keyed_collection_key(Value::from_bits(value)))).0)
+    ValueResult(Value::from_bool(set.set_remove(vm, Value::from_bits(value))).0)
 }
 
 /// The value of the entry of a WeakMap with the key `key`, if the `this` value is a WeakMap.
@@ -2209,7 +2211,7 @@ extern "C" fn weak_set_add(vm: &Vm, weak_set_value: u64, value: u64) -> ValueRes
 /// `map.size`, or the empty value if the `this` value is no Map.
 #[jit_abi]
 extern "C" fn map_size(_vm: &Vm, map_value: u64) -> LookupResult {
-    let Some(map) = map(map_value) else {
+    let Some(map) = this_object::<Map>(map_value) else {
         return LookupResult::DECLINED;
     };
     LookupResult(Value::from_f64(map.map_size() as f64).0)
@@ -2227,7 +2229,7 @@ extern "C" fn set_size(_vm: &Vm, set_value: u64) -> LookupResult {
 /// The Map iterator of `kind` that %Map.prototype.entries%, `keys` or `values` of the realm makes for `map_value`, or the
 /// empty value if it is no Map.
 fn map_iterator(vm: &Vm, map_value: u64, kind: PropertyKind) -> u64 {
-    let Some(map) = map(map_value) else {
+    let Some(map) = this_object::<Map>(map_value) else {
         return Value::EMPTY.0;
     };
     let realm = vm.current_realm().expect("JIT code runs in a realm");

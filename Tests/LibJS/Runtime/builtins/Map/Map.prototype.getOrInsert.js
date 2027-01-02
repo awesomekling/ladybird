@@ -27,4 +27,20 @@ describe("correct behavior", () => {
         let result = map.getOrInsert(1, 3);
         expect(result).toBe(2);
     });
+
+    test("preserves undefined values and key order as the map grows", () => {
+        const map = new Map();
+        const keys = [-0, NaN, ...Array.from({ length: 64 }, (_, i) => "key number " + i)];
+        for (const key of keys) {
+            expect(map.getOrInsert(key, undefined)).toBeUndefined();
+        }
+        gc();
+        for (let i = 63; i >= 0; --i) {
+            const key = ("-" + keys[i + 2]).slice(1);
+            expect(map.getOrInsert(key, i)).toBeUndefined();
+        }
+        expect(map.getOrInsert(0, 1)).toBeUndefined();
+        expect(map.getOrInsert(NaN, 2)).toBeUndefined();
+        expect([...map.keys()]).toEqual([0, NaN, ...keys.slice(2)]);
+    });
 });

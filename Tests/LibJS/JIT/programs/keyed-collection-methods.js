@@ -71,7 +71,7 @@ const receivers = () => [
 // warm up with object keys (and int32 keys, where the collection takes them), and then meet every key, and every
 // receiver with the builtin as its method. The first shows what the call leaves in the collection.
 function check(name, make, method, show_after = "", weak = false) {
-    const value = method === "set" ? ', "value"' : "";
+    const value = method === "set" || method === "getOrInsert" ? ', "value"' : "";
     const f = new Function(
         "collection",
         "key",
@@ -111,6 +111,7 @@ const map = new Map([
     [uniqueSymbol, "symbol"],
 ]);
 check("Map get", () => map, "get");
+check("Map getOrInsert", () => new Map(map), "getOrInsert", `result + "/" + collection.get(key) + "/" + ${contents}`);
 check("Map has", () => map, "has");
 check("Map delete", () => new Map(map), "delete", `result + "/" + collection.size + "/" + ${contents}`);
 const set = new Set([0, 1, NaN, "ab", 10n, objectKey, uniqueSymbol]);

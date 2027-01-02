@@ -35,6 +35,8 @@ pub(crate) static SET_FUNCTION: RawNativeFunctionPointer = raw_native!(MapProtot
 
 /// %Map.prototype.get%, which JIT code calls through a runtime helper.
 pub(crate) static GET_FUNCTION: RawNativeFunctionPointer = raw_native!(MapPrototype::get);
+/// %Map.prototype.getOrInsert%, which JIT code calls through a runtime helper.
+pub(crate) static GET_OR_INSERT_FUNCTION: RawNativeFunctionPointer = raw_native!(MapPrototype::get_or_insert);
 /// %Map.prototype.has%, which JIT code calls through a runtime helper.
 pub(crate) static HAS_FUNCTION: RawNativeFunctionPointer = raw_native!(MapPrototype::has);
 /// %Map.prototype.delete%, which JIT code calls through a runtime helper.
@@ -110,7 +112,7 @@ impl MapPrototype {
                 }),
                 method("forEach", raw_native!(MapPrototype::for_each), 1),
                 method("get", GET_FUNCTION, 1),
-                method("getOrInsert", raw_native!(MapPrototype::get_or_insert), 2),
+                method("getOrInsert", GET_OR_INSERT_FUNCTION, 2),
                 method(
                     "getOrInsertComputed",
                     raw_native!(MapPrototype::get_or_insert_computed),
@@ -154,14 +156,12 @@ impl MapPrototype {
         let map = typed_this_map(vm)?;
 
         // 3. Set key to CanonicalizeKeyedCollectionKey(key).
-        let key = canonicalize_keyed_collection_key(key);
-
-        // 3. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
+        // 4. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
         //         i. Set p.[[Key]] to empty.
         //         ii. Set p.[[Value]] to empty.
         //         iii. Return true.
-        // 4. Return false.
+        // 5. Return false.
         Ok(Value::from_bool(map.map_remove(vm, key)))
     }
 
@@ -225,19 +225,13 @@ impl MapPrototype {
         let map = typed_this_map(vm)?;
 
         // 3. Set key to CanonicalizeKeyedCollectionKey(key).
-        let key = canonicalize_keyed_collection_key(key);
-
-        // 3. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
+        // 4. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
         //    a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-        if let Some(result) = map.map_get(key) {
-            return Ok(result);
-        }
-
-        // 4. Return undefined.
-        Ok(Value::UNDEFINED)
+        // 5. Return undefined.
+        Ok(map.map_get(key).unwrap_or(Value::UNDEFINED))
     }
 
-    // 1 Map.prototype.getOrInsert ( key, value ), https://tc39.es/proposal-upsert/#sec-map.prototype.getOrInsert
+    // 24.1.3.7 Map.prototype.getOrInsert ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.getorinsert
     fn get_or_insert(vm: &Vm) -> ThrowCompletionOr<Value> {
         let key = vm.argument(0);
         let value = vm.argument(1);
@@ -247,23 +241,15 @@ impl MapPrototype {
         let map = typed_this_map(vm)?;
 
         // 3. Set key to CanonicalizeKeyedCollectionKey(key).
-        let key = canonicalize_keyed_collection_key(key);
-
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
-        if let Some(result) = map.map_get(key) {
-            // a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
-            return Ok(result);
-        }
-
+        //    a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return p.[[Value]].
         // 5. Let p be the Record { [[Key]]: key, [[Value]]: value }.
         // 6. Append p to M.[[MapData]].
-        map.map_set(vm, key, value);
-
         // 7. Return value.
-        Ok(value)
+        Ok(map.map_get_or_insert(vm, key, value))
     }
 
-    // 2 Map.prototype.getOrInsertComputed ( key, callback ), https://tc39.es/proposal-upsert/#sec-map.prototype.getOrInsertComputed
+    // 24.1.3.8 Map.prototype.getOrInsertComputed ( key, callback ), https://tc39.es/ecma262/#sec-map.prototype.getorinsertcomputed
     fn get_or_insert_computed(vm: &Vm) -> ThrowCompletionOr<Value> {
         let key = vm.argument(0);
         let callback = vm.argument(1);
@@ -303,7 +289,7 @@ impl MapPrototype {
         Ok(value)
     }
 
-    // 24.1.3.7 Map.prototype.has ( key ), https://tc39.es/ecma262/#sec-map.prototype.has
+    // 24.1.3.9 Map.prototype.has ( key ), https://tc39.es/ecma262/#sec-map.prototype.has
     fn has(vm: &Vm) -> ThrowCompletionOr<Value> {
         let key = vm.argument(0);
 
@@ -312,15 +298,13 @@ impl MapPrototype {
         let map = typed_this_map(vm)?;
 
         // 3. Set key to CanonicalizeKeyedCollectionKey(key).
-        let key = canonicalize_keyed_collection_key(key);
-
-        // 3. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
+        // 4. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
         //    a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return true.
-        // 4. Return false.
+        // 5. Return false.
         Ok(Value::from_bool(map.map_has(key)))
     }
 
-    // 24.1.3.8 Map.prototype.keys ( ), https://tc39.es/ecma262/#sec-map.prototype.keys
+    // 24.1.3.10 Map.prototype.keys ( ), https://tc39.es/ecma262/#sec-map.prototype.keys
     fn keys(vm: &Vm) -> ThrowCompletionOr<Value> {
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 
@@ -336,7 +320,7 @@ impl MapPrototype {
         )))
     }
 
-    // 24.1.3.9 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set
+    // 24.1.3.11 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set
     fn set(vm: &Vm) -> ThrowCompletionOr<Value> {
         let key = vm.argument(0);
         let value = vm.argument(1);
@@ -346,8 +330,6 @@ impl MapPrototype {
         let map = typed_this_map(vm)?;
 
         // 3. Set key to CanonicalizeKeyedCollectionKey(key).
-        let key = canonicalize_keyed_collection_key(key);
-
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[MapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, then
         //         i. Set p.[[Value]] to value.
@@ -360,7 +342,7 @@ impl MapPrototype {
         Ok(Value::from_object(map))
     }
 
-    // 24.1.3.10 get Map.prototype.size, https://tc39.es/ecma262/#sec-get-map.prototype.size
+    // 24.1.3.12 get Map.prototype.size, https://tc39.es/ecma262/#sec-get-map.prototype.size
     fn size_getter(vm: &Vm) -> ThrowCompletionOr<Value> {
         // 1. Let M be the this value.
         // 2. Perform ? RequireInternalSlot(M, [[MapData]]).
@@ -375,7 +357,7 @@ impl MapPrototype {
         Ok(Value::from_f64(count as f64))
     }
 
-    // 24.1.3.11 Map.prototype.values ( ), https://tc39.es/ecma262/#sec-map.prototype.values
+    // 24.1.3.13 Map.prototype.values ( ), https://tc39.es/ecma262/#sec-map.prototype.values
     fn values(vm: &Vm) -> ThrowCompletionOr<Value> {
         let realm = vm.current_realm().expect("a builtin runs in a realm");
 

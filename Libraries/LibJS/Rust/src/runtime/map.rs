@@ -25,6 +25,7 @@ use crate::runtime::iterator::{entry_adder, get_array_values, packed_entry};
 use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map_iterator::MapIterator;
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind, allocate_object};
+use crate::runtime::property_attributes::DEFAULT_ATTRIBUTES;
 use crate::runtime::realm::Realm;
 use crate::runtime::realm_watchpoints;
 use crate::runtime::shape::Shape;
@@ -138,7 +139,7 @@ impl IndexedPosition {
 
 /// The positions of the live entries of a collection, found by the hashes of their keys. The keys themselves are only in
 /// the entries, where a collection that moves cells rewrites them.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Indices {
     positions: HashTable<IndexedPosition>,
     hasher: foldhash::fast::RandomState,
@@ -162,6 +163,7 @@ impl Indices {
         IndexedPosition::spread(hash as u32)
     }
 
+    #[inline(never)]
     fn hash_by_value(&self, key: Value) -> u64 {
         if key.is_string() {
             let string = key.as_string();
@@ -171,16 +173,6 @@ impl Indices {
             };
         }
         self.hasher.hash_one(key.as_bigint().big_integer())
-    }
-
-    /// On a miss, return the hash so the caller can insert the key without hashing it again.
-    #[inline(always)]
-    fn find<V: StoredValue>(&self, entries: &[StoredEntry<V>], key: Value) -> Result<usize, u64> {
-        let hash = self.hash(key);
-        self.positions
-            .find(hash, |indexed| indexed.matches(hash, entries, key))
-            .map(|indexed| indexed.position())
-            .ok_or(hash)
     }
 
     fn insert(&mut self, hash: u64, position: usize) {
@@ -196,6 +188,12 @@ impl Indices {
             .ok()?;
         Some(entry.remove().0.position())
     }
+}
+
+/// A lookup already canonicalized this key and, for an indexed collection, computed its hash.
+struct MissingKey {
+    key: Value,
+    hash: Option<u64>,
 }
 
 /// The entries of a Map or a Set.
@@ -256,7 +254,9 @@ impl<V: StoredValue> Storage<V> {
         let result = modify(&mut storage);
         let new_size = storage.external_memory_size();
         drop(storage);
-        vm.heap().account_external_memory_change(old_size, new_size);
+        if old_size != new_size {
+            vm.heap().account_external_memory_change(old_size, new_size);
+        }
         result
     }
 
@@ -310,7 +310,7 @@ impl<V: StoredValue> Storage<V> {
                 let Some((key, value)) = entry(element.value) else {
                     return index;
                 };
-                storage.set(canonicalize_keyed_collection_key(key), value);
+                storage.set(key, value);
             }
             length
         }))
@@ -348,6 +348,7 @@ impl<V: StoredValue> Storage<V> {
     }
 
     pub(crate) fn remove(&mut self, key: Value) -> bool {
+        let key = canonicalize_keyed_collection_key(key);
         let index = match &mut self.indices {
             Some(indices) => indices.remove(&self.entries, key),
             None => self.find_linear(key),
@@ -372,38 +373,56 @@ impl<V: StoredValue> Storage<V> {
     }
 
     #[inline(always)]
-    pub(crate) fn get(&self, key: Value) -> Option<V> {
-        let index = match &self.indices {
-            Some(indices) => indices.find(&self.entries, key).ok()?,
-            None => self.find_linear(key)?,
+    fn find(&self, key: Value) -> Result<usize, MissingKey> {
+        let key = canonicalize_keyed_collection_key(key);
+        let Some(indices) = &self.indices else {
+            return self.find_linear(key).ok_or(MissingKey { key, hash: None });
         };
-        Some(self.entries[index].value)
+        let hash = indices.hash(key);
+        indices
+            .positions
+            .find(hash, |indexed| indexed.matches(hash, &self.entries, key))
+            .map(|indexed| indexed.position())
+            .ok_or(MissingKey { key, hash: Some(hash) })
+    }
+
+    #[inline(always)]
+    pub(crate) fn get(&self, key: Value) -> Option<V> {
+        self.find(key).ok().map(|index| self.entries[index].value)
     }
 
     #[inline(always)]
     pub(crate) fn set(&mut self, key: Value, value: V) {
+        match self.find(key) {
+            Ok(index) => self.entries[index].value = value,
+            Err(missing) => self.insert(missing, value),
+        }
+    }
+
+    /// Return the existing value, if any. Only make a new value when inserting.
+    /// The new value is made under a mutable borrow, so it must not run user code.
+    pub(super) fn insert_if_absent(
+        storage: &GcRefCell<Self>,
+        vm: &Vm,
+        key: Value,
+        make_value: impl FnOnce() -> V,
+    ) -> Option<V> {
+        let collection = storage.borrow();
+        let missing = match collection.find(key) {
+            Ok(index) => return Some(collection.entries[index].value),
+            Err(missing) => missing,
+        };
+        drop(collection);
+        Self::modify(storage, vm, |storage| storage.insert(missing, make_value()));
+        None
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, MissingKey { key, hash }: MissingKey, value: V) {
         if let Some(indices) = &mut self.indices {
-            match indices.find(&self.entries, key) {
-                Ok(index) => {
-                    self.entries[index].value = value;
-                    return;
-                }
-                Err(hash) => indices.insert(hash, self.entries.len()),
-            }
-        } else {
-            if let Some(index) = self.find_linear(key) {
-                self.entries[index].value = value;
-                return;
-            }
-            if self.entries.len() == MAX_ENTRY_COUNT_WITHOUT_INDICES {
-                if self.removed_entry_count > 0 {
-                    self.compact_entries();
-                } else {
-                    self.build_indices();
-                    let indices = self.indices.as_mut().expect("the indices were just built");
-                    indices.insert(indices.hash(key), self.entries.len());
-                }
-            }
+            indices.insert(hash.expect("the lookup hashed the key"), self.entries.len());
+        } else if self.entries.len() == MAX_ENTRY_COUNT_WITHOUT_INDICES {
+            self.grow_small_collection(key);
         }
         self.reserve_one_entry();
         let insertion_id = self.next_insertion_id;
@@ -454,16 +473,21 @@ impl<V: StoredValue> Storage<V> {
         }
     }
 
-    fn build_indices(&mut self) {
-        let mut indices = Box::new(Indices::default());
-        indices
-            .positions
-            .reserve(self.entries.len() + 1, |_| unreachable!("the table is empty"));
-        for (index, entry) in self.entries.iter().enumerate() {
-            if !entry.is_removed() {
-                indices.insert(indices.hash(entry.key), index);
-            }
+    /// A small collection can stay small if it has holes. Otherwise index
+    /// all its keys, including the one we are about to append.
+    fn grow_small_collection(&mut self, key: Value) {
+        if self.removed_entry_count > 0 {
+            self.compact_entries();
+            return;
         }
+        let mut indices = Box::new(Indices {
+            positions: HashTable::with_capacity(self.entries.len() + 1),
+            hasher: Default::default(),
+        });
+        for (index, entry) in self.entries.iter().enumerate() {
+            indices.insert(indices.hash(entry.key), index);
+        }
+        indices.insert(indices.hash(key), self.entries.len());
         self.indices = Some(indices);
     }
 
@@ -679,14 +703,26 @@ impl Map {
         self.storage.borrow().get(key)
     }
 
-    // 24.1.3.7 Map.prototype.has ( key ), https://tc39.es/ecma262/#sec-map.prototype.has
+    // 24.1.3.9 Map.prototype.has ( key ), https://tc39.es/ecma262/#sec-map.prototype.has
     pub fn map_has(&self, key: Value) -> bool {
         self.map_get(key).is_some()
     }
 
-    // 24.1.3.9 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set
+    // 24.1.3.11 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set
     pub fn map_set(&self, vm: &Vm, key: Value, value: Value) {
         Storage::modify(&self.storage, vm, |storage| storage.set(key, value));
+    }
+
+    pub(crate) fn map_get_or_insert(&self, vm: &Vm, key: Value, value: Value) -> Value {
+        Storage::insert_if_absent(&self.storage, vm, key, || value).unwrap_or(value)
+    }
+
+    // AddValueToKeyedGroup ( groups, key, value ), https://tc39.es/ecma262/#sec-add-value-to-keyed-group
+    pub(super) fn add_value_to_keyed_group(&self, vm: &Vm, realm: Gc<Realm>, key: Value, value: Value) {
+        let new_group = || Value::from_object(Array::create_from(vm, realm, &[value]));
+        if let Some(elements) = Storage::insert_if_absent(&self.storage, vm, key, new_group) {
+            elements.as_object().indexed_append(value, DEFAULT_ATTRIBUTES);
+        }
     }
 
     pub(super) fn try_add_entries_from(
@@ -697,7 +733,7 @@ impl Map {
     ) -> ThrowCompletionOr<bool> {
         if let Some(start) = Storage::try_extend_from_array(&self.storage, vm, realm, object, packed_entry) {
             let add = entry_adder(vm, |key, value| {
-                self.map_set(vm, canonicalize_keyed_collection_key(key), value);
+                self.map_set(vm, key, value);
                 Ok(())
             });
             get_array_values(vm, realm, object, u64::from(start), add).into_throw_completion_or()?;
