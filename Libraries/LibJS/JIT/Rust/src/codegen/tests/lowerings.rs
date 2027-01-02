@@ -2568,6 +2568,11 @@ fn instance_of_global_functions_walks_prototype_chains() {
     let instance = fake(&ordinary_class, Some(&prototype), Vec::new());
     let other = fake(&ordinary_class, Some(&base_prototype), Vec::new());
     let exotic = fake(&exotic_class, Some(&prototype), Vec::new());
+    // An exotic [[GetPrototypeOf]] can affect indexed lookups. The
+    // converse need not hold, e.g. for a typed array.
+    exotic.object[1] = u64::from(FLAG_MAY_INTERFERE);
+    let indexed = fake(&ordinary_class, Some(&prototype), Vec::new());
+    indexed.object[1] = u64::from(FLAG_MAY_INTERFERE);
     let behind_exotic = fake(&ordinary_class, Some(&exotic), Vec::new());
     let mut function = fake(
         &ordinary_class,
@@ -2636,6 +2641,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
         assert_eq!((result.status, result.value), (RETURNED, expected), "{value:#x}");
     };
     returned(object_value(&instance.object), value::TRUE);
+    returned(object_value(&indexed.object), value::TRUE);
     returned(object_value(&prototype.object), value::FALSE);
     returned(object_value(&other.object), value::FALSE);
     returned(value::int32(1), value::FALSE);

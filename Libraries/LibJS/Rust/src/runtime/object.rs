@@ -966,6 +966,8 @@ impl NewElements {
 #[inline(always)]
 pub(crate) fn set_up_named_storage<T: GcCell + Extends<Object>>(cell: Gc<T>) -> Gc<T> {
     let object = cell.upcast::<Object>();
+    // The JIT uses this implication when walking the prototype chain.
+    debug_assert!(object.may_interfere_with_indexed_property_access() || object.has_ordinary_get_prototype_of());
     debug_assert!(object.named_properties.get().is_null());
     object.named_properties.set(object.inline_named_storage_pointer());
     let property_count = object.shape().property_count();
@@ -5190,7 +5192,8 @@ impl Object {
     // NOTE: Any subclass of Object that overrides property access slots ([[Get]], [[Set]] etc)
     //       to customize access to indexed properties (properties where the name is a positive integer)
     //       must return true for this, to opt out of optimizations that rely on assumptions that
-    //       might not hold when property access behaves differently.
+    //       might not hold when property access behaves differently. This includes overriding
+    //       [[GetPrototypeOf]], since an indexed lookup may follow the prototype chain.
     pub fn may_interfere_with_indexed_property_access(&self) -> bool {
         self.has_flag(object_flag::MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS)
     }

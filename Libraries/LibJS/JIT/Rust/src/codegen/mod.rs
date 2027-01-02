@@ -2819,8 +2819,10 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             self.masm.jump(exotic);
             return;
         }
-        // Only objects with the ordinary [[GetPrototypeOf]] have the
-        // prototype of their shape.
+        // Overriding [[GetPrototypeOf]] can affect indexed lookups too.
+        // Only objects that may interfere with them need a class check.
+        let ordinary = self.masm.new_label();
+        self.branch_on_object_flags(Condition::Zero, object, layout.object_flag_may_interfere, ordinary);
         self.emit_load_class(scratch, object);
         self.masm
             .load64(scratch, &Address::new(scratch, layout.class_object_methods as i32));
@@ -2830,6 +2832,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             0,
             exotic,
         );
+        self.masm.bind(ordinary);
         self.emit_load_compressed_cell(object, &Address::new(object, offsets.object_shape as i32));
         self.emit_load_compressed_cell_or_branch(object, &Address::new(object, layout.shape_prototype as i32), null);
     }

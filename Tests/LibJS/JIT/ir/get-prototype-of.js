@@ -35,6 +35,10 @@ jit.compile(prototypeOf);
 if (prototypeOf("string") !== String.prototype || prototypeOf(1.5) !== Number.prototype)
     throw new Error("wrong primitive");
 if (jit.exitCount(prototypeOf)) throw new Error("exited for a primitive");
+// Exotic indexed access does not imply an exotic [[GetPrototypeOf]].
+if (prototypeOf(new Uint8Array(1)) !== Uint8Array.prototype || prototypeOf(Object("abc")) !== String.prototype)
+    throw new Error("wrong prototype of an indexed object");
+if (jit.exitCount(prototypeOf)) throw new Error("exited for an ordinary prototype lookup");
 if (prototypeOf(new Proxy([], {})) !== Array.prototype) throw new Error("wrong proxy");
 jit.discard(prototypeOf);
 jit.compile(prototypeOf);
