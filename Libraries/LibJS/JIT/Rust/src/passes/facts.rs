@@ -543,6 +543,8 @@ pub(super) enum Location {
     ElementCount { count: ElementCount, object: NodeId },
     /// The cached storage offset of a typed array.
     TypedArrayDataOffset { object: NodeId },
+    /// Whether `prototype` is in the prototype chain of `value`.
+    InPrototypeChain { value: NodeId, prototype: NodeId },
     /// The time value of the Date object `object`.
     DateValue { object: NodeId },
     /// The entry of `key` in the Map `collection`, or in the WeakMap if `weak`.
@@ -604,6 +606,7 @@ impl Location {
                 ElementsKind::TypedArray(_) => Locations::TYPED_ARRAY_STORAGE,
                 _ => Locations::ELEMENT_COUNTS,
             }),
+            Location::InPrototypeChain { .. } => Locations::SHAPES,
             Location::DateValue { .. } => Locations::DATES,
             Location::CollectionEntry { .. } => Locations::COLLECTIONS,
         }
@@ -618,11 +621,12 @@ impl Location {
             // NB: Typed arrays may share their buffers. Likewise a call may change a host field through
             //     another object, e.g. removing a node changes its siblings. Only native calls change the time
             //     value of a Date, and they may reach it through other objects. The same goes for the entries of
-            //     collections.
+            //     collections. A prototype can change even if the object whose chain includes it has not escaped.
             Location::GlobalBinding { .. }
             | Location::Binding { .. }
             | Location::Element { .. }
             | Location::DirectGetter { .. }
+            | Location::InPrototypeChain { .. }
             | Location::DateValue { .. }
             | Location::CollectionEntry { .. } => None,
         }

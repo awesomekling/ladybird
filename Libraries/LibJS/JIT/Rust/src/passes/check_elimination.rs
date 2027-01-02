@@ -826,6 +826,7 @@ fn visit_node(graph: &mut Graph, node_id: NodeId, facts: &mut Facts, decisions: 
         | Op::LoadElementsCapacity
         | Op::LoadTypedArrayLength
         | Op::LoadTypedArrayDataOffset
+        | Op::HasInPrototypeChain
         | Op::LoadDateValue
         | Op::LoadElementAt { .. }
         | Op::CallIntrinsic {
@@ -1178,6 +1179,10 @@ fn accessed_location(graph: &Graph, decisions: &Decisions, access: NodeId) -> Op
             storage: storage_object(graph, decisions, input(0)),
             index: index_value(graph, decisions, input(1)),
             kind,
+        },
+        Op::HasInPrototypeChain => Location::InPrototypeChain {
+            value: input(0),
+            prototype: input(1),
         },
         Op::LoadDateValue => Location::DateValue {
             object: storage_object(graph, decisions, input(0)),
