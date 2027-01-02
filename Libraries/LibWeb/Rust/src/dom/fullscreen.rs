@@ -710,9 +710,8 @@ pub fn unfullscreen_documents(cx: impl OnMainThread, document: &NodeCell, resize
 
 /// Has `document`, a descendant of one that exits fullscreen, leave fullscreen.
 /// https://fullscreen.spec.whatwg.org/#exit-fullscreen
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_unfullscreen_a_descendant_document(document: EntryNode<'_>) {
-    let (mut main_thread, document) = document.enter_to_run_script();
+pub fn unfullscreen_a_descendant_document(cx: impl OnMainThread, document: &NodeCell) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
     unfullscreen_with_event(&mut main_thread, document, true);
 }
 

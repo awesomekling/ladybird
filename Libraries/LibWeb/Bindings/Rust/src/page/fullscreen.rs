@@ -26,13 +26,13 @@ use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::promise::{deferred_invoke, promise_from_abi};
 use crate::bindings::world::{StoredPromise, on_main_thread};
 use crate::dom::document::{CppDocument, document_from, document_of};
+use crate::html::navigable::CppNavigable;
+use crate::ipc_types::web_content_client::messages::RequestNavigableDocumentUnfullscreen;
 use crate::permissions_policy::permissions_policy::PolicyControlledFeature;
 
 unsafe extern "C" {
     /// Writes the ID of the navigable of the document, if another process holds the container of that.
     fn web_page_hosted_root_of(document: *mut c_void, id: &mut CrossProcessId) -> bool;
-    /// Runs step 15 of exiting fullscreen the document.
-    fn web_page_unfullscreen_descendant_documents(document: *mut c_void);
     /// Has the traversable of the page take a viewport size that it holds back for a rendering update in flight.
     fn web_page_take_held_viewport_size(page: *mut c_void);
 }
@@ -432,11 +432,42 @@ impl PageState {
         fullscreen::unfullscreen_documents(cx, exit.document.cell(), exit.resize);
 
         // 15. For each descendantDoc in descendantDocs:
-        // SAFETY: The document is live.
-        unsafe { web_page_unfullscreen_descendant_documents(exit.document.as_ptr()) };
+        for descendant in exit.document.descendant_navigables(vm).values().iter() {
+            self.unfullscreen_descendant(vm, descendant);
+        }
 
         // 16. Resolve promise with undefined.
         finish()
+    }
+
+    /// Runs step 15 of exiting fullscreen for the active document of a navigable and those of its descendants, as another
+    /// process hosts the document that exits fullscreen, which is an ancestor of theirs.
+    pub(super) fn unfullscreen_inclusive_descendants(&self, navigable: &CppNavigable) {
+        let vm = Vm::of_this_thread();
+        // NB: The descendants are collected before any document runs script.
+        let document = navigable.active_document();
+        let descendants = document.map(|document| document.descendant_navigables(vm));
+        self.unfullscreen_descendant(vm, navigable);
+        if let Some(descendants) = descendants {
+            for descendant in descendants.values().iter() {
+                self.unfullscreen_descendant(vm, descendant);
+            }
+        }
+    }
+
+    fn unfullscreen_descendant(&self, vm: &Vm, navigable: &CppNavigable) {
+        if navigable.is_local() {
+            if let Some(document) = navigable.active_document() {
+                fullscreen::unfullscreen_a_descendant_document(on_main_thread(vm), document.cell());
+            }
+        } else if navigable.parent().is_some_and(|parent| parent.is_local()) {
+            // NB: The document of a descendant hosted by another process is there, with its own descendants. The UI
+            //     process has that process run these steps for it.
+            self.client.post_to_browser(RequestNavigableDocumentUnfullscreen {
+                page_id: self.client.id(),
+                navigable_id: navigable.id(),
+            });
+        }
     }
 
     /// Goes on with the operation under way, as the process that holds the container of the navigable with the ID is done.

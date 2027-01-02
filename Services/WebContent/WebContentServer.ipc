@@ -165,8 +165,8 @@ endpoint WebContentServer routed by Web::PageId page_id
     release_held_parser_start(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id) =|
     run_descendant_unload_task(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ChildNavigableDestruction child_navigable_destruction, Web::HTML::StopHostingAfterUnload stop_hosting_after_unload) => async ()
     continue_child_navigable_destruction(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
-    abort_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
-    unfullscreen_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
+    [RustReceiver] abort_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
+    [RustReceiver] unfullscreen_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
     fullscreen_navigable_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId requesting_navigable_id, Web::Fullscreen::RequestType request_type) =|
     [RustReceiver] container_fullscreen_complete(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
     unfullscreen_navigable_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
@@ -223,7 +223,7 @@ endpoint WebContentServer routed by Web::PageId page_id
 
     [RustReceiver] js_console_input(Web::PageId page_id, String js_source) => async (WebView::DebuggerValue result)
     [RustReceiver] complete_js_console_input(Web::PageId page_id, String input) => async (Optional<Vector<String>> matches, String match_prop)
-    run_javascript(Web::PageId page_id, String js_source) =|
+    [RustReceiver] run_javascript(Web::PageId page_id, String js_source) =|
 
     [RustReceiver] list_style_sheets(Web::PageId page_id) => async (Vector<Web::CSS::StyleSheetIdentifier> style_sheets)
     [RustReceiver] request_style_sheet_source(Web::PageId page_id, Web::CSS::StyleSheetIdentifier identifier) => async (Utf16String source)

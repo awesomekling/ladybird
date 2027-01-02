@@ -1443,20 +1443,6 @@ pub unsafe extern "C" fn rust_dom_document_ancestor_navigables(
 ///
 /// `receive` must take `context`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_document_descendant_navigables(
-    document: EntryNode<'_>,
-    context: *mut c_void,
-    receive: ReceiveNavigable,
-) {
-    let (_, document) = document.enter();
-    // SAFETY: Guaranteed by the caller.
-    unsafe { lend_navigables(&descendant_navigables(document), context, receive) };
-}
-
-/// # Safety
-///
-/// `receive` must take `context`.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_dom_document_document_tree_child_navigables(
     document: EntryNode<'_>,
     context: *mut c_void,

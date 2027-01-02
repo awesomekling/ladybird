@@ -1101,23 +1101,6 @@ void Page::stop_hosting(HTML::LocalNavigable& local_navigable, HTML::ReplicatedN
     local_navigable.remove_from_all_local_navigables();
 }
 
-// https://fullscreen.spec.whatwg.org/#exit-fullscreen
-void Page::unfullscreen_descendant_documents(Vector<GC::Root<HTML::Navigable>> const& descendant_navigables)
-{
-    for (auto const& descendant : descendant_navigables) {
-        if (auto* local_descendant = as_if<HTML::LocalNavigable>(*descendant)) {
-            if (auto document = local_descendant->active_document())
-                DOM::RustFFI::rust_dom_unfullscreen_a_descendant_document(document.ptr());
-            continue;
-        }
-        // NB: The document of a descendant hosted by another process is there, with its own descendants. The UI process
-        //     has that process run these steps for it.
-        auto& remote_descendant = as<HTML::RemoteNavigable>(*descendant);
-        if (remote_descendant.parent() && is<HTML::LocalNavigable>(*remote_descendant.parent()))
-            m_client->page_did_request_remote_document_unfullscreen(remote_descendant.id());
-    }
-}
-
 Vector<GC::Root<DOM::Document>> Page::fully_active_hosted_documents() const
 {
     Vector<GC::Root<DOM::Document>> documents;
@@ -2068,11 +2051,6 @@ bool web_page_hosted_root_of(DOM::Document& document, HTML::CrossProcessId* id)
         return false;
     *id = navigable->id();
     return true;
-}
-
-void web_page_unfullscreen_descendant_documents(DOM::Document& document)
-{
-    document.page().unfullscreen_descendant_documents(document.descendant_navigables());
 }
 
 // Called by Bindings/Rust/src/page/inspector.rs.

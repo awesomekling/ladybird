@@ -108,7 +108,6 @@ public:
     bool has_devtools_client() const { return m_has_devtools_client; }
     virtual bool has_active_devtools_client() const override { return has_devtools_client(); }
 
-    void run_javascript(StringView js_source);
 
 
     virtual double zoom_level() const override { return m_zoom_level; }
@@ -275,8 +274,6 @@ private:
     virtual void page_did_request_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters) override;
     virtual void page_did_revoke_history_operation(Web::HTML::CrossProcessId operation_id) override;
     virtual void page_did_request_child_navigable_unload(Web::HTML::CrossProcessId navigable_id) override;
-    virtual void page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id) override;
-    virtual void page_did_request_remote_document_unfullscreen(Web::HTML::CrossProcessId navigable_id) override;
     virtual void page_did_complete_container_unfullscreen(Web::HTML::CrossProcessId requesting_navigable_id) override;
     virtual void page_did_request_fully_exit_fullscreen() override;
     virtual void page_did_request_traversable_close(bool prompt_to_unload) override;

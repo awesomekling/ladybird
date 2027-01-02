@@ -29,7 +29,10 @@ use crate::bindings::interface::{
 };
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::{CppDocument, document_of};
+use crate::html::navigable::CppNavigable;
+use crate::ipc_types::web_content_client::messages::RequestNavigableDocumentAbort;
 use crate::media_session::active_media_session;
+use crate::page::state::PageState;
 use crate::page::{find_in_page, inspector, notifications, translation};
 use crate::web_sockets::web_socket::WebSocket;
 use crate::{indexed_db, picture_in_picture, pointer_lock, resize_observer, web_locks, web_rtc};
@@ -64,6 +67,13 @@ pub(crate) const HOOKS: DocumentLifecycleHooks = DocumentLifecycleHooks {
     forcibly_close_all_event_sources: ScriptHook::new(|document| {
         EventSource::forcibly_close_all(Vm::of_this_thread(), realm_of_node_document(document));
     }),
+    request_abort_in_another_process: |document, navigable| {
+        let page = PageState::of_document(&document_of(Vm::of_this_thread(), document));
+        page.client.post_to_browser(RequestNavigableDocumentAbort {
+            page_id: page.client.id(),
+            navigable_id: CppNavigable::from(navigable).id(),
+        });
+    },
     clear_map_of_active_timers: |document| {
         timers::clear_map_of_active_timers(Vm::of_this_thread(), &settings_object_of_node_document(document));
     },

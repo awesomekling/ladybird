@@ -196,7 +196,6 @@ public:
     HTML::VisibilityState system_visibility_state() const { return m_system_visibility_state; }
     void set_system_visibility_state(HTML::VisibilityState visibility_state) { m_system_visibility_state = visibility_state; }
     bool top_level_traversable_has_user_attention() const;
-    void unfullscreen_descendant_documents(Vector<GC::Root<HTML::Navigable>> const&);
     // Makes a container of a navigable that another process hosts fullscreen, and the containers above it. Answers whether
     // yet another process holds one of those, which is then asked to go on.
     bool fullscreen_container(HTML::NavigableContainer&, HTML::CrossProcessId requesting_navigable_id, Fullscreen::RequestType);
@@ -786,8 +785,6 @@ public:
     virtual void page_did_request_history_operation([[maybe_unused]] HTML::CrossProcessId operation_id, [[maybe_unused]] HistoryOperationParameters parameters) { }
     virtual void page_did_revoke_history_operation([[maybe_unused]] HTML::CrossProcessId operation_id) { }
     virtual void page_did_request_child_navigable_unload([[maybe_unused]] HTML::CrossProcessId navigable_id) { }
-    virtual void page_did_request_remote_document_abort([[maybe_unused]] HTML::CrossProcessId navigable_id) { }
-    virtual void page_did_request_remote_document_unfullscreen([[maybe_unused]] HTML::CrossProcessId navigable_id) { }
     virtual void page_did_complete_container_unfullscreen([[maybe_unused]] HTML::CrossProcessId requesting_navigable_id) { }
     virtual void page_did_request_fully_exit_fullscreen() { }
     virtual void page_did_request_traversable_close(bool) { VERIFY_NOT_REACHED(); }

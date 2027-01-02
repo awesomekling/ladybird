@@ -30,11 +30,11 @@ use super::event_loop::task::TaskSource;
 use super::event_loop::task::queue_a_global_task;
 use super::event_loop::task::queue_a_task_without_a_document;
 use super::navigable::LocalNavigableRef;
+use super::navigable::NavigableRef;
 use super::navigable::RawLocalNavigableRef;
-use super::navigable::RawNavigableRef;
 use super::navigable::ReceiveNavigable;
 use super::navigable::root_navigables;
-use super::navigable::rooted_navigable;
+use super::navigable::{root_navigable, rooted_navigable};
 use super::navigable_container::destroy_child_navigables_with_their_container_document;
 use super::navigable_container::node_navigable;
 use super::navigable_container::report_container_state_of_child_navigables;
@@ -152,6 +152,8 @@ pub struct DocumentLifecycleHooks {
     pub make_disappear_all_web_sockets: ScriptHook<fn(document: &NodeCell) -> bool>,
     /// Forcibly closes the EventSources whose relevant global object is the document's Window.
     pub forcibly_close_all_event_sources: ScriptHook<fn(document: &NodeCell)>,
+    /// Asks the process that hosts the navigable, a descendant of the document, to abort its active document.
+    pub request_abort_in_another_process: fn(document: &NodeCell, navigable: NavigableRef),
     /// Clears the map of active timers of the document's Window.
     pub clear_map_of_active_timers: fn(document: &NodeCell),
     /// Closes the connections to databases and to WebRTC peers.
@@ -191,7 +193,6 @@ unsafe extern "C" {
         context: *mut c_void,
         receive: ReceiveNavigable,
     );
-    fn web_html_request_remote_document_abort(document: RawNodeRef, navigable: RawNavigableRef);
 }
 
 script_calls! {
@@ -998,8 +999,7 @@ pub(super) fn abort_a_document_and_its_descendants(main_thread: &mut MayRunScrip
         let navigable = rooted_navigable(&descendant_navigable);
         let Some(local_navigable) = navigable.as_local() else {
             if navigable.parent().is_some_and(|parent| parent.as_local().is_some()) {
-                // SAFETY: The document and the navigable are live.
-                unsafe { web_html_request_remote_document_abort(document, navigable) };
+                (hooks(main_thread).request_abort_in_another_process)(document.cell(), navigable);
             }
             continue;
         };
@@ -1037,6 +1037,39 @@ pub(super) fn abort_a_document_and_its_descendants(main_thread: &mut MayRunScrip
 
     // 4. Abort document.
     abort(main_thread, document);
+}
+
+/// Step 3 of aborting a document and its descendants for the active document of the navigable, which another process asks
+/// for, as it hosts the document of an ancestor.
+pub(crate) fn queue_a_task_to_abort_the_active_document(
+    main_thread: &mut MayRunScript<'_>,
+    navigable: LocalNavigableRef,
+) {
+    let Some(active_document) = navigable.active_document() else {
+        return;
+    };
+    let navigable = root_navigable(*navigable);
+    queue_a_global_task(
+        main_thread,
+        active_document,
+        TaskSource::NavigationAndTraversal,
+        move |main_thread, _| {
+            let navigable = rooted_navigable(&navigable)
+                .as_local()
+                .expect("a local navigable stays one");
+            let Some(document) = navigable.active_document() else {
+                return;
+            };
+
+            // NOTE: This is not in the spec but we need to abort ongoing navigations in all descendant navigables.
+            //       See https://github.com/whatwg/html/issues/9711
+            navigable.stop_ongoing_navigation(main_thread);
+
+            // 1. Abort descendantNavigable's active document.
+            // NB: With its own descendants, hosted here or elsewhere, which the requesting process could not reach.
+            abort_a_document_and_its_descendants(main_thread, document);
+        },
+    );
 }
 
 #[unsafe(no_mangle)]

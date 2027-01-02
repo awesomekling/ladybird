@@ -1673,16 +1673,6 @@ void PageClient::page_did_request_child_navigable_unload(Web::HTML::CrossProcess
     client().async_request_child_navigable_unload(m_id, navigable_id);
 }
 
-void PageClient::page_did_request_remote_document_abort(Web::HTML::CrossProcessId navigable_id)
-{
-    client().async_request_navigable_document_abort(m_id, navigable_id);
-}
-
-void PageClient::page_did_request_remote_document_unfullscreen(Web::HTML::CrossProcessId navigable_id)
-{
-    client().async_request_navigable_document_unfullscreen(m_id, navigable_id);
-}
-
 void PageClient::page_did_complete_container_unfullscreen(Web::HTML::CrossProcessId requesting_navigable_id)
 {
     client().async_navigable_container_unfullscreen_complete(m_id, requesting_navigable_id);
@@ -2171,34 +2161,6 @@ void PageClient::set_has_devtools_client(bool has_devtools_client)
 void PageClient::page_did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error)
 {
     client().async_did_finish_network_request(m_id, request_id, body_size, timing_info, network_error);
-}
-
-void PageClient::run_javascript(StringView js_source)
-{
-    auto active_document = page().local_top_level_document();
-
-    if (!active_document)
-        return;
-
-    // This is partially based on "execute a javascript: URL request" https://html.spec.whatwg.org/multipage/browsing-the-web.html#javascript-protocol
-
-    // Let settings be browsingContext's active document's relevant settings object.
-    auto& settings = active_document->relevant_settings_object();
-
-    // Let baseURL be settings's API base URL.
-    auto base_url = settings.api_base_url();
-
-    // Let script be the result of creating a classic script given scriptSource, settings, baseURL, and the default classic script fetch options.
-    // FIXME: This doesn't pass in "default classic script fetch options"
-    // FIXME: What should the filename be here?
-    auto script_source = Utf16String::from_utf8(js_source);
-    auto script = Web::HTML::ClassicScript::create("(client connection run_javascript)", script_source, settings, move(base_url));
-
-    // Let evaluationStatus be the result of running the classic script script.
-    auto completed_normally = script->run();
-
-    if (!completed_normally)
-        dbgln("Exception :(");
 }
 
 void PageClient::ensure_compositor_host()

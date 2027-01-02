@@ -5684,6 +5684,11 @@ pub fn navigation_ended(cx: impl OnMainThread, navigable: LocalNavigableRef, nav
     navigable.navigation_ended(&mut may_run_script(cx), navigation_id);
 }
 
+/// Aborts the active document of `navigable` and its descendants in a task, as another process aborts an ancestor.
+pub fn queue_a_task_to_abort_the_active_document(cx: impl OnMainThread, navigable: LocalNavigableRef) {
+    document_lifecycle::queue_a_task_to_abort_the_active_document(&mut may_run_script(cx), navigable);
+}
+
 /// The navigation keeps delaying load events while it is the ongoing navigation.
 pub fn navigation_params_creation_started(
     cx: impl OnMainThread,

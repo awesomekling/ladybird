@@ -39,6 +39,9 @@ use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
 use crate::html::console_input_completion::complete_console_input;
 use crate::html::devtools_console::devtools_console_of;
+use crate::html::running_scripts::run_a_classic_script;
+use crate::html::script_fetch_options::ScriptFetchOptions;
+use crate::html::scripts::create_a_classic_script;
 use crate::html::storage::inspect_storage;
 use crate::html::window::{NotifyPageClient, Window};
 use crate::indexed_db::devtools::{InspectionRequest, answer_devtools};
@@ -83,6 +86,39 @@ impl web_content_server::Stub for PageStateRef {
             && let Some(window) = document.window()
         {
             CookieStore::process_cookie_changes(CookieStore::of_window(vm, &window), vm, message.cookies);
+        }
+        Ok(())
+    }
+
+    fn run_javascript(&mut self, message: RunJavascript) -> Handled {
+        let vm = Vm::of_this_thread();
+        if let Some(document) = self.top_level_document(vm) {
+            // This is partially based on "execute a javascript: URL request" https://html.spec.whatwg.org/multipage/browsing-the-web.html#javascript-protocol
+
+            // Let settings be browsingContext's active document's relevant settings object.
+            let settings = document.relevant_settings_object();
+
+            // Let baseURL be settings's API base URL.
+            let base_url = settings.api_base_url();
+
+            // Let script be the result of creating a classic script given scriptSource, settings, baseURL, and the default classic script fetch options.
+            // FIXME: What should the filename be here?
+            let script = create_a_classic_script(
+                vm,
+                Utf16String::from_utf8("(client connection run_javascript)"),
+                message.js_source.into(),
+                &settings,
+                base_url,
+                ScriptFetchOptions::default(),
+                false,
+                1,
+                false,
+                None,
+            );
+
+            // Let evaluationStatus be the result of running the classic script script.
+            // NB: Running the script reports an exception that it throws.
+            let _ = run_a_classic_script(vm, script.non_null(), false, None);
         }
         Ok(())
     }
@@ -516,6 +552,21 @@ impl web_content_server::Stub for PageStateRef {
             let cx = on_main_thread(Vm::of_this_thread());
             let navigation_id = message.navigation_id.into();
             dom_bindings::navigation_ended(cx, navigable.as_local_navigable_ref(), &navigation_id);
+        }
+        Ok(())
+    }
+
+    fn abort_navigable_document(&mut self, message: AbortNavigableDocument) -> Handled {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            dom_bindings::queue_a_task_to_abort_the_active_document(cx, navigable.as_local_navigable_ref());
+        }
+        Ok(())
+    }
+
+    fn unfullscreen_navigable_document(&mut self, message: UnfullscreenNavigableDocument) -> Handled {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
+            self.unfullscreen_inclusive_descendants(&navigable);
         }
         Ok(())
     }

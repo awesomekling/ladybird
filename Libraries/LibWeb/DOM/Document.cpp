@@ -941,14 +941,6 @@ void Document::set_policy_container(NonnullRefPtr<HTML::PolicyContainer> policy_
     m_document_core.policy_container = move(policy_container);
 }
 
-// https://html.spec.whatwg.org/multipage/document-sequences.html#descendant-navigables
-Vector<GC::Root<HTML::Navigable>> Document::descendant_navigables() const
-{
-    Vector<GC::Root<HTML::Navigable>> navigables;
-    RustFFI::rust_dom_document_descendant_navigables(this, &navigables, HTML::append_navigable);
-    return navigables;
-}
-
 // https://html.spec.whatwg.org/multipage/document-sequences.html#ancestor-navigables
 Vector<GC::Root<HTML::Navigable>> Document::ancestor_navigables() const
 {
@@ -1734,11 +1726,6 @@ void web_html_local_navigable_for_each_child_navigable(HTML::LocalNavigable* nav
 {
     for (auto& child_navigable : navigable->child_navigables())
         receive(context, child_navigable.ptr());
-}
-
-void web_html_request_remote_document_abort(Node* document, HTML::Navigable* navigable)
-{
-    document->document().page().client().page_did_request_remote_document_abort(navigable->id());
 }
 
 void web_html_run_function(void* function)

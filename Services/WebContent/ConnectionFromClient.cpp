@@ -835,51 +835,6 @@ void ConnectionFromClient::continue_child_navigable_destruction(Web::PageId page
     Web::HTML::continue_destroying_the_child_navigable(*navigable);
 }
 
-// https://html.spec.whatwg.org/multipage/document-lifecycle.html#abort-a-document-and-its-descendants
-void ConnectionFromClient::abort_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr());
-    if (!navigable || !navigable->active_window())
-        return;
-
-    // 3. For each descendantNavigable of descendantNavigables, queue a global task on the navigation and traversal task source given descendantNavigable's active window to perform the following steps:
-    Web::HTML::queue_global_task(Web::HTML::Task::Source::NavigationAndTraversal, navigable->active_window()->relevant_settings_object(), GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *navigable }), [](auto& navigable) {
-        auto document = navigable->active_document();
-        if (!document)
-            return;
-        // NOTE: This is not in the spec but we need to abort ongoing navigations in all descendant navigables.
-        //       See https://github.com/whatwg/html/issues/9711
-        navigable->stop_ongoing_navigation();
-
-        // 1. Abort descendantNavigable's active document.
-        // NB: With its own descendants, hosted here or elsewhere, which the requesting process could not reach.
-        document->abort_a_document_and_its_descendants();
-    }));
-}
-
-// https://fullscreen.spec.whatwg.org/#exit-fullscreen
-void ConnectionFromClient::unfullscreen_navigable_document(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr());
-    if (!navigable)
-        return;
-
-    // 15. For each descendantDoc in descendantDocs:
-    // NB: doc is hosted by another process, which asks this process to run these steps for navigable's document and
-    //     the documents of navigable's descendants.
-    Vector<GC::Root<Web::HTML::Navigable>> inclusive_descendants;
-    inclusive_descendants.append(*navigable);
-    if (auto document = navigable->active_document())
-        inclusive_descendants.extend(document->descendant_navigables());
-    page->page().unfullscreen_descendant_documents(inclusive_descendants);
-}
-
 // https://fullscreen.spec.whatwg.org/#dom-element-requestfullscreen
 void ConnectionFromClient::fullscreen_navigable_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId requesting_navigable_id, Web::Fullscreen::RequestType request_type)
 {
@@ -2245,12 +2200,6 @@ void ConnectionFromClient::reset_zoom(Web::PageId page_id)
 {
     if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
         page->page().local_traversable()->reset_zoom();
-}
-
-void ConnectionFromClient::run_javascript(Web::PageId page_id, String js_source)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->run_javascript(js_source);
 }
 
 void ConnectionFromClient::did_open_dialog_in_another_process(Web::PageId page_id, Web::Page::PendingDialog dialog, Utf16String message)
