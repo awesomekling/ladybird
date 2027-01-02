@@ -243,3 +243,37 @@ for (const f of [countUp, countDown, countWrapped]) {
 
 if (countUp(3) !== 1 || countDown(-3) !== -1 || countWrapped(3) !== -2147483649)
     throw new Error("Wrong arithmetic on loop counters");
+
+// A loop header can also merge values of known range. Here the index is
+// either the start of the chain or a link read from the table.
+function followLinks(table, count) {
+    let index = 0;
+    for (let i = 0; i < count; ++i) index = table[index];
+    return index * 3 + 2;
+}
+
+function addToLink(table, count) {
+    let index = 0;
+    for (let i = 0; i < count; ++i) index = table[index];
+    return index + 2147418113;
+}
+
+const links = new Uint16Array([2, 0, 1]);
+for (const f of [followLinks, addToLink]) {
+    jit.prepare(f);
+    for (let i = 0; i < 10; ++i) f(links, i);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: followLinks
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32WrappingMul
+// CHECK: Int32WrappingAdd
+
+// CHECK-FUNCTION: addToLink
+// CHECK-PASS: bounds check elimination
+// CHECK: Int32Add
+
+links[0] = 65535;
+if (followLinks(links, 0) !== 2 || followLinks(links, 1) !== 196607) throw new Error("Wrong link index");
+if (addToLink(links, 1) !== 2147483648) throw new Error("Missing overflow check on the last link");

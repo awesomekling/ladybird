@@ -205,8 +205,14 @@ impl Ranges<'_, '_> {
         if let Some(refined) = node.op.refined_input() {
             return self.of(node.inputs[refined]);
         }
+        // Even at a loop header the inputs can all have independent ranges,
+        // like an initial index and the links read from a Uint16Array.
+        let fixed_input = |input: &NodeId| {
+            let op = &self.graph.node(*input).op;
+            matches!(op, Op::Constant(_)) || fixed_range(op).is_some()
+        };
         match node.op {
-            Op::Phi if self.is_merge(value) => {
+            Op::Phi if self.is_merge(value) || node.inputs.iter().all(fixed_input) => {
                 let mut range: Option<Range> = None;
                 for input in node.inputs.iter().copied() {
                     let input = self.of(input)?;
