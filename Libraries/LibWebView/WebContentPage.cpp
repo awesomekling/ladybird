@@ -1319,33 +1319,42 @@ void WebContentPage::did_block_resource(URL::URL url, String kind)
 
 void WebContentPage::did_start_network_request(u64 request_id, URL::URL url, ByteString method, Vector<HTTP::Header> request_headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority)
 {
-    if (displays_tab()) {
-        if (view().on_network_request_started)
-            view().on_network_request_started(request_id, url, method, request_headers, move(request_body), move(initiator_type), move(referrer_policy), is_navigation_request, priority);
-    }
+    auto* view = view_if_exists();
+    if (!view)
+        return;
+    view->tell_devtools_of(*this, [&](auto frame_page) {
+        if (view->on_network_request_started)
+            view->on_network_request_started(request_id, url, method, request_headers, move(request_body), move(initiator_type), move(referrer_policy), is_navigation_request, priority, frame_page);
+    });
 }
 
-// NB: A document that took over the response body of a navigation the Hub fetched reports the rest of it under the
-//     Hub's id for the request, to the tab whose DevTools show the navigation, which its page need not display.
-Optional<ViewImplementation&> WebContentPage::view_for_network_activity(u64 request_id) const
+void WebContentPage::tell_devtools_of_network_activity(u64 request_id, Function<void(ViewImplementation&, Optional<Web::PageId> frame_page)> const& callback)
 {
-    if (displays_tab())
-        return view();
+    auto* view = view_if_exists();
+    if (!view)
+        return;
+    // NB: A document that took over the response body of a navigation the Hub fetched reports the rest of it under the
+    //     Hub's id for the request, to the tab whose DevTools show the navigation, which its page need not display.
     if (ViewImplementation::is_ui_process_network_request_id(request_id))
-        return traversable().view();
-    return {};
+        callback(*view, {});
+    else
+        view->tell_devtools_of(*this, [&](auto frame_page) { callback(*view, frame_page); });
 }
 
 void WebContentPage::did_receive_network_response_body(u64 request_id, ByteBuffer data)
 {
-    if (auto view = view_for_network_activity(request_id); view.has_value() && view->on_network_response_body_received)
-        view->on_network_response_body_received(request_id, move(data));
+    tell_devtools_of_network_activity(request_id, [&](auto& view, auto frame_page) {
+        if (view.on_network_response_body_received)
+            view.on_network_response_body_received(request_id, move(data), frame_page);
+    });
 }
 
 void WebContentPage::did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo timing_info, Optional<Requests::NetworkError> network_error)
 {
-    if (auto view = view_for_network_activity(request_id); view.has_value() && view->on_network_request_finished)
-        view->on_network_request_finished(request_id, body_size, timing_info, network_error);
+    tell_devtools_of_network_activity(request_id, [&](auto& view, auto frame_page) {
+        if (view.on_network_request_finished)
+            view.on_network_request_finished(request_id, body_size, timing_info, network_error, frame_page);
+    });
 }
 
 void WebContentPage::did_request_set_prompt_text(Utf16String message)
@@ -3618,10 +3627,13 @@ void WebContentPage::did_change_dom(String changes)
 
 void WebContentPage::did_receive_network_response_headers(u64 request_id, u32 status_code, Optional<String> reason_phrase, Vector<HTTP::Header> response_headers, Requests::CacheState cache_state)
 {
-    if (displays_tab()) {
-        if (view().on_network_response_headers_received)
-            view().on_network_response_headers_received(request_id, status_code, reason_phrase, response_headers, cache_state);
-    }
+    auto* view = view_if_exists();
+    if (!view)
+        return;
+    view->tell_devtools_of(*this, [&](auto frame_page) {
+        if (view->on_network_response_headers_received)
+            view->on_network_response_headers_received(request_id, status_code, reason_phrase, response_headers, cache_state, frame_page);
+    });
 }
 
 void WebContentPage::did_update_indexed_database(String update)

@@ -304,6 +304,8 @@ public:
         String referrer_policy;
         bool is_navigation_request { false };
         Web::Fetch::Infrastructure::RequestPriority priority { Web::Fetch::Infrastructure::RequestPriority::Auto };
+        // The page that counts the request, if that is not the one that displays the tab, or the browser itself.
+        Optional<Web::PageId> frame_page {};
     };
 
     struct NetworkResponseData {
@@ -312,6 +314,7 @@ public:
         Optional<String> reason_phrase;
         Vector<HTTP::Header> response_headers;
         Requests::CacheState cache_state { Requests::CacheState::NotCached };
+        Optional<Web::PageId> frame_page {};
     };
 
     struct NetworkRequestCompleteData {
@@ -319,11 +322,12 @@ public:
         u64 body_size { 0 };
         Requests::RequestTimingInfo timing_info;
         Optional<Requests::NetworkError> network_error {};
+        Optional<Web::PageId> frame_page {};
     };
 
     using OnNetworkRequestStarted = Function<void(NetworkRequestData)>;
     using OnNetworkResponseHeadersReceived = Function<void(NetworkResponseData)>;
-    using OnNetworkResponseBodyReceived = Function<void(u64 request_id, ByteBuffer data)>;
+    using OnNetworkResponseBodyReceived = Function<void(u64 request_id, ByteBuffer data, Optional<Web::PageId> frame_page)>;
     using OnNetworkRequestFinished = Function<void(NetworkRequestCompleteData)>;
     virtual void listen_for_network_events(ViewID, OnNetworkRequestStarted, OnNetworkResponseHeadersReceived, OnNetworkResponseBodyReceived, OnNetworkRequestFinished) const { }
     virtual void stop_listening_for_network_events(ViewID) const { }

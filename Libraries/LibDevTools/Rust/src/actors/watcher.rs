@@ -209,6 +209,9 @@ impl WatcherActor {
             let is_current = pages.iter().any(|current| current.page == *page);
             if !is_current && let Some(target) = target.upgrade() {
                 target.resume();
+                if let Some(target_of_tab) = self.target.get() {
+                    target_of_tab.on_frame_page_ended(*page);
+                }
                 self.context.emit(json!({
                     "type": "target-destroyed-form",
                     "target": target.serialize_target(),
@@ -241,6 +244,11 @@ impl WatcherActor {
 
     fn frame_page_target(&self, page: PageId) -> Option<Rc<FramePageActor>> {
         self.frame_page_targets.borrow().get(&page).and_then(Weak::upgrade)
+    }
+
+    /// Whether the client knows the page, and may still use it.
+    pub fn can_use_frame_page(&self, page: PageId) -> bool {
+        self.frame_page_target(page).is_some_and(|target| target.is_reachable())
     }
 
     fn all_frame_page_targets(&self) -> Vec<Rc<FramePageActor>> {
@@ -950,7 +958,7 @@ mod tests {
         fixture.bench.event(HostTopic::NetworkEvents, &response, &[]);
         let update = fixture.client.take_packets().remove(0);
         assert_eq!(update["from"], new_target["actor"]);
-        assert_eq!(update["array"][0][1][0]["resourceId"], 7);
+        assert_eq!(update["array"][0][1][0]["resourceId"], "7");
 
         let clear = json!({ "to": fixture.name, "type": "clearResources", "resourceTypes": ["network-event"] });
         fixture.client.send(&clear);

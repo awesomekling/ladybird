@@ -115,6 +115,8 @@ class Request {
     update() {
         const { event } = this;
         this.isFinished = event.responseContentAvailable === true;
+        // A frame went away by itself.
+        if (event.isStopped === true) this.isStopped = true;
         this.hasResponse = event.status !== undefined && event.status !== "0";
         this.hasFailed = this.isFinished && !this.hasResponse;
         this.status = this.hasResponse

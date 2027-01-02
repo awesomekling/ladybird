@@ -16,7 +16,7 @@ use super::accessibility::AccessibilityActor;
 use super::console::ConsoleActor;
 use super::css_properties::CssPropertiesActor;
 use super::inspector::InspectorActor;
-use super::network_event::{NetworkEventActor, NetworkLog};
+use super::network_event::{NetworkEventActor, NetworkLog, NetworkRequestKey};
 use super::style_sheets::StyleSheetsActor;
 use super::thread::ThreadActor;
 use super::watcher::{WatcherActor, resources_available, resources_updated};
@@ -24,10 +24,10 @@ use crate::actor::{Actor, ActorContext, weak_callback};
 use crate::host::console::{ConsoleLogLevel, ConsoleLogType, ConsoleOutput, ConsoleOutputType, StackFrame};
 use crate::host::debugger::{DebuggerObjectScope, DebuggerResumeMode};
 use crate::host::navigation::NavigationEvent;
-use crate::host::network::{NetworkEvent, NetworkRequestData};
+use crate::host::network::{NetworkEvent, NetworkRequestData, PageNetworkEvent};
 use crate::host::sources::SourceDescription;
 use crate::host::styles::{StyleSheetIdentifier, StyleSheetType};
-use crate::host::{InspectedTab, Subscription};
+use crate::host::{InspectedTab, PageId, Subscription};
 use crate::json::Object;
 use crate::reply::{IntoObject, Request};
 
@@ -325,33 +325,50 @@ impl FrameActor {
 
     // --- Network
 
-    fn on_network_event(&self, event: NetworkEvent) {
+    fn on_network_event(&self, event: PageNetworkEvent) {
+        let PageNetworkEvent { event, frame_page } = event;
+        if let Some(page) = frame_page
+            && !self
+                .watcher
+                .upgrade()
+                .is_some_and(|watcher| watcher.can_use_frame_page(page))
+        {
+            return;
+        }
         match event {
-            NetworkEvent::RequestStarted(request) => self.on_network_request_started(request),
+            NetworkEvent::RequestStarted(request) => self.on_network_request_started(request, frame_page),
             NetworkEvent::ResponseHeadersReceived(response) => {
-                if let Some(network_event) = self.network_event(response.request_id) {
+                if let Some(network_event) = self.network_event((frame_page, response.request_id)) {
                     self.send_network_event_update(network_event.response_headers_received(response));
                 }
             }
             NetworkEvent::ResponseBodyReceived(body) => {
                 self.network_log
                     .borrow_mut()
-                    .response_body_received(body.request_id, &body.data);
+                    .response_body_received((frame_page, body.request_id), &body.data);
             }
             NetworkEvent::RequestFinished(data) => {
-                if let Some(network_event) = self.network_event(data.request_id) {
+                if let Some(network_event) = self.network_event((frame_page, data.request_id)) {
                     self.send_network_event_update(network_event.request_finished(data));
                 }
             }
         }
     }
 
-    fn network_event(&self, request_id: u64) -> Option<Rc<NetworkEventActor>> {
-        self.network_log.borrow().get(request_id)
+    fn network_event(&self, key: NetworkRequestKey) -> Option<Rc<NetworkEventActor>> {
+        self.network_log.borrow().get(key)
     }
 
-    fn on_network_request_started(&self, request: NetworkRequestData) {
-        let network_event = NetworkEventActor::register(&self.context, &self.tab, request);
+    /// Nobody tells any more how the requests of the page end.
+    pub fn on_frame_page_ended(&self, page: PageId) {
+        let requests = self.network_log.borrow().unfinished_requests_of(page);
+        for network_event in requests {
+            self.send_network_event_update(network_event.request_stopped());
+        }
+    }
+
+    fn on_network_request_started(&self, request: NetworkRequestData, frame_page: Option<PageId>) {
+        let network_event = NetworkEventActor::register(&self.context, &self.tab, request, frame_page);
         self.network_log.borrow_mut().add(&network_event);
         let event = network_event.serialize_initial_event();
         self.context
@@ -947,7 +964,7 @@ mod tests {
             "priority": "auto",
         });
         let event = fixture.resource(HostTopic::NetworkEvents, &request, "network-event");
-        assert_eq!(event["resourceId"], 7);
+        assert_eq!(event["resourceId"], "7");
 
         let response = |request_id: u64| {
             json!({
@@ -964,7 +981,7 @@ mod tests {
         assert_eq!(
             fixture.only_resource(updated, "network-event").to_string(),
             json!({
-                "resourceId": 7,
+                "resourceId": "7",
                 "resourceType": "network-event",
                 "resourceUpdates": {
                     "status": "404",

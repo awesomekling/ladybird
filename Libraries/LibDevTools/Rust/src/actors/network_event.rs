@@ -14,11 +14,11 @@ use libhttp_rust::header::isomorphic_decode;
 use serde_json::{Value, json};
 
 use crate::actor::{Actor, ActorContext};
-use crate::host::InspectedTab;
 use crate::host::network::{
     CacheState, Header, NetworkRequestCompleteData, NetworkRequestData, NetworkResponseData, RequestPriority,
     RequestTimingInfo,
 };
+use crate::host::{InspectedTab, PageId};
 use crate::json::Object;
 use crate::reply::{IntoObject, Request};
 
@@ -35,6 +35,8 @@ const MAXIMUM_NETWORK_EVENT_COUNT: usize = 10_000;
 pub struct NetworkEventActor {
     context: Rc<ActorContext>,
     request: NetworkRequestData,
+    frame_page: Option<PageId>,
+    is_finished: Cell<bool>,
     browsing_context_id: u64,
     inner_window_id: u64,
     request_body: RefCell<KeptBody>,
@@ -83,11 +85,15 @@ impl KeptBody {
     }
 }
 
+/// What counted the request, if that is not the page that the tab shows, or the browser itself, and the number. Each
+/// process counts from the same one.
+pub type NetworkRequestKey = (Option<PageId>, u64);
+
 /// The requests of the page, which the client may ask for the details of.
 #[derive(Default)]
 pub struct NetworkLog {
     /// The requests since the navigation started, by their IDs.
-    current: HashMap<u64, Weak<NetworkEventActor>>,
+    current: HashMap<NetworkRequestKey, Weak<NetworkEventActor>>,
     /// All whose actors are registered, in the order they started in.
     events: VecDeque<Weak<NetworkEventActor>>,
     /// How many of the first events have lost their bodies.
@@ -96,18 +102,19 @@ pub struct NetworkLog {
 }
 
 impl NetworkLog {
-    pub fn get(&self, request_id: u64) -> Option<Rc<NetworkEventActor>> {
-        self.current.get(&request_id)?.upgrade()
+    pub fn get(&self, key: NetworkRequestKey) -> Option<Rc<NetworkEventActor>> {
+        self.current.get(&key)?.upgrade()
     }
 
-    /// Whether the event is the one that has its ID now. Each process of the tab counts its requests on its own.
+    /// Whether the event is the one that has its ID now. The next page of the tab can run in another process, which
+    /// counts from the same number.
     fn is_current(&self, event: &Rc<NetworkEventActor>) -> bool {
-        let current = self.current.get(&event.request.request_id);
+        let current = self.current.get(&event.key());
         current.is_some_and(|current| std::ptr::eq(current.as_ptr(), Rc::as_ptr(event)))
     }
 
     pub fn add(&mut self, event: &Rc<NetworkEventActor>) {
-        self.current.insert(event.request.request_id, Rc::downgrade(event));
+        self.current.insert(event.key(), Rc::downgrade(event));
         self.events.push_back(Rc::downgrade(event));
         self.size_of_bodies += event.size_of_bodies();
         while self.events.len() > MAXIMUM_NETWORK_EVENT_COUNT {
@@ -116,11 +123,19 @@ impl NetworkLog {
         self.discard_bodies_if_needed();
     }
 
-    pub fn response_body_received(&mut self, request_id: u64, data: &[u8]) {
-        if let Some(event) = self.get(request_id) {
+    pub fn response_body_received(&mut self, key: NetworkRequestKey, data: &[u8]) {
+        if let Some(event) = self.get(key) {
             self.size_of_bodies += event.response_body.borrow_mut().append(data);
             self.discard_bodies_if_needed();
         }
+    }
+
+    /// Those of the page that are under way.
+    pub fn unfinished_requests_of(&self, frame_page: PageId) -> Vec<Rc<NetworkEventActor>> {
+        let events = self.events.iter().filter_map(Weak::upgrade);
+        events
+            .filter(|event| event.frame_page == Some(frame_page) && !event.is_finished.get() && self.is_current(event))
+            .collect()
     }
 
     /// The page goes away. Its requests stay until another target takes over, for a client that still asks them.
@@ -155,7 +170,7 @@ impl NetworkLog {
         if let Some(event) = event {
             self.size_of_bodies -= event.size_of_bodies();
             if self.is_current(&event) {
-                self.current.remove(&event.request.request_id);
+                self.current.remove(&event.key());
             }
             event.context().unregister();
         }
@@ -174,12 +189,19 @@ impl NetworkLog {
 }
 
 impl NetworkEventActor {
-    pub fn register(parent: &Rc<ActorContext>, tab: &InspectedTab, mut request: NetworkRequestData) -> Rc<Self> {
+    pub fn register(
+        parent: &Rc<ActorContext>,
+        tab: &InspectedTab,
+        mut request: NetworkRequestData,
+        frame_page: Option<PageId>,
+    ) -> Rc<Self> {
         let request_body = std::mem::take(&mut request.request_body);
         let request_body_size = request_body.len();
         parent.register_child("netEvent", |context| Self {
             context,
             request,
+            frame_page,
+            is_finished: Cell::default(),
             browsing_context_id: tab.id(),
             inner_window_id: tab.inner_window_id(),
             request_body: RefCell::new(KeptBody::new(request_body)),
@@ -189,6 +211,19 @@ impl NetworkEventActor {
             body_size: Cell::new(0),
             timing_info: RefCell::default(),
         })
+    }
+
+    fn key(&self) -> NetworkRequestKey {
+        (self.frame_page, self.request.request_id)
+    }
+
+    /// The ID of the resource, which no other one of the tab has.
+    // NB: It is text, as a client reads numbers as doubles, and those of the browser itself are too large for that.
+    fn resource_id(&self) -> String {
+        match self.key() {
+            (Some(page), request_id) => format!("page{page}-{request_id}"),
+            (None, request_id) => request_id.to_string(),
+        }
     }
 
     /// The form of the "network-event" resource.
@@ -214,7 +249,7 @@ impl NetworkEventActor {
         };
         json!({
             "resourceType": "network-event",
-            "resourceId": request.request_id,
+            "resourceId": self.resource_id(),
             "actor": self.context.name(),
             "startedDateTime": serialize_date_time(request.start_time),
             "timeStamp": request.start_time.milliseconds_since_epoch(),
@@ -277,10 +312,17 @@ impl NetworkEventActor {
         self.request_body.borrow_mut().discard() + self.response_body.borrow_mut().discard()
     }
 
+    /// The page went away with the request under way. Gives the update of the resource.
+    pub fn request_stopped(&self) -> Object {
+        self.is_finished.set(true);
+        self.serialize_update(json!({ "isStopped": true }))
+    }
+
     /// Takes the end of the request, and gives the update of the resource.
     pub fn request_finished(&self, data: NetworkRequestCompleteData) -> Object {
         let protocol = data.timing_info.http_version_alpn_identifier.clone();
         let encoded_size = data.timing_info.encoded_body_size.max(0);
+        self.is_finished.set(true);
         self.body_size.set(data.body_size);
         self.timing_info.replace(data.timing_info);
         let mut updates = json!({
@@ -306,7 +348,7 @@ impl NetworkEventActor {
 
     fn serialize_update(&self, resource_updates: Value) -> Object {
         json!({
-            "resourceId": self.request.request_id,
+            "resourceId": self.resource_id(),
             "resourceType": "network-event",
             "resourceUpdates": resource_updates,
             "browsingContextID": self.browsing_context_id,
@@ -537,7 +579,7 @@ mod tests {
         fn new(request: NetworkRequestData) -> Self {
             let bench = TestBench::new();
             let client = bench.open(Scope::AllTabs);
-            let actor = NetworkEventActor::register(&client.context(), &client.inspected_tab(TAB), request);
+            let actor = NetworkEventActor::register(&client.context(), &client.inspected_tab(TAB), request, None);
             Self {
                 _bench: bench,
                 client,
@@ -570,7 +612,7 @@ mod tests {
             Value::Object(fixture.actor.serialize_initial_event()).to_string(),
             json!({
                 "resourceType": "network-event",
-                "resourceId": 100,
+                "resourceId": "100",
                 "actor": fixture.actor.context.name(),
                 "startedDateTime": "2024-02-29T12:34:56.789Z",
                 "timeStamp": 1_709_210_096_789_i64,
@@ -704,7 +746,7 @@ mod tests {
                 request_body,
                 ..request_data()
             };
-            let event = NetworkEventActor::register(&context, &tab, request);
+            let event = NetworkEventActor::register(&context, &tab, request, None);
             log.add(&event);
             event.context.name().to_owned()
         };
@@ -718,7 +760,7 @@ mod tests {
             assert!(log.size_of_bodies <= MAXIMUM_SIZE_OF_BODIES);
         }
         // Nothing more is kept of a response whose start is gone.
-        log.response_body_received(1, b"late");
+        log.response_body_received((None, 1), b"late");
         for name in [&first, &second] {
             let post_data = request(name, "getRequestPostData");
             assert_eq!(post_data["postData"], json!({ "text": "", "size": 1 }));
@@ -733,12 +775,12 @@ mod tests {
         }
         assert_eq!(log.events.len(), MAXIMUM_NETWORK_EVENT_COUNT);
         bench.pump();
-        assert!(log.get(1).is_none() && log.get(2).is_some());
+        assert!(log.get((None, 1)).is_none() && log.get((None, 2)).is_some());
         assert_eq!(request(&first, "getEventTimings")["error"], error::UNKNOWN_ACTOR);
 
         log.clear();
         bench.pump();
-        assert!(log.get(2).is_none() && log.size_of_bodies == 0);
+        assert!(log.get((None, 2)).is_none() && log.size_of_bodies == 0);
         assert_eq!(request(&second, "getEventTimings")["error"], error::UNKNOWN_ACTOR);
     }
 

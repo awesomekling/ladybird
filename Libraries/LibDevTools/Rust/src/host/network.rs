@@ -10,7 +10,7 @@ use ak::time::UnixDateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{HostTopic, InspectedTab, Subscription, time};
+use super::{HostTopic, InspectedTab, PageId, Subscription, time};
 
 /// Each code point is one byte of what went over the network.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +107,7 @@ pub struct RequestTimingInfo {
     pub http_version_alpn_identifier: String,
 }
 
-/// As `{ "type": "requestStarted", "requestId": .., .. }`.
+/// As `{ "type": "requestStarted", "requestId": .., .., "framePage": .. }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum NetworkEvent {
@@ -117,15 +117,30 @@ pub enum NetworkEvent {
     RequestFinished(NetworkRequestCompleteData),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageNetworkEvent {
+    #[serde(flatten)]
+    pub event: NetworkEvent,
+    /// The page that counts the request, if that is not the one that the tab shows, or the browser itself.
+    #[serde(default)]
+    pub frame_page: Option<PageId>,
+}
+
 impl InspectedTab {
-    pub fn listen_for_network_events(&self, on_event: impl Fn(NetworkEvent) + 'static) -> Subscription {
-        self.subscribe_with_bytes(HostTopic::NetworkEvents, &json!({}), move |mut event, bytes| {
-            match &mut event {
-                NetworkEvent::RequestStarted(request) => request.request_body = bytes.to_vec(),
-                NetworkEvent::ResponseBodyReceived(body) => body.data = bytes.to_vec(),
-                NetworkEvent::ResponseHeadersReceived(_) | NetworkEvent::RequestFinished(_) => {}
-            }
-            on_event(event);
-        })
+    /// Tells of what the pages of the tab load, and the browser for them.
+    pub fn listen_for_network_events(&self, on_event: impl Fn(PageNetworkEvent) + 'static) -> Subscription {
+        self.subscribe_with_bytes(
+            HostTopic::NetworkEvents,
+            &json!({}),
+            move |mut message: PageNetworkEvent, bytes| {
+                match &mut message.event {
+                    NetworkEvent::RequestStarted(request) => request.request_body = bytes.to_vec(),
+                    NetworkEvent::ResponseBodyReceived(body) => body.data = bytes.to_vec(),
+                    NetworkEvent::ResponseHeadersReceived(_) | NetworkEvent::RequestFinished(_) => {}
+                }
+                on_event(message);
+            },
+        )
     }
 }

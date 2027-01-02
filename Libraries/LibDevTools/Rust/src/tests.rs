@@ -637,6 +637,6 @@ fn bodies_come_beside_network_events() {
     });
     bench.event(HostTopic::NetworkEvents, &finished, &[]);
     let events = events.borrow();
-    assert!(matches!(&events[0], NetworkEvent::ResponseBodyReceived(body) if body.data == [0, 255]));
-    assert_eq!(json!(events[1]), finished);
+    assert!(matches!(&events[0].event, NetworkEvent::ResponseBodyReceived(body) if body.data == [0, 255]));
+    assert_eq!(json!(events[1].event), finished);
 }

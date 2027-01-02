@@ -3256,20 +3256,20 @@ void ViewImplementation::did_receive_network_activity(u64 request_id, Web::Fetch
         [&](Web::Fetch::Engine::Event::TransportActivity::RequestStarted const& started) {
             if (on_network_request_started) {
                 auto referrer_policy = MUST(String::from_utf8(Web::ReferrerPolicy::to_string(started.referrer_policy)));
-                on_network_request_started(request_id, started.url, started.method, started.headers, MUST(ByteBuffer::copy(started.body.bytes())), started.initiator_type, move(referrer_policy), started.is_navigation_request, started.priority);
+                on_network_request_started(request_id, started.url, started.method, started.headers, MUST(ByteBuffer::copy(started.body.bytes())), started.initiator_type, move(referrer_policy), started.is_navigation_request, started.priority, {});
             }
         },
         [&](Web::Fetch::Engine::Event::TransportActivity::ResponseHeaders const& headers) {
             if (on_network_response_headers_received)
-                on_network_response_headers_received(request_id, headers.status_code, headers.reason_phrase, headers.headers, headers.cache_state);
+                on_network_response_headers_received(request_id, headers.status_code, headers.reason_phrase, headers.headers, headers.cache_state, {});
         },
         [&](Web::Fetch::Engine::Event::TransportActivity::ResponseBodyBytes const& body_bytes) {
             if (on_network_response_body_received)
-                on_network_response_body_received(request_id, MUST(ByteBuffer::copy(body_bytes.bytes.bytes())));
+                on_network_response_body_received(request_id, MUST(ByteBuffer::copy(body_bytes.bytes.bytes())), {});
         },
         [&](Web::Fetch::Engine::Event::TransportActivity::RequestFinished const& finished) {
             if (on_network_request_finished)
-                on_network_request_finished(request_id, finished.total_size, finished.timing_info, finished.network_error);
+                on_network_request_finished(request_id, finished.total_size, finished.timing_info, finished.network_error, {});
         });
 }
 

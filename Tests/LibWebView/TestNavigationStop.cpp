@@ -1004,7 +1004,7 @@ TEST_CASE(a_stop_ends_a_synchronous_request)
         // A page reports the bodies it receives only to DevTools, a part at a time.
         IGNORE_USE_IN_ESCAPING_LAMBDA HashMap<u64, ByteBuffer> received_bodies;
         IGNORE_USE_IN_ESCAPING_LAMBDA bool received_part_of_body = false;
-        view->on_network_response_body_received = [&](auto request_id, auto const& data) {
+        view->on_network_response_body_received = [&](auto request_id, auto const& data, auto) {
             auto& body = received_bodies.ensure(request_id);
             body.append(data);
             if (StringView { body.bytes() } == "partial"sv)

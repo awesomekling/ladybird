@@ -6292,7 +6292,7 @@ void Application::listen_for_network_events(u64 view_id, OnNetworkRequestStarted
     if (!view.has_value())
         return;
 
-    view->on_network_request_started = [on_request_started = move(on_request_started)](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority) {
+    view->on_network_request_started = [on_request_started = move(on_request_started)](u64 request_id, URL::URL const& url, ByteString const& method, Vector<HTTP::Header> const& headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority, Optional<Web::PageId> frame_page) {
         on_request_started({
             .request_id = request_id,
             .url = url.to_string(),
@@ -6304,19 +6304,20 @@ void Application::listen_for_network_events(u64 view_id, OnNetworkRequestStarted
             .referrer_policy = move(referrer_policy),
             .is_navigation_request = is_navigation_request,
             .priority = priority,
+            .frame_page = frame_page,
         });
     };
 
-    view->on_network_response_headers_received = [on_response_headers = move(on_response_headers)](u64 request_id, u32 status_code, Optional<String> const& reason_phrase, Vector<HTTP::Header> const& headers, Requests::CacheState cache_state) {
-        on_response_headers({ request_id, status_code, reason_phrase, headers, cache_state });
+    view->on_network_response_headers_received = [on_response_headers = move(on_response_headers)](u64 request_id, u32 status_code, Optional<String> const& reason_phrase, Vector<HTTP::Header> const& headers, Requests::CacheState cache_state, Optional<Web::PageId> frame_page) {
+        on_response_headers({ request_id, status_code, reason_phrase, headers, cache_state, frame_page });
     };
 
-    view->on_network_response_body_received = [on_response_body = move(on_response_body)](u64 request_id, ByteBuffer data) {
-        on_response_body(request_id, move(data));
+    view->on_network_response_body_received = [on_response_body = move(on_response_body)](u64 request_id, ByteBuffer data, Optional<Web::PageId> frame_page) {
+        on_response_body(request_id, move(data), frame_page);
     };
 
-    view->on_network_request_finished = [on_request_finished = move(on_request_finished)](u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error) {
-        on_request_finished({ request_id, body_size, timing_info, network_error });
+    view->on_network_request_finished = [on_request_finished = move(on_request_finished)](u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error, Optional<Web::PageId> frame_page) {
+        on_request_finished({ request_id, body_size, timing_info, network_error, frame_page });
     };
 }
 

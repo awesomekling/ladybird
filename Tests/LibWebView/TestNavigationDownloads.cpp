@@ -561,8 +561,8 @@ void expect_response_that_fails_before_its_type_is_known_downloads_nothing(Core:
     IGNORE_USE_IN_ESCAPING_LAMBDA size_t started_requests = 0;
     IGNORE_USE_IN_ESCAPING_LAMBDA size_t failed_requests = 0;
     view->did_connect_devtools_client();
-    view->on_network_request_started = [&](auto, auto const&, auto const&, auto const&, auto, auto, auto, auto, auto) { ++started_requests; };
-    view->on_network_request_finished = [&](auto, auto, auto const&, auto const& network_error) {
+    view->on_network_request_started = [&](auto, auto const&, auto const&, auto const&, auto, auto, auto, auto, auto, auto) { ++started_requests; };
+    view->on_network_request_finished = [&](auto, auto, auto const&, auto const& network_error, auto) {
         if (network_error.has_value())
             ++failed_requests;
     };

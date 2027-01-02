@@ -82,9 +82,14 @@ impl FramePageActor {
         target
     }
 
+    /// Whether the session may use the page.
+    pub fn is_reachable(&self) -> bool {
+        self.tab.is_reachable()
+    }
+
     /// The thread, as long as the session may use the page.
     pub fn reachable_thread(&self) -> Option<Rc<ThreadActor>> {
-        self.thread.upgrade().filter(|_| self.tab.is_reachable())
+        self.thread.upgrade().filter(|_| self.is_reachable())
     }
 
     /// Lets the page go on if it is paused.
@@ -751,6 +756,80 @@ mod tests {
         resumed.sort_unstable();
         assert_eq!(resumed, [7, 8]);
         assert_eq!(fixture.resume_count(), 1);
+    }
+
+    fn request_started(page: Option<PageId>, url: &str) -> Value {
+        json!({
+            "type": "requestStarted",
+            "requestId": 7,
+            "url": url,
+            "method": "GET",
+            "startTime": 0,
+            "requestHeaders": [],
+            "referrerPolicy": "",
+            "isNavigationRequest": false,
+            "priority": "auto",
+            "framePage": page,
+        })
+    }
+
+    #[test]
+    fn requests_of_all_pages_are_in_one_log() {
+        let fixture = Fixture::new();
+        fixture.set_pages(&[7, 8]);
+        // Each process counts its requests from the same number.
+        let started: Vec<_> = [None, Some(7), Some(8)]
+            .into_iter()
+            .map(|page| {
+                let url = format!("https://example.com/{page:?}");
+                let event = request_started(page, &url);
+                fixture.bench.event(HostTopic::NetworkEvents, &event, &[]);
+                let packets = fixture.client.take_packets();
+                let [event] = resources_from(&packets, &fixture.target, "network-event")[..] else {
+                    panic!("not one request: {packets:?}");
+                };
+                assert_eq!(event["url"], url);
+                event.clone()
+            })
+            .collect();
+        assert_ne!(started[0]["resourceId"], started[1]["resourceId"]);
+        assert_ne!(started[1]["resourceId"], started[2]["resourceId"]);
+
+        for (page, event) in [(Some(7), &started[1]), (None, &started[0])] {
+            let response = json!({
+                "type": "responseHeadersReceived",
+                "requestId": 7,
+                "statusCode": 200,
+                "responseHeaders": [{ "name": "X-Page", "value": format!("{page:?}") }],
+                "cacheState": "local",
+                "framePage": page,
+            });
+            fixture.bench.event(HostTopic::NetworkEvents, &response, &[]);
+            let packets = fixture.client.take_packets();
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0]["array"][0][1][0]["resourceId"], event["resourceId"]);
+            let headers = json!({ "to": event["actor"], "type": "getResponseHeaders" });
+            let headers = fixture.client.request(headers);
+            assert_eq!(headers["headers"][0]["value"], format!("{page:?}"));
+        }
+
+        // A frame that goes away ends its requests, and leaves the log as it is.
+        let packets = fixture.set_pages(&[7]);
+        let update = &packets[0]["array"][0][1][0];
+        assert_eq!(update["resourceId"], started[2]["resourceId"]);
+        assert_eq!(update["resourceUpdates"], json!({ "isStopped": true }));
+        for event in &started {
+            let headers = json!({ "to": event["actor"], "type": "getRequestHeaders" });
+            assert_eq!(fixture.client.request(headers)["headers"], json!([]));
+        }
+
+        // Pages that the client does not know, or may not use any more
+        fixture.bench.host.frame_pages.borrow_mut().clear();
+        for page in [7, 8] {
+            let event = request_started(Some(page), "https://example.com/");
+            fixture.bench.event(HostTopic::NetworkEvents, &event, &[]);
+            assert_eq!(fixture.client.take_packets(), Vec::<Value>::new());
+        }
     }
 
     #[test]

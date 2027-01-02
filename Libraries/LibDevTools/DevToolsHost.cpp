@@ -333,13 +333,13 @@ struct ToJSON {
     {
         return object("type"sv, "requestStarted"sv, "requestId"sv, it.request_id, "url"sv, it.url, "method"sv, it.method, "startTime"sv, it.start_time,
             "requestHeaders"sv, it.request_headers, "initiatorType"sv, it.initiator_type, "referrerPolicy"sv, it.referrer_policy,
-            "isNavigationRequest"sv, it.is_navigation_request, "priority"sv, it.priority);
+            "isNavigationRequest"sv, it.is_navigation_request, "priority"sv, it.priority, "framePage"sv, it.frame_page);
     }
 
     static JsonValue from(DevToolsDelegate::NetworkResponseData const& it)
     {
         return object("type"sv, "responseHeadersReceived"sv, "requestId"sv, it.request_id, "statusCode"sv, it.status_code,
-            "reasonPhrase"sv, it.reason_phrase, "responseHeaders"sv, it.response_headers, "cacheState"sv, it.cache_state);
+            "reasonPhrase"sv, it.reason_phrase, "responseHeaders"sv, it.response_headers, "cacheState"sv, it.cache_state, "framePage"sv, it.frame_page);
     }
 
     static JsonValue from(Requests::RequestTimingInfo const& it)
@@ -360,7 +360,8 @@ struct ToJSON {
     static JsonValue from(DevToolsDelegate::NetworkRequestCompleteData const& it)
     {
         return object("type"sv, "requestFinished"sv, "requestId"sv, it.request_id, "bodySize"sv, it.body_size, "timingInfo"sv, it.timing_info,
-            "failureReason"sv, it.network_error.map(Requests::network_error_to_string), "blockedReason"sv, it.network_error.map(blocked_reason).value_or(0));
+            "failureReason"sv, it.network_error.map(Requests::network_error_to_string), "blockedReason"sv, it.network_error.map(blocked_reason).value_or(0),
+            "framePage"sv, it.frame_page);
     }
 };
 
@@ -996,7 +997,7 @@ void DevToolsHost::subscribe(FFI::HostTopic topic, FFI::ViewId view, FFI::Subscr
             view,
             [send](DevToolsDelegate::NetworkRequestData request) { send(request, request.request_body); },
             [send](DevToolsDelegate::NetworkResponseData response) { send(response); },
-            [send](u64 request_id, ByteBuffer data) { send(ToJSON::object("type"sv, "responseBodyReceived"sv, "requestId"sv, request_id), data); },
+            [send](u64 request_id, ByteBuffer data, Optional<Web::PageId> frame_page) { send(ToJSON::object("type"sv, "responseBodyReceived"sv, "requestId"sv, request_id, "framePage"sv, frame_page), data); },
             [send](DevToolsDelegate::NetworkRequestCompleteData data) { send(data); });
         break;
     }
