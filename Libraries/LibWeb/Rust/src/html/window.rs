@@ -22,6 +22,7 @@ use crate::dom::event_target::{EVENT_TARGET_IS_WINDOW, EventTargetRef};
 use crate::dom::node::NodeCell;
 use crate::dom::node_core::DocumentMember;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::page_snapshot::saved_scrolling::SavedScrolling;
 use crate::dom::prefix::EventTargetPrefix;
 use crate::dom::trace::{ForeignCellMember, WrappableMember};
 use crate::stage::MayRunScript;
@@ -45,7 +46,7 @@ pub struct WindowCore {
     /// https://w3c.github.io/largest-contentful-paint/#has-dispatched-scroll-event
     // Each Window has has dispatched scroll event, a boolean which is initially set to false.
     #[gc(untraced)]
-    #[snapshot(refused = "a page that has scrolled")]
+    #[snapshot(in_part = SavedScrolling::has_dispatched_scroll_event)]
     has_dispatched_scroll_event: Cell<bool>,
 }
 

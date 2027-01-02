@@ -16,6 +16,7 @@ pub mod saved_link_element;
 pub mod saved_listeners;
 pub mod saved_node;
 pub mod saved_script_element;
+pub mod saved_scrolling;
 pub mod saved_selection;
 pub mod saved_style_element;
 
@@ -39,6 +40,7 @@ use super::slots::{NodeListField, manual_slot_assignment};
 use super::strings::{FlyStringField, OptionalStringField, StringField};
 use super::trace::{ForeignCellMember, InterfaceObjectMember, WrappableMember};
 use super::weak_cells::WeakCoreListField;
+use crate::css::scroll_state::refuse_snapped_pseudo_elements;
 use reference_to_node::{KIND_OF_DOCUMENT, KIND_OF_OTHER_NODES};
 
 /// The node that the cell is, if it is one. `foreign_type` is what its block says about the type of its cells.
@@ -62,6 +64,9 @@ pub fn refuse_what_user_agent_does_not_make_again(node: NodeRef, writer: &mut Wr
     if !node.is_shadow_root() {
         refuse_what_files_lack_of_prefix(node, writer);
     }
+    if node.is_element() {
+        saved_scrolling::refuse_scrolled_part_of_element(node, writer);
+    }
 }
 
 /// Refuses the page for everything about the node that no file has. This is the only way to write a node, so that no part
@@ -76,6 +81,7 @@ pub fn refuse_what_files_lack_of_node(node: NodeRef, writer: &mut Writer<'_>) {
     }
     if node.is_document() {
         saved_selection::refuse_selection_across_trees(node, writer);
+        refuse_snapped_pseudo_elements(node, writer);
     }
     if node.is_element() {
         // SAFETY: Nodes are only written on the main thread.

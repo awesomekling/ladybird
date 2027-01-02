@@ -51,6 +51,7 @@ pub(crate) mod observers;
 mod page_file;
 pub(crate) mod performance_timeline;
 mod policies;
+mod rendering_updates;
 pub(crate) mod scripts;
 pub(crate) mod session_history;
 pub(crate) mod timers;

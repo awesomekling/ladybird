@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Pinch zoom</title>
+    </head>
+    <body>
+        <div style="height: 3000px"></div>
+        <script>
+            // The user zoomed in with two fingers.
+            function beforeSave() {
+                internals.pinch(100, 100, 1);
+            }
+            function afterLoad() {
+                const { scale, offsetLeft, offsetTop } = visualViewport;
+                return [scale, offsetLeft, offsetTop].map(Math.round);
+            }
+        </script>
+    </body>
+</html>

@@ -161,6 +161,12 @@ impl SavedCell for SavedNode {
                     Ok(())
                 });
             }
+            if let Some(scroll_position) = element.scroll_position {
+                page.in_stage(Stage::Interaction, move |page| {
+                    scroll_position.restore(on_main_thread(page.vm), node.cell());
+                    Ok(())
+                });
+            }
             if let Some(timeline) = element.svg_timeline {
                 timeline.restore(on_main_thread(page.vm), node.cell())?;
             }

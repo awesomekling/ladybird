@@ -18,6 +18,11 @@ use super::{CompositorScrollRequest, NavigableScrolling, on_main_thread, scrolli
 use crate::html::navigable::CppNavigable;
 use crate::html::navigation::navigation_of_node;
 
+unsafe extern "C" {
+    /// Whether the document is still empty, and a saved page is loaded into it.
+    safe fn web_page_snapshot_document_waits_for_saved_page(document: &NodeCell) -> bool;
+}
+
 /// The entry whose persisted state is restored again once its document has loaded, as the document may not have been
 /// tall enough before.
 pub(super) struct PendingRestoration {
@@ -35,6 +40,10 @@ pub(crate) fn restore_persisted_state(document: &NodeCell, entry: &SessionHistor
     if entry.viewport_scroll_position().is_none() {
         return;
     }
+    // NB: The file has where the page is scrolled to.
+    if web_page_snapshot_document_waits_for_saved_page(document) {
+        return;
+    }
     if let Some(scrolling) = scrolling_of_document(document) {
         let _call_in = scrolling.call_in();
         scrolling.restore_persisted_state(entry, suppress_scrolling);
@@ -46,6 +55,7 @@ pub(crate) fn restore_persisted_state_again_after_load(document: &NodeCell, entr
     if dom_bindings::document_ready_state(on_main_thread(), document) == DocumentReadyState::Complete
         || entry.scroll_restoration_mode() != ScrollRestorationMode::Auto
         || entry.viewport_scroll_position().is_none()
+        || web_page_snapshot_document_waits_for_saved_page(document)
     {
         return;
     }

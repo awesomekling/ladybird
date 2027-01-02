@@ -16,6 +16,7 @@ text that an input method composes: keeps the page from being saved
 a selection that starts and ends in different trees: keeps the page from being saved
 a TextDecoder that may have got a part of a character: keeps the page from being saved
 a request for the position of the device: keeps the page from being saved
+a pseudo-element that is scrolled: keeps the page from being saved
 an Attr node that script has changed: keeps the page from being saved
 a listener for deviceorientation events: keeps the page from being saved
 a listener for deviceorientationabsolute events: keeps the page from being saved

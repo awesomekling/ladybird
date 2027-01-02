@@ -1,0 +1,4 @@
+afterLoad, position: 200
+afterLoad, color: "rgb(0, 0, 0)"
+later, snapped: 300
+later, atArea: true

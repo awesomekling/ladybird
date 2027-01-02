@@ -51,6 +51,7 @@ use super::node_class::NodeClassId;
 use super::node_core::ElementMember;
 use super::node_core::TextCore;
 use super::node_ref::NodeRef;
+use super::page_snapshot::saved_node::SavedElement;
 use super::pseudo_element::PseudoElementsField;
 use super::top_layer::TopLayerField;
 use super::trace::WrappableMember;
@@ -169,7 +170,7 @@ pub(crate) struct RareExtras {
     #[snapshot(in_parts)]
     pub(crate) custom_element_reaction_queue: CustomElementReactionQueueField,
     /// The pseudo-elements of an element.
-    #[snapshot(made_again = "as style runs again")]
+    #[snapshot(in_parts)]
     pub(super) pseudo_elements: PseudoElementsField,
     // NB: Pages can have many animated elements, so this is not among the rarer extras either.
     #[snapshot(in_parts)]
@@ -279,7 +280,7 @@ pub(crate) struct RarerExtras {
     #[snapshot(refused = "a script of an extension")]
     pub(super) web_extension_contexts: WebExtensionContextsField,
     /// What an element has scrolled to.
-    #[snapshot(refused = "an element that has scrolled")]
+    #[snapshot(in_part = SavedElement::scroll_position)]
     pub(crate) element_scroll: OnceCell<Box<ElementScrollState>>,
     /// The pending scroll events, the snapped areas and the scroll-state() query containers of a document.
     #[snapshot(in_parts)]

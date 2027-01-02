@@ -47,6 +47,12 @@ void web_page_snapshot_free_body(void* body);
 bool web_page_snapshot_write_file(void* body, FlatPtr file, u8 const* key, void* context, Append append_error);
 bool web_page_snapshot_load(DOM::Document&, FlatPtr file, u8 const* key, void* context, Append append_error);
 
+// Defined in Bindings/Rust/src/snapshot/rendering_updates.rs.
+void web_page_snapshot_finish_without_rendering_update(DOM::Document&);
+
+// Called by Bindings/Rust/src/html/navigable_scrolling/persisted_state.rs.
+bool web_page_snapshot_document_waits_for_saved_page(DOM::Document const&);
+
 // Called by Bindings/Rust/src/page/unfinished_work.rs.
 void web_page_for_each_unfinished_work(DOM::Document&, void* context, void (*callback)(void* context, ReadonlyBytes what, bool is_over_soon));
 
@@ -133,6 +139,11 @@ void web_page_for_each_unfinished_work(DOM::Document& document, void* context, v
     }
 }
 
+bool web_page_snapshot_document_waits_for_saved_page(DOM::Document const& document)
+{
+    return document.waits_for_saved_page();
+}
+
 struct FileOfSavedPage {
     IPC::File file;
     SavedPageKey key;
@@ -203,6 +214,12 @@ private:
         // NB: The page goes on in a process that does not know what the mouse was over.
         if (!page().is_frozen())
             page().tell_documents_that_mouse_left();
+        // NB: The compositor scrolls ahead of the page, which hears of it with its next rendering update.
+        if (auto navigable = m_document->navigable())
+            navigable->adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::FromCompositor);
+        web_page_snapshot_finish_without_rendering_update(*m_document);
+        // NB: A hidden page may have no other task that the promises of its scrolls would be resolved after.
+        HTML::perform_a_microtask_checkpoint();
         page().begin_freezing();
         // NB: The documents may have started something when they heard of it, which events that are not dispatched yet belong to.
         Core::EventLoop::current().run_between_pumps([self = NonnullRefPtr { *this }] { self->write_once_settled(); });

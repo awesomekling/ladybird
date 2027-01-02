@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Text controls whose text has scrolled</title>
+        <style>
+            input,
+            textarea {
+                width: 60px;
+                height: 30px;
+                font: 16px/20px monospace;
+            }
+        </style>
+    </head>
+    <body>
+        <input id="field" value="a text that is far too long for the field" />
+        <textarea id="area">a text that is far too high for the area</textarea>
+        <script>
+            function beforeSave() {
+                field.scrollLeft = 70;
+                area.scrollTop = 40;
+            }
+            function afterLoad() {
+                return [field.scrollLeft, area.scrollTop];
+            }
+        </script>
+    </body>
+</html>

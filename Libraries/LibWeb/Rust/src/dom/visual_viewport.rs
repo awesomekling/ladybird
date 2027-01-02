@@ -13,7 +13,7 @@ use core::ptr::NonNull;
 
 use libgc_api::Trace;
 use libgfx_rust::{AffineTransform, FloatPoint, FloatRect};
-use libsnapshot_rust::Snapshot;
+use libsnapshot_rust::{Snapshot, SnapshotInParts};
 
 use super::bindings::OnMainThreadByContract;
 use super::cssom_view::{
@@ -26,6 +26,8 @@ use super::document::{
 use super::event_target::{EventTargetCell, EventTargetMember, EventTargetRef};
 use super::node::NodeCell;
 use super::node_ref::NodeRef;
+use super::page_snapshot::saved_document::DocumentHead;
+use super::page_snapshot::saved_scrolling::SavedScrolling;
 use super::trace::WrappableMember;
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixels, FfiCssPixelPoint};
 use crate::dom::document::request_frame_for_pending_repaint;
@@ -42,40 +44,41 @@ const MIN_ALLOWED_SCALE: f64 = 1.0;
 const MAX_ALLOWED_SCALE: f64 = 5.0;
 
 /// What the core of a document keeps of its visual viewport.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 #[repr(C)]
 pub struct VisualViewportState {
     /// The VisualViewport object, or none where script did not ask for it yet, which no event is fired at then.
+    #[snapshot(refused = "the visualViewport object")]
     object: WrappableMember,
     /// The event target of `object`.
+    #[snapshot(made_again = "with the object")]
     event_target: EventTargetMember,
     /// Where the visual viewport is in the layout viewport.
     #[gc(untraced)]
+    #[snapshot(in_part = SavedScrolling::visual_viewport_offset)]
     offset: Cell<FfiCssPixelPoint>,
+    #[snapshot(in_part = SavedScrolling::visual_viewport_scale)]
     scale: Cell<f64>,
     /// The scale, width and height of the visual viewport as the resize steps ran last.
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_scale: Cell<f64>,
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_width: Cell<f64>,
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_height: Cell<f64>,
     /// The size of the layout viewport as the resize steps ran last.
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_viewport_width: Cell<i32>,
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_viewport_height: Cell<i32>,
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     last_zoom_from_containers: Cell<f64>,
     /// Whether the last sizes above were recorded yet.
+    #[snapshot(in_part = DocumentHead::viewport_sizes_that_page_knows)]
     has_last_sizes: Cell<bool>,
     /// Whether this thread changed the scale since the compositor last heard of it.
+    #[snapshot(made_again = "as the compositor hears of the page")]
     scale_is_new_to_compositor: Cell<bool>,
-}
-
-// NB: The file has the last sizes, see DocumentHead::viewport_sizes_that_page_knows.
-impl libsnapshot_rust::field::AtRest for VisualViewportState {
-    fn is_at_rest(&self) -> bool {
-        let offset = self.offset.get();
-        self.object.get().is_none()
-            && !self.event_target.is_some()
-            && [offset.x, offset.y] == [CssPixels::from_raw(0); 2]
-            && self.scale.get() == 1.0
-    }
 }
 
 impl VisualViewportState {
@@ -284,6 +287,17 @@ impl DocumentVisualViewport {
             .offset
             .set(CssPixelPoint::new(offset.x + delta.x, offset.y + delta.y).into());
         self.did_scroll();
+        self.did_change_offset_or_scale();
+    }
+
+    /// Has the visual viewport of a loaded page where it was, without events.
+    pub(super) fn restore(&mut self, offset: CssPixelPoint, scale: f64) {
+        if offset == self.offset() && scale == self.scale() {
+            return;
+        }
+        self.state().offset.set(offset.into());
+        self.state().scale.set(scale);
+        self.state().scale_is_new_to_compositor.set(true);
         self.did_change_offset_or_scale();
     }
 

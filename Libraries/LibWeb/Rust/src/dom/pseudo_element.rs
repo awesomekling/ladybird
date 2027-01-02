@@ -15,6 +15,7 @@ use core::cell::RefCell;
 use core::ptr::NonNull;
 
 use libgc_api::Trace;
+use libsnapshot_rust::{SnapshotInParts, Writer};
 
 use super::element_core::ELEMENT_MAY_HAVE_SYNTHETIC_PSEUDO_ELEMENTS;
 use super::element_core::InstalledStyleField;
@@ -75,6 +76,21 @@ unsafe impl Trace for PseudoElementsField {
             for element in referenced_elements.iter() {
                 element.trace(visitor);
             }
+        }
+    }
+}
+
+impl SnapshotInParts for PseudoElementsField {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
+        // NB: All else is made again as style runs again.
+        let is_scrolled = self.0.get().is_some_and(|elements| {
+            let synthetic = elements.synthetic.borrow();
+            synthetic
+                .iter()
+                .any(|(_, element)| !element.scroll_offset.get().is_zero())
+        });
+        if is_scrolled {
+            writer.refuse("a pseudo-element that is scrolled");
         }
     }
 }

@@ -18,7 +18,7 @@ use crate::css::style::document_style::{
 use crate::css::style::scope_sheets::{preferred_css_style_sheet_set_name, set_preferred_css_style_sheet_set_name};
 use crate::css::style::sheet_input::{host_if_made, host_of};
 use crate::dom::bindings::{may_run_script_and_node, node};
-use crate::dom::cssom_view::{forced_read, viewport_rect, viewport_scroll_offset};
+use crate::dom::cssom_view::{forced_read, viewport_rect};
 use crate::dom::document::{UpdateLayoutReason, update_layout};
 use crate::dom::loaded_page::set_frozen_base_url;
 use crate::dom::node::NodeCell;
@@ -236,11 +236,6 @@ pub fn lay_out_loaded_page(cx: impl OnMainThread, document: &NodeCell) {
     style_computer.while_styles_come_back(|| {
         update_layout(&mut main_thread, document, UpdateLayoutReason::PageSnapshot);
     });
-}
-
-/// Whether the page is not where it starts out. No file has how far it is scrolled.
-pub fn is_scrolled(cx: impl OnMainThread, document: &NodeCell) -> bool {
-    !viewport_scroll_offset(node(cx, document)).is_zero()
 }
 
 /// Whether an element remembers the size that it had, which it has while it skips its contents. One that left the

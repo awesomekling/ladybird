@@ -135,7 +135,7 @@ impl NavigableScrolling {
         });
     }
 
-    fn finish_instant_scrolls(&self, finishes: impl Fn(&InstantScrollAwaitingAnswer) -> bool) {
+    pub(super) fn finish_instant_scrolls(&self, finishes: impl Fn(&InstantScrollAwaitingAnswer) -> bool) {
         let finished = MarkedVec::new(self.vm());
         self.instant_scrolls_awaiting_answers
             .borrow_mut(self.vm())

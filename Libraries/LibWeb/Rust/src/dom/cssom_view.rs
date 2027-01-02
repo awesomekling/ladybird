@@ -16,6 +16,7 @@
 use core::cell::{Cell, UnsafeCell};
 
 use libgc_api::Trace;
+use libsnapshot_rust::{Snapshot, SnapshotInParts, Writer};
 
 use crate::css::css_enums::{line_style, overflow, scroll_snap_strictness};
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixelSize, CssPixels};
@@ -2031,7 +2032,11 @@ fn stays_at_scroll_origin(main_thread: &mut MayRunScript<'_>, element: NodeRef) 
 }
 
 /// Stores what `element` has scrolled to and publishes it to its document's layout, unless it is there already.
-fn store_element_scroll_offset(main_thread: &mut MayRunScript<'_>, element: NodeRef, offset: CssPixelPoint) -> bool {
+pub(super) fn store_element_scroll_offset(
+    main_thread: &mut MayRunScript<'_>,
+    element: NodeRef,
+    offset: CssPixelPoint,
+) -> bool {
     let old_offset = element_scroll_offset(element);
     if old_offset == offset {
         return false;
@@ -2277,9 +2282,11 @@ pub extern "C" fn rust_dom_document_element_of_scroll_node_with_box(
 
 /// The type of a pending scroll event.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snapshot)]
 pub enum PendingScrollEventType {
+    #[snapshot("scroll")]
     Scroll,
+    #[snapshot("scrollend")]
     ScrollEnd,
 }
 
@@ -2299,10 +2306,13 @@ pub(crate) struct PendingScrollEvents {
     firing: UnsafeCell<Vec<PendingScrollEvent>>,
 }
 
-impl libsnapshot_rust::field::AtRest for PendingScrollEvents {
-    fn is_at_rest(&self) -> bool {
-        // SAFETY: Nothing changes the lists meanwhile.
-        unsafe { (*self.events.get()).is_empty() && (*self.firing.get()).is_empty() }
+impl SnapshotInParts for PendingScrollEvents {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
+        // NB: SavedScrolling has those that do not fire yet.
+        // SAFETY: Nothing changes the list meanwhile.
+        if unsafe { !(*self.firing.get()).is_empty() } {
+            writer.refuse_for_now("a scroll event that is dispatched");
+        }
     }
 }
 
@@ -2316,6 +2326,20 @@ unsafe impl Trace for PendingScrollEvents {
         for event in pending.iter().chain(firing) {
             event.target.trace(visitor);
         }
+    }
+}
+
+/// The targets and types of the pending scroll events of `document`, in the order that they fire in.
+pub(super) fn pending_scroll_events(document: NodeRef) -> Vec<(EventTargetRef, PendingScrollEventType)> {
+    let Some(state) = crate::css::scroll_state::scroll_state(document) else {
+        return Vec::new();
+    };
+    // SAFETY: Nothing borrows the list across a call out of this module, and it keeps its targets alive.
+    unsafe {
+        let pending = (*state.pending_scroll_events.events.get()).iter();
+        pending
+            .filter_map(|event| Some((EventTargetRef::from_member(&event.target)?, event.event_type)))
+            .collect()
     }
 }
 

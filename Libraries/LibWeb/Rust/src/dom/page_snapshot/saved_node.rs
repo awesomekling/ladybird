@@ -32,6 +32,7 @@ use crate::dom::page_snapshot::saved_form_controls::{SavedFormControl, refuse_cl
 use crate::dom::page_snapshot::saved_inline_style::SavedInlineStyle;
 use crate::dom::page_snapshot::saved_link_element::SavedLinkElement;
 use crate::dom::page_snapshot::saved_script_element::SavedScriptElement;
+use crate::dom::page_snapshot::saved_scrolling::SavedScrollPosition;
 use crate::dom::page_snapshot::saved_style_element::SavedStyleSheet;
 use crate::dom::prefix::*;
 use crate::dom::rare_extras::rare_extras;
@@ -89,6 +90,8 @@ pub struct SavedElement {
     pub link: Option<SavedLinkElement>,
     #[snapshot("script")]
     pub script: Option<SavedScriptElement>,
+    #[snapshot("scroll position")]
+    pub scroll_position: Option<SavedScrollPosition>,
     #[snapshot("style sheet")]
     pub style_sheet: Option<SavedStyleSheet>,
     #[snapshot("SVG timeline")]
@@ -378,6 +381,7 @@ impl SavedElement {
                 .has_state_flag(ELEMENT_STATE_STYLE_ATTRIBUTE_AWAITS_CONTENT_SECURITY_POLICY_CHECK),
             link: SavedLinkElement::of(element),
             script: SavedScriptElement::of(element),
+            scroll_position: SavedScrollPosition::of(element),
             style_sheet: SavedStyleSheet::of(element),
             svg_timeline: SavedTimeline::of(element),
         })

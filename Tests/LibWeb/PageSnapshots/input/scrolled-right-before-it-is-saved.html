@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>A page that the user scrolls right before it is saved</title>
+        <style>
+            #tall {
+                height: 3000px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="tall"></div>
+        <script>
+            // The compositor scrolls ahead of the page, which may not have heard of it when the browser saves it.
+            let hasTurnedWheel = false;
+            async function beforeSave() {
+                await internals.wheelThroughUIProcess(20, 300, 0, 200, true);
+                hasTurnedWheel = true;
+            }
+            function isReadyFor(step) {
+                return step !== "save" || hasTurnedWheel;
+            }
+            function afterLoad() {
+                return { position: scrollY };
+            }
+        </script>
+    </body>
+</html>

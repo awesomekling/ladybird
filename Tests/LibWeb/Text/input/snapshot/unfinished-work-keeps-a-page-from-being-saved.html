@@ -133,6 +133,28 @@
             });
             return () => navigator.geolocation.clearWatch(id);
         },
+        "a pseudo-element that is scrolled": async () => {
+            const style = document.head.appendChild(document.createElement("style"));
+            const host = document.body.appendChild(document.createElement("div"));
+            host.id = "host";
+            style.textContent = `
+                #host::before {
+                    content: "a\\a b\\a c\\a d\\a e\\a f\\a g\\a h";
+                    white-space: pre;
+                    display: block;
+                    height: 50px;
+                    overflow: scroll;
+                }
+            `;
+            const isScrolled = new Promise(resolve => host.addEventListener("scroll", resolve, { once: true }));
+            const { x, y } = host.getBoundingClientRect();
+            internals.wheel(x + 5, y + 5, 0, 20);
+            await isScrolled;
+            return () => {
+                host.remove();
+                style.remove();
+            };
+        },
         "an Attr node that script has changed": () => {
             document.body.title = "a title";
             document.body.getAttributeNode("title").expando = "of an Attr node";

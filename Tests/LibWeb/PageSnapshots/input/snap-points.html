@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Snap points</title>
+        <style>
+            #container {
+                container-type: scroll-state;
+                height: 200px;
+                overflow: auto;
+                scroll-snap-type: y mandatory;
+            }
+            #container > div {
+                height: 200px;
+                scroll-snap-align: start;
+            }
+            @container scroll-state(scrolled: bottom) {
+                #first {
+                    color: rgb(1, 2, 3);
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <div id="container">
+            <div id="first"></div>
+            <div id="second"></div>
+            <div id="third"></div>
+        </div>
+        <script>
+            // A scroll container stays snapped to its area if the page changes something before it.
+            let isScrolled = false;
+            container.addEventListener("scrollend", () => (isScrolled = true));
+            function beforeSave() {
+                container.scrollTo(0, 190);
+            }
+            function isReadyFor(step) {
+                if (step === "save") return isScrolled;
+                return step !== "later" || container.scrollTop !== 200;
+            }
+            const color = () => getComputedStyle(first).color;
+            function afterLoad() {
+                const found = { position: container.scrollTop, color: color() };
+                first.style.height = "300px";
+                return found;
+            }
+            function later() {
+                const snapped = container.scrollTop;
+                return { snapped, atArea: second.offsetTop - container.offsetTop === snapped };
+            }
+        </script>
+    </body>
+</html>

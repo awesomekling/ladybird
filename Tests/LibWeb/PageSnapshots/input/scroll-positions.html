@@ -1,0 +1,65 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Scroll positions</title>
+        <style>
+            body {
+                margin: 0;
+            }
+            #container {
+                height: 100px;
+                overflow: scroll;
+            }
+            #container div {
+                width: 3000px;
+                height: 2000px;
+            }
+            #sticky {
+                position: sticky;
+                top: 5px;
+                height: 20px;
+            }
+            #tall {
+                height: 3000px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="container"><div></div></div>
+        <div id="sticky">sticky</div>
+        <div id="tall"></div>
+        <div id="last">last</div>
+        <script>
+            // The page and its scroll containers come back where they were, without a scroll event.
+            let scrollEvents = 0;
+            addEventListener("scroll", () => ++scrollEvents, true);
+            function beforeSave() {
+                scrollTo(0, 700);
+                container.scrollTo(30, 400);
+            }
+            function isReadyFor(step) {
+                if (step === "save") return scrollEvents === 2;
+                return step !== "evenLater" || scrollEvents > 0;
+            }
+            const positions = () => ({
+                page: [scrollX, scrollY],
+                container: [container.scrollLeft, container.scrollTop],
+                top: [sticky.getBoundingClientRect().top, last.getBoundingClientRect().top],
+            });
+            function afterLoad() {
+                scrollEvents = 0;
+                return positions();
+            }
+            function later() {
+                const before = { ...positions(), scrollEvents };
+                scrollBy(0, 50);
+                container.scrollTop = 10;
+                return before;
+            }
+            function evenLater() {
+                return positions();
+            }
+        </script>
+    </body>
+</html>

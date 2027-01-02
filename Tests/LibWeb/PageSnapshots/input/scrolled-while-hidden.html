@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>A page that scrolls while it is hidden</title>
+        <style>
+            #messages {
+                height: 100px;
+                overflow: scroll;
+            }
+            #messages div {
+                height: 3000px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="messages"><div></div></div>
+        <div style="height: 3000px"></div>
+        <script>
+            // Nobody sees a hidden page, so its events that tell of scrolling wait until it is shown. Script scrolls it at once.
+            const heard = [];
+            for (const type of ["scroll", "scrollend"])
+                addEventListener(type, ({ target }) => heard.push(`${type} ${target.id ?? "page"}`), true);
+            const letTimersOfHiddenDocumentRun = () => internals.setHiddenDocumentTimerWakeUpInterval(1);
+            function beforeSave() {
+                letTimersOfHiddenDocumentRun();
+                internals.setSystemVisibilityState("hidden");
+            }
+            function isReadyFor(step) {
+                if (step === "save") return document.hidden;
+                return step !== "evenLater" || heard.length >= 4;
+            }
+            function rightBeforeSave() {
+                messages.scrollTop = 500;
+                scrollTo(0, 70);
+            }
+            const positions = () => [messages.scrollTop, scrollY];
+            function afterLoad() {
+                letTimersOfHiddenDocumentRun();
+                return { hidden: document.hidden, positions: positions() };
+            }
+            function later() {
+                const heardWhileHidden = [...heard];
+                internals.setSystemVisibilityState("visible");
+                return { heardWhileHidden };
+            }
+            function evenLater() {
+                return { heard: heard.sort(), positions: positions() };
+            }
+        </script>
+    </body>
+</html>

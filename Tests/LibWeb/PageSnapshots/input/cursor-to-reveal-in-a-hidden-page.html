@@ -1,0 +1,42 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Field of a hidden page whose cursor is not in view yet</title>
+    </head>
+    <body>
+        <input id="field" style="width: 60px; font: 16px monospace" />
+        <script>
+            // A field that script fills in scrolls to its cursor when the page draws next, which a hidden page does only
+            // once it is shown.
+            const field = document.getElementById("field");
+            const letTimersOfHiddenDocumentRun = () => internals.setHiddenDocumentTimerWakeUpInterval(1);
+
+            function beforeSave() {
+                letTimersOfHiddenDocumentRun();
+                internals.setSystemVisibilityState("hidden");
+            }
+            function isReadyFor(step) {
+                if (step === "save") return document.hidden;
+                if (step === "evenLater") return field.scrollLeft > 0;
+                return true;
+            }
+            function rightBeforeSave() {
+                field.focus();
+                document.execCommand("insertText", false, "a text that is far too long for the field");
+            }
+            function afterLoad() {
+                letTimersOfHiddenDocumentRun();
+                return { visibilityState: document.visibilityState, value: field.value };
+            }
+            function later() {
+                const hasScrolledWhileHidden = field.scrollLeft > 0;
+                internals.setSystemVisibilityState("visible");
+                return { hasScrolledWhileHidden };
+            }
+            function evenLater() {
+                return { hasScrolled: field.scrollLeft > 0 };
+            }
+        </script>
+    </body>
+</html>

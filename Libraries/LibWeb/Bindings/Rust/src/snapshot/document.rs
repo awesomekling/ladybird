@@ -18,10 +18,11 @@ use libweb_rust::dom::page_snapshot::reference_to_node::KIND_OF_DOCUMENT;
 use libweb_rust::dom::page_snapshot::refuse_what_files_lack_of_node;
 use libweb_rust::dom::page_snapshot::saved_document::{
     DocumentHead, DocumentTimes, MonotonicClock, has_box_at_fallback_position, has_last_remembered_size,
-    has_random_style, is_scrolled, lay_out_loaded_page,
+    has_random_style, lay_out_loaded_page,
 };
 use libweb_rust::dom::page_snapshot::saved_editing::SavedEditing;
 use libweb_rust::dom::page_snapshot::saved_focus::SavedFocus;
+use libweb_rust::dom::page_snapshot::saved_scrolling::SavedScrolling;
 use libweb_rust::dom::page_snapshot::saved_selection::SavedSelection;
 use libweb_rust::dom::page_snapshot::saved_style_element::refuse_style_sheets_without_their_text;
 use libweb_rust::html::meta::referrer_policy_follows_from_meta_elements;
@@ -30,12 +31,14 @@ use super::listeners::SavedListeners;
 use super::nodes::{self, SavedTree};
 use super::observers::{SavedObserversOfDocument, SavedRegisteredObservers};
 use super::policies::{SavedPolicy, expect_policies, policies_of, refuse_policies_of_meta_elements};
+use super::window::window_of;
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
 use crate::bindings::interface::Ref;
 use crate::bindings::world::on_main_thread;
 use crate::dom::abstract_range::cell_of_range;
 use crate::dom::range::Range;
 use crate::html::custom_element_registry::registry_of;
+use crate::html::navigable_scrolling::page_snapshot::refuse_scrolls_under_way;
 use crate::html::preload_entry::refuse_preloaded_resources;
 use crate::html::shared_responses::refuse_responses_that_requests_wait_for;
 use crate::html::timers::unsafe_shared_current_time;
@@ -74,6 +77,8 @@ struct SavedDocument {
     selection: Option<(Ref<Range>, SavedSelection)>,
     #[snapshot("focus")]
     focus: SavedFocus,
+    #[snapshot("scrolling")]
+    scrolling: SavedScrolling,
     #[snapshot("listeners")]
     listeners: SavedListeners,
     #[snapshot("observers")]
@@ -113,9 +118,7 @@ impl SavedCell for SavedDocument {
         if !referrer_policy_follows_from_meta_elements(cx, document.cell(), referrer_policy) {
             writer.refuse("a referrer policy that the meta elements don't give again");
         }
-        if is_scrolled(cx, document.cell()) {
-            writer.refuse("a page that is scrolled");
-        }
+        refuse_scrolls_under_way(document.cell(), writer);
         if has_random_style(cx, document.cell()) {
             writer.refuse("a value of random() in a style");
         }
@@ -149,6 +152,7 @@ impl SavedCell for SavedDocument {
             selection: SavedSelection::of(on_main_thread(page.vm), document)
                 .map(|(range, selection)| (object_of_range(unsafe { range.as_ref() }), selection)),
             focus: SavedFocus::of(document),
+            scrolling: SavedScrolling::of(on_main_thread(page.vm), document, window_of(page.realm).core()),
             listeners: SavedListeners::of(NonNull::from(document.cell()).cast()),
             registered_observers: SavedRegisteredObservers::of(page, document.cell()),
             observers: SavedObserversOfDocument::of(page),
@@ -167,6 +171,7 @@ impl SavedCell for SavedDocument {
             editing,
             selection,
             focus,
+            scrolling,
             ..
         } = self;
         expect_policies(&self.policies, &page.document)?;
@@ -190,7 +195,7 @@ impl SavedCell for SavedDocument {
                 }
                 focus.restore(cx, document);
                 editing.restore_command_overrides(cx, document);
-                Ok(())
+                scrolling.restore(cx, document, window_of(page.realm).core())
             });
             page.in_stage(Stage::OnceLoaded, |page| {
                 let (cx, document) = (on_main_thread(page.vm), page.document.cell());

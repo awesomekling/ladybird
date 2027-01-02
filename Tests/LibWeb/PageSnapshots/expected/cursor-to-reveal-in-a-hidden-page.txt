@@ -1,0 +1,4 @@
+afterLoad, visibilityState: "hidden"
+afterLoad, value: "a text that is far too long for the field"
+later, hasScrolledWhileHidden: false
+evenLater, hasScrolled: true

@@ -1376,7 +1376,7 @@ pub struct DocumentCore {
     #[snapshot(waits_for = "steps that insert nodes")]
     subtree_insertion_scope: SubtreeInsertionScopeField,
     /// The visual viewport of the document, see visual_viewport.rs.
-    #[snapshot(refused = "a page that is zoomed with two fingers")]
+    #[snapshot(in_parts)]
     visual_viewport: VisualViewportState,
     /// The first base element of the document with an href attribute, in tree order, see html/base.rs.
     #[snapshot(made_again = "as the nodes are inserted")]

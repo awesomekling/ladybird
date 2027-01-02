@@ -15,6 +15,7 @@ mod auto_scrolls;
 mod exports;
 pub(crate) mod for_pointers;
 mod gestures;
+pub(crate) mod page_snapshot;
 mod perform;
 pub(crate) mod persisted_state;
 mod requests;
@@ -37,6 +38,7 @@ use libcompositing_rust::scrolling::scroll_snap_selection::{SnapSelectionStrateg
 use libcompositing_rust::scrolling::smooth_scroll_animation::SmoothScrollAnimation;
 use libcompositing_rust::scrolling::{ScrollAnimationKind, ScrollRequest};
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, MarkedVec, Trace, Vm};
+use libsnapshot_rust::SnapshotInParts;
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::bindings::OnMainThreadByContract;
 use libweb_rust::dom::bindings::request_frame_for_pending_repaint;
@@ -518,24 +520,37 @@ struct State {
 /// compositor allocates for scrolls of its own.
 const FIRST_OPERATION_ID_THE_MAIN_THREAD_REQUESTS: u64 = 1 << 63;
 
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 pub(crate) struct NavigableScrolling {
+    #[snapshot(made_again = "with the document")]
     navigable: CppCell,
+    #[snapshot(waits_for = "a scroll that is under way")]
     sequences: GcRefCell<Vec<ScrollSequence>>,
+    #[snapshot(waits_for = "a scroll that is under way")]
     pending_async_scroll_operations: GcRefCell<Vec<PendingAsyncScrollOperation>>,
+    #[snapshot(waits_for = "a scroll that is under way")]
     instant_scrolls_awaiting_answers: GcRefCell<Vec<InstantScrollAwaitingAnswer>>,
+    #[snapshot(waits_for = "a scroll that is under way")]
     main_thread_smooth_scrolls: GcRefCell<Vec<MainThreadSmoothScroll>>,
+    #[snapshot(made_again = "for the scrolls that are under way")]
     timer: GcRefCell<Option<CppTimer>>,
+    #[snapshot(made_again = "with the document")]
     active_document: GcRefCell<Option<Document>>,
+    #[snapshot(waits_for = "a scroll that is under way")]
     auto_scroll: GcRefCell<Option<auto_scrolls::AutoScroll>>,
+    #[snapshot(waits_for = "a scroll that is under way")]
     middle_button_scroll: GcRefCell<Option<auto_scrolls::MiddleButtonScroll>>,
     #[gc(untraced = "C++ reads it")]
+    #[snapshot(made_again = "for the scrolls that are under way")]
     work: core::cell::Cell<ScrollingWork>,
     #[gc(untraced = "it holds no GC cells")]
+    #[snapshot(made_again = "for the scrolls that are under way")]
     input: core::cell::Cell<UserScrollInput>,
     #[gc(untraced = "it holds no GC cells")]
+    #[snapshot(made_again = "for the scrolls that are under way")]
     is_re_snapping_scroll_containers: core::cell::Cell<bool>,
     #[gc(untraced = "the bookkeeping holds no GC cells")]
+    #[snapshot(made_again = "for the scrolls that are under way")]
     state: RefCell<State>,
 }
 
