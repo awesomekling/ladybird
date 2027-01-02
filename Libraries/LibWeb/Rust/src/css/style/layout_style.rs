@@ -743,6 +743,16 @@ impl LayoutStyle {
                     });
                 }
                 style.set_overflow(overrides.overflow_x, overrides.overflow_y);
+                if overrides.overflow_x != css_enums::overflow::VISIBLE
+                    || overrides.overflow_y != css_enums::overflow::VISIBLE
+                {
+                    style.edit::<SurroundValues>(|target| {
+                        crate::css::computed_values::extend_fieldset_content_box_over_padding(
+                            source.group::<SurroundValues>(),
+                            target,
+                        );
+                    });
+                }
                 style.edit::<MiscInteractionValues>(|target| {
                     let source = source.group::<MiscInteractionValues>();
                     target.overscroll_behavior_x = source.overscroll_behavior_x;

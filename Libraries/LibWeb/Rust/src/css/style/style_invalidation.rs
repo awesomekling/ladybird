@@ -1698,6 +1698,9 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
     let fieldset_content_box_properties_changed = facts.is_field_set && {
         let old = old_values.misc_interaction();
         let new = new_values.misc_interaction();
+        // NB: Only a content box that scrolls or clips extends over the padding.
+        let visible = crate::css::css_enums::overflow::VISIBLE;
+        let has_hidden_overflow = new_values.overflow_x() != visible || new_values.overflow_y() != visible;
         overflow_changed
             || old.overscroll_behavior_x != new.overscroll_behavior_x
             || old.overscroll_behavior_y != new.overscroll_behavior_y
@@ -1705,6 +1708,7 @@ pub(crate) fn element_record_damage_of_views(facts: ElementDamageFacts, record_m
             || old.scroll_snap_axis != new.scroll_snap_axis
             || old.scroll_snap_strictness != new.scroll_snap_strictness
             || old.scroll_padding != new.scroll_padding
+            || (has_hidden_overflow && old_values.surround().padding != new_values.surround().padding)
             || old_values.alignment() != new_values.alignment()
             || old_values.grid_values() != new_values.grid_values()
             || old_values.grid_auto_flow_row() != new_values.grid_auto_flow_row()

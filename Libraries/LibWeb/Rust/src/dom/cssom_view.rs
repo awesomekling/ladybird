@@ -480,12 +480,16 @@ fn scroll_size(main_thread: &mut MayRunScript<'_>, element: NodeRef, metric: Lay
                     .fieldset_scroll_box(slot)
                     .filter(|&inner| rows.paintable_row_is_populated(inner))
                 {
-                    let padding = paintable_geometry::committed_padding(rows, slot);
-                    let extra = if is_width {
-                        padding.left + padding.right
-                    } else {
-                        padding.top + padding.bottom
+                    // NB: The box that scrolls extends over the padding of the fieldset, but for percentages.
+                    let padding_of = |slot| {
+                        let padding = paintable_geometry::committed_padding(rows, slot);
+                        if is_width {
+                            padding.left + padding.right
+                        } else {
+                            padding.top + padding.bottom
+                        }
                     };
+                    let extra = padding_of(slot) - padding_of(inner);
                     return paintable_geometry::page_scrollable_overflow_rect(rows, inner)
                         .map(|rect| unscaled(size_of(rect) + extra, effective_zoom(rows, slot)));
                 }

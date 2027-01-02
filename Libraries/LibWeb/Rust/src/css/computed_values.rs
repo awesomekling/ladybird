@@ -7131,6 +7131,29 @@ pub(crate) fn copy_fieldset_content_grid_template(source: &GridValues, target: &
     target.fit_tolerance_style_value = source.fit_tolerance_style_value.clone();
 }
 
+/// https://html.spec.whatwg.org/multipage/rendering.html#anonymous-fieldset-content-box
+/// Extends the anonymous content box of a fieldset over the padding of the fieldset, for it to scroll and clip there. The
+/// box takes the padding as its own, and a negative margin that undoes it, as layout has the fieldset keep its padding.
+/// FIXME: Percentage paddings resolve against the containing block of the fieldset, which the content box does not know,
+///        so they stay outside of it.
+pub(crate) fn extend_fieldset_content_box_over_padding(source: &SurroundValues, target: &mut SurroundValues) {
+    let extend = |padding: &ComputedLengthPercentageOrAuto,
+                  content_margin: &mut ComputedLengthPercentageOrAuto,
+                  content_padding: &mut ComputedLengthPercentageOrAuto| {
+        let Some(InlineLengthPercentage::Length(length)) = padding.inline_length_percentage() else {
+            return;
+        };
+        let negated_length = RetainedStyleValueData::length(-length.to_double());
+        *content_margin = ComputedLengthPercentageOrAuto::new(false, negated_length);
+        *content_padding = padding.clone();
+    };
+    let SurroundValues { margin, padding, .. } = target;
+    extend(&source.padding.top, &mut margin.top, &mut padding.top);
+    extend(&source.padding.right, &mut margin.right, &mut padding.right);
+    extend(&source.padding.bottom, &mut margin.bottom, &mut padding.bottom);
+    extend(&source.padding.left, &mut margin.left, &mut padding.left);
+}
+
 pub(crate) fn copy_fieldset_content_alignment(source: &AlignmentValues, target: &mut AlignmentValues) {
     target.flex_direction = source.flex_direction;
     target.flex_wrap = source.flex_wrap;
