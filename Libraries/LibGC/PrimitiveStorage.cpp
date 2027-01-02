@@ -441,14 +441,14 @@ u8* PrimitiveStorage::Allocator::data(Allocation const& allocation, size_t byte_
     return m_cage_base + ((allocation.offset + byte_offset) & (m_cage_size - 1));
 }
 
-ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_allocate(size_t size, ZeroFillNewBytes zero_fill_new_bytes)
+ErrorOr<PrimitiveStorage::Layout> PrimitiveStorage::try_allocate(size_t size, ZeroFillNewBytes zero_fill_new_bytes)
 {
     MutexLocker locker { m_mutex };
     auto allocation = TRY(m_allocator.allocate(size, size, zero_fill_new_bytes, 0, false));
     return install_allocation(move(allocation), size);
 }
 
-ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_reserve(size_t size, size_t capacity, ZeroFillNewBytes zero_fill_new_bytes, size_t guard_size)
+ErrorOr<PrimitiveStorage::Layout> PrimitiveStorage::try_reserve(size_t size, size_t capacity, ZeroFillNewBytes zero_fill_new_bytes, size_t guard_size)
 {
     MutexLocker locker { m_mutex };
     if (size > capacity)
@@ -458,7 +458,7 @@ ErrorOr<PrimitiveStorageHandle> PrimitiveStorage::try_reserve(size_t size, size_
     return install_allocation(move(allocation), size);
 }
 
-PrimitiveStorageHandle PrimitiveStorage::install_allocation(Allocator::Allocation allocation, size_t size)
+PrimitiveStorage::Layout PrimitiveStorage::install_allocation(Allocator::Allocation allocation, size_t size)
 {
     auto handle = allocate_entry(primitive_storage_tag);
     if (handle.index == m_entries.size())
@@ -468,7 +468,7 @@ PrimitiveStorageHandle PrimitiveStorage::install_allocation(Allocator::Allocatio
     entry.size = size;
     entry.allocation = move(allocation);
 
-    return handle;
+    return entry.layout(handle);
 }
 
 bool PrimitiveStorage::is_valid(PrimitiveStorageHandle handle) const
@@ -511,15 +511,6 @@ size_t PrimitiveStorage::capacity(PrimitiveStorageHandle handle) const
     return entry ? entry->allocation.capacity : 0;
 }
 
-PrimitiveStorage::Layout PrimitiveStorage::layout(PrimitiveStorageHandle handle) const
-{
-    MutexLocker locker { m_mutex };
-    auto const* entry = entry_for(handle);
-    if (!entry)
-        return {};
-    return { .offset = entry->allocation.offset, .size = entry->size, .capacity = entry->allocation.capacity };
-}
-
 u8* PrimitiveStorage::data(PrimitiveStorageHandle handle)
 {
     MutexLocker locker { m_mutex };
@@ -544,7 +535,7 @@ u8 const* PrimitiveStorage::data(PrimitiveStorageHandle handle, size_t byte_offs
     return const_cast<PrimitiveStorage&>(*this).data(handle, byte_offset);
 }
 
-ErrorOr<void> PrimitiveStorage::try_resize(PrimitiveStorageHandle handle, size_t new_size, ZeroFillNewBytes zero_fill_new_bytes)
+ErrorOr<PrimitiveStorage::Layout> PrimitiveStorage::try_resize(PrimitiveStorageHandle handle, size_t new_size, ZeroFillNewBytes zero_fill_new_bytes)
 {
     MutexLocker locker { m_mutex };
     auto* entry = entry_for(handle);
@@ -554,25 +545,24 @@ ErrorOr<void> PrimitiveStorage::try_resize(PrimitiveStorageHandle handle, size_t
     if (new_size <= entry->allocation.capacity) {
         TRY(m_allocator.resize(entry->allocation, entry->size, new_size, zero_fill_new_bytes));
         entry->size = new_size;
-        return {};
+    } else {
+        TRY(reallocate_entry(*entry, new_size, new_size, zero_fill_new_bytes, false));
     }
-
-    return reallocate_entry(*entry, new_size, new_size, zero_fill_new_bytes, false);
+    return entry->layout(handle);
 }
 
-ErrorOr<void> PrimitiveStorage::try_reserve(PrimitiveStorageHandle handle, size_t new_capacity)
+ErrorOr<PrimitiveStorage::Layout> PrimitiveStorage::try_reserve(PrimitiveStorageHandle handle, size_t new_capacity)
 {
     MutexLocker locker { m_mutex };
     auto* entry = entry_for(handle);
     if (!entry)
         return Error::from_errno(EINVAL);
-    if (new_capacity <= entry->allocation.capacity)
-        return {};
-
-    return reallocate_entry(*entry, entry->size, new_capacity, ZeroFillNewBytes::No, true);
+    if (new_capacity > entry->allocation.capacity)
+        TRY(reallocate_entry(*entry, entry->size, new_capacity, ZeroFillNewBytes::No, true));
+    return entry->layout(handle);
 }
 
-ErrorOr<void> PrimitiveStorage::try_resize_and_reserve(PrimitiveStorageHandle handle, size_t new_size, size_t new_capacity, ZeroFillNewBytes zero_fill_new_bytes)
+ErrorOr<PrimitiveStorage::Layout> PrimitiveStorage::try_resize_and_reserve(PrimitiveStorageHandle handle, size_t new_size, size_t new_capacity, ZeroFillNewBytes zero_fill_new_bytes)
 {
     MutexLocker locker { m_mutex };
     if (new_size > new_capacity)
@@ -585,10 +575,10 @@ ErrorOr<void> PrimitiveStorage::try_resize_and_reserve(PrimitiveStorageHandle ha
     if (new_capacity <= entry->allocation.capacity) {
         TRY(m_allocator.resize(entry->allocation, entry->size, new_size, zero_fill_new_bytes));
         entry->size = new_size;
-        return {};
+    } else {
+        TRY(reallocate_entry(*entry, new_size, new_capacity, zero_fill_new_bytes, true));
     }
-
-    return reallocate_entry(*entry, new_size, new_capacity, zero_fill_new_bytes, true);
+    return entry->layout(handle);
 }
 
 ErrorOr<void> PrimitiveStorage::reallocate_entry(Entry& entry, size_t new_size, size_t new_capacity, ZeroFillNewBytes zero_fill_new_bytes, bool force_large)

@@ -43,8 +43,16 @@ public:
 
     static PrimitiveStorage& the();
 
-    ErrorOr<PrimitiveStorageHandle> try_allocate(size_t size, ZeroFillNewBytes = ZeroFillNewBytes::Yes);
-    ErrorOr<PrimitiveStorageHandle> try_reserve(size_t size, size_t capacity, ZeroFillNewBytes = ZeroFillNewBytes::Yes, size_t guard_size = 0);
+    // The handle and layout as of the allocation or resize, while the entry is still locked.
+    struct Layout {
+        PrimitiveStorageHandle handle;
+        size_t offset;
+        size_t size;
+        size_t capacity;
+    };
+
+    ErrorOr<Layout> try_allocate(size_t size, ZeroFillNewBytes = ZeroFillNewBytes::Yes);
+    ErrorOr<Layout> try_reserve(size_t size, size_t capacity, ZeroFillNewBytes = ZeroFillNewBytes::Yes, size_t guard_size = 0);
 
     ErrorOr<void> ensure_cage();
 
@@ -56,21 +64,14 @@ public:
     size_t size(PrimitiveStorageHandle) const;
     size_t capacity(PrimitiveStorageHandle) const;
 
-    struct Layout {
-        size_t offset { invalid_offset };
-        size_t size { 0 };
-        size_t capacity { 0 };
-    };
-    Layout layout(PrimitiveStorageHandle) const;
-
     u8* data(PrimitiveStorageHandle);
     u8 const* data(PrimitiveStorageHandle) const;
     u8* data(PrimitiveStorageHandle, size_t byte_offset);
     u8 const* data(PrimitiveStorageHandle, size_t byte_offset) const;
 
-    ErrorOr<void> try_resize(PrimitiveStorageHandle, size_t new_size, ZeroFillNewBytes = ZeroFillNewBytes::No);
-    ErrorOr<void> try_reserve(PrimitiveStorageHandle, size_t new_capacity);
-    ErrorOr<void> try_resize_and_reserve(PrimitiveStorageHandle, size_t new_size, size_t new_capacity, ZeroFillNewBytes = ZeroFillNewBytes::No);
+    ErrorOr<Layout> try_resize(PrimitiveStorageHandle, size_t new_size, ZeroFillNewBytes = ZeroFillNewBytes::No);
+    ErrorOr<Layout> try_reserve(PrimitiveStorageHandle, size_t new_capacity);
+    ErrorOr<Layout> try_resize_and_reserve(PrimitiveStorageHandle, size_t new_size, size_t new_capacity, ZeroFillNewBytes = ZeroFillNewBytes::No);
     void free(PrimitiveStorageHandle);
 
     u8* cage_base() { return m_allocator.cage_base(); }
@@ -150,9 +151,14 @@ private:
     struct Entry {
         size_t size { 0 };
         Allocator::Allocation allocation;
+
+        Layout layout(PrimitiveStorageHandle handle) const
+        {
+            return { handle, allocation.offset, size, allocation.capacity };
+        }
     };
 
-    PrimitiveStorageHandle install_allocation(Allocator::Allocation, size_t size);
+    Layout install_allocation(Allocator::Allocation, size_t size);
     Entry* entry_for(PrimitiveStorageHandle);
     Entry const* entry_for(PrimitiveStorageHandle) const;
     u8* data_unchecked(Entry const&) const;

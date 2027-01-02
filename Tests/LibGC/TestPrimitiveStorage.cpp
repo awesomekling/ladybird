@@ -20,8 +20,12 @@
 TEST_CASE(small_allocation)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(32));
+    auto layout = MUST(storage.try_allocate(32));
+    auto handle = layout.handle;
     EXPECT(storage.is_valid(handle));
+    EXPECT_EQ(layout.offset, storage.offset(handle));
+    EXPECT_EQ(layout.size, storage.size(handle));
+    EXPECT_EQ(layout.capacity, storage.capacity(handle));
     EXPECT_EQ(storage.size(handle), 32u);
     EXPECT(storage.capacity(handle) >= 32u);
     EXPECT(storage.data(handle) != nullptr);
@@ -39,7 +43,7 @@ TEST_CASE(small_size_classes)
     size_t first_size = 0;
     for (size_t capacity = 16; capacity <= 64 * KiB; capacity *= 2) {
         for (auto size : { first_size, capacity }) {
-            auto handle = MUST(storage.try_allocate(size));
+            auto handle = MUST(storage.try_allocate(size)).handle;
             EXPECT_EQ(storage.size(handle), size);
             EXPECT_EQ(storage.capacity(handle), capacity);
             storage.free(handle);
@@ -51,7 +55,7 @@ TEST_CASE(small_size_classes)
 TEST_CASE(free_maximum_small_allocation)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(64 * KiB));
+    auto handle = MUST(storage.try_allocate(64 * KiB)).handle;
     EXPECT_EQ(storage.capacity(handle), 64u * KiB);
     storage.free(handle);
 }
@@ -59,7 +63,7 @@ TEST_CASE(free_maximum_small_allocation)
 TEST_CASE(large_allocation)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(128 * KiB));
+    auto handle = MUST(storage.try_allocate(128 * KiB)).handle;
     EXPECT(storage.is_valid(handle));
     EXPECT_EQ(storage.size(handle), 128u * KiB);
     EXPECT(storage.capacity(handle) >= 128u * KiB);
@@ -73,14 +77,14 @@ TEST_CASE(freeing_top_large_allocation_reclaims_tail_capacity)
 {
     auto& storage = GC::PrimitiveStorage::the();
 
-    auto first = MUST(storage.try_reserve(0, 1ull * GiB));
+    auto first = MUST(storage.try_reserve(0, 1ull * GiB)).handle;
     auto first_offset = storage.offset(first);
     storage.free(first);
 
     auto replacement_capacity = GC::PrimitiveStorage::default_cage_size - first_offset;
     ASSUME(replacement_capacity > 1ull * GiB);
 
-    auto replacement = MUST(storage.try_reserve(0, replacement_capacity));
+    auto replacement = MUST(storage.try_reserve(0, replacement_capacity)).handle;
     EXPECT(storage.capacity(replacement) >= replacement_capacity);
     storage.free(replacement);
 }
@@ -89,8 +93,8 @@ TEST_CASE(freeing_top_large_allocation_reclaims_tail_capacity)
 TEST_CASE(freeing_large_allocation_decommits_storage)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(128 * KiB));
-    auto tail = MUST(storage.try_allocate(128 * KiB));
+    auto handle = MUST(storage.try_allocate(128 * KiB)).handle;
+    auto tail = MUST(storage.try_allocate(128 * KiB)).handle;
     auto* data = storage.data(handle);
     *data = 0xaa;
 
@@ -121,8 +125,8 @@ TEST_CASE(freeing_large_allocation_decommits_storage)
 TEST_CASE(freeing_empty_small_slab_decommits_storage)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto first = MUST(storage.try_allocate(64 * KiB));
-    auto second = MUST(storage.try_allocate(64 * KiB));
+    auto first = MUST(storage.try_allocate(64 * KiB)).handle;
+    auto second = MUST(storage.try_allocate(64 * KiB)).handle;
     auto* second_data = storage.data(second);
     *second_data = 0xaa;
 
@@ -154,11 +158,16 @@ TEST_CASE(freeing_empty_small_slab_decommits_storage)
 TEST_CASE(resize_and_zero_fill_growth)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(8, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto handle = MUST(storage.try_allocate(8, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     for (size_t i = 0; i < storage.size(handle); ++i)
         *storage.data(handle, i) = 0x7b;
 
-    MUST(storage.try_resize(handle, 64, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto resized = MUST(storage.try_resize(handle, 64, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    EXPECT_EQ(resized.handle.index, handle.index);
+    EXPECT_EQ(resized.handle.generation, handle.generation);
+    EXPECT_EQ(resized.offset, storage.offset(handle));
+    EXPECT_EQ(resized.size, 64u);
+    EXPECT_EQ(resized.capacity, storage.capacity(handle));
     EXPECT_EQ(storage.size(handle), 64u);
     EXPECT_EQ(*storage.data(handle, 0), 0x7b);
     EXPECT_EQ(*storage.data(handle, 7), 0x7b);
@@ -171,7 +180,7 @@ TEST_CASE(resize_and_zero_fill_growth)
 TEST_CASE(zero_fill_growth_after_shrinking)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(256 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto handle = MUST(storage.try_allocate(256 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     for (size_t i = 0; i < storage.size(handle); ++i)
         *storage.data(handle, i) = 0x7b;
 
@@ -209,18 +218,18 @@ TEST_CASE(zero_filled_large_storage_is_not_touched_up_front)
     auto page_count = size / static_cast<size_t>(sysconf(_SC_PAGESIZE));
     auto& storage = GC::PrimitiveStorage::the();
 
-    auto allocated = MUST(storage.try_allocate(size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto allocated = MUST(storage.try_allocate(size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     EXPECT(resident_page_count(storage.data(allocated), size) < page_count / 2);
     EXPECT_EQ(*storage.data(allocated, size / 2), 0u);
     storage.free(allocated);
 
-    auto grown = MUST(storage.try_reserve(0, size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto grown = MUST(storage.try_reserve(0, size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     MUST(storage.try_resize(grown, size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
     EXPECT(resident_page_count(storage.data(grown), size) < page_count / 2);
     EXPECT_EQ(*storage.data(grown, size - 1), 0u);
     storage.free(grown);
 
-    auto reallocated = MUST(storage.try_allocate(128 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto reallocated = MUST(storage.try_allocate(128 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     *storage.data(reallocated, 0) = 0x7b;
     MUST(storage.try_resize(reallocated, size, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
     EXPECT(resident_page_count(storage.data(reallocated), size) < page_count / 2);
@@ -233,7 +242,7 @@ TEST_CASE(zero_filled_large_storage_is_not_touched_up_front)
 TEST_CASE(reserve_capacity)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_reserve(16, 128 * KiB));
+    auto handle = MUST(storage.try_reserve(16, 128 * KiB)).handle;
     auto offset = storage.offset(handle);
 
     MUST(storage.try_resize(handle, 96 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
@@ -254,7 +263,7 @@ TEST_CASE(reserving_the_largest_capacity_fails)
 TEST_CASE(resize_and_reserve_failure_preserves_existing_storage)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_reserve(16, 64 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes));
+    auto handle = MUST(storage.try_reserve(16, 64 * KiB, GC::PrimitiveStorage::ZeroFillNewBytes::Yes)).handle;
     auto offset = storage.offset(handle);
     auto capacity = storage.capacity(handle);
     auto* data = storage.data(handle);
@@ -277,7 +286,7 @@ TEST_CASE(resize_and_reserve_failure_preserves_existing_storage)
 TEST_CASE(free_invalidates_generation)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(32));
+    auto handle = MUST(storage.try_allocate(32)).handle;
     storage.free(handle);
 
     EXPECT(!storage.is_valid(handle));
@@ -311,7 +320,7 @@ static void expect_valid_cage_size(size_t cage_size)
 TEST_CASE(cage_has_tail_guard_outside_logical_size)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(1));
+    auto handle = MUST(storage.try_allocate(1)).handle;
     auto* cage_base = storage.cage_base();
     VERIFY(cage_base);
 
@@ -326,7 +335,7 @@ TEST_CASE(cage_has_tail_guard_outside_logical_size)
 TEST_CASE(cage_offsets_wrap_within_cage)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(32));
+    auto handle = MUST(storage.try_allocate(32)).handle;
     auto cage_size = storage.cage_size();
     expect_valid_cage_size(cage_size);
 
@@ -340,7 +349,7 @@ TEST_CASE(cage_offsets_wrap_within_cage)
 TEST_CASE(out_of_cage_rejection)
 {
     auto& storage = GC::PrimitiveStorage::the();
-    auto handle = MUST(storage.try_allocate(32));
+    auto handle = MUST(storage.try_allocate(32)).handle;
     u8 local = 0;
 
     EXPECT(!storage.contains(&local, 1));
