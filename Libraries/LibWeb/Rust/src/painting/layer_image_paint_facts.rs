@@ -16,6 +16,8 @@ pub(crate) struct LayerImagePaintFacts {
     pub image_set_selected_option_index: Option<u32>,
     pub content: ImageContent,
     pub single_pixel_color: Option<Color>,
+    /// Whether the image is the coverage of the border box under a mask element of an SVG file.
+    pub draws_svg_mask: bool,
 }
 
 /// Each row's layer image paint facts. A publication shares the table, so a write copies it only

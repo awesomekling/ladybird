@@ -786,6 +786,36 @@ fn resolve_layers<'a, O: Observer>(
             transparent_mask_layer(&mut resolved_layers);
             continue;
         }
+        // https://drafts.fxtf.org/css-masking-1/#the-mask-image
+        // NB: A mask element masks the border box, whatever mask-position, mask-size, mask-repeat, mask-origin and
+        //     mask-clip are.
+        // FIXME: Mask the content that overflows the border box too, and respect `mask-mode` here.
+        if intrinsics.draws_svg_mask {
+            if border_rect.size().is_empty() {
+                transparent_mask_layer(&mut resolved_layers);
+                continue;
+            }
+            resolved_layers.push(ResolvedBackgroundLayer {
+                image: Some(image),
+                attachment: layer.attachment,
+                clip: css_enums::background_box::BORDER_BOX,
+                clip_follows_corners: false,
+                position_x: CssPixels::from_raw(0),
+                position_y: CssPixels::from_raw(0),
+                background_positioning_area: border_rect,
+                image_rect: CssPixelRect::from_location_and_size(
+                    crate::css::css_pixels::CssPixelPoint::default(),
+                    border_rect.size(),
+                ),
+                repeat_x: repetition::NO_REPEAT,
+                repeat_y: repetition::NO_REPEAT,
+                compositing_and_blending_operator: blend_mode,
+                mask_composite,
+                mask_luminance: false,
+                svg_mask: None,
+            });
+            continue;
+        }
 
         let mut background_positioning_area = background_box_for(layer.origin, border_box, padding, border).rect;
 
@@ -964,6 +994,7 @@ struct LayerImageIntrinsics<'a> {
     is_paintable: bool,
     natural: SizeWithAspectRatio,
     selected_image_value: Option<&'a StyleValueData>,
+    draws_svg_mask: bool,
 }
 
 pub(crate) fn committed_layer_image_paint_facts<O: Observer>(
@@ -989,6 +1020,7 @@ fn layer_image_intrinsics<'a, O: Observer>(
                 aspect_ratio: None,
             },
             selected_image_value: None,
+            draws_svg_mask: false,
         },
         _ => {
             let facts = committed_layer_image_paint_facts(recorder, image);
@@ -1006,6 +1038,7 @@ fn layer_image_intrinsics<'a, O: Observer>(
                 is_paintable: facts.is_paintable,
                 natural: facts.natural,
                 selected_image_value,
+                draws_svg_mask: facts.draws_svg_mask,
             }
         }
     }

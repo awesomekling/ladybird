@@ -61,6 +61,8 @@ pub struct DecodedImageDataFacts {
     pub kind: DecodedImageKind,
     pub is_cors_cross_origin: Cell<bool>,
     pub has_clients: Cell<bool>,
+    /// Whether an SVG image draws a mask element of its file, as the coverage of the box that it masks.
+    pub draws_svg_mask: bool,
     /// The natural size of a raster image.
     pub natural_width: i32,
     pub natural_height: i32,

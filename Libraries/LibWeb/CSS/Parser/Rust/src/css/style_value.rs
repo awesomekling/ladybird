@@ -2242,6 +2242,8 @@ pub struct RadialGradientPayload {
 pub struct ImagePayload {
     pub url: RetainedString,
     pub url_type: u8,
+    /// Whether the image is a mask layer whose URL has a fragment, which may name a mask element in an SVG file.
+    pub may_name_svg_mask: bool,
     pub url_modifiers: RetainedRequestUrlModifierList,
     pub resource_context: ImageResourceContext,
 }

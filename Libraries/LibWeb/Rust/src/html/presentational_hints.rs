@@ -695,6 +695,7 @@ pub(crate) fn image_list_value(url: &ak::Utf16String) -> StyleValueArc {
     let image = StyleValueData::Image(StyleValueBox::new(ImagePayload {
         url,
         url_type: 0,
+        may_name_svg_mask: false,
         url_modifiers: RetainedRequestUrlModifierList::from_vec(Vec::new()),
         resource_context: ImageResourceContext {
             base_url: RetainedString::from_ascii(String::new()),

@@ -94,6 +94,8 @@ struct Key {
     credentials_mode: CredentialsMode,
     integrity_metadata: Utf16String,
     referrer_policy: ReferrerPolicy,
+    /// Whether the image is the mask that the fragment of the URL names in an SVG file, if it names one.
+    may_name_svg_mask: bool,
 }
 
 impl Key {
@@ -104,6 +106,7 @@ impl Key {
             credentials_mode,
             integrity_metadata: Utf16String::default(),
             referrer_policy: ReferrerPolicy::EmptyString,
+            may_name_svg_mask: false,
         }
     }
 }
@@ -267,13 +270,16 @@ fn get_or_create(vm: &Vm, document: &CppDocument, key: Key) -> RequestRef {
     request
 }
 
-/// The request of the document for the resource that `request` fetches, which is made if the document has none.
+/// The request of the document for the resource that `request` fetches, which is made if the document has none. Where
+/// `may_name_svg_mask` says so, its image is the mask that the fragment of the URL names in an SVG file, if it names one.
 pub(crate) fn get_or_create_for_request(
     vm: &Vm,
     document: &CppDocument,
     request: &InfrastructureRequest,
+    may_name_svg_mask: bool,
 ) -> RequestRef {
     let key = Key {
+        may_name_svg_mask,
         integrity_metadata: request.integrity_metadata.clone(),
         referrer_policy: request.referrer_policy,
         ..Key::new(request.url().clone(), request.mode, request.credentials_mode)
@@ -546,7 +552,12 @@ impl SharedResourceRequest {
         if is_svg_image {
             *this.image_mime_type.borrow_mut() = Some("image/svg+xml".to_owned());
             let request = GcWeak::new(vm.heap(), this);
-            decode_svg_image(&this.document, url, data, move |image_data| {
+            // https://drafts.csswg.org/css-masking-1/#sec
+            // NB: Masks have to be fetched with CORS, so a mask of a file from another origin that was not is ignored.
+            let mask_fragment = (this.key.may_name_svg_mask && !is_cors_cross_origin)
+                .then(|| this.key.url.fragment())
+                .flatten();
+            decode_svg_image(&this.document, url, data, mask_fragment, move |image_data| {
                 let Some(request) = request.get() else {
                     return;
                 };

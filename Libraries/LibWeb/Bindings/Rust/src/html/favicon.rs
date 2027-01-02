@@ -116,7 +116,7 @@ fn decode(
         || file_name_ends_with(response_url, b".svg");
     if is_svg_icon {
         let document_of_icon = document.downgrade(vm);
-        decode_svg_image(document, response_url, data, move |image| {
+        decode_svg_image(document, response_url, data, None, move |image| {
             let vm = Vm::of_this_thread();
             let favicon = image.zip(document_of_icon.get()).and_then(|(image, document)| {
                 let image = data_from_ref(image);

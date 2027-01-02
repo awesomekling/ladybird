@@ -760,6 +760,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                 url_type,
                 url_modifiers,
                 resource_context,
+                ..
             } = &**image_payload;
             sink.push_ascii(if *url_type == 0 { "url(" } else { "src(" });
             // NB: Image values retain their base URL separately from their source text. CSSOM exposes the resolved URL.

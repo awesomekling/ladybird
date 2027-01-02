@@ -53,11 +53,12 @@ use crate::html::visibility_state::VisibilityState;
 
 unsafe extern "C" {
     /// Decodes the SVG image at `url` whose file has the bytes, and calls `on_decoded` with it, or with none if that
-    /// failed. Destroys the context once nothing calls it anymore.
+    /// failed. The image is the mask element that `mask_fragment` names in it, if it names one. Destroys the context once nothing calls it anymore.
     fn web_svg_decode_image(
         document: *mut c_void,
         url: &RustUrl,
         bytes: ak::Span<'_, u8>,
+        mask_fragment: ak::Span<'_, u8>,
         context: NonNull<c_void>,
         on_decoded: unsafe extern "C" fn(NonNull<c_void>, Option<DecodedImageDataRef>),
         destroy_context: unsafe extern "C" fn(NonNull<c_void>),
@@ -195,6 +196,7 @@ fn facts(kind: DecodedImageKind, natural_size: (i32, i32), content: *const c_voi
         kind,
         is_cors_cross_origin: Cell::new(false),
         has_clients: Cell::new(false),
+        draws_svg_mask: false,
         natural_width: natural_size.0,
         natural_height: natural_size.1,
         content,
@@ -570,10 +572,16 @@ fn create_animated_bitmap(
 ///
 /// `root` must be a live element, and the call must be made on the main thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_decoded_image_data_create_vector(root: NonNull<c_void>) -> DecodedImageDataRef {
+pub unsafe extern "C" fn web_rust_decoded_image_data_create_vector(
+    root: NonNull<c_void>,
+    draws_svg_mask: bool,
+) -> DecodedImageDataRef {
     // SAFETY: Guaranteed by the caller.
     let vm = unsafe { crate::bindings::cpp_cell::vm_of_cell(root.as_ptr()) };
-    let facts = facts(DecodedImageKind::Vector, (0, 0), root.as_ptr());
+    let facts = DecodedImageDataFacts {
+        draws_svg_mask,
+        ..facts(DecodedImageKind::Vector, (0, 0), root.as_ptr())
+    };
     ref_to(DECODED_IMAGE_DATA_CLASS.allocate(vm, |_| DecodedImageData {
         facts,
         clients: Rc::new(ImageClients::default()),
@@ -686,13 +694,15 @@ pub(crate) fn vector_frame(image_data: DataRef, size: (i32, i32), color_scheme: 
 }
 
 /// Decodes the SVG image at `url` whose file has the bytes, and calls back with it once its document has loaded
-/// completely, or with none if it cannot be decoded.
+/// completely, or with none if it cannot be decoded. Where `mask_fragment`, the fragment of a URL, names a mask element in
+/// the file, the image is what that masks out of its box.
 ///
 /// NB: The document may never load completely, and keeps `on_decoded` until then. So that must hold cells weakly.
 pub(crate) fn decode_svg_image<OnDecoded: FnOnce(Option<DecodedImageDataRef>) + 'static>(
     document: &CppDocument,
     url: &Url,
     bytes: &[u8],
+    mask_fragment: Option<&str>,
     on_decoded: OnDecoded,
 ) {
     unsafe extern "C" fn call<OnDecoded: FnOnce(Option<DecodedImageDataRef>)>(
@@ -715,6 +725,7 @@ pub(crate) fn decode_svg_image<OnDecoded: FnOnce(Option<DecodedImageDataRef>) + 
             document.as_ptr(),
             &RustUrl::from_url(url),
             ak::Span::new(bytes),
+            ak::Span::new(mask_fragment.unwrap_or_default().as_bytes()),
             context,
             call::<OnDecoded>,
             destroy::<OnDecoded>,

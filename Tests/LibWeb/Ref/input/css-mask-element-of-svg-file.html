@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/css-mask-element-of-svg-file-ref.html">
+<style>
+    body { margin: 0 }
+    div { position: absolute; width: 100px; height: 100px; background: green }
+</style>
+<body>
+<script>
+    // The rules and the size of the file don't apply to the masked box.
+    const file = `data:image/svg+xml,${encodeURIComponent(`
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 5 5">
+            <style>
+                svg { opacity: 0.5 }
+                rect { fill: black }
+                .white { fill: white }
+            </style>
+            <rect width="5" height="5" style="fill: blue"/>
+            <mask id="fraction" maskContentUnits="objectBoundingBox"><rect class="white" width="0.5" height="1"/></mask>
+            <g display="none">
+                <mask id="pixels"><rect width="100%" height="100%"/><rect class="white" y="20" width="60" height="40"/></mask>
+            </g>
+            <mask id="alpha" mask-type="alpha"><rect width="30" height="100"/></mask>
+            <mask id="a &quot;b\\"><rect class="white" width="100" height="10"/></mask>
+        </svg>`)}`;
+
+    function addBox(x, y, styles) {
+        const box = document.createElement("div");
+        Object.assign(box.style, { left: `${x}px`, top: `${y}px`, ...styles });
+        document.body.append(box);
+    }
+
+    addBox(0, 0, { maskImage: `url('${file}#fraction')` });
+    addBox(110, 0, { maskImage: `url('${file}#pixels')` });
+    addBox(220, 0, { maskImage: `url('${file}#alpha')` });
+    addBox(330, 0, { maskImage: `url('${file}#a%20%22b\\\\')` });
+    // A mask element covers the border box, whatever the size and the position of the layer are.
+    addBox(0, 110, {
+        mask: `url('${file}#fraction') 30px 30px / 10px 10px repeat content-box`,
+        border: "10px solid blue",
+        width: "80px",
+        height: "80px",
+        background: "blue",
+    });
+    // The layers of more than one mask element combine.
+    addBox(110, 110, { maskImage: `url('${file}#fraction'), url('${file}#alpha')`, maskComposite: "exclude" });
+    addBox(220, 110, { maskImage: `url('${file}#pixels'), linear-gradient(black, black)`, maskComposite: "intersect" });
+    // Without a mask element of that name, the layer is the whole image.
+    addBox(330, 110, { maskImage: `url('${file}#none')`, maskRepeat: "no-repeat" });
+    // The mask element only masks as a mask.
+    addBox(0, 220, { background: `url('${file}#fraction') no-repeat` });
+</script>
+</body>

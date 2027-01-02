@@ -375,6 +375,7 @@ mod tests {
             StyleValueData::Image(StyleValueBox::new(ImagePayload {
                 url: RetainedString::from_ascii("https://example.com/image.png".to_owned()),
                 url_type: 0,
+                may_name_svg_mask: false,
                 url_modifiers: RetainedRequestUrlModifierList::from_vec(Vec::new()),
                 resource_context: ImageResourceContext {
                     base_url: RetainedString::from_ascii(base_url.to_owned()),

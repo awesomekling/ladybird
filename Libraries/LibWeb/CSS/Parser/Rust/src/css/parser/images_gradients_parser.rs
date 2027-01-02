@@ -82,6 +82,7 @@ fn image_from_url(url: StyleValueData) -> Option<StyleValueData> {
     Some(StyleValueData::Image(StyleValueBox::new(ImagePayload {
         url,
         url_type,
+        may_name_svg_mask: false,
         url_modifiers: modifiers,
         resource_context: image_resource_context(),
     })))
@@ -91,6 +92,7 @@ fn image_from_string(string: &[u16]) -> Option<StyleValueData> {
     Some(StyleValueData::Image(StyleValueBox::new(ImagePayload {
         url: RetainedString::from_utf16(string)?,
         url_type: 0,
+        may_name_svg_mask: false,
         url_modifiers: RetainedRequestUrlModifierList::from_vec(Vec::new()),
         resource_context: image_resource_context(),
     })))
@@ -1379,7 +1381,12 @@ fn parse_image_or_none(context: &ParseContext, property: u16, values: &[Componen
             // NB: Preserve the SVG resource path for local mask references.
             url
         } else {
-            image_from_url(url)?
+            let mut image = image_from_url(url)?;
+            if let StyleValueData::Image(image) = &mut image {
+                let url = image.url.units();
+                image.may_name_svg_mask = (0..url.len()).any(|index| url.code_unit_at(index) == u16::from(b'#'));
+            }
+            image
         }
     } else {
         parse_image_value(context, property, &mut tokens, true)?

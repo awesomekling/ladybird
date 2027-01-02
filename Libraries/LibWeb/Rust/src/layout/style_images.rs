@@ -119,6 +119,7 @@ impl StyleImage {
             },
             content: image_data.map_or(ImageContent::None, DecodedImageDataRef::content),
             single_pixel_color: image_data.and_then(DecodedImageDataRef::single_pixel_color),
+            draws_svg_mask: image_data.is_some_and(|image_data| image_data.facts().draws_svg_mask),
         })
     }
 }

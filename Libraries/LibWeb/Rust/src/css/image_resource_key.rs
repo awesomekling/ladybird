@@ -15,6 +15,7 @@ use crate::css::style_value::{ImagePayload, RetainedRequestUrlModifier, Retained
 pub struct ImageResourceSource {
     url: RetainedString,
     base_url: RetainedString,
+    may_name_svg_mask: bool,
 }
 
 impl ImageResourceSource {
@@ -27,6 +28,7 @@ impl ImageResourceSource {
             && image.resource_context.has_base_url
             && image.resource_context.base_url == self.base_url
             && image.url == self.url
+            && image.may_name_svg_mask == self.may_name_svg_mask
     }
 }
 
@@ -46,6 +48,8 @@ pub struct ImageResourceKey {
     cross_origin: Option<u8>,
     integrity: Option<Vec<u16>>,
     referrer_policy: Option<u8>,
+    /// Whether the image is the mask that the fragment of the URL names in an SVG file, if it names one.
+    pub may_name_svg_mask: bool,
 }
 
 impl ImageResourceKey {
@@ -56,6 +60,7 @@ impl ImageResourceKey {
             cross_origin: None,
             integrity: None,
             referrer_policy: None,
+            may_name_svg_mask: false,
         };
         for modifier in url_modifiers {
             match modifier {
@@ -81,6 +86,7 @@ pub fn image_resource_key(
     };
     let ImagePayload {
         url,
+        may_name_svg_mask,
         url_modifiers,
         resource_context,
         ..
@@ -100,6 +106,7 @@ pub fn image_resource_key(
             source = Some(ImageResourceSource {
                 url: url.clone(),
                 base_url: resource_context.base_url.clone(),
+                may_name_svg_mask: *may_name_svg_mask,
             });
         }
         base
@@ -107,7 +114,10 @@ pub fn image_resource_key(
         document_base_url()
     };
     let url = basic_parse(url.url_input(), BasicParseOptions::new().base_url(&base_url))?;
-    let key = ImageResourceKey::new(url.into(), url_modifiers.as_slice());
+    let key = ImageResourceKey {
+        may_name_svg_mask: *may_name_svg_mask,
+        ..ImageResourceKey::new(url.into(), url_modifiers.as_slice())
+    };
     Some(ResolvedImage { source, key })
 }
 
@@ -120,6 +130,7 @@ mod tests {
         StyleValueData::Image(StyleValueBox::new(ImagePayload {
             url: RetainedString::from_ascii(url.to_owned()),
             url_type: 0,
+            may_name_svg_mask: false,
             url_modifiers: RetainedRequestUrlModifierList::from_vec(modifiers),
             resource_context: ImageResourceContext {
                 base_url: RetainedString::from_ascii(base.to_owned()),

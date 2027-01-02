@@ -363,6 +363,7 @@ fn absolutize_image(value: &StyleValueData, context: &AbsolutizationContext) -> 
     let ImagePayload {
         url,
         url_type,
+        may_name_svg_mask,
         url_modifiers,
         resource_context,
     } = &**image_payload;
@@ -420,6 +421,7 @@ fn absolutize_image(value: &StyleValueData, context: &AbsolutizationContext) -> 
         StyleValueBox::new(ImagePayload {
             url: absolutized_url,
             url_type: *url_type,
+            may_name_svg_mask: *may_name_svg_mask,
             url_modifiers: url_modifiers.clone(),
             resource_context: crate::css::style_value::ImageResourceContext {
                 base_url,

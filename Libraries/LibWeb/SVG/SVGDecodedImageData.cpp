@@ -35,13 +35,15 @@ using OnDecoded = Function<void(HTML::DecodedImageData*)>;
 
 // What decodes an SVG image while its document loads.
 struct PendingDecode : RefCounted<PendingDecode> {
-    PendingDecode(DOM::DocumentObserver& observer, OnDecoded on_decoded)
+    PendingDecode(DOM::DocumentObserver& observer, bool draws_svg_mask, OnDecoded on_decoded)
         : observer(observer)
+        , draws_svg_mask(draws_svg_mask)
         , on_decoded(move(on_decoded))
     {
     }
 
     GC::Root<DOM::DocumentObserver> observer;
+    bool draws_svg_mask { false };
     OnDecoded on_decoded;
 };
 
@@ -57,7 +59,7 @@ extern "C" {
 // Defined in Rust/src/dom/document_loading.rs.
 bool rust_dom_parse_svg_image(DOM::Document&, ReadonlyBytes data);
 
-HTML::DecodedImageData* web_rust_decoded_image_data_create_vector(SVGSVGElement&);
+HTML::DecodedImageData* web_rust_decoded_image_data_create_vector(SVGSVGElement&, bool draws_svg_mask);
 }
 
 static GC::WeakHashMap<Page, SVGPageClient>& shared_svg_page_clients()
@@ -145,10 +147,11 @@ ScopedSVGImageDocument::~ScopedSVGImageDocument()
         m_page_client->unsuppress_frame_requests();
 }
 
-// Parses the document of an SVG image into a page of its own, which the SVG images of the host page share. Returns
-// false if the image cannot be decoded. Takes the callback otherwise, and calls back once the document has loaded
+// Parses the document of an SVG image into a page of its own, which the SVG images of the host page share. The image is
+// the mask element that the mask fragment names in the document, if it names one. Returns false if the image cannot be
+// decoded. Takes the callback otherwise, and calls back once the document has loaded
 // completely.
-static bool start_decoding_svg_image(GC::Ref<Page> host_page, URL::URL const& url, ReadonlyBytes data, OnDecoded& on_decoded)
+static bool start_decoding_svg_image(GC::Ref<Page> host_page, URL::URL const& url, ReadonlyBytes data, ReadonlyBytes mask_fragment, OnDecoded& on_decoded)
 {
     auto page_client = shared_svg_page_client_for_page(host_page);
     auto& page = page_client->page();
@@ -166,6 +169,8 @@ static bool start_decoding_svg_image(GC::Ref<Page> host_page, URL::URL const& ur
     if (!rust_dom_parse_svg_image(document, data))
         return false;
 
+    bool draws_svg_mask = !mask_fragment.is_empty() && DOM::RustFFI::rust_svg_draw_mask_of_document(document.ptr(), mask_fragment);
+
     auto* svg_root = as_if<SVG::SVGSVGElement>(document->document_element());
     if (!svg_root) {
         dbgln("SVGDecodedImageData: Invalid SVG input (no SVGSVGElement found)");
@@ -174,13 +179,13 @@ static bool start_decoding_svg_image(GC::Ref<Page> host_page, URL::URL const& ur
     auto observer = DOM::DocumentObserver::create(*document);
     // Keep the loading state alive until the document finishes loading its internal resources.
     // NB: The observer's own function cannot keep the observer alive, as what it captures is traced from the observer.
-    auto pending_decode = make_ref_counted<PendingDecode>(*observer, move(on_decoded));
+    auto pending_decode = make_ref_counted<PendingDecode>(*observer, draws_svg_mask, move(on_decoded));
     observer->set_document_completely_loaded(GC::create_function(GC::Heap::the(), GC::captures(page_client, document, GC::Ref { *svg_root }, move(pending_decode)), [](auto& page_client, auto& document, auto& svg_root, auto& captured_decode) {
         auto pending_decode = captured_decode;
         pending_decode->observer->set_document_completely_loaded(nullptr);
         // NB: Whether the image holds foreign content decides how it is drawn, see web_svg_image_render().
         document->set_decoded_svg_holds_foreign_content(DOM::RustFFI::rust_svg_document_holds_foreign_content(document.ptr()));
-        GC::Ref svg_image_data = *web_rust_decoded_image_data_create_vector(svg_root);
+        GC::Ref svg_image_data = *web_rust_decoded_image_data_create_vector(svg_root, pending_decode->draws_svg_mask);
         page_client->register_svg_image_data(svg_image_data);
         pending_decode->on_decoded(svg_image_data.ptr());
     }));
@@ -188,9 +193,9 @@ static bool start_decoding_svg_image(GC::Ref<Page> host_page, URL::URL const& ur
 }
 
 // Calls back with the image once its document has loaded completely, or with null if it cannot be decoded.
-static void decode_svg_image(GC::Ref<Page> host_page, URL::URL const& url, ReadonlyBytes data, OnDecoded on_decoded)
+static void decode_svg_image(GC::Ref<Page> host_page, URL::URL const& url, ReadonlyBytes data, ReadonlyBytes mask_fragment, OnDecoded on_decoded)
 {
-    if (!start_decoding_svg_image(host_page, url, data, on_decoded))
+    if (!start_decoding_svg_image(host_page, url, data, mask_fragment, on_decoded))
         on_decoded(nullptr);
 }
 
@@ -226,7 +231,7 @@ static RefPtr<Gfx::Bitmap const> rasterize_icon(HTML::DecodedImageData const& im
 NonnullRefPtr<Core::Promise<RefPtr<Gfx::Bitmap const>>> render_svg_icon(GC::Ref<Page> host_page, ReadonlyBytes data, Gfx::IntSize size, CSS::PreferredColorScheme color_scheme)
 {
     auto result = Core::Promise<RefPtr<Gfx::Bitmap const>>::construct();
-    decode_svg_image(host_page, URL::about_blank(), data, [result, size, color_scheme](auto* image) {
+    decode_svg_image(host_page, URL::about_blank(), data, {}, [result, size, color_scheme](auto* image) {
         result->resolve(image ? rasterize_icon(*image, size, color_scheme) : nullptr);
     });
     return result;
@@ -261,16 +266,16 @@ extern "C" {
 void web_svg_image_update_style(SVGSVGElement& root);
 Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, i32 css_width, i32 css_height, float raster_scale, u8 color_scheme, bool color_scheme_changed);
 Compositor::CompositorConnection const* web_svg_image_compositor_connection(SVGSVGElement& root);
-void web_svg_decode_image(DOM::Document& document, URL::FFI::RustUrl const& raw_url, ReadonlyBytes bytes, void* context, void (*on_decoded)(void*, HTML::DecodedImageData*), void (*destroy_context)(void*));
+void web_svg_decode_image(DOM::Document& document, URL::FFI::RustUrl const& raw_url, ReadonlyBytes bytes, ReadonlyBytes mask_fragment, void* context, void (*on_decoded)(void*, HTML::DecodedImageData*), void (*destroy_context)(void*));
 }
 
 extern "C" {
 
-void web_svg_decode_image(DOM::Document& document, URL::FFI::RustUrl const& raw_url, ReadonlyBytes bytes, void* context, void (*on_decoded)(void*, HTML::DecodedImageData*), void (*destroy_context)(void*))
+void web_svg_decode_image(DOM::Document& document, URL::FFI::RustUrl const& raw_url, ReadonlyBytes bytes, ReadonlyBytes mask_fragment, void* context, void (*on_decoded)(void*, HTML::DecodedImageData*), void (*destroy_context)(void*))
 {
     URL::URL url;
     url.set_from_rust(raw_url);
-    decode_svg_image(document.page(), url, bytes, [context = Core::ForeignCallbackContext { context, destroy_context }, on_decoded](auto* image_data) {
+    decode_svg_image(document.page(), url, bytes, mask_fragment, [context = Core::ForeignCallbackContext { context, destroy_context }, on_decoded](auto* image_data) {
         on_decoded(context.context(), image_data);
     });
 }

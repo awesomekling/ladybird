@@ -520,7 +520,7 @@ impl CssImageResources {
             *this.last_image.borrow_mut() = source.map(|source| (source, id));
             return Some(id);
         }
-        let request = Self::fetch_an_external_image_for_a_stylesheet(vm, &this.document, image, &key.url);
+        let request = Self::fetch_an_external_image_for_a_stylesheet(vm, &this.document, image, &key);
         let id = this.add(vm, key, request);
         *this.last_image.borrow_mut() = source.map(|source| (source, id));
         let on_finish = OnceSteps::new(
@@ -539,7 +539,7 @@ impl CssImageResources {
         vm: &Vm,
         document: &CppDocument,
         image: &StyleValueData,
-        url: &str,
+        key: &ImageResourceKey,
     ) -> RequestRef {
         // To fetch an external image for a stylesheet, given a <url> url and a CSS declaration block declaration, fetch
         // a style resource given url, with ruleOrDeclaration being declaration, destination "image", CORS mode
@@ -564,10 +564,10 @@ impl CssImageResources {
                 .has_parent_style_sheet_origin_clean
                 .then_some(resource_context.parent_style_sheet_origin_clean);
         }
-        let url = domurl::parse(url, None, None).expect("the URL of an image resource parses");
+        let url = domurl::parse(&key.url, None, None).expect("the URL of an image resource parses");
         let fetch_request =
             context.create_request(url, image.url_modifiers.as_slice(), Destination::Image, Mode::NoCors);
-        let request = get_or_create_for_request(vm, document, &fetch_request);
+        let request = get_or_create_for_request(vm, document, &fetch_request, key.may_name_svg_mask);
 
         // NB: A stylesheet's image waits for the fetch without callbacks, or adds them only once the fetch has started,
         //     including a fetch that another user already started.

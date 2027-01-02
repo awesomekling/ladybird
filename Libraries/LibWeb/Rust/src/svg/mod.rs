@@ -12,6 +12,7 @@ pub(crate) mod filter;
 pub(crate) mod focus;
 pub(crate) mod geometry;
 pub(crate) use libweb_css_parser::svg::marker;
+pub(crate) mod mask_image;
 pub(crate) mod paint_servers;
 use libweb_css_parser::svg::{parser, path_parser};
 pub(crate) mod referrers;
