@@ -17,6 +17,7 @@ use super::listeners::SavedListeners;
 use super::objects_of_window::event_targets;
 use super::performance_timeline::SavedPerformanceTimeline;
 use super::timers::SavedTimers;
+use super::waiting_callbacks::{SavedAnimationFrameCallbacks, SavedIdleCallbacks};
 use super::{PageLoader, PageWriter, SavedCell, kind_of};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::event_target::CppEventTarget;
@@ -45,6 +46,10 @@ pub(super) static WINDOW: Kind = kind_of::<SavedWindow>();
 
 #[derive(Snapshot)]
 pub(crate) struct SavedWindow {
+    #[snapshot("animation frame callbacks")]
+    animation_frame_callbacks: SavedAnimationFrameCallbacks,
+    #[snapshot("idle callbacks")]
+    idle_callbacks: SavedIdleCallbacks,
     #[snapshot("timers")]
     timers: SavedTimers,
     #[snapshot("performance timeline")]
@@ -95,6 +100,8 @@ impl SavedCell for SavedWindow {
         let window = window_of(page.realm);
         let objects = global_scope_objects_if_any(page.vm, page.realm);
         Self {
+            animation_frame_callbacks: SavedAnimationFrameCallbacks::of(page),
+            idle_callbacks: SavedIdleCallbacks::of(page),
             timers: SavedTimers::of(page),
             performance_timeline: SavedPerformanceTimeline::of(&PerformanceTimeline::of(page.vm, page.realm)),
             event_timing: realm_data.event_timing_state.get().map(SavedEventTiming),
@@ -118,6 +125,8 @@ impl SavedCell for SavedWindow {
     }
 
     fn restore(self, (): (), page: &PageLoader<'_>) -> Result<(), Refusal> {
+        self.animation_frame_callbacks.restore(page);
+        self.idle_callbacks.restore(page);
         self.timers.restore(page);
         let window = window_of(page.realm);
         self.performance_timeline.restore(page)?;

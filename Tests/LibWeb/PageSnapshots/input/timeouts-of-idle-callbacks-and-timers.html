@@ -1,0 +1,46 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Timeouts of idle callbacks and timers that come due while the page is frozen</title>
+    </head>
+    <body>
+        <script>
+            const log = [];
+            let lastTimer;
+
+            document.addEventListener("freeze", () => {
+                setTimeout(() => log.push("timer of 5 ms"), 5);
+                requestIdleCallback(() => log.push("timeout of 10 ms"), { timeout: 10 });
+                setTimeout(() => log.push("timer of 20 ms"), 20);
+                requestIdleCallback(() => log.push("timeout of 40 ms"), { timeout: 40 });
+                requestIdleCallback(() => log.push("timeout of 30 ms"), { timeout: 30 });
+                lastTimer = setTimeout(() => log.push("timer of 50 ms"), 50);
+                const start = Date.now();
+                while (Date.now() - start < 100);
+            });
+
+            function afterLoad() {
+                // Keep a task ready so that no idle period starts before the timeouts.
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => {
+                    if (log.length < 6) return channel.port2.postMessage(null);
+                    channel.port1.close();
+                    channel.port2.close();
+                };
+                channel.port2.postMessage(null);
+
+                const nextTimer = setTimeout(() => {}, 0);
+                return { "next timer ID": nextTimer === lastTimer + 1 };
+            }
+
+            function isReadyFor(step) {
+                return step !== "later" || log.length === 6;
+            }
+
+            function later() {
+                return log;
+            }
+        </script>
+    </body>
+</html>

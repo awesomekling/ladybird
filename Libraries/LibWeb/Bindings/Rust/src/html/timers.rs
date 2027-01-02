@@ -50,7 +50,7 @@ use crate::html::window_or_worker_global_scope::TimerHandler;
 use crate::page::media_elements::document_is_playing_audio;
 use crate::platform::timer::CppTimer;
 use crate::snapshot::scripts::ReferenceToClassicScript;
-use crate::snapshot::timers::{SavedTimer, SavedTimers};
+use crate::snapshot::timers::{SavedTimeoutSteps, SavedTimer, SavedTimers};
 use crate::trusted_types::trusted_type_policy::{
     SCRIPT_SINK_GROUP, TrustedType, TrustedTypeName, TrustedTypeOrString, get_trusted_type_compliant_string,
 };
@@ -237,7 +237,11 @@ impl SnapshotInParts for CompletionStep {
     fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
         match self {
             Self::QueueTimerTask { task, nesting_level: _ } => task.refuse_what_files_lack(writer),
-            Self::WaitPart { .. } => writer.refuse("a timeout that is not one of setTimeout() or setInterval()"),
+            Self::WaitPart { remaining: _, steps } => {
+                if !steps.are_in_files() {
+                    writer.refuse("a timeout that is not one of setTimeout() or setInterval()");
+                }
+            }
         }
     }
 }
@@ -297,7 +301,7 @@ pub(crate) struct GlobalTimers {
     timers: GcRefCell<HashMap<i32, TimerRef>>,
     /// The keys of the timers of run steps after a timeout for other specifications.
     #[gc(untraced)]
-    #[snapshot(made_again = "each is among the timers, which refuse it")]
+    #[snapshot(made_again = "with what waits for the timers")]
     internal_timer_ids: RefCell<HashSet<i32>>,
     /// Never after the earliest deadline of the timers that wait on the platform timer.
     #[snapshot(made_again = "with the timers")]
@@ -1315,6 +1319,46 @@ impl GlobalTimers {
             .collect();
         timers.sort_unstable_by_key(|timer| timer.id);
         timers
+    }
+
+    /// The timeout of run_steps_after_a_timeout() for the file of a page. None if its steps have run.
+    pub(crate) fn saved_timeout_steps(&self, timer_key: i32) -> Option<SavedTimeoutSteps> {
+        let timer = *self.timers.borrow().get(&timer_key)?;
+        match &*timer.completion_step.borrow() {
+            CompletionStep::WaitPart { remaining, .. } => Some(SavedTimeoutSteps {
+                timer_key,
+                milliseconds_left: timer.deadline.get() - unsafe_shared_current_time() + *remaining as f64,
+            }),
+            CompletionStep::QueueTimerTask { .. } => None,
+        }
+    }
+
+    /// Has the steps of a loaded page wait, under the same timer key, for as long as was left when the page was saved.
+    pub(crate) fn restore_timeout_steps(
+        this: GlobalTimersRef,
+        vm: &Vm,
+        timeout: SavedTimeoutSteps,
+        steps: OnceSteps,
+    ) -> Result<(), Refusal> {
+        let SavedTimeoutSteps {
+            timer_key,
+            milliseconds_left,
+        } = timeout;
+        if timer_key <= 0 || !milliseconds_left.is_finite() || this.timers.borrow().contains_key(&timer_key) {
+            return Err(Refusal::damaged("no page has a timeout like that"));
+        }
+        this.internal_timer_ids.borrow_mut().insert(timer_key);
+        this.run_internal_timer(vm, timer_key, milliseconds_left.max(0.0).ceil() as u64, steps);
+        // NB: What came due while the page was frozen keeps its deadline, by whose order realign_timers() starts it.
+        if milliseconds_left < 0.0
+            && let Some(timer) = this.timers.borrow().get(&timer_key)
+        {
+            let deadline = timer.deadline.get() + milliseconds_left;
+            timer.deadline.set(deadline);
+            this.earliest_timer_deadline
+                .set(this.earliest_timer_deadline.get().min(deadline));
+        }
+        Ok(())
     }
 
     /// Has the timers of a loaded page wait for as long as was left when the page was saved.

@@ -12,6 +12,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, Realm, Trace, Vm};
+use libsnapshot_rust::{Refusal, SnapshotInParts, Writer};
 use libweb_rust::dom::event_target::EventTargetCell;
 use libweb_rust::dom::rendering_pending::number_of_animation_frame_callbacks_changed;
 use libweb_rust::html::window_hooks::AnimationFrameSteps;
@@ -25,6 +26,7 @@ use crate::bindings::wrapper::main_world_wrapper;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::html::callback_map::CallbackMap;
 use crate::html::dedicated_worker_global_scope::DedicatedWorkerGlobalScope;
+use crate::snapshot::waiting_callbacks::SavedAnimationFrameCallbacks;
 
 unsafe extern "C" {
     fn web_html_run_animation_frame_steps(steps: *mut c_void, now: f64);
@@ -41,14 +43,28 @@ enum AnimationFrameCallback {
     Steps(CppCell),
 }
 
+impl SnapshotInParts for AnimationFrameCallback {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
+        match self {
+            Self::Script(_) => {}
+            Self::Element(_) => writer.refuse("steps of an element that wait for a frame"),
+            Self::Steps(_) => writer.refuse("steps of WebDriver that wait for a frame"),
+        }
+    }
+}
+
 /// What a Window or a DedicatedWorkerGlobalScope keeps of its animation frame callbacks.
-#[derive(Default, Trace)]
+#[derive(Default, Trace, SnapshotInParts)]
 pub(crate) struct AnimationFrameCallbacks {
     /// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#animation-frame-callback-identifier
+    #[snapshot(in_part = SavedAnimationFrameCallbacks::identifier)]
     animation_frame_callback_identifier: Cell<u32>,
     /// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#list-of-animation-frame-callbacks
+    #[snapshot(in_parts)]
     callbacks: GcRefCell<CallbackMap<AnimationFrameCallback>>,
+    #[snapshot(refused = "steps of WebDriver that wait for a frame")]
     after_callbacks: GcRefCell<CallbackMap<CppCell>>,
+    #[snapshot(refused = "steps of WebDriver that wait for a frame")]
     executing_after_callbacks: GcRefCell<CallbackMap<CppCell>>,
 }
 
@@ -367,4 +383,63 @@ pub extern "C" fn web_html_window_remove_animation_frame_steps(window: &LentCppC
     if let Some(animation_frame_callbacks) = unsafe { animation_frame_callbacks_if_any(NonNull::from(window).cast()) } {
         animation_frame_callbacks.remove(window.vm(), handle);
     }
+}
+
+#[cfg_attr(
+    ladybird_gc_lints,
+    expect(
+        gc_container_on_stack,
+        reason = "nothing is collected while a page is saved or loaded"
+    )
+)]
+pub(crate) fn saved_animation_frame_callbacks(window: &CppWindow) -> SavedAnimationFrameCallbacks {
+    // SAFETY: The window is live.
+    let Some(target) = (unsafe { animation_frame_callbacks_if_any(window.non_null()) }) else {
+        return SavedAnimationFrameCallbacks::default();
+    };
+    let callbacks = target
+        .callbacks
+        .borrow()
+        .iter()
+        .filter_map(|(handle, callback)| match callback {
+            AnimationFrameCallback::Script(callback) => Some((handle, callback.clone())),
+            // NB: AnimationFrameCallback::refuse_what_files_lack() refuses the page for these.
+            AnimationFrameCallback::Element(_) | AnimationFrameCallback::Steps(_) => None,
+        })
+        .collect();
+    SavedAnimationFrameCallbacks {
+        identifier: target.animation_frame_callback_identifier.get(),
+        callbacks,
+    }
+}
+
+#[cfg_attr(
+    ladybird_gc_lints,
+    expect(
+        gc_container_on_stack,
+        reason = "nothing is collected while a page is saved or loaded"
+    )
+)]
+pub(crate) fn restore_animation_frame_callbacks(
+    vm: &Vm,
+    window: &CppWindow,
+    saved: SavedAnimationFrameCallbacks,
+) -> Result<(), Refusal> {
+    // SAFETY: The window is live.
+    let target = unsafe { animation_frame_callbacks_of(vm, window.non_null()) };
+    let mut callbacks = target.callbacks.borrow_mut(vm);
+    for (handle, callback) in saved.callbacks {
+        if callbacks.get_mut(handle).is_some() {
+            return Err(Refusal::damaged("two animation frame callbacks have the same handle"));
+        }
+        callbacks.push(handle, AnimationFrameCallback::Script(callback));
+    }
+    drop(callbacks);
+    target.animation_frame_callback_identifier.set(saved.identifier);
+    let count = target.callback_count();
+    callback_count_changed(vm, window, count);
+    if count != 0 {
+        window.page_client().request_frame();
+    }
+    Ok(())
 }

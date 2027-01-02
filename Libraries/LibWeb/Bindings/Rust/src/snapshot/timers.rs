@@ -45,6 +45,16 @@ pub(crate) struct SavedTimer {
     pub(crate) milliseconds_left: f64,
 }
 
+/// A timeout that another specification waits on.
+#[derive(Snapshot)]
+pub(crate) struct SavedTimeoutSteps {
+    #[snapshot("timer key")]
+    pub(crate) timer_key: i32,
+    /// Negative if the timeout came due while the page was frozen.
+    #[snapshot("milliseconds left")]
+    pub(crate) milliseconds_left: f64,
+}
+
 impl SavedTimers {
     pub(super) fn of(page: &PageWriter<'_>) -> Self {
         match timers_of_window_if_any(page.vm, &window_of(page.realm)) {

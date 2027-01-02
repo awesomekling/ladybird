@@ -22,8 +22,6 @@ a listener for offline events: keeps the page from being saved
 a listener for online events: keeps the page from being saved
 a listener for orientationchange events: keeps the page from being saved
 a listener for storage events: keeps the page from being saved
-an animation frame callback: keeps the page from being saved
-an idle callback: keeps the page from being saved
 input of the user that the page did not handle yet: keeps the page from being saved
 a search in the page: keeps the page from being saved
 a refresh of the page that is still to come: keeps the page from being saved

@@ -46,6 +46,7 @@ const AROUND_THE_PAGE: &[&str] = &[
 /// The classes of what belongs to a document, a window or a realm. Their fields, or the fields that they are in, say what
 /// becomes of them.
 const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
+    "AnimationFrameCallbacks",
     "CustomElementRegistry",
     "DOMStringList",
     "DevToolsConsole",
@@ -78,6 +79,7 @@ const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "VisibilityStateEntry",
     "WindowEnvironmentSettingsObject",
     "WindowEventTimingState",
+    "WindowIdleCallbacks",
     "WindowState",
 ];
 

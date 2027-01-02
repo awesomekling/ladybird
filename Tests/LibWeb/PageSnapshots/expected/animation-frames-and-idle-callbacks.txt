@@ -1,0 +1,9 @@
+afterLoad, next frame handle: true
+afterLoad, next idle handle: true
+afterLoad, deadline: [false,true,"before saving"]
+later, animationFrames: ["first","third","cancels another","next","again","last"]
+later, idleCallbacks: ["first","second",["one day",false]]
+later, timeouts: [[true,0]]
+evenLater, animationFrames: ["first","third","cancels another","next","again","last"]
+evenLater, idleCallbacks: ["first","second",["one day",false]]
+evenLater, timeouts: [[true,0]]

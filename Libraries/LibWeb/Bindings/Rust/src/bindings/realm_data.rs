@@ -85,11 +85,11 @@ pub(crate) struct RealmData {
     pub(crate) event_timing_state: RecordedCell<Option<WindowEventTimingStateRef>>,
     /// What the Window of the realm keeps of requestIdleCallback(), if this is its principal realm and it was asked
     /// for an idle callback.
-    #[snapshot(refused = "an idle callback")]
+    #[snapshot(in_parts)]
     pub(crate) idle_callbacks: RecordedCell<Option<WindowIdleCallbacksRef>>,
     /// The animation frame callbacks of the Window or the DedicatedWorkerGlobalScope of the realm, if this is its
     /// relevant realm and it was asked for one.
-    #[snapshot(refused = "an animation frame callback")]
+    #[snapshot(in_parts)]
     pub(crate) animation_frame_callbacks: RecordedCell<Option<AnimationFrameCallbacksRef>>,
     /// The timers of the Window, the WorkerGlobalScope or the WorkletGlobalScope of the realm, if this is its relevant
     /// realm and it armed one.

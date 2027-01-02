@@ -62,6 +62,7 @@ use crate::intersection_observer::intersection_observer::IntersectionObserver;
 use crate::largest_contentful_paint::largest_contentful_paint::LargestContentfulPaint;
 use crate::navigation_timing::performance_navigation_timing::PerformanceNavigationTiming;
 use crate::paint_timing::performance_paint_timing::PerformancePaintTiming;
+use crate::request_idle_callback::idle_deadline::IdleDeadline;
 use crate::resize_observer::resize_observer::ResizeObserver;
 use crate::resource_timing::performance_resource_timing::PerformanceResourceTiming;
 use crate::server_timing::performance_server_timing::PerformanceServerTiming;
@@ -115,6 +116,7 @@ static INTERFACES: &[SavedInterface] = &[
     interface::<DOMRectReadOnly>(),
     interface::<EventCounts>(),
     interface::<HTMLCollection>(),
+    interface::<IdleDeadline>(),
     interface::<IntersectionObserver>(),
     interface::<LargestContentfulPaint>(),
     interface::<MediaQueryList>(),

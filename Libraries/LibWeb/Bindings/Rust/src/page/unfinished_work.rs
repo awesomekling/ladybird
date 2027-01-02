@@ -18,9 +18,7 @@ use crate::bindings::global_object::CppWindow;
 use crate::bindings::realm_data::realm_data;
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::CppDocument;
-use crate::html::animation_frame_callbacks::has_animation_frame_callbacks;
 use crate::page::state::PageState;
-use crate::request_idle_callback::idle_callbacks::has_idle_callbacks;
 
 /// Takes what is under way, which is lent for the call.
 type OnUnfinishedWork = unsafe extern "C" fn(context: *mut c_void, what: Span<'_, u8>, is_over_soon: bool);
@@ -31,14 +29,6 @@ unsafe extern "C" {
 }
 
 fn refuse_unfinished_work_of_window(vm: &Vm, writer: &mut Writer<'_>, window: &CppWindow) {
-    // NB: The page was frozen before any of these could run, and goes on for them only if it is not saved.
-    if has_animation_frame_callbacks(window) {
-        writer.refuse("an animation frame callback");
-    }
-    if has_idle_callbacks(vm, window) {
-        writer.refuse("an idle callback");
-    }
-
     let data = realm_data(vm, window.realm());
     if !data.about_to_be_notified_rejected_promises.borrow().is_empty() {
         writer.refuse_for_now("a rejected promise that is still to be reported");

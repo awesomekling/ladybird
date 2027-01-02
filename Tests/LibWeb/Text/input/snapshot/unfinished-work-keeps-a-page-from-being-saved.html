@@ -119,14 +119,6 @@
     );
     // A page that is not frozen gets to these before it is saved.
     const startsAsPageIsFrozen = {
-        "an animation frame callback": () => {
-            const handle = requestAnimationFrame(() => {});
-            return () => cancelAnimationFrame(handle);
-        },
-        "an idle callback": () => {
-            const handle = requestIdleCallback(() => {});
-            return () => cancelIdleCallback(handle);
-        },
         "input of the user that the page did not handle yet": () => {
             internals.queueMouseMove(10, 10);
             return () => {};

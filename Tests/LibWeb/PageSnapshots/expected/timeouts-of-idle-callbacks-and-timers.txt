@@ -1,0 +1,2 @@
+afterLoad, next timer ID: true
+later: ["timer of 5 ms","timeout of 10 ms","timer of 20 ms","timeout of 30 ms","timeout of 40 ms","timer of 50 ms"]

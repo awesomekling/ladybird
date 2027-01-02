@@ -1,0 +1,105 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Animation frames and idle callbacks</title>
+    </head>
+    <body>
+        <script>
+            const animationFrames = [];
+            const idleCallbacks = [];
+            const timeouts = [];
+            let savedDeadline, frameToCancel, idleCallbackToCancel, lastFrameHandle, lastIdleHandle;
+            let twoMoreFramesPassed = false;
+
+            class FrameCallback {
+                #name;
+                constructor(name) {
+                    this.#name = name;
+                }
+                run() {
+                    animationFrames.push(this.#name);
+                }
+            }
+
+            async function beforeSave() {
+                savedDeadline = await new Promise(resolve => requestIdleCallback(resolve));
+                savedDeadline.expando = "before saving";
+                document.addEventListener("freeze", () => {
+                    const first = new FrameCallback("first");
+                    requestAnimationFrame(first.run.bind(first));
+                    const second = requestAnimationFrame(() => animationFrames.push("second"));
+                    cancelAnimationFrame(second);
+                    requestAnimationFrame(() => {
+                        animationFrames.push("third");
+                        const names = ["next", "again", "last"];
+                        requestAnimationFrame(function nextFrame() {
+                            animationFrames.push(names.shift());
+                            if (names.length) requestAnimationFrame(nextFrame);
+                        });
+                    });
+                    frameToCancel = requestAnimationFrame(() => animationFrames.push("cancelled after loading"));
+                    requestAnimationFrame(() => {
+                        animationFrames.push("cancels another");
+                        cancelAnimationFrame(lastFrameHandle);
+                    });
+                    lastFrameHandle = requestAnimationFrame(() => animationFrames.push("cancelled in the same frame"));
+
+                    requestIdleCallback(() => idleCallbacks.push("first"));
+                    idleCallbackToCancel = requestIdleCallback(() => idleCallbacks.push("cancelled after loading"));
+                    requestIdleCallback(() => idleCallbacks.push("second"));
+                    requestIdleCallback(deadline => idleCallbacks.push(["one day", deadline.didTimeout]), {
+                        timeout: 24 * 60 * 60 * 1000,
+                    });
+                    requestIdleCallback(deadline => timeouts.push([deadline.didTimeout, deadline.timeRemaining()]), {
+                        timeout: 1,
+                    });
+                    lastIdleHandle = requestIdleCallback(() => idleCallbacks.push("cancelled before saving"));
+                    cancelIdleCallback(lastIdleHandle);
+                });
+            }
+
+            function afterLoad() {
+                cancelAnimationFrame(frameToCancel);
+                cancelIdleCallback(idleCallbackToCancel);
+                const newFrameHandle = requestAnimationFrame(() => animationFrames.push("new"));
+                const newIdleHandle = requestIdleCallback(() => idleCallbacks.push("new"));
+                cancelAnimationFrame(newFrameHandle);
+                cancelIdleCallback(newIdleHandle);
+
+                // Keep a task ready so that no idle period starts before the short timeout runs.
+                const channel = new MessageChannel();
+                channel.port1.onmessage = () => {
+                    if (!timeouts.length) return channel.port2.postMessage(null);
+                    channel.port1.close();
+                    channel.port2.close();
+                };
+                channel.port2.postMessage(null);
+
+                return {
+                    "next frame handle": newFrameHandle === lastFrameHandle + 1,
+                    "next idle handle": newIdleHandle === lastIdleHandle + 1,
+                    deadline: [savedDeadline.didTimeout, savedDeadline instanceof IdleDeadline, savedDeadline.expando],
+                };
+            }
+
+            function isReadyFor(step) {
+                if (step === "later")
+                    return animationFrames.includes("last") && idleCallbacks.length >= 3 && timeouts.length > 0;
+                if (step === "evenLater") return twoMoreFramesPassed;
+                return true;
+            }
+
+            function later() {
+                new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))).then(() => {
+                    twoMoreFramesPassed = true;
+                });
+                return { animationFrames, idleCallbacks, timeouts };
+            }
+
+            function evenLater() {
+                return { animationFrames, idleCallbacks, timeouts };
+            }
+        </script>
+    </body>
+</html>

@@ -9,20 +9,22 @@
 use core::cell::Cell;
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, Trace, Vm};
+use libsnapshot_rust::{Refusal, SnapshotInParts};
 
 use crate::bindings::callback::CallbackFunction;
 use crate::bindings::environment_settings_object::relevant_settings_object;
 use crate::bindings::global_object::CppWindow;
 use crate::bindings::promise::{
-    TaskPriority, TaskSource, WaitingSteps, queue_a_global_task, queue_a_global_task_with_priority,
+    OnceSteps, TaskPriority, TaskSource, WaitingSteps, queue_a_global_task, queue_a_global_task_with_priority,
 };
 use crate::bindings::realm_data::realm_data;
 use crate::html::callback_map::CallbackMap;
-use crate::html::timers::unsafe_shared_current_time;
+use crate::html::timers::{GlobalTimers, timers_of, timers_of_window_if_any, unsafe_shared_current_time};
 use crate::html::visibility_state::VisibilityState;
 use crate::html::window_or_worker_global_scope::CppWindowOrWorkerGlobalScope;
 use crate::request_idle_callback::idle_deadline::IdleDeadline;
 use crate::request_idle_callback::idle_periods;
+use crate::snapshot::waiting_callbacks::{SavedIdleCallback, SavedIdleCallbacks};
 
 /// A callback of requestIdleCallback(), and the timer of its timeout, if it has one that is still to complete.
 #[derive(Trace)]
@@ -33,13 +35,16 @@ struct IdleCallback {
 }
 
 /// What a Window keeps of requestIdleCallback().
-#[derive(Default, Trace)]
+#[derive(Default, Trace, SnapshotInParts)]
 pub(crate) struct WindowIdleCallbacks {
     /// https://w3c.github.io/requestidlecallback/#dfn-list-of-idle-request-callbacks
+    #[snapshot(in_part = SavedIdleCallbacks::callbacks)]
     idle_request_callbacks: GcRefCell<CallbackMap<IdleCallback>>,
     /// https://w3c.github.io/requestidlecallback/#dfn-list-of-runnable-idle-callbacks
+    #[snapshot(in_part = SavedIdleCallbacks::callbacks)]
     runnable_idle_callbacks: GcRefCell<CallbackMap<IdleCallback>>,
     /// https://w3c.github.io/requestidlecallback/#dfn-idle-callback-identifier
+    #[snapshot(in_part = SavedIdleCallbacks::identifier)]
     idle_callback_identifier: Cell<u32>,
 }
 
@@ -253,7 +258,7 @@ fn invoke_idle_callback_timeout(vm: &Vm, window: &CppWindow, handle: u32) {
 }
 
 /// Whether the Window has idle callbacks that an idle period is still to run.
-pub(crate) fn has_idle_callbacks(vm: &Vm, window: &CppWindow) -> bool {
+pub(super) fn has_idle_callbacks(vm: &Vm, window: &CppWindow) -> bool {
     idle_callbacks_if_any(vm, window).is_some_and(|idle_callbacks| {
         !idle_callbacks.idle_request_callbacks.borrow().is_empty()
             || !idle_callbacks.runnable_idle_callbacks.borrow().is_empty()
@@ -268,6 +273,8 @@ struct IdleCallbackTimeout {
 }
 
 impl WaitingSteps for IdleCallbackTimeout {
+    const ARE_IN_FILES: bool = true;
+
     fn run(self, vm: &Vm) {
         let Self { window, handle } = self;
         // FIXME: 2. Wait until all invocations of this algorithm, whose timeout added to their posted time
@@ -287,4 +294,79 @@ impl WaitingSteps for IdleCallbackTimeout {
             |vm, (window, handle)| invoke_idle_callback_timeout(vm, &window, handle),
         );
     }
+}
+
+#[cfg_attr(
+    ladybird_gc_lints,
+    expect(
+        gc_container_on_stack,
+        reason = "nothing is collected while a page is saved or loaded"
+    )
+)]
+pub(crate) fn saved_idle_callbacks(vm: &Vm, window: &CppWindow) -> SavedIdleCallbacks {
+    let Some(idle_callbacks) = idle_callbacks_if_any(vm, window) else {
+        return SavedIdleCallbacks::default();
+    };
+    let timers = timers_of_window_if_any(vm, window);
+    let runnable = idle_callbacks.runnable_idle_callbacks.borrow();
+    let requested = idle_callbacks.idle_request_callbacks.borrow();
+    let callbacks = runnable
+        .iter()
+        .chain(requested.iter())
+        .map(|(handle, idle_callback)| {
+            let IdleCallback {
+                callback,
+                timeout_timer_id,
+            } = idle_callback;
+            SavedIdleCallback {
+                handle,
+                callback: callback.clone(),
+                timeout: timeout_timer_id.and_then(|timer_key| timers?.saved_timeout_steps(timer_key)),
+            }
+        })
+        .collect();
+    SavedIdleCallbacks {
+        identifier: idle_callbacks.idle_callback_identifier.get(),
+        callbacks,
+    }
+}
+
+#[cfg_attr(
+    ladybird_gc_lints,
+    expect(
+        gc_container_on_stack,
+        reason = "nothing is collected while a page is saved or loaded"
+    )
+)]
+pub(crate) fn restore_idle_callbacks(vm: &Vm, window: &CppWindow, saved: SavedIdleCallbacks) -> Result<(), Refusal> {
+    let idle_callbacks = idle_callbacks_of(vm, window);
+    idle_callbacks.idle_callback_identifier.set(saved.identifier);
+    for saved_callback in saved.callbacks {
+        let SavedIdleCallback {
+            handle,
+            callback,
+            timeout,
+        } = saved_callback;
+        let mut idle_request_callbacks = idle_callbacks.idle_request_callbacks.borrow_mut(vm);
+        if idle_request_callbacks.get_mut(handle).is_some() {
+            return Err(Refusal::damaged("two idle callbacks have the same handle"));
+        }
+        let timeout_timer_id = timeout.as_ref().map(|timeout| timeout.timer_key);
+        idle_request_callbacks.push(
+            handle,
+            IdleCallback {
+                callback,
+                timeout_timer_id,
+            },
+        );
+        drop(idle_request_callbacks);
+        idle_periods::did_request_idle_callback();
+        if let Some(timeout) = timeout {
+            let window = window.clone();
+            let timers = timers_of(vm, window.realm().global_object());
+            let steps = OnceSteps::new(vm, IdleCallbackTimeout { window, handle });
+            GlobalTimers::restore_timeout_steps(timers, vm, timeout, steps)?;
+        }
+    }
+    Ok(())
 }

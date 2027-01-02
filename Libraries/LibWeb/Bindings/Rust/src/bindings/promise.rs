@@ -669,6 +669,10 @@ pub(crate) fn queue_a_microtask<C: Trace + Copy + 'static>(vm: &Vm, realm: Gc<Re
 /// Steps with what they capture, which run once, later, from a task or in parallel. They run as C++ code would, with
 /// no function of their own on the stack.
 trait DeferredSteps: Trace {
+    fn are_in_files(&self) -> bool {
+        false
+    }
+
     fn run(&self, vm: &Vm);
 }
 
@@ -712,10 +716,18 @@ impl<C: Trace + Clone + 'static> DeferredSteps for CapturedStepsInRealm<C> {
 
 /// Steps that wait for a timer, for work of another thread or for a fetch to end, and in their fields what they capture.
 pub(crate) trait WaitingSteps: Trace + Clone + 'static {
+    /// Whether files of pages have the steps, which then run in the loaded page. Otherwise a page that waits for them
+    /// is not saved.
+    const ARE_IN_FILES: bool = false;
+
     fn run(self, vm: &Vm);
 }
 
 impl<S: WaitingSteps> DeferredSteps for S {
+    fn are_in_files(&self) -> bool {
+        S::ARE_IN_FILES
+    }
+
     fn run(&self, vm: &Vm) {
         WaitingSteps::run(self.clone(), vm);
     }
@@ -770,6 +782,10 @@ impl OnceSteps {
 
     pub(crate) fn rooted(self) -> RootedOnceSteps {
         RootedOnceSteps(CellRoot::new(self.0))
+    }
+
+    pub(crate) fn are_in_files(self) -> bool {
+        self.0.0.borrow().as_deref().is_some_and(DeferredSteps::are_in_files)
     }
 
     pub(crate) fn run(self, vm: &Vm) {

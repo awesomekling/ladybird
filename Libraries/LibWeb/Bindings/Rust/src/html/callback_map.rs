@@ -9,6 +9,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use libjs_rust::api::Trace;
+use libsnapshot_rust::field::AtRest;
+use libsnapshot_rust::{SnapshotInParts, Writer};
 
 /// Callbacks keyed by handle, so that cancelling one finds it without walking past every other one, and in the order
 /// they were added, so that running them takes them first-in first-out.
@@ -38,12 +40,14 @@ impl<T: Trace + 'static> CallbackMap<T> {
         self.callbacks.len()
     }
 
-    pub(crate) fn keys(&self) -> Vec<u32> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
         self.order
             .iter()
-            .copied()
-            .filter(|handle| self.callbacks.contains_key(handle))
-            .collect()
+            .filter_map(move |&handle| Some((handle, self.callbacks.get(&handle)?)))
+    }
+
+    pub(crate) fn keys(&self) -> Vec<u32> {
+        self.iter().map(|(handle, _)| handle).collect()
     }
 
     pub(crate) fn push(&mut self, handle: u32, callback: T) {
@@ -81,5 +85,19 @@ impl<T: Trace + 'static> CallbackMap<T> {
                 self.push(handle, callback);
             }
         }
+    }
+}
+
+impl<T: Trace + SnapshotInParts + 'static> SnapshotInParts for CallbackMap<T> {
+    fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
+        for (_, callback) in self.iter() {
+            callback.refuse_what_files_lack(writer);
+        }
+    }
+}
+
+impl<T: Trace + 'static> AtRest for CallbackMap<T> {
+    fn is_at_rest(&self) -> bool {
+        self.is_empty()
     }
 }

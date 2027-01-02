@@ -9,6 +9,7 @@
 //! https://w3c.github.io/requestidlecallback/#the-idledeadline-interface
 
 use libjs_rust::api::{Trace, Vm};
+use libsnapshot_rust::Snapshot;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::environment_settings_object::relevant_settings_object;
@@ -17,8 +18,9 @@ use crate::bindings::world::BrandedCallContext;
 use crate::high_resolution_time::relative_high_resolution_time;
 use crate::request_idle_callback::idle_periods::compute_deadline;
 
-#[derive(Trace)]
+#[derive(Trace, Snapshot)]
 pub(crate) struct IdleDeadline {
+    #[snapshot("didTimeout")]
     did_timeout: bool,
 }
 
