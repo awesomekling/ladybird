@@ -13,8 +13,11 @@ no_includes = true
 sys_includes = ["stdint.h", "stddef.h"]
 includes = ["AK/Utf16String.h", "LibURL/RustFFI.h"]
 usize_is_size_t = true
+# NB: See LibIPC/TransportHandleFFI.h, which only the users of these functions need.
+after_includes = "\nstruct LadybirdIPCTransportHandle;"
 
 [export.rename]
+"FfiTransportHandle" = "LadybirdIPCTransportHandle"
 "RustUrl" = "URL::FFI::RustUrl"
 "Utf16String" = "AK::Utf16String"
 

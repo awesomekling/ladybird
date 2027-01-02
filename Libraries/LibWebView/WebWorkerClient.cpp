@@ -20,6 +20,7 @@
 #include <LibWebView/ImageDecoderManager.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
+#include <LibWebView/SiteStorage.h>
 #include <LibWebView/Utilities.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebWorkerClient.h>
@@ -44,7 +45,6 @@ WebWorkerClient::~WebWorkerClient()
 {
     remove_blob_url_entries();
     release_file_system_handles();
-    IndexedDBRegistry::the().remove_owner(*this);
 }
 
 void WebWorkerClient::set_host(WebContentClient& host)
@@ -69,7 +69,6 @@ void WebWorkerClient::die()
     end_web_locks();
     remove_blob_url_entries();
     release_file_system_handles();
-    IndexedDBRegistry::the().remove_owner(*this);
     ExtensionWebRequests::requester_did_close(m_resource_requester_id);
     if (auto session = m_session.strong_ref())
         session->service_worker_registry->service_worker_process_did_exit(m_agent_id);
@@ -626,32 +625,15 @@ void WebWorkerClient::did_terminate_dedicated_worker(Web::HTML::WorkerAgentOwner
         WorkerAgentManager::the().owner_did_terminate_dedicated_worker(*m_host, owner_token);
 }
 
-Messages::WebWorkerClient::ConnectToIndexedDbResponse WebWorkerClient::connect_to_indexed_db(Web::HTML::EnvironmentId environment_id)
+void WebWorkerClient::connect_to_site_storage(Web::HTML::EnvironmentId environment_id, IPC::ChannelEnd<StoreServerEndpoint> agent)
 {
+    // NB: The worker finds its connection lost if nothing takes the channel end.
     auto session = this->session();
     auto environment = hosted_environment(environment_id);
     if (!session || !environment.has_value())
-        return OptionalNone {};
-    auto storage_key = obtain_a_storage_key(*environment);
-    if (!storage_key.has_value())
-        return OptionalNone {};
-    return IndexedDBRegistry::the().connect(*session, storage_key->to_string(), *this);
-}
-
-void WebWorkerClient::indexed_db_request(u64 client_id, ByteBuffer request)
-{
-    if (!IndexedDBRegistry::the().handle_request(*this, client_id, request.bytes()))
-        did_misbehave("indexed_db_request"sv, "the request is for another process's client, or doesn't decode"sv);
-}
-
-void WebWorkerClient::disconnect_from_indexed_db(u64 client_id)
-{
-    IndexedDBRegistry::the().disconnect(*this, client_id);
-}
-
-void WebWorkerClient::indexed_db_events(u64 client_id, ByteBuffer events)
-{
-    async_indexed_db_events(client_id, events.bytes());
+        return;
+    if (auto storage_key = obtain_a_storage_key(*environment); storage_key.has_value())
+        session->site_storage->connect(storage_key->to_string(), agent);
 }
 
 }

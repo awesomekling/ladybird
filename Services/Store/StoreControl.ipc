@@ -1,0 +1,20 @@
+#include <AK/Time.h>
+
+// The control plane of a store process, which only Hub speaks.
+//
+// The directory that comes with a storage key is the name of the one within the directory of the site that has what the
+// storage key keeps. It is empty if nothing is kept on disk.
+endpoint StoreControl
+{
+    // Ends the process. Hub waits for it to be gone before it launches another one for the site or touches its files.
+    end() =|
+
+    // Takes the connection of an agent, for its environments with the storage key.
+    connect_new_client(IPC::ChannelEnd<StoreServerEndpoint> client, String storage_key, String directory) =|
+
+    // The bytes that count against the quota of the storage key.
+    indexed_db_usage(String storage_key, String directory) => async (u64 usage)
+
+    // Deletes the databases of the storage key if any of them changed at or after the time.
+    clear_indexed_db_written_since(String storage_key, String directory, UnixDateTime since) => async (bool success)
+}

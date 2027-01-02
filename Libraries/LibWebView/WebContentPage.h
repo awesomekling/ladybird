@@ -377,7 +377,7 @@ private:
     virtual void did_set_cookie(Web::HTML::EnvironmentId, URL::URL, HTTP::Cookie::ParsedCookie) override;
     void did_remove_blob_url_entries(Web::HTML::EnvironmentId environment_id, Vector<Utf16String> urls);
     Messages::WebContentClient::ConnectToStorageAreaResponse connect_to_storage_area(Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id);
-    Optional<u64> connect_to_indexed_db(Web::HTML::EnvironmentId const& environment_id);
+    void connect_to_site_storage(Web::HTML::EnvironmentId const& environment_id, IPC::ChannelEnd<StoreServerEndpoint> const& agent);
     virtual void did_change_needs_beforeunload_check(bool needs_beforeunload_check) override;
     virtual void did_change_had_user_edits(bool had_user_edits) override;
     virtual void did_save_session_history_entry_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryPersistedState persisted_state) override;
@@ -514,7 +514,7 @@ private:
     Messages::WebContentClient::StartWorkerAgentResponse start_worker_agent(Web::HTML::WorkerAgentStartRequest request);
     void register_dedicated_worker(Web::HTML::WorkerAgentStartRequest request, IPC::ChannelEnd<WebWorkerClientEndpoint> end);
     Messages::WebContentClient::DidRequestMediaDeviceSaltResponse did_request_media_device_salt(Web::HTML::EnvironmentId environment_id);
-    Messages::WebContentClient::DidRequestStorageUsageResponse did_request_storage_usage(Web::HTML::EnvironmentId environment_id);
+    void did_request_storage_usage(Web::HTML::EnvironmentId environment_id, IPC::Reply<u64> reply);
     virtual void did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message) override;
     virtual void did_issue_web_lock_command(Web::WebLocks::LockCommand command) override;
     virtual void send_web_lock_notice(Web::WebLocks::LockNotice) override;

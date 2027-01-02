@@ -1,0 +1,6 @@
+Transaction: put error AbortError, abort UnknownError, close
+Open: error UnknownError
+Delete: error UnknownError
+List: UnknownError
+Upgrade: error AbortError
+Reopened: version 1, stores store

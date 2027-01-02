@@ -112,6 +112,8 @@ public:
     // The identifier that stands for the helpers with a policy of this name, which is the same on every run. What
     // such a helper may reach on disk is marked for it.
     static Sid of_policy_named(StringView name);
+    // As above, but for the one helper of the name that is this instance, if the policy has one.
+    static Sid of_instance_of(Policy const&);
     // The identifier that the token of every helper holds, and no other token. Nothing is ever opened to it: it is
     // there to close things to helpers.
     static Sid of_every_helper();

@@ -16,40 +16,40 @@
 #include <LibWebView/ExtensionPlaces.h>
 #include <LibWebView/ExtensionRegistry.h>
 #include <LibWebView/FileDownloader.h>
-#include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
+#include <LibWebView/SiteStorage.h>
 #include <LibWebView/StorageJar.h>
 #include <LibWebView/ViewImplementation.h>
 
 namespace WebView::ExtensionBrowsingData {
 
+enum class IncludePort : u8 {
+    No,
+    Yes,
+};
+
+static bool is_storage_key_of_hosts(String const& storage_key, Optional<HashTable<String>> const& hosts, IncludePort include_port)
+{
+    // A storage key is the serialized origin. Only clear website storage, leaving
+    // the browser's own pages and extensions alone even when no hosts were given.
+    auto url = URL::Parser::basic_parse(storage_key);
+    if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv, "file"sv))
+        return false;
+    if (!hosts.has_value())
+        return true;
+    // Firefox includes the port for local storage and IndexedDB but not session storage.
+    if (include_port == IncludePort::Yes && url->port().has_value())
+        return hosts->contains(MUST(String::formatted("{}:{}", url->serialized_host(), *url->port())));
+    return hosts->contains(url->serialized_host());
+}
+
 static ErrorOr<void> clear_site_data(BrowsingSession& session, JsonObject const& options, UnixDateTime since, Optional<HashTable<String>> const& hosts)
 {
-    enum class IncludePort : u8 {
-        No,
-        Yes,
-    };
     auto matches = [&](String const& storage_key, IncludePort include_port) {
-        // A storage key is the serialized origin. Only clear website storage, leaving
-        // the browser's own pages and extensions alone even when no hosts were given.
-        auto url = URL::Parser::basic_parse(storage_key);
-        if (!url.has_value() || !url->scheme().is_one_of("http"sv, "https"sv, "file"sv))
-            return false;
-        if (!hosts.has_value())
-            return true;
-        // Firefox includes the port for local storage and IndexedDB but not session storage.
-        if (include_port == IncludePort::Yes && url->port().has_value())
-            return hosts->contains(MUST(String::formatted("{}:{}", url->serialized_host(), *url->port())));
-        return hosts->contains(url->serialized_host());
+        return is_storage_key_of_hosts(storage_key, hosts, include_port);
     };
     Function<bool(String const&)> matches_origin = [&](String const& key) { return matches(key, IncludePort::Yes); };
-
-    // https://developer.chrome.com/docs/extensions/reference/api/browsingData#method-removeIndexedDB
-    if (options.get_bool("indexedDB"sv).value()) {
-        if (!IndexedDBRegistry::the().clear_site_data_since(session, since, matches_origin))
-            return Error::from_string_literal("Could not clear IndexedDB");
-    }
 
     // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/browsingData/removeLocalStorage
     if (options.get_bool("localStorage"sv).value()) {
@@ -77,7 +77,7 @@ static ErrorOr<void> clear_site_data(BrowsingSession& session, JsonObject const&
     return {};
 }
 
-static ErrorOr<void> clear_site_data(JsonObject const& options, UnixDateTime since, BrowsingDataScope scope)
+static Optional<HashTable<String>> selected_hosts(JsonObject const& options)
 {
     Optional<HashTable<String>> domains;
     if (auto hosts = options.get_array("hostnames"sv); hosts.has_value()) {
@@ -85,6 +85,44 @@ static ErrorOr<void> clear_site_data(JsonObject const& options, UnixDateTime sin
         for (auto const& host : hosts->values())
             domains->set(host.as_string());
     }
+    return domains;
+}
+
+// https://developer.chrome.com/docs/extensions/reference/api/browsingData#method-removeIndexedDB
+static void clear_indexed_db(JsonObject const& options, UnixDateTime since, BrowsingDataScope scope, Function<void(bool success)> on_done)
+{
+    // Calls back once every session that was selected is done with it.
+    struct Pending : public RefCounted<Pending> {
+        explicit Pending(Function<void(bool)> on_done)
+            : on_done(move(on_done))
+        {
+        }
+        ~Pending() { on_done(success); }
+
+        Function<void(bool)> on_done;
+        bool success { true };
+    };
+    auto pending = make_ref_counted<Pending>(move(on_done));
+    if (!options.get_bool("indexedDB"sv).value())
+        return;
+
+    auto hosts = selected_hosts(options);
+    auto clear_session = [&](BrowsingSession& session) {
+        auto storage_keys = session.site_storage->storage_keys();
+        storage_keys.remove_all_matching([&](auto const& key) { return !is_storage_key_of_hosts(key, hosts, IncludePort::Yes); });
+        session.site_storage->clear_indexed_db_written_since(storage_keys, since, [pending](bool success) { pending->success &= success; });
+    };
+    if (options.get_bool("defaultStore"sv).value())
+        clear_session(Application::default_session());
+    if (options.get_bool("privateStore"sv).value()) {
+        if (auto session = Application::private_session_if_open(); session && scope.includes(*session))
+            clear_session(*session);
+    }
+}
+
+static ErrorOr<void> clear_site_data(JsonObject const& options, UnixDateTime since, BrowsingDataScope scope)
+{
+    auto domains = selected_hosts(options);
     if (options.get_bool("defaultStore"sv).value())
         TRY(clear_site_data(Application::default_session(), options, since, domains));
     if (options.get_bool("privateStore"sv).value()) {
@@ -92,6 +130,30 @@ static ErrorOr<void> clear_site_data(JsonObject const& options, UnixDateTime sin
             TRY(clear_site_data(*session, options, since, domains));
     }
     return {};
+}
+
+static void clear_downloads_and_cache(JsonObject const& data, UnixDateTime start_time, BrowsingDataScope selected, ExtensionAPIReply reply)
+{
+    if (data.get_bool("downloads"sv).value() && !Application::the().file_downloader().remove_inactive_downloads_created_since(start_time, selected))
+        return reply("Could not clear download history"_string, {});
+    if (!data.get_bool("cache"sv).value())
+        return reply({}, "null"_string);
+
+    struct PendingClear : RefCounted<PendingClear> {
+        explicit PendingClear(ExtensionAPIReply reply)
+            : reply(move(reply))
+        {
+        }
+        ExtensionAPIReply reply;
+    };
+    auto pending = adopt_ref(*new PendingClear(move(reply)));
+    selected.websites_only = true;
+    auto promise = RequestServerManager::the().clear_cache(start_time, selected);
+    promise->when_resolved([pending](Empty) { pending->reply({}, "null"_string); })
+        .when_rejected([pending](Error const& error) {
+            warnln("Unable to clear the HTTP cache: {}", error);
+            pending->reply("Could not clear the HTTP cache"_string, {});
+        });
 }
 
 // The Hub validated the complete selection and its filters in web_extensions/browsing_data.rs.
@@ -134,26 +196,11 @@ void remove(Extension const& extension, StringView options_json, ExtensionAPIRep
                 return reply("Could not clear site data"_string, {});
             }
         }
-        if (data.get_bool("downloads"sv).value() && !Application::the().file_downloader().remove_inactive_downloads_created_since(start_time, selected))
-            return reply("Could not clear download history"_string, {});
-        if (!data.get_bool("cache"sv).value())
-            return reply({}, "null"_string);
-
-        struct PendingClear : RefCounted<PendingClear> {
-            explicit PendingClear(ExtensionAPIReply reply)
-                : reply(move(reply))
-            {
-            }
-            ExtensionAPIReply reply;
-        };
-        auto pending = adopt_ref(*new PendingClear(move(reply)));
-        selected.websites_only = true;
-        auto promise = RequestServerManager::the().clear_cache(start_time, selected);
-        promise->when_resolved([pending](Empty) { pending->reply({}, "null"_string); })
-            .when_rejected([pending](Error const& error) {
-                warnln("Unable to clear the HTTP cache: {}", error);
-                pending->reply("Could not clear the HTTP cache"_string, {});
-            });
+        clear_indexed_db(data, start_time, selected, [data = JsonObject { data }, start_time, selected, reply = move(reply)](bool success) mutable {
+            if (!success)
+                return reply("Could not clear site data"_string, {});
+            clear_downloads_and_cache(data, start_time, selected, move(reply));
+        });
     };
     if (history)
         ExtensionPlaces::clear_history(extension, move(reply), move(clear_data));

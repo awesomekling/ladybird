@@ -38,7 +38,6 @@ namespace WebWorker {
 
 class ConnectionFromClient final
     : public IPC::ConnectionFromClient<WebWorkerClientEndpoint, WebWorkerServerEndpoint>
-    , public Web::IndexedDB::IndexedDBClient
     , public Web::Compositor::CompositorConnectionClient {
     C_OBJECT(ConnectionFromClient);
 
@@ -92,12 +91,7 @@ private:
     virtual void set_user_agent(String user_agent) override;
     virtual void set_navigator_compatibility_mode(Web::NavigatorCompatibilityMode mode) override;
     virtual void set_preferred_languages(Vector<String> preferred_languages) override;
-    virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
 
-    virtual Optional<u64> connect_to_indexed_db(Web::PageId, Web::HTML::EnvironmentId const&) override;
-    virtual void indexed_db_request(u64 client_id, ReadonlyBytes request) override;
-    virtual void disconnect_from_indexed_db(u64 client_id) override;
-    virtual ByteBuffer inspect_indexed_db(u64, ReadonlyBytes) override { return {}; }
     virtual void start_worker(URL::URL url, Web::HTML::WorkerType type, Web::HTML::RequestCredentials credentials, String name, Web::HTML::TransferDataEncoder, Web::HTML::SerializedEnvironmentSettingsObject, Web::HTML::AgentType, URL::Origin origin, Web::HTML::EnvironmentId environment_id, bool has_process_to_itself, Web::HighResolutionTime::DOMHighResTimeStamp unsafe_worker_creation_time, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> active_service_worker, Optional<Web::HTML::WorkerScriptResponse> script_response) override;
     virtual void start_service_worker(Web::ServiceWorker::ServiceWorkerStartRequest, IPC::Reply<Web::ServiceWorker::RunServiceWorkerResult, Vector<String>>) override;
     virtual void connect_shared_worker(Web::HTML::TransferDataEncoder, Web::HTML::SerializedEnvironmentSettingsObject) override;

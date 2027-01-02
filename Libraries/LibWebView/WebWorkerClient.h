@@ -24,7 +24,6 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/Export.h>
-#include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/RequestServerSiteBindings.h>
 #include <LibWebView/WebLockRegistry.h>
 #include <WebContent/WebWorkerClientEndpoint.h>
@@ -40,7 +39,6 @@ namespace WebView {
 class WEBVIEW_API WebWorkerClient final
     : public IPC::ConnectionToServer<WebWorkerClientEndpoint, WebWorkerServerEndpoint>
     , public WebWorkerClientEndpoint
-    , public IndexedDBClientOwner
     , public WebLockClient {
     C_OBJECT_ABSTRACT(WebWorkerClient);
 
@@ -113,10 +111,7 @@ public:
     virtual void send_web_lock_notice(Web::WebLocks::LockNotice) override;
     virtual void register_dedicated_worker(Web::HTML::WorkerAgentStartRequest request, IPC::ChannelEnd<WebWorkerClientEndpoint> end) override;
     virtual void did_terminate_dedicated_worker(Web::HTML::WorkerAgentOwnerToken owner_token) override;
-    virtual Messages::WebWorkerClient::ConnectToIndexedDbResponse connect_to_indexed_db(Web::HTML::EnvironmentId environment_id) override;
-    virtual void indexed_db_request(u64 client_id, ByteBuffer request) override;
-    virtual void disconnect_from_indexed_db(u64 client_id) override;
-    virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
+    virtual void connect_to_site_storage(Web::HTML::EnvironmentId environment_id, IPC::ChannelEnd<StoreServerEndpoint> agent) override;
     virtual void did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest, IPC::Reply<Web::ServiceWorker::ServiceWorkerJobResult> reply) override;
     virtual void did_request_service_worker_registration(Web::HTML::EnvironmentId, URL::URL client_url, IPC::Reply<Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>> reply) override;
     virtual void did_request_service_worker_registrations(Web::HTML::EnvironmentId, IPC::Reply<Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>> reply) override;

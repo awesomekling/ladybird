@@ -42,6 +42,7 @@
 #include <RequestServer/SandboxPolicy.h>
 #include <ScreenCaptureServer/SandboxPolicy.h>
 #include <Services/RendererSandboxPolicy.h>
+#include <Store/SandboxPolicy.h>
 #include <VideoDecoderServer/SandboxPolicy.h>
 #include <WebRTCClient/SandboxPolicy.h>
 
@@ -520,6 +521,20 @@ ErrorOr<void> launch_webrtc_client_process(WebContentClient& client, IPC::Channe
         return process;
     }));
     return {};
+}
+
+ErrorOr<ChildIdentity> launch_store_process(StringView site, Optional<StringView> site_directory, IsPrivate is_private, IPC::TransportHandle const& helper_end)
+{
+    Vector<ByteString> arguments;
+    if (site_directory.has_value()) {
+        arguments.append("--site-directory"sv);
+        arguments.append(*site_directory);
+    }
+    return launch_helper_process("ladybird-store"sv, move(arguments), Store::sandbox_policy(site_directory), is_private, [&](Core::ProcessSpawnOptions const& options, bool capture_output) -> ErrorOr<WebView::Process> {
+        auto process = TRY(WebView::Process::spawn_with_startup_channel(ProcessType::Store, options, capture_output, helper_end));
+        process.set_site_url(URL::Parser::basic_parse(site));
+        return process;
+    });
 }
 
 ErrorOr<NonnullRefPtr<AudioServerControlClient>> launch_audio_server_process(u64 owner_child_id, IsPrivate is_private)

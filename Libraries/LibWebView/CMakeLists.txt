@@ -127,10 +127,9 @@ set(SOURCES
     SessionHistory.cpp
     SessionHistoryTraversalQueue.cpp
     Settings.cpp
+    SiteStorage.cpp
     SharedWorkerScriptFetch.cpp
     SiteCompatibility.cpp
-    IndexedDBRegistry.cpp
-    IndexedDBStore.cpp
     StorageAreaRegistry.cpp
     StorageJar.cpp
     SystemCertificates.cpp
@@ -274,6 +273,12 @@ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebview_rust FEATU
     ${_libwebview_rust_environment})
 # The crate calls OpenSSL through libcrypto_rust, which leaves linking it to its users.
 target_link_libraries(libwebview_rust INTERFACE OpenSSL::Crypto)
+# So it does with SQLite, through libdatabase_rust.
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 4.3.1)
+    target_link_libraries(libwebview_rust INTERFACE SQLite3::SQLite3)
+else()
+    target_link_libraries(libwebview_rust INTERFACE SQLite::SQLite3)
+endif()
 if (LINUX)
     target_link_libraries(libwebview_rust INTERFACE PkgConfig::DBUS)
 endif()
@@ -298,6 +303,7 @@ set_property(SOURCE Passkeys.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_ru
 set_property(SOURCE PermissionManager.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE ReportSubmission.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE Settings.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
+set_property(SOURCE SiteStorage.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE SystemDescription.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE TabProxy.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE TerminalWebView.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})

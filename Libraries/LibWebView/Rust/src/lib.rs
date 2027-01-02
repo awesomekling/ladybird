@@ -8,6 +8,11 @@
 #[cfg(test)]
 use ladybird_test_links as _;
 
+// LibWebView links the SQLite that the index of the sites' storage calls, but the unit tests link no such library.
+#[cfg(test)]
+#[link(name = "sqlite3")]
+unsafe extern "C" {}
+
 #[cfg(feature = "allocator")]
 extern crate ladybird_allocator;
 
@@ -42,6 +47,7 @@ pub mod qr_code;
 pub mod reports;
 pub mod security_key;
 pub mod settings;
+pub mod site_storage;
 pub mod ssh_askpass;
 pub mod ssh_tunnel;
 #[cfg(windows)]

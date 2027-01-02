@@ -58,14 +58,14 @@ impl StorageShelf {
     }
 
     /// https://storage.spec.whatwg.org/#storage-usage
-    pub(crate) fn storage_usage(&self) -> u64 {
+    pub(crate) fn storage_usage(&self, on_usage: impl FnOnce(u64) + 'static) {
         // The storage usage of a storage shelf is an implementation-defined rough estimate of the amount of bytes used
         // by it.
         // FIXME: This should be implemented in a way that works for Workers.
         window_from_global_object(self.environment.global_object())
             .expect("the global object of the environment is a Window")
             .page_client()
-            .page_did_request_storage_usage(&self.environment)
+            .request_storage_usage(&self.environment, on_usage);
     }
 
     /// https://storage.spec.whatwg.org/#storage-quota

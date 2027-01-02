@@ -53,6 +53,7 @@ fn plain_process_name(process: &str) -> &'static str {
         "ladybird-audio" | "AudioServer" => "Audio process",
         "ladybird-camera" => "Camera process",
         "ladybird-screen" => "Screen capture process",
+        "ladybird-store" => "Store process",
         "ladybird-video" | "VideoDecoderServer" => "Video decoder",
         "ladybird-webrtc" | "WebRTCClient" => "WebRTC process",
         _ => "Ladybird",

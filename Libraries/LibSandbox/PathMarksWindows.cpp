@@ -174,6 +174,7 @@ ErrorOr<void> mark_paths_for_helper(Policy const& policy, HelperTokens const& to
         TRY(set_integrity_level_of_token(token, final_integrity_level));
 
     auto policy_sid = Sid::of_policy_named(policy.name);
+    auto instance_sid = Sid::of_instance_of(policy);
     auto user_sid = TRY(Sid::of_this_user());
 
     auto try_to_mark = [&](StringView path, Access access) -> ErrorOr<void> {
@@ -200,7 +201,7 @@ ErrorOr<void> mark_paths_for_helper(Policy const& policy, HelperTokens const& to
         // user, and for little else that the user is: not for a group that the user may only be allowed through, as
         // on a drive for data, which is open to whoever is logged on.
         if (!TRY(token_is_allowed(token, wide_path.data(), rights_of(access)))) {
-            TRY(open_to(wide_path.data(), policy_sid, rights_of(access), is_directory));
+            TRY(open_to(wide_path.data(), access == Access::ReadWrite ? instance_sid : policy_sid, rights_of(access), is_directory));
             if (!TRY(token_is_allowed(token, wide_path.data(), rights_of(access))))
                 TRY(open_to(wide_path.data(), user_sid, rights_of(access), is_directory));
             if (!TRY(token_is_allowed(token, wide_path.data(), rights_of(access))))

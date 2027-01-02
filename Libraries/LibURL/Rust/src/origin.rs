@@ -222,6 +222,23 @@ impl Origin {
         }
     }
 
+    /// The site that what belongs to the origin is kept apart by, or none for an opaque origin. The same as
+    /// URL::Site::serialize_for_partitioning().
+    pub fn serialize_site_for_partitioning(&self) -> Option<String> {
+        match self {
+            Self::Opaque {
+                kind: OpaqueOriginKind::File,
+                ..
+            } => Some("file://".to_owned()),
+            Self::Opaque { .. } => None,
+            Self::Tuple { scheme, .. } if scheme == "file" => Some("file://".to_owned()),
+            Self::Tuple { .. } => match self.site() {
+                Site::Opaque(_) => None,
+                Site::SchemeAndHost(scheme, host) => Some(format!("{scheme}://{}", host.serialization)),
+            },
+        }
+    }
+
     // https://html.spec.whatwg.org/multipage/browsers.html#same-site
     pub fn is_same_site(&self, other: &Self) -> bool {
         // 1. Let siteA be the result of obtaining a site given A.

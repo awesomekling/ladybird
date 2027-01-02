@@ -222,6 +222,8 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/Attribute.rs"));
     include!(concat!(env!("OUT_DIR"), "/DictionaryLookup.rs"));
     include!(concat!(env!("OUT_DIR"), "/Geolocation.rs"));
+    include!(concat!(env!("OUT_DIR"), "/StoreClient.rs"));
+    include!(concat!(env!("OUT_DIR"), "/StoreServer.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentServer.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentTestClient.rs"));

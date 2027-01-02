@@ -15,6 +15,7 @@ use libgfx_rust::image_frame::ImageFrameHandle;
 use libgfx_rust::{IntRect, IntSize};
 use libhttp_rust::cookie::ParsedCookie;
 use libhttp_rust::ipc_types::HTTP_Cookie_Cookie;
+use libipc_rust::ChannelEnd;
 use libipc_rust::cpp_connection::{CppConnection, FfiConnection, RawAttachment, RawMessage};
 use libipc_rust::url::Url as WireUrl;
 use libipc_rust::wire::{AsyncMessage, Decode, EndpointMessage, SyncMessage};
@@ -48,7 +49,7 @@ use crate::html::window::UserActivationConsumption;
 use crate::internals::internals::SpellingMenuItem;
 use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::{
-    Web_NotificationsAPI_NotificationData as NotificationData, web_content_client, web_worker_client,
+    Web_NotificationsAPI_NotificationData as NotificationData, store_server, web_content_client, web_worker_client,
 };
 use crate::permissions::permissions::PermissionName;
 use crate::permissions_api::permission_status::PermissionState;
@@ -449,12 +450,41 @@ impl CppPageClient {
         }
     }
 
-    pub(crate) fn page_did_request_storage_usage(&self, environment: &CppEnvironmentSettingsObject) -> u64 {
+    /// Calls back with how much the storage key of the environment stores, which is 0 for a worker.
+    pub(crate) fn request_storage_usage(
+        &self,
+        environment: &CppEnvironmentSettingsObject,
+        on_reply: impl FnOnce(u64) + 'static,
+    ) {
+        // FIXME: Have the Browser answer workers as well.
+        if self.connection_to_browser().is_none() {
+            on_reply(0);
+            return;
+        }
         let request = DidRequestStorageUsage {
             page_id: self.id(),
             environment_id: environment.id().into(),
         };
-        self.ask_browser(request).map_or(0, |response| response.usage)
+        self.request_from_browser(request, |reply| on_reply(reply.map_or(0, |reply| reply.usage)));
+    }
+
+    /// Has the Browser connect the channel to what stores the data of the site of the environment. The channel closes
+    /// if the environment may not store any.
+    pub(crate) fn connect_to_site_storage(
+        &self,
+        environment: &CppEnvironmentSettingsObject,
+        agent: ChannelEnd<{ store_server::ENDPOINT_MAGIC }>,
+    ) {
+        let environment_id = environment.id().into();
+        if let Some(connection) = self.worker_connection_to_browser() {
+            connection.post(web_worker_client::messages::ConnectToSiteStorage { environment_id, agent });
+        } else {
+            self.post_to_browser(ConnectToSiteStorage {
+                page_id: self.id(),
+                environment_id,
+                agent,
+            });
+        }
     }
 
     pub(crate) fn page_did_update_session_history_entry_scroll_restoration_mode(

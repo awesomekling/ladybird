@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    // Losing the store process aborts what is under way, closes the connections, and leaves the databases usable.
+    const settled = (request, ...types) =>
+        new Promise(resolve => {
+            for (const type of types)
+                request.addEventListener(type, () => resolve(`${type} ${request.error?.name ?? ""}`.trim()));
+        });
+
+    asyncTest(async done => {
+        const name = `store-process-lost-${crypto.randomUUID()}`;
+        const open = (version, upgrade = () => {}) =>
+            new Promise((resolve, reject) => {
+                const request = indexedDB.open(name, version);
+                request.onupgradeneeded = () => upgrade(request);
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+        const database = await open(1, request => request.result.createObjectStore("store"));
+
+        const events = [];
+        database.onclose = () => events.push("close");
+        const transaction = database.transaction("store", "readwrite");
+        transaction.onabort = () => events.push(`abort ${transaction.error?.name}`);
+        const put = transaction.objectStore("store").put("value", "key");
+        put.onsuccess = () => events.push("put success");
+        put.onerror = () => events.push(`put error ${put.error.name}`);
+        const closed = settled(database, "close");
+        internals.disconnectStores();
+        await closed;
+        println(`Transaction: ${events.join(", ")}`);
+
+        const opening = indexedDB.open(name);
+        const openSettled = settled(opening, "success", "error");
+        internals.disconnectStores();
+        println(`Open: ${await openSettled}`);
+
+        const deletion = indexedDB.deleteDatabase(`${name}-missing`);
+        const deletionSettled = settled(deletion, "success", "error");
+        internals.disconnectStores();
+        println(`Delete: ${await deletionSettled}`);
+
+        const list = indexedDB.databases().then(() => "fulfilled", error => error.name);
+        internals.disconnectStores();
+        println(`List: ${await list}`);
+
+        const upgrade = indexedDB.open(name, 2);
+        const upgradeSettled = settled(upgrade, "success", "error");
+        upgrade.onupgradeneeded = () => {
+            upgrade.result.createObjectStore("other");
+            internals.disconnectStores();
+        };
+        println(`Upgrade: ${await upgradeSettled}`);
+
+        const again = await open();
+        println(`Reopened: version ${again.version}, stores ${[...again.objectStoreNames]}`);
+        again.close();
+        await settled(indexedDB.deleteDatabase(name), "success", "error");
+        done();
+    });
+</script>

@@ -7,6 +7,7 @@ set(ladybird_helper_processes
     MediaServer
     RequestServer
     ScreenCaptureServer
+    Store
     SystemProbe
     VideoDecoderServer
     WebContent

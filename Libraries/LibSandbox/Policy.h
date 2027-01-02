@@ -73,6 +73,10 @@ struct Policy {
     // Names the kind of helper, as in the name of its executable. A platform that has to mark what a helper may reach
     // marks it for this name, so it must stay the same from one run to the next.
     StringView name {};
+    // Tells apart the helpers of this name that may not reach what the others of them write, if there are such. Like the
+    // name, it stays the same from one run to the next. Without it, a platform that marks paths may let every helper of
+    // the name reach what it marked for one of them.
+    ByteString instance {};
     // Kept as they are given. A platform leaves out the ones that do not exist once it applies them.
     Vector<Path> paths {};
     NetworkAccess network_access { NetworkAccess::Denied };

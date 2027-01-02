@@ -73,7 +73,6 @@
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/ChildIdentity.h>
 #include <LibWebView/Forward.h>
-#include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/IsolationKey.h>
 #include <LibWebView/RequestServerSiteBindings.h>
 #include <LibWebView/StorageAreaRegistry.h>
@@ -87,6 +86,7 @@ class CameraServerEndpoint;
 class ImageDecoderServerEndpoint;
 class MediaServerEndpoint;
 class ScreenCaptureServerEndpoint;
+class StoreServerEndpoint;
 class WebRTCClientServerEndpoint;
 class WebWorkerClientEndpoint;
 class WebWorkerServerEndpoint;
@@ -98,8 +98,7 @@ class ViewImplementation;
 class WEBVIEW_API WebContentClient final
     : public IPC::ConnectionToServer<WebContentClientEndpoint, WebContentServerEndpoint, WebContentClientPageRoutingStub>
     , public WebContentClientEndpoint
-    , public StorageAreaListener
-    , public IndexedDBClientOwner {
+    , public StorageAreaListener {
     C_OBJECT_ABSTRACT(WebContentClient);
 
     friend class WebContentTestClient;
@@ -338,17 +337,13 @@ private:
     virtual void did_close_browsing_context(Web::PageId page_id) override;
     virtual Messages::WebContentClient::DidRequestCookieResponse did_request_cookie(Web::PageId, Web::HTML::EnvironmentId, URL::URL) override;
     virtual Messages::WebContentClient::DidRequestMediaDeviceSaltResponse did_request_media_device_salt(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
-    virtual Messages::WebContentClient::DidRequestStorageUsageResponse did_request_storage_usage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
+    virtual void did_request_storage_usage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, IPC::Reply<u64> reply) override;
     virtual Messages::WebContentClient::ConnectToStorageAreaResponse connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType, Web::HTML::EnvironmentId environment_id) override;
     virtual void disconnect_from_storage_area(Web::StorageAPI::StorageAreaId) override;
     virtual void set_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, Utf16String value, String url) override;
     virtual void remove_storage_item(Web::StorageAPI::StorageAreaId, Utf16String key, String url) override;
     virtual void clear_storage_area(Web::StorageAPI::StorageAreaId, String url) override;
-    virtual Messages::WebContentClient::ConnectToIndexedDbResponse connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id) override;
-    virtual void indexed_db_request(u64 client_id, ByteBuffer request) override;
-    virtual void disconnect_from_indexed_db(u64 client_id) override;
-    virtual Messages::WebContentClient::IndexedDbInspectResponse indexed_db_inspect(u64 client_id, ByteBuffer inspection) override;
-    virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
+    virtual void connect_to_site_storage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, IPC::ChannelEnd<StoreServerEndpoint> agent) override;
 
     // StorageAreaListener: what the registry tells this process about the areas it mirrors.
     virtual void storage_area_changed(Web::StorageAPI::StorageAreaId, Optional<Utf16String> const& key, Optional<Utf16String> const& old_value, Optional<Utf16String> const& new_value, String const& url) override;

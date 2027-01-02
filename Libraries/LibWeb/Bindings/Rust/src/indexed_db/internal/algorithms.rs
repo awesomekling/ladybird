@@ -432,8 +432,9 @@ pub(crate) fn upgrade_a_database(
                 on_complete,
             ),
             |vm, &(realm, request, connection, transaction, old_version, version, on_complete), ()| {
-                // AD-HOC: A document that left its navigable runs no upgradeneeded handler, but has yet to unload, which is
-                //         what aborts its transactions. Abort now rather than commit an empty upgrade before that.
+                // AD-HOC: A document that left its navigable runs no upgradeneeded handler, but has yet to unload,
+                //         which is what aborts its transactions. Abort now rather than commit an empty upgrade before
+                //         that.
                 let document_is_inactive = window_from_global_object(realm.global_object())
                     .is_some_and(|window| !window.associated_document().is_fully_active());
                 if document_is_inactive {

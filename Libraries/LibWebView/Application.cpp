@@ -88,8 +88,6 @@
 #include <LibWebView/HeadlessWebView.h>
 #include <LibWebView/HelperProcess.h>
 #include <LibWebView/ImageDecoderManager.h>
-#include <LibWebView/IndexedDBRegistry.h>
-#include <LibWebView/IndexedDBStore.h>
 #include <LibWebView/NoOpCaptureAuthorizer.h>
 #include <LibWebView/NoOpDefaultBrowser.h>
 #include <LibWebView/NoOpNotificationBackend.h>
@@ -105,6 +103,7 @@
 #include <LibWebView/ServiceWorkerRegistry.h>
 #include <LibWebView/ServiceWorkerStore.h>
 #include <LibWebView/SiteCompatibility.h>
+#include <LibWebView/SiteStorage.h>
 #include <LibWebView/SpellChecker.h>
 #include <LibWebView/StorageAreaRegistry.h>
 #include <LibWebView/SystemProbeClient.h>
@@ -308,6 +307,7 @@ Application::Application(Optional<ByteString> ladybird_binary_path)
         ProcessType::AudioServer,
         ProcessType::CameraServer,
         ProcessType::ScreenCaptureServer,
+        ProcessType::Store,
         ProcessType::VideoDecoderServer,
         ProcessType::WebRTCClient,
     };
@@ -1024,8 +1024,10 @@ void Application::initialize_extensions(ProfileOwnership ownership)
         storage_keys.extend(session.storage_jar->storage_keys_in_range(first, end));
         if (session.file_system_store)
             storage_keys.extend(session.file_system_store->storage_keys_in_range(first, end));
-        if (session.indexed_db_store)
-            storage_keys.extend(session.indexed_db_store->storage_keys_in_range(first, end));
+        for (auto& storage_key : session.site_storage->storage_keys()) {
+            if (storage_key >= first && storage_key < end)
+                storage_keys.append(move(storage_key));
+        }
         if (session.service_worker_store)
             storage_keys.extend(session.service_worker_store->storage_keys_in_range(first, end));
         m_extension_registry->find_orphaned_origins(storage_keys);
@@ -1725,7 +1727,7 @@ void Application::clear_site_data_of_forgotten_extensions()
             session.storage_jar->clear_storage_key(Web::StorageAPI::StorageEndpointType::LocalStorage, storage_key_string);
             if (auto& store = session.file_system_store)
                 store->clear_storage_key(storage_key_string);
-            IndexedDBRegistry::the().clear_site_data_of(session, storage_key_string);
+            session.site_storage->clear_indexed_db_written_since({ &storage_key_string, 1 }, UnixDateTime::earliest(), [](bool) { });
             session.service_worker_registry->clear_site_data_of(storage_key);
         };
         clear_session(*m_default_session);
@@ -3208,10 +3210,9 @@ ErrorOr<void> Application::launch_services()
         auto hsts_outcome = TRY(HSTSStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
         auto storage_outcome = TRY(StorageJar::migrate_schema(database, Database::MigrationMode::CheckOnly));
         auto downloads_outcome = TRY(DownloadStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
-        auto indexed_db_outcome = TRY(IndexedDBStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
         auto service_workers_outcome = TRY(ServiceWorkerStore::migrate_schema(database, Database::MigrationMode::CheckOnly));
 
-        if (cookies_outcome == Database::MigrationOutcome::Success && hsts_outcome == Database::MigrationOutcome::Success && storage_outcome == Database::MigrationOutcome::Success && downloads_outcome == Database::MigrationOutcome::Success && indexed_db_outcome == Database::MigrationOutcome::Success && service_workers_outcome == Database::MigrationOutcome::Success) {
+        if (cookies_outcome == Database::MigrationOutcome::Success && hsts_outcome == Database::MigrationOutcome::Success && storage_outcome == Database::MigrationOutcome::Success && downloads_outcome == Database::MigrationOutcome::Success && service_workers_outcome == Database::MigrationOutcome::Success) {
             // Apply in order, stopping at the first store that finds the database too new
             // (a concurrent process may have migrated it since the preflight).
             cookies_outcome = TRY(CookieJar::migrate_schema(database));
@@ -3224,10 +3225,7 @@ ErrorOr<void> Application::launch_services()
             downloads_outcome = storage_outcome == Database::MigrationOutcome::Success
                 ? TRY(DownloadStore::migrate_schema(database))
                 : Database::MigrationOutcome::DatabaseTooNew;
-            indexed_db_outcome = downloads_outcome == Database::MigrationOutcome::Success
-                ? TRY(IndexedDBStore::migrate_schema(database))
-                : Database::MigrationOutcome::DatabaseTooNew;
-            service_workers_outcome = indexed_db_outcome == Database::MigrationOutcome::Success
+            service_workers_outcome = downloads_outcome == Database::MigrationOutcome::Success
                 ? TRY(ServiceWorkerStore::migrate_schema(database))
                 : Database::MigrationOutcome::DatabaseTooNew;
         }
@@ -3235,13 +3233,12 @@ ErrorOr<void> Application::launch_services()
         // If any store finds the shared file too new, including a concurrent process migrating it
         // between the preflight and an apply above, none of them may persist this session, even if
         // an earlier store already migrated. Otherwise, we would keep writing to a vetoed database.
-        if (cookies_outcome != Database::MigrationOutcome::Success || hsts_outcome != Database::MigrationOutcome::Success || storage_outcome != Database::MigrationOutcome::Success || downloads_outcome != Database::MigrationOutcome::Success || indexed_db_outcome != Database::MigrationOutcome::Success || service_workers_outcome != Database::MigrationOutcome::Success) {
-            warnln("Browsing database was created by a newer Ladybird version; cookies, web storage, IndexedDB databases, service worker registrations, caches of the Cache API, HSTS policies and unfinished downloads will not be persisted this session");
+        if (cookies_outcome != Database::MigrationOutcome::Success || hsts_outcome != Database::MigrationOutcome::Success || storage_outcome != Database::MigrationOutcome::Success || downloads_outcome != Database::MigrationOutcome::Success || service_workers_outcome != Database::MigrationOutcome::Success) {
+            warnln("Browsing database was created by a newer Ladybird version; cookies, web storage, service worker registrations, caches of the Cache API, HSTS policies and unfinished downloads will not be persisted this session");
             cookies_outcome = Database::MigrationOutcome::DatabaseTooNew;
             hsts_outcome = Database::MigrationOutcome::DatabaseTooNew;
             storage_outcome = Database::MigrationOutcome::DatabaseTooNew;
             downloads_outcome = Database::MigrationOutcome::DatabaseTooNew;
-            indexed_db_outcome = Database::MigrationOutcome::DatabaseTooNew;
             service_workers_outcome = Database::MigrationOutcome::DatabaseTooNew;
         }
 
@@ -3272,9 +3269,10 @@ ErrorOr<void> Application::launch_services()
         else
             m_default_session->storage_jar = StorageJar::create();
 
-        // Backends sharing a profile would overwrite each other's records; potentially shared profiles use memory only.
-        if (indexed_db_outcome == Database::MigrationOutcome::Success && !might_share_profile)
-            m_default_session->indexed_db_store = TRY(IndexedDBStore::create(database));
+        // Store processes of two browsers would overwrite each other's records, so potentially shared profiles use
+        // memory only.
+        if (!might_share_profile)
+            m_default_session->site_storage = SiteStorage::create(IsPrivate::No, database_path, cookies_outcome == Database::MigrationOutcome::Success ? SiteStorage::ProfileIsNewer::No : SiteStorage::ProfileIsNewer::Yes);
 
         if (service_workers_outcome == Database::MigrationOutcome::Success && !might_share_profile) {
             auto service_worker_directory = LexicalPath::join(profile().paths().data, "ServiceWorkers"sv).string();
@@ -4514,6 +4512,10 @@ void Application::process_did_exit(Process&& process, Optional<int> exit_status)
     case ProcessType::ScreenCaptureServer:
         // The screen capture sessions of its renderer end with it.
         break;
+    case ProcessType::Store:
+        // The connection that its site has to it ends with it, and the next page that stores something launches
+        // another.
+        break;
     case ProcessType::VideoDecoderServer:
         // The MediaServer it served asks for a new one once its decoders notice the loss.
         video_decoder_server_exited(process.child_id(), exit_status.has_value() && !exited_on_its_own_without_error(*exit_status));
@@ -4661,9 +4663,7 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
                 storage_sizes.since_requested_time += file_system_sizes.since_requested_time;
                 storage_sizes.total += file_system_sizes.total;
             }
-            auto indexed_db_sizes = m_default_session->indexed_db_store
-                ? m_default_session->indexed_db_store->estimate_size_written_since(since)
-                : Requests::CacheSizes {};
+            auto indexed_db_sizes = m_default_session->site_storage->sizes_written_since(since);
             auto service_worker_sizes = m_default_session->service_worker_store
                 ? m_default_session->service_worker_store->estimate_size_written_since(since)
                 : Requests::CacheSizes {};
@@ -4698,10 +4698,29 @@ static void clear_http_memory_caches()
     });
 }
 
+// What is left of clearing browsing data. It starts out with one part, for what clears the data itself.
+struct PendingBrowsingDataClear : public RefCounted<PendingBrowsingDataClear> {
+    void part_is_done(bool success)
+    {
+        failed |= !success;
+        if (--count > 0)
+            return;
+        if (failed)
+            promise->reject(Error::from_string_literal("Could not clear browsing data"));
+        else
+            promise->resolve({});
+    }
+
+    NonnullRefPtr<Core::Promise<Empty>> promise { Core::Promise<Empty>::construct() };
+    size_t count { 1 };
+    bool failed { false };
+};
+
 NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsingDataOptions const& options)
 {
     RefPtr<Core::Promise<Empty>> cache_clear;
     bool failed = false;
+    auto pending = make_ref_counted<PendingBrowsingDataClear>();
 
     if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes)
         cache_clear = m_request_server_manager->clear_cache(options.since, { .all_private_sessions = true });
@@ -4749,26 +4768,25 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
             session.authentication_store.remove_entries_created_since(options.since);
             if (auto& store = session.file_system_store; store && !store->remove_storage_keys_modified_since(options.since))
                 failed = true;
-            if (!IndexedDBRegistry::the().clear_site_data_since(session, options.since))
-                failed = true;
+            ++pending->count;
+            session.site_storage->clear_indexed_db_written_since(session.site_storage->storage_keys(), options.since, [pending](bool success) {
+                pending->part_is_done(success);
+            });
             if (!session.service_worker_registry->clear_site_data_since(options.since))
                 failed = true;
         });
     }
 
-    // The UI owns history and closed sessions. Wait for it and any pending cache clear
+    // The UI owns history and closed sessions. Wait for it, for the store processes and for any pending cache clear
     // before inviting the user to retry, even if a different store has already failed.
-    auto promise = Core::Promise<Empty>::construct();
-    auto history_done = [promise, cache_clear, failed](bool history_cleared) {
-        auto finish = [promise, failed = failed || !history_cleared] {
-            if (failed)
-                promise->reject(Error::from_string_literal("Could not clear browsing data"));
-            else
-                promise->resolve({});
-        };
+    auto history_done = [pending, cache_clear, failed](bool history_cleared) {
+        auto finish = [pending, success = !failed && history_cleared] { pending->part_is_done(success); };
         if (cache_clear) {
             cache_clear->when_resolved([finish](Empty) { finish(); })
-                .when_rejected([promise](Error& error) { promise->reject(move(error)); });
+                .when_rejected([pending](Error& error) {
+                    dbgln("Unable to clear the HTTP cache: {}", error);
+                    pending->part_is_done(false);
+                });
         } else {
             Core::deferred_invoke(move(finish));
         }
@@ -4778,7 +4796,7 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
     else
         history_done(true);
 
-    return promise;
+    return pending->promise;
 }
 
 void Application::initialize_page_options()

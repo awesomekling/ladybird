@@ -6,14 +6,17 @@ target_sources(TestLibSandbox PRIVATE TestHelperPolicies.cpp)
 target_include_directories(TestLibSandbox PRIVATE ${LADYBIRD_SOURCE_DIR}/Services)
 
 if (LINUX)
-    # Applies the real sandbox of the image decoder, so it builds its sandbox source.
+    # Applies the real sandboxes of the image decoder and the store process, so it builds their sandbox sources.
     target_sources(TestLibSandbox PRIVATE
         TestFileBroker.cpp
         TestImageDecoderSandbox.cpp
         TestLandlock.cpp
         TestSeccomp.cpp
+        TestStoreSandbox.cpp
         ${LADYBIRD_SOURCE_DIR}/Services/ImageDecoder/SandboxLinux.cpp
+        ${LADYBIRD_SOURCE_DIR}/Services/Store/SandboxLinux.cpp
     )
+    target_link_libraries(TestLibSandbox PRIVATE LibFileSystem)
 endif()
 
 if (APPLE)

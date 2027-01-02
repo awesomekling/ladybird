@@ -9,10 +9,10 @@ Ladybird uses a multi-process architecture to improve stability and security in 
                               |
                              Hub
                               |
-     +----------+-------------+-------+----------------+
-     |          |                     |                |
- Compositor  WebContent         RequestServer    ImageDecoder
-             (renderer)         (per site)       (per site)
+     +----------+-------------+-------+----------------+----------------+
+     |          |                     |                |                |
+ Compositor  WebContent         RequestServer    ImageDecoder       Store
+             (renderer)         (per site)       (per site)       (per site)
                  |
      +-----------+-----------+------------+--------------+
      |           |           |            |              |
@@ -21,7 +21,7 @@ Ladybird uses a multi-process architecture to improve stability and security in 
          VideoDecoderServer
 ```
 
-**RequestServer** and **ImageDecoder** are shared by the renderers of a site, while the processes below the renderers each work for a single renderer. **Hub** launches all of them, because the sandboxes keep the others from spawning anything. It then connects them directly to each other, so that a renderer talks to its **RequestServer** or **ImageDecoder** without going through **Hub**.
+**RequestServer**, **ImageDecoder** and **Store** are shared by the renderers of a site, while the processes below the renderers each work for a single renderer. **Hub** launches all of them, because the sandboxes keep the others from spawning anything. It then connects them directly to each other, so that a renderer talks to its **RequestServer**, **ImageDecoder** or **Store** without going through **Hub**.
 
 | Process | Executable | How many | Launched |
 | --- | --- | --- | --- |
@@ -31,6 +31,7 @@ Ladybird uses a multi-process architecture to improve stability and security in 
 | **WebContent** | `ladybird-render` | One per set of documents that must share a process, see [site isolation](#site-isolation) | When a document needs one, with a spare kept ready for the next tab |
 | **RequestServer** | `ladybird-net` | One per browsing session and top-level site, plus one per session with no site | The default session's one with no site at startup, the others on first use |
 | **ImageDecoder** | `ladybird-image` | One per browsing session and site, or one for a single process | When a renderer first has an image to decode |
+| **Store** | `ladybird-store` | One per browsing session and site | When a page of the site first uses IndexedDB |
 | **MediaServer** | `ladybird-media` | One per renderer | When the renderer first needs one |
 | **AudioServer** | `ladybird-audio` | One per renderer | When the renderer first needs one |
 | **CameraServer** | `ladybird-camera` | One per renderer | When a page of the renderer first looks for a camera |
@@ -52,7 +53,7 @@ With `--headless`, **UI** has nothing to do, and **Hub** takes over its process.
 
 ### Process: Hub
 
-This process launches and connects all the others, and it is not sandboxed yet. It owns the state that must outlive or be shared between renderers: cookies, web storage, IndexedDB databases, blob URLs, permissions and the fonts of the system. Other processes ask **Hub** for these over IPC. Browsing history, bookmarks and favicons belong to **UI**.
+This process launches and connects all the others, and it is not sandboxed yet. It owns the state that must outlive or be shared between renderers: cookies, web storage, blob URLs, permissions and the fonts of the system. Other processes ask **Hub** for these over IPC. Browsing history, bookmarks and favicons belong to **UI**.
 
 **Hub** also keeps its own record of every tab's navigables and documents, and decides which process hosts each document.
 
@@ -87,6 +88,16 @@ A malicious image that takes over a decoder gains access to every image its clie
 **Hub** derives the site from the renderer's isolation key, so a renderer holding only a site's `data:` page or PDF viewer can share that site's decoder. Origin-keyed pages and workers share by site too. Local files share a decoder of their own. Sandboxed, opaque-origin, extension and WebUI keys each leave the renderer with a private decoder. A renderer without a key also gets its own decoder.
 
 **Hub** launches a decoder when a process first has an image to decode, and ends it once each process it serves is gone or has let go of it. A process lets go of its decoder once it has gone 30 seconds with nothing to decode and no animation playing. Like a process that loses its decoder to a crash, it asks for a new one when it next has an image to decode.
+
+### Process: Store
+
+This process has the IndexedDB databases of a site, which it runs the transactions on and keeps on the disk. In a private session, it keeps them in memory. Its sandbox lets it reach the directory of its site and nothing else, so a page that takes over its **Store** gets no data of another site.
+
+**Hub** decides which storage key a renderer may use, connects the renderer to the right process, and never reads the data itself. Each origin of a site has a directory within that of the site. The directories have random names, and only **Hub** can read the index that says whose they are. **Hub** has the process clear data, and looks only at the size of the files and when they changed.
+
+A **Store** process ends once it has been idle for a while. If it crashes, the transactions under way abort, pages get a `close` event on their database connections, and the next use launches another one.
+
+The other kinds of storage, such as cookies and `localStorage`, are still kept by **Hub**.
 
 ### Processes: MediaServer, AudioServer and VideoDecoderServer
 

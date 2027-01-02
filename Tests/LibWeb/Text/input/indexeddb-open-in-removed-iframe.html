@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<script src="include.js"></script>
+<script>
+    // A document that is gone gets no connection, which nothing would close, so it blocks no upgrade.
+    asyncTest(async done => {
+        const name = `removed-iframe-${crypto.randomUUID()}`;
+        const settled = request =>
+            new Promise(resolve => {
+                request.onblocked = () => println("blocked");
+                request.onsuccess = () => resolve("success");
+                request.onerror = () => resolve(request.error.name);
+            });
+        // Another connection is open, so there is a channel to the store process that the iframe could use.
+        const opening = indexedDB.open(name);
+        await settled(opening);
+
+        const iframe = document.createElement("iframe");
+        document.body.appendChild(iframe);
+        const factory = iframe.contentWindow.indexedDB;
+        iframe.remove();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        try {
+            factory.open(name);
+        } catch (error) {
+            println(`open threw ${error.name}`);
+        }
+
+        opening.result.close();
+        println(`Delete: ${await settled(indexedDB.deleteDatabase(name))}`);
+        done();
+    });
+</script>

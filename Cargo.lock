@@ -2671,8 +2671,11 @@ dependencies = [
  "ladybird_build_support",
  "ladybird_test_links",
  "libcompress_rust",
+ "libcore_rust",
  "libcrypto_rust",
+ "libdatabase_rust",
  "libhttp_rust",
+ "libipc_rust",
  "libunicode_rust",
  "liburl_rust",
  "libwebcommon_rust",
@@ -3985,6 +3988,21 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "store_service"
+version = "0.1.0"
+dependencies = [
+ "ak",
+ "ladybird_allocator",
+ "ladybird_build_support",
+ "ladybird_test_links",
+ "libcore_rust",
+ "libdatabase_rust",
+ "libipc_rust",
+ "libwebcommon_rust",
+ "rustc-demangle",
+]
 
 [[package]]
 name = "stun"

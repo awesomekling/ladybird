@@ -5,7 +5,7 @@
  */
 
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Bytes of the other side of the C ABI, which live for as long as that side says.
 #[repr(C)]
@@ -46,6 +46,14 @@ impl FfiBytes {
         // SAFETY: The caller says so.
         path_from_bytes(unsafe { self.as_slice() })
     }
+}
+
+/// The bytes that the platform encodes the path as, which `path_from_bytes()` takes back.
+pub(crate) fn path_bytes(path: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    return std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
+    #[cfg(not(unix))]
+    return path.to_string_lossy().into_owned().into_bytes();
 }
 
 /// The path that the platform encodes as the bytes. It need not be UTF-8, as on Linux, where any bytes but NUL may name

@@ -4,133 +4,181 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! Each environment connects through its thread's client link; Hub binds the client to the environment's storage key.
+//! The connections of an agent to the store processes that have the databases of its environments. The environments
+//! with the same storage key share one, so that what one of them asks for after another gets there in that order.
 
-use core::cell::Cell;
-use core::ffi::c_void;
+use core::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
-use libipc_rust::wire::{Decoder, Encoder};
+use libcore_rust::core_event_loop::CoreEventLoop;
+use libipc_rust::ChannelEnd;
+use libipc_rust::hosted_connection::HostedConnection;
+use libipc_rust::wire::{Decoder, Encoder, EndpointMessage, Misbehavior};
 use libjs_rust::api::Vm;
 use libwebcommon_rust::indexed_db::backend::inspection::{Inspection, InspectionResult};
 use libwebcommon_rust::indexed_db::backend::{Event, Request};
 
-use crate::indexed_db::remote::{forget_idle_realms, handle_event};
+use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
+use crate::indexed_db::remote::{forget_idle_realms, handle_event, lose_client};
+use crate::ipc_types::store_client::{self, messages::IndexedDbEvents};
+use crate::ipc_types::store_server::{self, messages as requests};
+use crate::storage_api::storage_key::{StorageKey, obtain_a_storage_key};
 
-unsafe extern "C" {
-    fn web_indexed_db_client_connect(
-        client: *mut c_void,
-        page_id: u64,
-        environment: *mut c_void,
-        client_id: *mut u64,
-    ) -> bool;
-    fn web_indexed_db_client_request(client: *mut c_void, client_id: u64, bytes: *const u8, length: usize);
-    fn web_indexed_db_client_disconnect(client: *mut c_void, client_id: u64);
-    fn web_indexed_db_client_inspect(
-        client: *mut c_void,
-        client_id: u64,
-        bytes: *const u8,
-        length: usize,
-        context: *mut c_void,
-        on_result: unsafe extern "C" fn(*mut c_void, *const u8, usize),
-    );
+struct StorageConnection {
+    storage_key: StorageKey,
+    connection: Rc<HostedConnection<store_client::Endpoint, store_server::Endpoint>>,
+    /// The clients of IndexedDB that use the connection.
+    clients: RefCell<Vec<u64>>,
 }
 
 thread_local! {
-    static CLIENT: Cell<*mut c_void> = const { Cell::new(core::ptr::null_mut()) };
+    static CONNECTIONS: RefCell<Vec<Rc<StorageConnection>>> = const { RefCell::new(Vec::new()) };
+    static LAST_CLIENT_ID: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Called as the thread is about to let go of its agent.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_rust_indexed_db_set_client(client: *mut c_void) {
-    CLIENT.set(client);
+pub extern "C" fn web_rust_indexed_db_close_connections() {
+    drop(CONNECTIONS.take());
 }
 
-/// # Safety
-///
-/// `bytes` must lend `length` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_indexed_db_did_receive_events(client_id: u64, bytes: *const u8, length: usize) {
+struct MessagesFromStoreProcess(Rc<StorageConnection>);
+
+impl store_client::Handler for MessagesFromStoreProcess {
+    fn indexed_db_events(&mut self, message: IndexedDbEvents) -> Result<(), Misbehavior> {
+        let Ok(events) = Decoder::new(&message.events, Vec::new()).decode::<Vec<Event>>() else {
+            return Err(Misbehavior("malformed IndexedDB events"));
+        };
+        // NB: Another store process may have the client, and this one has no say in that.
+        if !self.0.clients.borrow().contains(&message.client_id) {
+            return Ok(());
+        }
+        let vm = Vm::of_this_thread();
+        for event in events {
+            handle_event(vm, message.client_id, event);
+        }
+        forget_idle_realms(vm);
+        Ok(())
+    }
+
+    fn peer_disconnected(&mut self) {
+        lose_connection(&self.0);
+    }
+}
+
+fn lose_connection(connection: &Rc<StorageConnection>) {
+    CONNECTIONS.with_borrow_mut(|connections| connections.retain(|other| !Rc::ptr_eq(other, connection)));
     let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends `length` bytes.
-    let bytes = unsafe { ak::slice_from_raw_parts(bytes, length) };
-    let Ok(events) = Decoder::new(bytes, Vec::new()).decode::<Vec<Event>>() else {
-        return;
-    };
-    for event in events {
-        handle_event(vm, client_id, event);
+    for client_id in connection.clients.take() {
+        lose_client(vm, client_id);
     }
-    forget_idle_realms(vm);
 }
 
-/// Connects a client for an environment, or returns none when the thread has no link or Hub found no storage key.
-pub(crate) fn connect(page_id: u64, environment: *mut c_void) -> Option<u64> {
-    let client = CLIENT.get();
-    if client.is_null() {
-        return None;
+/// Closes the connections of this agent, which is what the end of the store processes looks like from here.
+pub(crate) fn lose_connections_for_testing() {
+    for connection in CONNECTIONS.with_borrow(Vec::clone) {
+        connection.connection.close();
+        lose_connection(&connection);
     }
-    let mut client_id = 0;
-    // SAFETY: The link outlives the thread's agent, and the environment is live for the call.
-    if !unsafe { web_indexed_db_client_connect(client, page_id, environment, &raw mut client_id) } {
-        return None;
-    }
+}
+
+/// A connection for the storage key of the environment. Hub finds out the storage key on its own, and connects the
+/// other end to the store process of the site, so what is sent until then waits.
+fn open_connection(
+    environment: &CppEnvironmentSettingsObject,
+    storage_key: StorageKey,
+) -> Option<Rc<StorageConnection>> {
+    let (transport, agent_end) = ChannelEnd::with_transport_of_peer().ok()?;
+    environment
+        .page_client()
+        .connect_to_site_storage(environment, agent_end);
+    let connection = Rc::new_cyclic(|this: &Weak<StorageConnection>| {
+        let this = this.clone();
+        StorageConnection {
+            storage_key,
+            connection: HostedConnection::new(transport, move |mut messages| {
+                if let Some(this) = this.upgrade() {
+                    let handler: &mut dyn store_client::Handler = &mut MessagesFromStoreProcess(this);
+                    while messages.dispatch_next(handler) {}
+                }
+            }),
+            clients: RefCell::default(),
+        }
+    });
+    CONNECTIONS.with_borrow_mut(|connections| connections.push(Rc::clone(&connection)));
+    Some(connection)
+}
+
+/// Connects a client for an environment, or returns none when the environment has no storage.
+pub(crate) fn connect(environment: &CppEnvironmentSettingsObject) -> Option<u64> {
+    let storage_key = obtain_a_storage_key(environment)?;
+    let connection = CONNECTIONS
+        .with_borrow(|connections| {
+            connections
+                .iter()
+                .find(|connection| {
+                    connection.storage_key == storage_key && connection.connection.connection().is_open()
+                })
+                .cloned()
+        })
+        .or_else(|| open_connection(environment, storage_key))?;
+
+    let client_id = LAST_CLIENT_ID.get() + 1;
+    LAST_CLIENT_ID.set(client_id);
+    connection.clients.borrow_mut().push(client_id);
+    connection.connection.post(requests::IndexedDbConnect { client_id });
     Some(client_id)
 }
 
-pub(crate) fn send(client_id: u64, request: &Request) {
-    let client = CLIENT.get();
-    if client.is_null() {
-        return;
+fn connection_of(client_id: u64) -> Option<Rc<StorageConnection>> {
+    CONNECTIONS.with_borrow(|connections| {
+        connections
+            .iter()
+            .find(|connection| connection.clients.borrow().contains(&client_id))
+            .cloned()
+    })
+}
+
+fn post(client_id: u64, message: impl EndpointMessage<Endpoint = store_server::Endpoint>) {
+    match connection_of(client_id) {
+        Some(connection) => connection.connection.post(message),
+        // NB: The client was lost, and something used it once more before the script heard of that. Nothing answers
+        //     what it waits for now, so that is lost as well.
+        None => CoreEventLoop::current().deferred_invoke_local(move || lose_client(Vm::of_this_thread(), client_id)),
     }
+}
+
+pub(crate) fn send(client_id: u64, request: &Request) {
     let mut encoder = Encoder::new();
     if encoder.encode(request).is_err() {
         return;
     }
-    let (bytes, _) = encoder.finish();
-    // SAFETY: The link outlives the thread's agent, and the bytes are live for the call.
-    unsafe { web_indexed_db_client_request(client, client_id, bytes.as_ptr(), bytes.len()) };
+    let (request, _) = encoder.finish();
+    post(client_id, requests::IndexedDbRequest { client_id, request });
 }
 
 pub(crate) fn disconnect(client_id: u64) {
-    // NB: A client that goes as its thread exits finds no link to disconnect through.
-    let Ok(client) = CLIENT.try_with(Cell::get) else {
+    let Some(connection) = connection_of(client_id) else {
         return;
     };
-    if client.is_null() {
-        return;
+    connection.connection.post(requests::IndexedDbDisconnect { client_id });
+    connection.clients.borrow_mut().retain(|other| *other != client_id);
+    // NB: The store process ends once nothing is connected to it, so a connection that is not used does not stay
+    // open.
+    if connection.clients.borrow().is_empty() {
+        CONNECTIONS.with_borrow_mut(|connections| connections.retain(|other| !Rc::ptr_eq(other, &connection)));
     }
-    // SAFETY: The link outlives the thread's agent.
-    unsafe { web_indexed_db_client_disconnect(client, client_id) };
 }
 
 pub(crate) fn inspect(client_id: u64, inspection: &Inspection) -> Option<InspectionResult> {
-    unsafe extern "C" fn on_result(context: *mut c_void, bytes: *const u8, length: usize) {
-        // SAFETY: The context is the result below, and the bytes are lent for the call.
-        let (result, bytes) = unsafe {
-            (
-                &mut *context.cast::<Option<InspectionResult>>(),
-                ak::slice_from_raw_parts(bytes, length),
-            )
-        };
-        *result = Decoder::new(bytes, Vec::new()).decode::<InspectionResult>().ok();
-    }
-
-    let client = CLIENT.get();
-    if client.is_null() {
-        return None;
-    }
+    let connection = connection_of(client_id)?;
     let mut encoder = Encoder::new();
     encoder.encode(inspection).ok()?;
-    let (bytes, _) = encoder.finish();
-    let mut result: Option<InspectionResult> = None;
-    // SAFETY: The link outlives the thread's agent, and the bytes and the result are live for the call.
-    unsafe {
-        web_indexed_db_client_inspect(
-            client,
-            client_id,
-            bytes.as_ptr(),
-            bytes.len(),
-            (&raw mut result).cast(),
-            on_result,
-        );
-    }
-    result
+    let (inspection, _) = encoder.finish();
+    let response = connection
+        .connection
+        .connection()
+        .request(requests::IndexedDbInspect { client_id, inspection })
+        .ok()?;
+    Decoder::new(&response.result, Vec::new()).decode().ok()
 }

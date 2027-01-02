@@ -1,0 +1,5 @@
+endpoint StoreClient
+{
+    // events: a list of Events of the IndexedDB backend, as LibWebCommon encodes it.
+    indexed_db_events(u64 client_id, ByteBuffer events) =|
+}

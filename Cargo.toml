@@ -75,6 +75,7 @@ members = [
     "Services/MediaServer/Rust",
     "Services/RequestServer/Rust",
     "Services/ScreenCaptureServer/Rust",
+    "Services/Store/Rust",
     "Services/VideoDecoderServer/Rust",
     "Services/WebRTCClient",
     "Tests/LibGC/RustAPI",

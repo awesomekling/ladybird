@@ -13,13 +13,12 @@
 #include <LibWebView/DevToolsSiteStore.h>
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/HSTSStore.h>
-#include <LibWebView/IndexedDBRegistry.h>
-#include <LibWebView/IndexedDBStore.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/ServiceWorkerCacheStore.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
 #include <LibWebView/ServiceWorkerStore.h>
+#include <LibWebView/SiteStorage.h>
 #include <LibWebView/StorageJar.h>
 
 namespace WebView {
@@ -65,12 +64,12 @@ BrowsingSession::~BrowsingSession()
     }
     if (fetch_executor)
         fetch_executor->shutdown();
-    IndexedDBRegistry::the().remove_session(m_id);
 }
 
 NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
 {
     auto session = adopt_ref(*new BrowsingSession(is_private));
+    session->site_storage = SiteStorage::create(is_private);
 
     if (is_private == IsPrivate::Yes) {
         session->cookie_jar = CookieJar::create();

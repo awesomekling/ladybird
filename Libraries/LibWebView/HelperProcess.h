@@ -111,6 +111,10 @@ void terminate_webrtc_client_processes();
 // ends any helper the renderer had before. The helper exits once the renderer's end is gone.
 WEBVIEW_API ErrorOr<void> launch_webrtc_client_process(WebContentClient&, IPC::ChannelEnd<WebRTCClientServerEndpoint> const&);
 
+// Launches a store process for a site, over the channel whose other end the storage of the session has. It can reach
+// the directory, and keeps everything in memory without one. It exits once the other end is gone.
+ErrorOr<ChildIdentity> launch_store_process(StringView site, Optional<StringView> site_directory, IsPrivate, IPC::TransportHandle const& helper_end);
+
 struct RequestServerClientConnection {
     IPC::ChannelEnd<RequestClientEndpoint> end;
     int client_id { -1 };

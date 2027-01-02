@@ -8,7 +8,9 @@
 
 //! StorageManager, https://storage.spec.whatwg.org/#storagemanager
 
-use libjs_rust::api::{Gc, Object, PropertyKey, Realm, Trace, Value, Vm};
+use libjs_rust::api::{
+    CellRoot, EmbedderCell, EmbedderClass, EmbedderValue, Gc, Object, PropertyKey, Realm, Trace, Value, Vm,
+};
 
 use crate::bindings::conversions::ToJs;
 use crate::bindings::environment_settings_object::{current_settings_object, relevant_settings_object};
@@ -25,7 +27,7 @@ use crate::file_system::entry::{FileSystemHandleKind, FileSystemLocator};
 use crate::file_system::file_system_directory_handle::FileSystemDirectoryHandle;
 use crate::storage_api::storage_bottle::StorageBucketMode;
 use crate::storage_api::storage_key::obtain_a_storage_key;
-use crate::storage_api::storage_shelf::obtain_a_local_storage_shelf;
+use crate::storage_api::storage_shelf::{StorageShelf, obtain_a_local_storage_shelf};
 
 /// The dictionary StorageEstimate of StorageAPI/StorageManager.idl.
 pub(crate) struct StorageEstimate {
@@ -43,6 +45,49 @@ impl Wrappable for StorageManager {
     fn relevant_realm(&self) -> Option<Gc<Realm>> {
         Some(self.realm)
     }
+}
+
+/// A promise of an estimate that waits for the Browser to say how much storage is used.
+#[derive(Trace)]
+struct PendingEstimate {
+    promise: StoredPromise,
+    realm: Gc<Realm>,
+    shelf: Gc<EmbedderCell<StorageShelf>>,
+}
+
+static PENDING_ESTIMATE_CLASS: EmbedderClass<PendingEstimate> = EmbedderClass::new("PendingStorageEstimate");
+
+impl EmbedderValue for PendingEstimate {
+    const CLASS: &'static EmbedderClass<Self> = &PENDING_ESTIMATE_CLASS;
+}
+
+/// The steps of https://storage.spec.whatwg.org/#dom-storagemanager-estimate that run in parallel, from step 2.
+fn did_determine_storage_usage(vm: &Vm, pending: &PendingEstimate, usage: u64) {
+    // 2. Let quota be storage quota for shelf.
+    let quota = pending.shelf.storage_quota();
+
+    // 3. Let dictionary be a new StorageEstimate dictionary whose usage member is usage and quota member is quota.
+    // 4. If there was an internal error while obtaining usage and quota, then queue a storage task with global to
+    //    reject promise with a TypeError.
+    // 5. Otherwise, queue a storage task with global to resolve promise with dictionary.
+    queue_a_storage_task(
+        vm,
+        pending.realm.global_object(),
+        (pending.promise, usage, quota),
+        |vm, (promise, usage, quota)| {
+            let realm = promise.realm();
+            with_temporary_execution_context_and_callbacks(realm, || {
+                let dictionary = StorageEstimate {
+                    usage: Some(usage),
+                    quota: Some(quota),
+                };
+                promise.resolve(
+                    vm,
+                    with_call_context(vm, realm, |cx| storage_estimate_to_js(cx, dictionary)),
+                );
+            });
+        },
+    );
 }
 
 /// https://storage.spec.whatwg.org/#queue-a-storage-task
@@ -176,30 +221,13 @@ impl StorageManager {
         in_parallel(
             vm,
             self.realm,
-            (promise, global, shelf),
-            |vm, (promise, global, shelf)| {
+            (promise, self.realm, shelf),
+            |vm, (promise, realm, shelf)| {
                 // 1. Let usage be storage usage for shelf.
-                let usage = shelf.storage_usage();
-
-                // 2. Let quota be storage quota for shelf.
-                let quota = shelf.storage_quota();
-
-                // 3. Let dictionary be a new StorageEstimate dictionary whose usage member is usage and quota member is quota.
-                // 4. If there was an internal error while obtaining usage and quota, then queue a storage task with global to
-                //    reject promise with a TypeError.
-                // 5. Otherwise, queue a storage task with global to resolve promise with dictionary.
-                queue_a_storage_task(vm, global, (promise, usage, quota), |vm, (promise, usage, quota)| {
-                    let realm = promise.realm();
-                    with_temporary_execution_context_and_callbacks(realm, || {
-                        let dictionary = StorageEstimate {
-                            usage: Some(usage),
-                            quota: Some(quota),
-                        };
-                        promise.resolve(
-                            vm,
-                            with_call_context(vm, realm, |cx| storage_estimate_to_js(cx, dictionary)),
-                        );
-                    });
+                let pending =
+                    CellRoot::new(PENDING_ESTIMATE_CLASS.allocate(vm, |_| PendingEstimate { promise, realm, shelf }));
+                shelf.storage_usage(move |usage| {
+                    did_determine_storage_usage(Vm::of_this_thread(), &pending.cell(), usage);
                 });
             },
         );

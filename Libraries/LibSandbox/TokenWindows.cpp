@@ -116,6 +116,13 @@ Sid Sid::of_policy_named(StringView name)
     return sid_of_our_own(sub_authorities);
 }
 
+Sid Sid::of_instance_of(Policy const& policy)
+{
+    if (policy.instance.is_empty())
+        return of_policy_named(policy.name);
+    return of_policy_named(ByteString::formatted("{}/{}", policy.name, policy.instance));
+}
+
 Sid Sid::of_every_helper()
 {
     // "Lady", "help". The identifier of a policy has one more part, so it is never this one.
@@ -208,6 +215,7 @@ struct TokenOfThisProcess {
 static ErrorOr<OwnedHandle> create_final_token(TokenOfThisProcess const& base, Policy const& policy, Sid& process_sid, Sid& policy_sid)
 {
     auto confinement = confinement_of(policy);
+    auto instance_sid = Sid::of_instance_of(policy);
     auto every_helper = Sid::of_every_helper();
     auto everyone = well_known_sid(WinWorldSid);
     auto users = well_known_sid(WinBuiltinUsersSid);
@@ -254,6 +262,8 @@ static ErrorOr<OwnedHandle> create_final_token(TokenOfThisProcess const& base, P
         if (auto* logon_sid = base.logon_sid())
             also_required.append({ logon_sid, 0 });
         also_required.append({ policy_sid.get(), 0 });
+        if (!policy.instance.is_empty())
+            also_required.append({ instance_sid.get(), 0 });
     }
     also_required.append({ process_sid.get(), 0 });
     also_required.append({ every_helper.get(), 0 });

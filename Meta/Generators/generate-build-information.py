@@ -20,6 +20,7 @@ HELPERS = (
     "MediaServer",
     "RequestServer",
     "ScreenCaptureServer",
+    "Store",
     "VideoDecoderServer",
     "WebContent",
     "WebRTCClient",

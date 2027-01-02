@@ -13,6 +13,7 @@
 #include <RequestServer/SandboxPolicy.h>
 #include <ScreenCaptureServer/SandboxPolicy.h>
 #include <Services/RendererSandboxPolicy.h>
+#include <Store/SandboxPolicy.h>
 #include <VideoDecoderServer/SandboxPolicy.h>
 #include <WebRTCClient/SandboxPolicy.h>
 
@@ -124,6 +125,19 @@ TEST_CASE(screen_capture_server_reaches_only_the_capture_of_the_system)
     EXPECT(policy.system_services == SystemService::None);
 #endif
     EXPECT(policy.child_executables.is_empty());
+}
+
+TEST_CASE(store_process_reaches_only_the_directory_of_its_site)
+{
+    auto policy = Store::sandbox_policy("/storage/site"sv);
+    EXPECT_EQ(policy.name, "store"sv);
+    EXPECT_EQ(policy.paths.size(), 1u);
+    expect_path(policy, 0, "/storage/site"sv, Access::ReadWrite);
+    EXPECT(policy.network_access == NetworkAccess::Denied);
+    EXPECT(policy.system_services == SystemService::None);
+    EXPECT(policy.child_executables.is_empty());
+
+    EXPECT(Store::sandbox_policy({}).paths.is_empty());
 }
 
 TEST_CASE(video_decoder_server_reaches_only_the_decoders_of_the_system)

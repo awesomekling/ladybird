@@ -823,6 +823,8 @@ interface Internals {
     undefined disconnectMediaServer();
     // Closes this process's connections to its AudioServer, which is what an AudioServer crash looks like from here.
     undefined disconnectAudioServer();
+    // Closes this agent's connections to store processes, which is what a crash of those looks like from here.
+    undefined disconnectStores();
 
     DOMString viewportOverflowX();
 

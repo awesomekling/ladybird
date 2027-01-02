@@ -1,0 +1,6 @@
+endpoint StoreControlClient
+{
+    // The last client is long gone. Hub has the process end, unless it connected another client or asked for
+    // something else meanwhile, which it can tell from how many of its messages were handled by now.
+    did_become_idle(u64 handled_message_count) =|
+}

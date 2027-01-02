@@ -56,6 +56,8 @@ fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
         "Libraries/LibWebCommon/WebView/Attribute",
         "Libraries/LibWebCommon/WebView/DictionaryLookup",
         "Libraries/LibWebCommon/WebView/Geolocation",
+        "Services/Store/StoreClient",
+        "Services/Store/StoreServer",
         "Services/WebContent/WebContentClient",
         "Services/WebContent/WebContentServer",
         "Services/WebContent/WebContentTestClient",

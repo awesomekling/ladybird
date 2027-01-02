@@ -1,0 +1,21 @@
+// What an agent asks of the storage of its environments with one storage key. Hub binds each connection to a storage
+// key before the messages on it are read, so nothing here names a storage key, and a renderer has no way to ask for
+// another one. The environments of an agent share a connection, which keeps what one asks for after another in that
+// order.
+//
+// The agent numbers its clients of IndexedDB, one for each environment. A number is only good on its connection.
+endpoint StoreServer
+{
+    indexed_db_connect(u64 client_id) =|
+
+    // Ends whatever still runs for the client.
+    indexed_db_disconnect(u64 client_id) =|
+
+    // request: a Request of the IndexedDB backend, as LibWebCommon encodes it.
+    indexed_db_request(u64 client_id, ByteBuffer request) =|
+
+    // Answers what the developer tools ask of the databases.
+    // inspection: an Inspection of the IndexedDB backend, as LibWebCommon encodes it.
+    // result: its InspectionResult, or nothing if there is no such client.
+    indexed_db_inspect(u64 client_id, ByteBuffer inspection) => (ByteBuffer result)
+}

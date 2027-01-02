@@ -241,7 +241,6 @@ WebContentClient::~WebContentClient()
     cancel_navigation_transactions();
     remove_blob_url_entries();
     StorageAreaRegistry::the().remove_listener(*this);
-    IndexedDBRegistry::the().remove_owner(*this);
     WorkerAgentManager::the().remove_web_content_owner(*this);
     GamepadManager::the().client_disconnected(*this);
     forget_webdriver_bidi_observed_fetches();
@@ -1605,12 +1604,11 @@ Messages::WebContentClient::DidRequestMediaDeviceSaltResponse WebContentClient::
     return ByteString {};
 }
 
-Messages::WebContentClient::DidRequestStorageUsageResponse WebContentClient::did_request_storage_usage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id)
+void WebContentClient::did_request_storage_usage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, IPC::Reply<u64> reply)
 {
     if (auto* page = this->page(page_id))
-        return page->did_request_storage_usage(move(environment_id));
-
-    return 0u;
+        return page->did_request_storage_usage(move(environment_id), move(reply));
+    reply(0);
 }
 
 Messages::WebContentClient::ConnectToStorageAreaResponse WebContentClient::connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id)
@@ -1642,37 +1640,11 @@ void WebContentClient::clear_storage_area(Web::StorageAPI::StorageAreaId area_id
     StorageAreaRegistry::the().clear(*this, area_id, url);
 }
 
-Messages::WebContentClient::ConnectToIndexedDbResponse WebContentClient::connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId environment_id)
+void WebContentClient::connect_to_site_storage(Web::PageId page_id, Web::HTML::EnvironmentId environment_id, IPC::ChannelEnd<StoreServerEndpoint> agent)
 {
+    // NB: The agent finds its connection lost if nothing takes the channel end.
     if (auto* page = this->page(page_id))
-        return page->connect_to_indexed_db(environment_id);
-    return OptionalNone {};
-}
-
-void WebContentClient::indexed_db_request(u64 client_id, ByteBuffer request)
-{
-    if (!IndexedDBRegistry::the().handle_request(*this, client_id, request.bytes()))
-        did_misbehave("indexed_db_request"sv, "the request is for another process's client, or doesn't decode"sv);
-}
-
-void WebContentClient::disconnect_from_indexed_db(u64 client_id)
-{
-    IndexedDBRegistry::the().disconnect(*this, client_id);
-}
-
-Messages::WebContentClient::IndexedDbInspectResponse WebContentClient::indexed_db_inspect(u64 client_id, ByteBuffer inspection)
-{
-    auto result = IndexedDBRegistry::the().inspect(*this, client_id, inspection.bytes());
-    if (!result.has_value()) {
-        did_misbehave("indexed_db_inspect"sv, "the question is for another process's client, or doesn't decode"sv);
-        return ByteBuffer {};
-    }
-    return result.release_value();
-}
-
-void WebContentClient::indexed_db_events(u64 client_id, ByteBuffer events)
-{
-    async_indexed_db_events(client_id, events.bytes());
+        page->connect_to_site_storage(environment_id, agent);
 }
 
 static void split_items(Vector<StorageItem> const& items, Vector<Utf16String>& keys, Vector<Utf16String>& values)

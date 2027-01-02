@@ -504,6 +504,7 @@ HELPER_EXECUTABLE_NAMES = {
     "ProcessReaper": "ladybird-reaper",
     "RequestServer": "ladybird-net",
     "ScreenCaptureServer": "ladybird-screen",
+    "Store": "ladybird-store",
     "SystemProbe": "ladybird-probe",
     "VideoDecoderServer": "ladybird-video",
     "WebContent": "ladybird-render",

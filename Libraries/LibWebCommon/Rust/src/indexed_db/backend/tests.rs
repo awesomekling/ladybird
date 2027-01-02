@@ -1896,7 +1896,7 @@ fn a_put_past_the_storage_key_quota_fails() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: 200,
-        session: u64::MAX,
+        memory: u64::MAX,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -1935,7 +1935,7 @@ fn an_aborted_put_gives_back_its_quota() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: 180,
-        session: u64::MAX,
+        memory: u64::MAX,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -1949,11 +1949,11 @@ fn an_aborted_put_gives_back_its_quota() {
 }
 
 #[test]
-fn the_old_values_a_transaction_keeps_count_against_the_session_limit() {
+fn the_old_values_a_transaction_keeps_count_against_the_memory_limit() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: u64::MAX,
-        session: 240,
+        memory: 240,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -1980,7 +1980,7 @@ fn the_session_limit_counts_every_storage_key() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: u64::MAX,
-        session: 200,
+        memory: 200,
     });
     let mut harness = Harness::with_backend(backend);
     let first = harness.client_of("https://a.example");
@@ -2000,7 +2000,7 @@ fn a_new_index_past_the_quota_fails() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: 250,
-        session: u64::MAX,
+        memory: u64::MAX,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -2053,9 +2053,9 @@ fn a_new_index_past_the_quota_fails() {
     assert_eq!(error.kind, ErrorKind::QuotaExceeded);
 }
 
-fn limited_harness(storage_key: u64, session: u64) -> Harness {
+fn limited_harness(storage_key: u64, memory: u64) -> Harness {
     let mut backend = Backend::new();
-    backend.set_limits(Limits { storage_key, session });
+    backend.set_limits(Limits { storage_key, memory });
     Harness::with_backend(backend)
 }
 
@@ -2099,7 +2099,7 @@ fn what_another_transaction_could_restore_counts_against_the_quota() {
 }
 
 #[test]
-fn what_an_upgrade_snapshot_keeps_counts_against_the_session_limit() {
+fn what_an_upgrade_snapshot_keeps_counts_against_the_memory_limit() {
     let mut harness = limited_harness(u64::MAX, 120);
     let client = harness.client();
     let connection = harness.database_with_records(client, &[(1.0, &[0; 40])]);
@@ -2405,7 +2405,7 @@ fn names_count_against_the_quota() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: 1024,
-        session: u64::MAX,
+        memory: u64::MAX,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -2432,7 +2432,7 @@ fn key_paths_and_new_database_names_count_against_the_quota() {
     let mut backend = Backend::new();
     backend.set_limits(Limits {
         storage_key: 1024,
-        session: u64::MAX,
+        memory: u64::MAX,
     });
     let mut harness = Harness::with_backend(backend);
     let client = harness.client();
@@ -2667,7 +2667,7 @@ fn a_put_refused_for_quota_stays_absent_after_a_restart() {
         let mut harness = persistent_harness(&rows);
         harness.backend.set_limits(Limits {
             storage_key: 160,
-            session: u64::MAX,
+            memory: u64::MAX,
         });
         let client = harness.client();
         let connection = harness.database_with_records(client, &[(1.0, &[0; 40])]);

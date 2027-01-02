@@ -14,24 +14,13 @@ namespace Web::IndexedDB {
 
 extern "C" {
 
-void web_rust_indexed_db_set_client(IndexedDBClient*);
-void web_rust_indexed_db_did_receive_events(u64 client_id, u8 const* bytes, size_t length);
+void web_rust_indexed_db_close_connections();
 FlatPtr web_rust_indexed_db_answer_devtools(DOM::Document&, InspectionRequest, FlatPtr host, FlatPtr names, FlatPtr options);
-
-bool web_indexed_db_client_connect(IndexedDBClient*, u64 page_id, HTML::EnvironmentSettingsObject*, u64* client_id);
-void web_indexed_db_client_request(IndexedDBClient*, u64 client_id, u8 const* bytes, size_t length);
-void web_indexed_db_client_disconnect(IndexedDBClient*, u64 client_id);
-void web_indexed_db_client_inspect(IndexedDBClient*, u64 client_id, u8 const* bytes, size_t length, void* context, void (*on_result)(void*, u8 const*, size_t));
 }
 
-void set_indexed_db_client(IndexedDBClient* client)
+void close_storage_connections()
 {
-    web_rust_indexed_db_set_client(client);
-}
-
-void indexed_db_did_receive_events(u64 client_id, ReadonlyBytes events)
-{
-    web_rust_indexed_db_did_receive_events(client_id, events.data(), events.size());
+    web_rust_indexed_db_close_connections();
 }
 
 Optional<JsonValue> answer_devtools(DOM::Document& document, InspectionRequest request, String const& host, JsonValue const& names, JsonValue const& options)
@@ -43,31 +32,6 @@ Optional<JsonValue> answer_devtools(DOM::Document& document, InspectionRequest r
     if (!answer)
         return {};
     return MUST(JsonValue::from_string(Utf16String::adopt_raw(answer).to_utf8()));
-}
-
-bool web_indexed_db_client_connect(IndexedDBClient* client, u64 page_id, HTML::EnvironmentSettingsObject* environment, u64* client_id)
-{
-    auto id = client->connect_to_indexed_db(PageId { page_id }, environment->id());
-    if (!id.has_value())
-        return false;
-    *client_id = *id;
-    return true;
-}
-
-void web_indexed_db_client_request(IndexedDBClient* client, u64 client_id, u8 const* bytes, size_t length)
-{
-    client->indexed_db_request(client_id, { bytes, length });
-}
-
-void web_indexed_db_client_disconnect(IndexedDBClient* client, u64 client_id)
-{
-    client->disconnect_from_indexed_db(client_id);
-}
-
-void web_indexed_db_client_inspect(IndexedDBClient* client, u64 client_id, u8 const* bytes, size_t length, void* context, void (*on_result)(void*, u8 const*, size_t))
-{
-    auto result = client->inspect_indexed_db(client_id, { bytes, length });
-    on_result(context, result.data(), result.size());
 }
 
 }

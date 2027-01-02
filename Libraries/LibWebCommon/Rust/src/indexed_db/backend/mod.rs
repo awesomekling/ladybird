@@ -9,6 +9,7 @@
 
 pub mod cursor;
 pub mod inspection;
+pub mod messages;
 pub mod persistence;
 mod row_format;
 pub mod store;
@@ -60,20 +61,21 @@ const MIB: u64 = 1024 * 1024;
 // NB: The quota that StorageManager reports for a storage shelf, less what its local storage may take.
 const QUOTA_OF_A_STORAGE_KEY: u64 = 10 * 1024 * MIB - 5 * MIB;
 
-// NB: The largest value a row of the browsing database can hold, which is SQLite's default limit for a BLOB.
+// NB: The largest value a row of a database file can hold, which is SQLite's default limit for a BLOB.
 const LARGEST_STORABLE_VALUE: u64 = 1_000_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub storage_key: u64,
-    pub session: u64,
+    /// What all the databases of the backend may take in memory.
+    pub memory: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             storage_key: QUOTA_OF_A_STORAGE_KEY,
-            session: u64::MAX,
+            memory: u64::MAX,
         }
     }
 }
@@ -622,6 +624,17 @@ impl Backend {
 
     pub fn set_limits(&mut self, limits: Limits) {
         self.limits = limits;
+    }
+
+    /// What the databases take in memory, with what transactions keep in case they abort.
+    pub fn bytes_in_memory(&self) -> u64 {
+        let retained: u64 = self.transactions.values().map(|transaction| transaction.retained).sum();
+        let of_databases: u64 = self.databases.values().map(|databases| bytes_of(databases)).sum();
+        of_databases + retained
+    }
+
+    pub fn has_databases(&self) -> bool {
+        self.databases.values().any(|databases| !databases.is_empty())
     }
 
     fn mark_written(&mut self, storage_key: &str) {
@@ -2056,14 +2069,6 @@ impl Backend {
             .get(storage_key)
             .map_or(0, |databases| bytes_of(databases))
             + restorable;
-        let retained: u64 = self.transactions.values().map(|transaction| transaction.retained).sum();
-        let of_session = self
-            .databases
-            .values()
-            .map(|databases| bytes_of(databases))
-            .sum::<u64>()
-            + retained;
-
         // NB: A put that doesn't grow what's stored always goes through, even when what was loaded is already over a
         //     limit.
         if added <= replaced {
@@ -2075,10 +2080,10 @@ impl Backend {
                 "The databases of this storage key are at their quota",
             ));
         }
-        if of_session + added - replaced > self.limits.session {
+        if self.bytes_in_memory() + added - replaced > self.limits.memory {
             return Err(Error::new(
                 ErrorKind::QuotaExceeded,
-                "The databases of this browsing session are at their memory limit",
+                "The databases of this site are at their memory limit",
             ));
         }
         Ok(())

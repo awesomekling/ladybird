@@ -64,7 +64,6 @@
 #include <LibWebView/ExtensionWebRequests.h>
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/GamepadManager.h>
-#include <LibWebView/IndexedDBRegistry.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/NavigationRequest.h>
 #include <LibWebView/NotificationManager.h>
@@ -76,6 +75,7 @@
 #include <LibWebView/RecordingNotificationBackend.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
+#include <LibWebView/SiteStorage.h>
 #include <LibWebView/StorageAreaRegistry.h>
 #include <LibWebView/StorageJar.h>
 #include <LibWebView/URL.h>
@@ -1368,12 +1368,10 @@ void WebContentPage::clear_storage_for_testing(Web::StorageAPI::StorageEndpointT
         storage_jar->clear_storage_key(storage_endpoint, *canonical_key);
 }
 
-Optional<u64> WebContentPage::connect_to_indexed_db(Web::HTML::EnvironmentId const& environment_id)
+void WebContentPage::connect_to_site_storage(Web::HTML::EnvironmentId const& environment_id, IPC::ChannelEnd<StoreServerEndpoint> const& agent)
 {
-    auto canonical_key = canonical_storage_key(environment_id);
-    if (!canonical_key.has_value())
-        return {};
-    return IndexedDBRegistry::the().connect(client().session(), *canonical_key, client());
+    if (auto canonical_key = canonical_storage_key(environment_id); canonical_key.has_value())
+        client().session().site_storage->connect(*canonical_key, agent);
 }
 
 Messages::WebContentClient::ConnectToStorageAreaResponse WebContentPage::connect_to_storage_area(Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id)
@@ -5185,15 +5183,16 @@ Messages::WebContentClient::DidRequestMediaDeviceSaltResponse WebContentPage::di
     return salt.to_byte_string();
 }
 
-Messages::WebContentClient::DidRequestStorageUsageResponse WebContentPage::did_request_storage_usage(Web::HTML::EnvironmentId environment_id)
+void WebContentPage::did_request_storage_usage(Web::HTML::EnvironmentId environment_id, IPC::Reply<u64> reply)
 {
     auto canonical_key = canonical_storage_key(environment_id);
-    if (!canonical_key.has_value())
-        return 0;
+    if (!canonical_key.has_value()) {
+        reply(0);
+        return;
+    }
     auto usage = client().session().storage_jar->usage(*canonical_key);
     if (auto* store = client().session().file_system_store.ptr())
         usage += store->usage(*canonical_key);
-    usage += IndexedDBRegistry::the().usage(client().session(), *canonical_key);
     if (auto settings = hosted_environment(environment_id); settings.has_value()) {
         ServiceWorkerClientEnvironment client_environment {
             .connection = ServiceWorkerClientConnection { client() },
@@ -5201,7 +5200,9 @@ Messages::WebContentClient::DidRequestStorageUsageResponse WebContentPage::did_r
         };
         usage += client().session().service_worker_registry->storage_usage(client_environment);
     }
-    return usage;
+    client().session().site_storage->indexed_db_usage(*canonical_key, [usage, reply = move(reply)](u64 indexed_db_usage) mutable {
+        reply(usage + indexed_db_usage);
+    });
 }
 
 void WebContentPage::did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage message)

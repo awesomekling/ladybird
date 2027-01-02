@@ -16,8 +16,11 @@ ak = { path = "../../../AK/Rust" }
 crc32fast = "1.5.5"
 ladybird_allocator = { path = "../../RustAllocator", optional = true }
 libcompress_rust = { path = "../../LibCompress/Rust" }
+libcore_rust = { path = "../../LibCore/Rust" }
 libcrypto_rust = { path = "../../LibCrypto/Rust" }
+libdatabase_rust = { path = "../../LibDatabase/Rust" }
 libhttp_rust = { path = "../../LibHTTP/Rust" }
+libipc_rust = { path = "../../LibIPC/Rust" }
 libwebcommon_rust = { path = "../../LibWebCommon/Rust" }
 libunicode_rust = { path = "../../LibUnicode/Rust", features = ["idna"] }
 liburl_rust = { path = "../../LibURL/Rust", default-features = false }
@@ -47,7 +50,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [dev-dependencies]
-ladybird_test_links = { path = "../../../Meta/RustTestLinks", features = ["openssl"] }
+ladybird_test_links = { path = "../../../Meta/RustTestLinks", features = ["openssl", "sqlite"] }
 
 [build-dependencies]
 ladybird_build_support = { path = "../../../Meta/RustBuildSupport" }

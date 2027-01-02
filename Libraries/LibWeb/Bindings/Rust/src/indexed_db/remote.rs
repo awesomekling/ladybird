@@ -124,8 +124,9 @@ pub(crate) fn next_id(vm: &Vm) -> u64 {
     id
 }
 
-/// The client of a realm's environment, connected on first use. None when the agent can't reach the backend.
-pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environment: *mut c_void) -> Option<u64> {
+/// The client of a realm's environment, connected on first use. None when the environment has no storage, or is that of
+/// a document that is gone: Nothing would close what it opened.
+pub(crate) fn client_for(vm: &Vm, realm: Gc<Realm>) -> Option<u64> {
     let storage = remote(vm);
     if let Some((_, id)) = storage
         .remote()
@@ -136,7 +137,12 @@ pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environm
     {
         return Some(id.0);
     }
-    let client_id = client::connect(page_id, environment)?;
+    if window_from_global_object(realm.global_object())
+        .is_some_and(|window| window.associated_document().has_been_destroyed())
+    {
+        return None;
+    }
+    let client_id = client::connect(&relevant_settings_object(realm.global_object()))?;
     storage
         .remote()
         .clients
@@ -145,11 +151,79 @@ pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environm
     Some(client_id)
 }
 
-pub(crate) fn client_for(vm: &Vm, realm: Gc<Realm>) -> Option<u64> {
-    let global = realm.global_object();
-    let environment = relevant_settings_object(global);
-    let page_id = window_from_global_object(global).map_or(0, |window| window.page_id());
-    client_for_realm(vm, realm, page_id, environment.as_ptr())
+/// Ends everything that the realm of the client has under way, and closes its connections, as nothing answers the
+/// client any more. The realm gets another client once it uses IndexedDB again.
+// NB: The store process with the databases is gone. What it had committed is on the disk. Like when a database is
+//     lost in any other way, scripts see their transactions abort and their connections closed by a close event.
+pub(crate) fn lose_client(vm: &Vm, client_id: u64) {
+    let error = || BackendError::new(ErrorKind::Unknown, "The connection to the databases was lost");
+    let storage = remote(vm);
+    let remote = storage.remote();
+    remote.clients.borrow_mut(vm).retain(|(_, id)| id.0 != client_id);
+
+    fn ids_of<V>(map: &CellMap<(u64, u64), V>, client_id: u64) -> Vec<u64> {
+        let mut ids: Vec<u64> = map
+            .0
+            .keys()
+            .filter(|(client, _)| *client == client_id)
+            .map(|(_, id)| *id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    HELD.with_borrow_mut(|held| held.retain(|(client, _), _| *client != client_id));
+    // NB: Each list is made before the events of it are handled, as their steps reach the maps. An upgrade aborts ahead
+    //     of its open request, which fails the request.
+    let transactions = ids_of(&remote.transactions.borrow(), client_id);
+    for transaction in transactions {
+        handle_event(
+            vm,
+            client_id,
+            Event::TransactionAborted {
+                transaction,
+                error: error(),
+            },
+        );
+    }
+    let opens = ids_of(&remote.opens.borrow(), client_id);
+    for request in opens {
+        handle_event(
+            vm,
+            client_id,
+            Event::OpenFailed {
+                request,
+                error: error(),
+            },
+        );
+    }
+    let deletes = ids_of(&remote.deletes.borrow(), client_id);
+    for request in deletes {
+        handle_event(
+            vm,
+            client_id,
+            Event::DeleteFailed {
+                request,
+                error: error(),
+            },
+        );
+    }
+    let database_lists = ids_of(&remote.database_lists.borrow(), client_id);
+    for request in database_lists {
+        handle_event(
+            vm,
+            client_id,
+            Event::DatabasesFailed {
+                request,
+                error: error(),
+            },
+        );
+    }
+    let connections = ids_of(&remote.connections.borrow(), client_id);
+    for connection in connections {
+        handle_event(vm, client_id, Event::ForcedClose { connection });
+    }
+    forget_idle_realms(vm);
 }
 
 fn forget_realm(vm: &Vm, realm: Gc<Realm>) {
@@ -808,11 +882,13 @@ pub(crate) fn handle_event(vm: &Vm, client_id: u64, event: Event) {
             }
         }
         Event::ForcedClose { connection } => {
+            // NB: This takes the connection out, as the close steps would. Until they run, losing the client once more
+            //     would otherwise close it a second time.
             let entry = remote
                 .connections
-                .borrow()
-                .get(&(client_id, connection))
-                .and_then(GcWeak::get);
+                .borrow_mut(vm)
+                .remove(&(client_id, connection))
+                .and_then(|entry| entry.get());
             let Some(entry) = entry else {
                 return;
             };

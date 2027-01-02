@@ -757,10 +757,10 @@ void ProcessManagerWindow::refresh()
     auto is_spare = [](WebView::ProcessSnapshot const& process) {
         return process.type == WebView::ProcessType::WebContent && process.title.has_value() && *process.title == "(spare)"_utf16;
     };
-    // NB: A page's process, a process that runs on for a shared worker, and a request server or image decoder bound to a
-    //     site, belong to that site.
+    // NB: A page's process, a process that runs on for a shared worker, and a request server, image decoder or
+    //     store process bound to a site, belong to that site.
     auto site_of = [](WebView::ProcessSnapshot const& process) -> QString {
-        if (!first_is_one_of(process.type, WebView::ProcessType::WebContent, WebView::ProcessType::RequestServer, WebView::ProcessType::ImageDecoder) || !process.site_url.has_value())
+        if (!first_is_one_of(process.type, WebView::ProcessType::WebContent, WebView::ProcessType::RequestServer, WebView::ProcessType::ImageDecoder, WebView::ProcessType::Store) || !process.site_url.has_value())
             return {};
         return task_manager_site_label(*process.site_url);
     };
