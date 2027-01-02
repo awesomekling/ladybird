@@ -106,7 +106,6 @@
 #include <LibWebCommon/StorageAPI/StorageEndpoint.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 #include <LibWebCommon/WebExtensions/ExtensionViewType.h>
-#include <LibWebCommon/WebView/AccessibilityNodeData.h>
 #include <LibWebCommon/WebView/Mutation.h>
 #include <LibWebCommon/WebView/StorageSetResult.h>
 
@@ -227,10 +226,6 @@ public:
     GC::Ptr<HTML::LocalNavigable> hosted_focused_navigable() const;
     void set_focused_navigable(HTML::Navigable&);
     void system_focus_changed();
-    // The element that an assistive technology clicks as it presses the node of the accessibility tree.
-    GC::Ptr<DOM::Element> element_for_accessibility_press(UniqueNodeID);
-    // Returns whether the action went ahead.
-    bool perform_accessibility_action(UniqueNodeID, StringView action, WebView::AccessibilityActionValue const&);
 
     // Brings the layout of the document with the focus up to date.
     void update_input_method_state();
@@ -492,8 +487,6 @@ public:
     void set_viewport_is_fullscreen(ViewportIsFullscreen);
 
 private:
-    DOM::Node* node_for_accessibility(UniqueNodeID) const;
-
     explicit Page(GC::Ref<PageClient>);
     virtual void visit_edges(Visitor&) override;
     virtual void finalize() override;
@@ -911,6 +904,7 @@ public:
     virtual void page_did_mutate_dom([[maybe_unused]] DOM::Node const& target, [[maybe_unused]] WebView::Mutation::Type) { }
     virtual void flush_pending_dom_mutations() { }
     virtual void page_did_change_accessibility_tree() { }
+    virtual void page_did_perform_accessibility_action() { }
 
     virtual void page_did_cancel_screenshot(Compositing::ScreenshotRequestId) { }
 

@@ -219,37 +219,6 @@ GC::Ptr<HTML::LocalNavigable> Page::hosted_focused_navigable() const
     return as_if<HTML::LocalNavigable>(focused_navigable().ptr());
 }
 
-DOM::Node* Page::node_for_accessibility(UniqueNodeID node_id) const
-{
-    auto* node = DOM::Node::from_unique_id(node_id);
-    return node && &node->document().page() == this ? node : nullptr;
-}
-
-GC::Ptr<DOM::Element> Page::element_for_accessibility_press(UniqueNodeID node_id)
-{
-    auto* node = node_for_accessibility(node_id);
-    return node ? as_if<DOM::Element>(DOM::RustFFI::rust_accessibility_element_to_press(node)) : nullptr;
-}
-
-bool Page::perform_accessibility_action(UniqueNodeID node_id, StringView action, WebView::AccessibilityActionValue const& value)
-{
-    using namespace DOM::RustFFI;
-    auto* node = node_for_accessibility(node_id);
-    if (!node)
-        return false;
-    if (action == "focus"sv)
-        return rust_accessibility_focus(node);
-    if (action == "scroll_into_view"sv)
-        return rust_accessibility_scroll_into_view(node);
-    if (auto const* number = value.get_pointer<double>(); number && action == "set_value"sv)
-        return rust_accessibility_set_value(node, *number);
-    if (auto const* range = value.get_pointer<WebView::AccessibilityTextRange>(); range && action == "set_text_selection"sv)
-        return rust_accessibility_select_text(node, range->start, range->end);
-    if (auto const* text = value.get_pointer<Utf16String>(); text && action.is_one_of("set_text"sv, "replace_selected_text"sv))
-        return rust_accessibility_replace_text(node, text->raw_identity(), action == "set_text"sv);
-    return false;
-}
-
 void Page::update_input_method_state()
 {
     web_page_update_input_method_state(m_state);
@@ -1789,6 +1758,7 @@ void web_page_prepare_canvas_contexts_for_compositing(Page&);
 
 // Called by Bindings/Rust/src/page/page_client.rs.
 u64 web_page_client_id(PageClient const&);
+void web_page_client_did_perform_accessibility_action(PageClient&);
 void web_page_client_allocate_cross_process_id(PageClient&, HTML::CrossProcessId&);
 bool web_page_client_connection_to_browser(PageClient&, IPC::FfiConnection* connection);
 bool web_page_client_test_connection(PageClient&, IPC::FfiConnection* connection);
@@ -1878,6 +1848,11 @@ void web_page_window_size(Page const& page, Gfx::IntSize& size)
 void web_page_prepare_canvas_contexts_for_compositing(Page& page)
 {
     page.prepare_canvas_contexts_for_compositing();
+}
+
+void web_page_client_did_perform_accessibility_action(PageClient& page_client)
+{
+    page_client.page_did_perform_accessibility_action();
 }
 
 u64 web_page_client_id(PageClient const& page_client)

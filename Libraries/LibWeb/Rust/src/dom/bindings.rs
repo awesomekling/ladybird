@@ -232,7 +232,7 @@ use crate::dom::document::is_active;
 use crate::dom::editability;
 use crate::dom::node_core::DocumentLifecycleFlag;
 pub use crate::dom::trace::InterfaceObjectRef;
-use crate::html::accessibility_actions::set_focus_target;
+use crate::html::accessibility_actions::{self, AccessibilityActionValue, set_focus_target};
 use crate::html::accessibility_testing;
 use crate::html::accessible_name;
 use crate::html::all_collection;
@@ -5757,6 +5757,23 @@ pub fn run_focusing_steps(
         html_focus::ScrollIntoViewOnFocus::Yes,
         html_focus::RequestedFocusVisibility::Unspecified,
     );
+}
+
+/// The element that a press of `node` by an assistive technology clicks.
+pub fn element_for_accessibility_press(cx: impl OnMainThread, node: &NodeCell) -> Option<NodeRef> {
+    let (mut main_thread, node) = may_run_script_and_node(cx, node);
+    accessibility_actions::element_to_press(&mut main_thread, node)
+}
+
+/// Has an assistive technology act on `node`, and answers whether the action went ahead. Runs script.
+pub fn perform_accessibility_action(
+    cx: impl OnMainThread,
+    node: &NodeCell,
+    action: &str,
+    value: &AccessibilityActionValue,
+) -> bool {
+    let (mut main_thread, node) = may_run_script_and_node(cx, node);
+    accessibility_actions::perform_action(&mut main_thread, node, action, value)
 }
 
 /// Runs the focusing steps for `document`, as the Browser asks for it.

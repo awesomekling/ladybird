@@ -62,6 +62,7 @@ use crate::webdriver::json::{ErrorSlot, JsonBuilder, JsonCloneSteps, Session, js
 
 unsafe extern "C" {
     fn web_page_client_id(page_client: *mut c_void) -> u64;
+    fn web_page_client_did_perform_accessibility_action(page_client: *mut c_void);
     fn web_page_client_allocate_cross_process_id(page_client: *mut c_void, id: &mut CrossProcessId);
     fn web_page_client_connection_to_browser(
         page_client: *mut c_void,
@@ -392,6 +393,12 @@ impl CppPageClient {
     pub(crate) fn page_did_consume_user_activation(&self, consumption: UserActivationConsumption) {
         let page_id = self.id();
         self.post_to_browser(DidConsumeUserActivation { page_id, consumption });
+    }
+
+    /// Has the accessibility tree that the Browser shows follow an action soon.
+    pub(super) fn did_perform_accessibility_action(&self) {
+        // SAFETY: The client is live.
+        unsafe { web_page_client_did_perform_accessibility_action(self.0.as_ptr()) };
     }
 
     pub(crate) fn page_did_notify_about_user_activation(&self, document: &CppDocument) {

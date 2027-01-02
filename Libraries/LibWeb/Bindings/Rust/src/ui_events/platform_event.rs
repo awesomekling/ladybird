@@ -283,10 +283,9 @@ pub(crate) fn fire_a_synthetic_pointer_event(
     dispatch_an_event_of_the_user_agent(DomNode::from(target), event)
 }
 
-/// For MouseEvent.cpp. Runs script.
+/// Runs script.
 /// https://html.spec.whatwg.org/multipage/webappapis.html#fire-a-click-event
-#[unsafe(no_mangle)]
-extern "C" fn web_ui_events_fire_a_click_event(target: &NodeCell) {
+pub(crate) fn fire_a_click_event(target: &NodeCell) {
     let click = Utf16FlyString::from_utf8("click");
     fire_a_synthetic_pointer_event(target, click, false, 0, unsafe_shared_current_time());
 }

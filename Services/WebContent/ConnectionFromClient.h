@@ -199,8 +199,6 @@ private:
     virtual ByteBuffer inspect_indexed_db(u64 client_id, ReadonlyBytes inspection) override;
     virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
     virtual void request_accessibility_tree(Web::PageId page_id) override;
-    virtual void perform_accessibility_press(Web::PageId page_id, Web::UniqueNodeID node_id, IPC::Reply<Web::HTML::CrossProcessId> reply) override;
-    virtual void perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, WebView::AccessibilityActionValue value) override;
     virtual void get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply) override;
 
     virtual void list_devtools_sources(Web::PageId page_id, IPC::Reply<Vector<Web::HTML::ScriptRegistryDescription>> reply) override;

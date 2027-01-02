@@ -170,13 +170,10 @@ pub enum UserActivationConsumption {
     HistoryAction = 1,
 }
 
-/// Laid out as HTML::Window::NotifyPageClient.
-#[expect(dead_code, reason = "C++ makes No")]
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum NotifyPageClient {
-    No = 0,
-    Yes = 1,
+pub(crate) enum NotifyPageClient {
+    No,
+    Yes,
 }
 
 impl Window {
@@ -903,14 +900,6 @@ pub extern "C" fn web_html_window_has_transient_activation(window: WindowRef) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn web_html_window_notify_about_user_activation(window: WindowRef) {
     window.notify_about_user_activation();
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_html_run_activation_notification_steps(
-    document: &LentCppCell<cpp_class::Document>,
-    notify_page_client: NotifyPageClient,
-) {
-    Window::run_activation_notification_steps(document.vm(), &CppDocument::from_lent(document), notify_page_client);
 }
 
 #[unsafe(no_mangle)]

@@ -28,7 +28,6 @@
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/PageState.h>
-#include <LibWeb/UIEvents/MouseEvent.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
 
 namespace Web {
@@ -699,7 +698,11 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
     VERIFY(properties && properties->pointer_type != PointerType::Mouse);
     if (input.type == Web::MouseEvent::Type::MouseWheel)
         return EventResult::Dropped;
-    if (properties->pointer_id <= UIEvents::mouse_pointer_id)
+
+    // https://w3c.github.io/pointerevents/#dom-pointerevent-pointerid
+    // The mouse is the one pointer with this id, in every pointer event of it.
+    static constexpr i32 mouse_pointer_id = 0;
+    if (properties->pointer_id <= mouse_pointer_id)
         return EventResult::Dropped;
 
     PointerInput pointer_input {
