@@ -85,7 +85,6 @@ unsafe extern "C" {
     fn web_html_local_navigable_report_navigation_stopped(navigable: RawLocalNavigableRef, navigation_id: usize);
     fn web_html_local_navigable_should_block_pop_ups(navigable: RawLocalNavigableRef) -> bool;
     fn web_html_local_navigable_is_provisional(navigable: RawLocalNavigableRef) -> bool;
-    fn web_html_document_cross_process_id(document: RawNodeRef, id: &mut CrossProcessId);
     /// Writes `window_type`, and returns a web view to pass to [`web_html_create_a_new_top_level_traversable`] once, or
     /// returns null. `name` is the raw word of a string.
     fn web_html_local_navigable_request_a_new_web_view(
@@ -1770,10 +1769,10 @@ pub(super) fn has_cross_origin_ancestor(document: NodeRef) -> bool {
 }
 
 pub(crate) fn document_cross_process_id(document: NodeRef) -> CrossProcessId {
-    let mut id = CrossProcessId::default();
-    // SAFETY: The document is live.
-    unsafe { web_html_document_cross_process_id(document, &mut id) };
-    id
+    document
+        .document_core()
+        .id()
+        .expect("only a document in a navigable is asked for its ID")
 }
 
 pub fn urls_equal_excluding_fragments(a: &Url, b: &Url) -> bool {

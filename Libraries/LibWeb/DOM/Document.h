@@ -277,13 +277,13 @@ public:
     // used as an image. `prefers-color-scheme` inside such a document answers with it rather than
     // with the page's preference, and the same image can be referenced twice with different
     // answers.
-    Optional<CSS::PreferredColorScheme> svg_image_color_scheme() const { return m_svg_image_color_scheme; }
-    void set_svg_image_color_scheme(CSS::PreferredColorScheme color_scheme) { m_svg_image_color_scheme = color_scheme; }
+    Optional<CSS::PreferredColorScheme> svg_image_color_scheme() const { return m_document_core.svg_image_color_scheme; }
+    void set_svg_image_color_scheme(CSS::PreferredColorScheme color_scheme) { m_document_core.svg_image_color_scheme = color_scheme; }
 
     // Whether this document of an SVG image holds content that is not SVG, which only paints in full through the
     // document's visual contexts. Such an image is drawn from a raster of the document instead of from its records.
-    bool decoded_svg_holds_foreign_content() const { return m_decoded_svg_holds_foreign_content; }
-    void set_decoded_svg_holds_foreign_content(bool holds_foreign_content) { m_decoded_svg_holds_foreign_content = holds_foreign_content; }
+    bool decoded_svg_holds_foreign_content() const { return m_document_core.decoded_svg_holds_foreign_content; }
+    void set_decoded_svg_holds_foreign_content(bool holds_foreign_content) { m_document_core.decoded_svg_holds_foreign_content = holds_foreign_content; }
 
     // https://dom.spec.whatwg.org/#concept-document-type
     Type document_type() const { return (m_document_core.flags & RustFFI::DOCUMENT_IS_HTML_DOCUMENT) ? Type::HTML : Type::XML; }
@@ -339,7 +339,7 @@ public:
     // NB: For WebContent, which cannot call into Rust directly.
     Optional<URL::URL> generate_text_fragment_url(Range const&) const;
     bool browsing_context_group_has_multiple_contexts() const;
-    bool browsing_context_group_has_remote_contexts() const { return m_browsing_context_group_has_remote_contexts; }
+    bool browsing_context_group_has_remote_contexts() const { return m_document_core.browsing_context_group_has_remote_contexts; }
 
     // AD-HOC: The cache mode of the navigation that created this document, if that was a navigation that bypassed the
     //         HTTP cache ("reload") or one that used it without revalidation ("force-cache"): a reload that bypasses
@@ -388,7 +388,7 @@ public:
     GC::Ptr<HTML::HTMLParser> parser() const { return m_document_core.parser; }
     u64 parser_generation() const { return m_document_core.parser_generation; }
 
-    [[nodiscard]] bool is_temporary_document_for_fragment_parsing() const { return m_temporary_document_for_fragment_parsing; }
+    [[nodiscard]] bool is_temporary_document_for_fragment_parsing() const { return m_document_core.is_temporary_document_for_fragment_parsing; }
 
     void register_document_observer(Badge<DocumentObserver>, DocumentObserver&);
 
@@ -407,9 +407,9 @@ public:
     void set_during_loading_navigation_id_for_webdriver_bidi(Optional<Utf16String> navigation_id) { m_document_core.navigation_id = move(navigation_id); }
     void set_is_initial_about_blank(bool b) { set_loading_flag(RustFFI::DocumentLoadingFlag::IsInitialAboutBlank, b); }
 
-    HTML::CrossProcessId id() const { return m_id.value(); }
+    HTML::CrossProcessId id() const { return m_document_core.id.value(); }
     // The ID, which a Document that is no navigable's, such as that of a decoded SVG image, does not have.
-    Optional<HTML::CrossProcessId> const& optional_id() const { return m_id; }
+    Optional<HTML::CrossProcessId> const& optional_id() const { return m_document_core.id; }
     void set_id(HTML::CrossProcessId);
 
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-about-base-url
@@ -505,8 +505,7 @@ public:
     Layout::RustFFI::PaintPreparationFacts paint_preparation_facts();
 
     // The page's wheel event listener state generation at the newest change to this document's blocking listeners.
-    u64 wheel_event_listener_state_generation() const { return m_wheel_event_listener_state_generation; }
-    void set_wheel_event_listener_state_generation(u64 generation) { m_wheel_event_listener_state_generation = generation; }
+    void set_wheel_event_listener_state_generation(u64 generation) { m_document_core.wheel_event_listener_state_generation = generation; }
 
     // https://drafts.csswg.org/css-position-4/#document-top-layer
     // NB: libweb_rust keeps the top layer, see Rust/src/dom/top_layer.rs.
@@ -516,8 +515,8 @@ public:
     // Does document represent an embedded svg img
     [[nodiscard]] bool is_decoded_svg() const { return m_document_core.is_decoded_svg; }
 
-    [[nodiscard]] bool is_pdf_viewer() const { return m_is_pdf_viewer; }
-    void set_is_pdf_viewer() { m_is_pdf_viewer = true; }
+    [[nodiscard]] bool is_pdf_viewer() const { return m_document_core.is_pdf_viewer; }
+    void set_is_pdf_viewer() { m_document_core.is_pdf_viewer = true; }
 
     // The DevTools console of the document, a cell of the Rust bindings (see HTML/Scripting/DevToolsConsole.h), or
     // null until the document is first active.
@@ -548,8 +547,7 @@ public:
     // Where a visual animation sample time is given, the hit test reads the compositor's animations at that time, as a
     // frame of the compositor's shows them.
 
-    void set_caret_hit_test_debug_rect(Optional<CSSPixelRect>);
-    Optional<CSSPixelRect> const& caret_hit_test_debug_rect() const { return m_caret_hit_test_debug_rect; }
+    Optional<CSSPixelRect> const& caret_hit_test_debug_rect() const { return m_document_core.caret_hit_test_debug_rect; }
 
     RenderingStats* rendering_stats() const { return m_rendering_stats.ptr(); }
     RenderingStats& ensure_rendering_stats() const;
@@ -591,12 +589,7 @@ public:
     Vector<GC::Ref<GC::Cell>>& web_extension_contexts() { return m_web_extension_contexts; }
 
     // AD-HOC: The embedder lets the document read and write the system clipboard without the user's activation.
-    struct ClipboardAccessGrantedByEmbedder {
-        bool read { false };
-        bool write { false };
-    };
-    ClipboardAccessGrantedByEmbedder clipboard_access_granted_by_embedder() const { return m_clipboard_access_granted_by_embedder; }
-    void set_clipboard_access_granted_by_embedder(ClipboardAccessGrantedByEmbedder access) { m_clipboard_access_granted_by_embedder = access; }
+    void set_clipboard_access_granted_by_embedder(RustFFI::ClipboardAccessGrantedByEmbedder access) { m_document_core.clipboard_access_granted_by_embedder = access; }
 
 protected:
     virtual void visit_edges(Cell::Visitor&) override;
@@ -664,20 +657,9 @@ private:
 
     HTML::ScriptRegistry m_script_registry;
 
-    Optional<CSS::PreferredColorScheme> m_svg_image_color_scheme;
-    bool m_decoded_svg_holds_foreign_content { false };
-
-    bool m_browsing_context_group_has_remote_contexts { false };
-
-    bool m_is_pdf_viewer { false };
-
-    bool m_force_dark_applied_to_visual_contexts { false };
-
     // Document should not visit DocumentObserver to avoid leaks.
     // It's responsibility of object that requires DocumentObserver to keep it alive.
     GC::WeakHashSet<DocumentObserver> m_document_observers;
-
-    Optional<HTML::CrossProcessId> m_id;
 
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-coop
     HTML::OpenerPolicy m_opener_policy;
@@ -690,19 +672,12 @@ private:
     // https://html.spec.whatwg.org/multipage/dom.html#concept-document-permissions-policy
     PermissionsPolicy::PermissionsPolicy m_permissions_policy { PermissionsPolicy::PermissionsPolicy::empty_permissions_policy() };
 
-    bool m_temporary_document_for_fragment_parsing { false };
-
-    u64 m_wheel_event_listener_state_generation { 0 };
-
-    Optional<CSSPixelRect> m_caret_hit_test_debug_rect;
-
     GC::Ptr<GC::ForeignCell> m_devtools_console;
 
     GC::Ptr<GC::Function<void()>> m_steps_that_load_saved_page;
     bool m_waits_for_saved_page { false };
 
     Vector<GC::Ref<GC::Cell>> m_web_extension_contexts;
-    ClipboardAccessGrantedByEmbedder m_clipboard_access_granted_by_embedder;
 
     Optional<ContainerDocumentOrigins> m_container_document_origins;
 };

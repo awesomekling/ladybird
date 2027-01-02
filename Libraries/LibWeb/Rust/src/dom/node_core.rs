@@ -29,6 +29,7 @@ use liburl_rust::Url;
 use liburl_rust::origin::{OpaqueOriginKind, Origin};
 #[cfg(test)]
 use liburl_rust::url::{BasicParseOptions, basic_parse};
+use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 use libwebcommon_rust::html::sandboxing_flag_set::SandboxingFlagSet;
 
 use super::anchor_name_map::AnchorNameMapField;
@@ -64,6 +65,7 @@ use crate::editing::document_editing::DocumentEditingField;
 use crate::html::browsing_context::BrowsingContextMember;
 use crate::html::browsing_context::BrowsingContextRef;
 use crate::html::custom_element_registry::CustomElementRegistryMember;
+use crate::html::directive_state::OptionalCrossProcessIdField;
 use crate::html::document_accessibility::DocumentAccessibilityField;
 use crate::html::hover_link::HoverLinksField;
 use crate::html::navigable::WeakNavigableMember;
@@ -71,6 +73,7 @@ use crate::html::parser::HtmlParser;
 use crate::html::parser::HtmlParserMember;
 use crate::html::session_history_entry::SessionHistoryEntryField;
 use crate::html::the_end::EndStateField;
+use crate::layout::used_values::FfiCssPixelRect;
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
 use crate::stage::TreeChange;
@@ -232,6 +235,10 @@ impl<T: Copy> OptionalField<T> {
         }
     }
 }
+
+/// Holds a PreferredColorScheme code.
+type OptionalColorSchemeField = OptionalField<i32>;
+type OptionalCssPixelRectField = OptionalField<FfiCssPixelRect>;
 
 unsafe extern "C" {
     // None of these runs script, or updates style or layout.
@@ -996,6 +1003,13 @@ pub struct DocumentUnloadTimingInfo {
     pub unload_event_end_time: f64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ClipboardAccessGrantedByEmbedder {
+    pub read: bool,
+    pub write: bool,
+}
+
 /// https://html.spec.whatwg.org/multipage/dom.html#documentreadystate
 /// NB: Laid out as C++'s HTML::DocumentReadyState.
 #[repr(u8)]
@@ -1310,6 +1324,15 @@ pub struct DocumentCore {
     ready_for_post_load_tasks: Cell<bool>,
     #[snapshot(refused = "a decoded image")]
     is_decoded_svg: Cell<bool>,
+    #[snapshot(refused = "a decoded image")]
+    decoded_svg_holds_foreign_content: Cell<bool>,
+    #[gc(untraced = "a color scheme holds no cells")]
+    #[snapshot(made_again = "a decoded image alone has one")]
+    svg_image_color_scheme: OptionalColorSchemeField,
+    #[snapshot(refused = "a PDF file")]
+    is_pdf_viewer: Cell<bool>,
+    #[snapshot(made_again = "with the document")]
+    is_temporary_document_for_fragment_parsing: Cell<bool>,
     #[snapshot(in_part = DocumentHead::last_modified)]
     has_last_modified: Cell<bool>,
     /// The cell of the MediaQueryLists of the document, or none where script made none, see
@@ -1391,6 +1414,15 @@ pub struct DocumentCore {
     created_for_a_history_traversal: Cell<bool>,
     #[snapshot(made_again = "of the navigation to the loaded page")]
     window_is_taken_over_after_unload: Cell<bool>,
+    #[snapshot(made_again = "of the navigation to the loaded page")]
+    browsing_context_group_has_remote_contexts: Cell<bool>,
+    #[gc(untraced = "an ID holds no cells")]
+    #[snapshot(made_again = "of the navigation to the loaded page")]
+    id: OptionalCrossProcessIdField,
+    /// AD-HOC: The embedder lets the document read and write the system clipboard without the user's activation.
+    #[gc(untraced = "it holds no cells")]
+    #[snapshot(made_again = "as the document is created")]
+    clipboard_access_granted_by_embedder: Cell<ClipboardAccessGrantedByEmbedder>,
     #[snapshot(made_again = "the document of the loaded page has loaded")]
     needs_to_call_page_did_load: Cell<bool>,
     /// Whether the event loop has updated the rendering of the document.
@@ -1427,6 +1459,13 @@ pub struct DocumentCore {
     #[gc(untraced = "a darkness holds no cells")]
     #[snapshot(made_again = "style and layout run again")]
     pub(crate) page_darkness: Cell<PageDarkness>,
+    #[snapshot(made_again = "style and layout run again")]
+    force_dark_applied_to_visual_contexts: Cell<bool>,
+    #[snapshot(made_again = "style and layout run again")]
+    wheel_event_listener_state_generation: Cell<u64>,
+    #[gc(untraced = "a rect holds no cells")]
+    #[snapshot(made_again = "as the mouse moves")]
+    pub(super) caret_hit_test_debug_rect: OptionalCssPixelRectField,
     /// Whether the cursor over the page may differ from the one shown, as a style update changed that of some box.
     #[snapshot(made_again = "style and layout run again")]
     pub(crate) cursor_may_be_stale: Cell<bool>,
@@ -1468,7 +1507,7 @@ pub const COLLECTION_ATTRIBUTE_TYPE_COUNT: usize = 6;
 const _: () = assert!(core::mem::offset_of!(DocumentCore, window) == 4);
 // NB: The unload counter, the depth of document.write() calls, the open flags, the visibility state, the lifecycle flags
 //     and the number of things delaying the load event take what was padding.
-const _: () = assert!(size_of::<DocumentCore>() == 880);
+const _: () = assert!(size_of::<DocumentCore>() == 960);
 
 impl DocumentCore {
     pub(super) const CURRENT_SCRIPT_OFFSET: usize = core::mem::offset_of!(DocumentCore, current_script);
@@ -1578,6 +1617,10 @@ impl DocumentCore {
             is_fully_active: Cell::new(false),
             ready_for_post_load_tasks: Cell::new(false),
             is_decoded_svg: Cell::new(false),
+            decoded_svg_holds_foreign_content: Cell::new(false),
+            svg_image_color_scheme: OptionalColorSchemeField::none(),
+            is_pdf_viewer: Cell::new(false),
+            is_temporary_document_for_fragment_parsing: Cell::new(false),
             has_last_modified: Cell::new(false),
             a_meta_element_has_set_the_referrer_policy: Cell::new(false),
             media_query_lists: WrappableMember::null(),
@@ -1604,6 +1647,9 @@ impl DocumentCore {
             opened_contents_still_loading: Cell::new(false),
             created_for_a_history_traversal: Cell::new(false),
             window_is_taken_over_after_unload: Cell::new(false),
+            browsing_context_group_has_remote_contexts: Cell::new(false),
+            id: OptionalCrossProcessIdField::none(),
+            clipboard_access_granted_by_embedder: Cell::default(),
             needs_to_call_page_did_load: Cell::new(false),
             has_been_rendered: Cell::new(false),
             video_frame_request_callback_identifier: Cell::new(0),
@@ -1611,6 +1657,9 @@ impl DocumentCore {
             style_update_flags: Cell::new(0),
             invalidated_viewport_axes: Cell::new(0),
             page_darkness: Cell::new(PageDarkness::Unknown),
+            force_dark_applied_to_visual_contexts: Cell::new(false),
+            wheel_event_listener_state_generation: Cell::new(0),
+            caret_hit_test_debug_rect: OptionalCssPixelRectField::none(),
             cursor_may_be_stale: Cell::new(false),
             may_have_scroll_snap_areas: Cell::new(false),
             needs_scroll_container_resnap: Cell::new(false),
@@ -1884,6 +1933,22 @@ impl DocumentCore {
 
     pub(crate) fn is_decoded_svg(&self) -> bool {
         self.is_decoded_svg.get()
+    }
+
+    pub(crate) fn is_temporary_document_for_fragment_parsing(&self) -> bool {
+        self.is_temporary_document_for_fragment_parsing.get()
+    }
+
+    pub(crate) fn id(&self) -> Option<CrossProcessId> {
+        self.id.get()
+    }
+
+    pub(crate) fn clipboard_access_granted_by_embedder(&self) -> ClipboardAccessGrantedByEmbedder {
+        self.clipboard_access_granted_by_embedder.get()
+    }
+
+    pub(crate) fn wheel_event_listener_state_generation(&self) -> u64 {
+        self.wheel_event_listener_state_generation.get()
     }
 
     pub(crate) fn cell(&self, which: DocumentCell) -> Option<NonNull<core::ffi::c_void>> {

@@ -270,7 +270,7 @@ GC_DEFINE_ALLOCATOR(ExtensionContext);
 struct HostedExtension {
     String uuid;
     String bootstrap_json;
-    DOM::Document::ClipboardAccessGrantedByEmbedder clipboard_access;
+    DOM::RustFFI::ClipboardAccessGrantedByEmbedder clipboard_access;
 };
 
 static Optional<HostedExtension>& hosted_extension()
@@ -564,7 +564,7 @@ void set_hosted_extension(String uuid, String bootstrap_json)
     // INTEROP: A page of the extension reads the responses of the hosts that the extension has permissions for, with
     //          no CORS. Content scripts, which run with the origin of their page, do not.
     // NB: The Hub sends the extension's own processes only, never a process of web pages, what the extension may read.
-    DOM::Document::ClipboardAccessGrantedByEmbedder clipboard_access;
+    DOM::RustFFI::ClipboardAccessGrantedByEmbedder clipboard_access {};
     auto bootstrap = JsonValue::from_string(bootstrap_json);
     if (!bootstrap.is_error() && bootstrap.value().is_object()) {
         auto const& object = bootstrap.value().as_object();

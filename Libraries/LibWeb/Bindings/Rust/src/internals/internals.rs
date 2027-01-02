@@ -395,7 +395,6 @@ unsafe extern "C" {
     fn web_internals_frame_scheduler_state() -> usize;
     fn web_internals_synchronize_compositor(window: *mut c_void);
     safe fn web_internals_hold_next_frame(layout: bool);
-    fn web_internals_wheel_event_listener_state_generation(window: *mut c_void) -> u64;
     fn web_internals_last_frame_presented_by(document: *mut c_void) -> usize;
     fn web_internals_display_list_window_scroll_positions(document: *mut c_void) -> usize;
     fn web_internals_last_frame_keyboard_scroll_state_is_current(window: *mut c_void) -> bool;
@@ -1241,8 +1240,7 @@ impl Internals {
         delta_x: f64,
         delta_y: f64,
     ) -> WebIdlResult<world::Value<'w>> {
-        // SAFETY: The window is live.
-        let generation = unsafe { web_internals_wheel_event_listener_state_generation(self.window.as_ptr()) };
+        let generation = dom_bindings::document_wheel_event_listener_state_generation(&*cx, associated_document(cx));
         let route = render_state_testing::recorded_display_list_wheel_route(
             &*cx,
             associated_document(cx),

@@ -10,11 +10,10 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ak::fly_string_raw;
-use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixels, FfiCssPixelPoint, FfiCssPixelRect};
+use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixels, FfiCssPixelPoint};
 use libcompositing_rust::node_slot_id::NodeSlotId;
 use libjs_rust::api::Vm;
 use libweb_rust::dom::bindings::{self as dom_bindings, RangeCell};
-use libweb_rust::dom::node::NodeCell;
 use libweb_rust::html::cursor::StandardCursor;
 use libweb_rust::html::key_input::EventResult;
 use libweb_rust::html::mouse_selection::{self, MouseSelectionInput, MouseSelectionStep, PressedPosition};
@@ -79,11 +78,6 @@ pub(crate) struct MouseInput {
     page_enables_middle_button_scroll: bool,
     page_enables_primary_paste: bool,
     page_shows_caret_hit_test_overlay: bool,
-}
-
-unsafe extern "C" {
-    /// Shows the rect of the caret that a hit test finds in `document`, for debugging, or none.
-    fn web_page_set_caret_hit_test_debug_rect(document: &NodeCell, rect: Option<&FfiCssPixelRect>);
 }
 
 pub(super) fn press_opens_context_menu(button: u32, modifiers: u32) -> bool {
@@ -703,9 +697,8 @@ impl Pointers {
         if input.page_shows_caret_hit_test_overlay && self.fully_active_document() == Some(document) {
             let step = MouseSelectionStep::CaretHitTestOverlay;
             let caret = self.take_selection_step(vm, document, step, &input.selection_input());
-            let rect = caret.debug_rect.as_ref().filter(|_| caret.answer);
-            // SAFETY: The document is live.
-            unsafe { web_page_set_caret_hit_test_debug_rect(document.cell(), rect) };
+            let rect = caret.debug_rect.filter(|_| caret.answer);
+            dom_bindings::set_document_caret_hit_test_debug_rect(on_main_thread(vm), document.cell(), rect);
         }
         result
     }

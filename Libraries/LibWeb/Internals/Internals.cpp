@@ -1014,11 +1014,6 @@ void web_internals_send_key_input_through_ui_process(DOM::Document& document, We
     document.page().client().page_did_request_key_event_for_testing(WebDriver::key_event_from(input));
 }
 
-u64 web_internals_wheel_event_listener_state_generation(HTML::Window& window)
-{
-    return window.associated_document().wheel_event_listener_state_generation();
-}
-
 void web_internals_hold_next_frame(bool layout)
 {
     auto& event_loop = HTML::main_thread_event_loop();

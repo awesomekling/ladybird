@@ -40,8 +40,8 @@ use libweb_rust::dom::node::NodeCell;
 use libweb_rust::dom::node_class::NodeClassId;
 use libweb_rust::dom::node_class::node_classes;
 use libweb_rust::dom::node_core::{
-    DOCUMENT_OPEN_IFRAME_LOAD_IN_PROGRESS, DOCUMENT_OPEN_MUTE_IFRAME_LOAD, DocumentCell, DocumentLoadTimingInfo,
-    DocumentLoadingFlag, DocumentUnloadTimingInfo,
+    ClipboardAccessGrantedByEmbedder, DOCUMENT_OPEN_IFRAME_LOAD_IN_PROGRESS, DOCUMENT_OPEN_MUTE_IFRAME_LOAD,
+    DocumentCell, DocumentLoadTimingInfo, DocumentLoadingFlag, DocumentUnloadTimingInfo,
 };
 use libweb_rust::dom::node_ref::NodeRef;
 use libweb_rust::editing::exec_command::{self, ExecCommandError, QueryCommand};
@@ -375,6 +375,14 @@ impl CppDocument {
     pub(crate) fn cross_process_id(&self) -> CrossProcessId {
         // SAFETY: A Document is only used on the main thread.
         dom_bindings::document_cross_process_id(unsafe { OnMainThreadByContract::new() }, self.cell())
+    }
+
+    pub(crate) fn clipboard_access_granted_by_embedder(&self) -> ClipboardAccessGrantedByEmbedder {
+        // SAFETY: A Document is only used on the main thread.
+        dom_bindings::document_clipboard_access_granted_by_embedder(
+            unsafe { OnMainThreadByContract::new() },
+            self.cell(),
+        )
     }
 
     pub(crate) fn page(&self) -> CppPage {

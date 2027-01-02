@@ -297,7 +297,7 @@ void Document::initialize_from_navigation_params(HTML::NavigationParams const& n
 
     set_container_document_origins(initialization.container_document_origins);
 
-    m_browsing_context_group_has_remote_contexts = initialization.browsing_context_group_has_multiple_contexts;
+    m_document_core.browsing_context_group_has_remote_contexts = initialization.browsing_context_group_has_multiple_contexts;
     m_document_core.created_for_a_history_traversal = navigation_params.navigation_timing_type == Bindings::NavigationTimingType::BackForward;
     if (initialization.navigation_cache_mode.has_value())
         m_document_core.navigation_cache_mode = *initialization.navigation_cache_mode;
@@ -323,7 +323,7 @@ bool RustFFI::web_dom_document_browsing_context_group_has_multiple_contexts(Node
 
 bool Document::browsing_context_group_has_multiple_contexts() const
 {
-    if (m_browsing_context_group_has_remote_contexts)
+    if (m_document_core.browsing_context_group_has_remote_contexts)
         return true;
 
     auto local_navigable = navigable();
@@ -387,8 +387,8 @@ Document::Document(Page& page, TemporaryDocumentForFragmentParsing temporary_doc
     : ParentNode(RustMadePrefix {})
     , m_page(page)
     , m_font_computer(*CSS::web_css_font_computer_create(*this, relevant_settings_object()))
-    , m_temporary_document_for_fragment_parsing(temporary_document_for_fragment_parsing == TemporaryDocumentForFragmentParsing::Yes)
 {
+    m_document_core.is_temporary_document_for_fragment_parsing = temporary_document_for_fragment_parsing == TemporaryDocumentForFragmentParsing::Yes;
     m_document_core.is_decoded_svg = m_page->client().is_svg_page_client();
 
     // NB: libweb_rust reads a document as the DocumentPrefix it starts with.
@@ -568,8 +568,8 @@ Color Document::canvas_background_color(Layout::BegunRead const& read) const
 
 void Document::set_id(HTML::CrossProcessId id)
 {
-    VERIFY(!m_id.has_value());
-    m_id = id;
+    VERIFY(!m_document_core.id.has_value());
+    m_document_core.id = id;
 }
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#set-the-url
@@ -700,11 +700,11 @@ Layout::RustFFI::PaintPreparationFacts Document::paint_preparation_facts()
     // A pointer event can prepare these after a listener made layout stale — so, the last answer stands until layout
     // is up to date again.
     if (!layout_is_known_stale())
-        m_force_dark_applied_to_visual_contexts = navigable && navigable->force_dark_applies_to_active_document();
+        m_document_core.force_dark_applied_to_visual_contexts = navigable && navigable->force_dark_applies_to_active_document();
     return {
         .device_pixels_per_css_pixel = device_pixels_per_css_pixel(),
         .device_viewport_size = navigable ? navigable->viewport_size_in_device_pixels() : Gfx::IntSize {},
-        .force_dark = m_force_dark_applied_to_visual_contexts,
+        .force_dark = m_document_core.force_dark_applied_to_visual_contexts,
     };
 }
 
@@ -762,11 +762,6 @@ HTML::EnvironmentSettingsObject& Document::relevant_settings_object() const
     if (auto const* window = as_if<HTML::Window>(*relevant_global_event_target()))
         return window->relevant_settings_object();
     return HTML::relevant_settings_object_of_global_scope(*relevant_global_event_target());
-}
-
-bool RustFFI::web_dom_document_is_temporary_for_fragment_parsing(Node* document)
-{
-    return as<Document>(*document).is_temporary_document_for_fragment_parsing();
 }
 
 bool RustFFI::web_dom_documents_have_same_relevant_settings_object(Node* a, Node* b)
@@ -1580,16 +1575,6 @@ void Document::finish_display_list_recording(Layout::BegunRead const& read, Pain
     Layout::RustFFI::document_host_adopt_hit_test_items(render_host(), true, recording.visual_context_tree_structural_epoch);
 }
 
-void Document::set_caret_hit_test_debug_rect(Optional<CSSPixelRect> rect)
-{
-    if (m_caret_hit_test_debug_rect == rect)
-        return;
-
-    m_caret_hit_test_debug_rect = rect;
-    CSS::StyleEngineFFI::rust_css_request_document_repaint(this, CSS::StyleEngineFFI::DisplayListInvalidation::PaintCommands);
-    RustFFI::web_dom_document_request_rendering_update(this);
-}
-
 bool Document::has_active_view_transition() const
 {
     return m_document_core.view_transitions && web_rust_document_has_active_view_transition(*this);
@@ -1716,8 +1701,6 @@ extern "C" char const* web_dom_document_what_no_file_has(Document&);
 // navigation to the loaded page gives its document the others, which have to do with the browser around the page.
 char const* web_dom_document_what_no_file_has(Document& document)
 {
-    if (document.is_pdf_viewer())
-        return "a PDF file";
     if (!document.web_extension_contexts().is_empty())
         return "a script of an extension";
     if (document.relevant_settings_object().active_service_worker.has_value())

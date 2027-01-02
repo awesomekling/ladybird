@@ -93,6 +93,7 @@ use crate::css::style::engine_calls::may_have_styles_decided_by_size_containers;
 use crate::css::style::engine_calls::pending_layout_may_change_styles;
 use crate::css::style::input_types::StateFact;
 use crate::css::style::presentational_hints::republish_presentational_hints;
+use crate::css::style::reaction_application::{DisplayListInvalidation, request_document_repaint};
 use crate::css::style::sheet_input::flush_deferred_style_change_event;
 use crate::css::style::sheet_input::{host_if_made, host_of};
 use crate::css::style::style_computer::style_engine_begin_style_record_view_epoch;
@@ -144,6 +145,7 @@ use crate::layout::layout_changes;
 use crate::layout::layout_is_up_to_date as layout_of_host_is_up_to_date;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::run_layout_update;
+use crate::layout::used_values::FfiCssPixelRect;
 use crate::namespace;
 use crate::painting::ffi::render_state_has_paintable_row;
 use crate::render_state::BegunRead;
@@ -161,7 +163,6 @@ unsafe extern "C" {
         class_id: NodeClassId,
         url: &RustUrl,
     ) -> RawNullableNodeRef;
-    fn web_dom_document_is_temporary_for_fragment_parsing(document: NonNull<NodeCell>) -> bool;
     fn web_dom_document_node_navigable_changed(
         document: RawNodeRef,
         previous_navigable: RawNullableNavigableRef,
@@ -208,8 +209,7 @@ pub(crate) fn observe_intersections_in_layout_in_flight_of(main_thread: &mut May
 }
 
 pub(crate) fn is_temporary_document_for_fragment_parsing(document: NodeRef) -> bool {
-    // SAFETY: The document is live.
-    unsafe { web_dom_document_is_temporary_for_fragment_parsing(document.cell().into()) }
+    document.document_core().is_temporary_document_for_fragment_parsing()
 }
 
 pub(super) fn element_id_changed(
@@ -1216,6 +1216,26 @@ pub(super) fn remove_render_blocking_element(main_thread: &mut MainThread<'_>, d
 pub(crate) fn request_rendering_update(document: NodeRef) {
     // SAFETY: The document is live.
     unsafe { web_dom_document_request_rendering_update(document) };
+}
+
+pub(super) fn set_caret_hit_test_debug_rect(
+    main_thread: &mut MainThread<'_>,
+    document: NodeRef,
+    rect: Option<FfiCssPixelRect>,
+) {
+    let field = &document.document_core().caret_hit_test_debug_rect;
+    if field.get() == rect {
+        return;
+    }
+    field.set(rect);
+    request_document_repaint(main_thread, document, DisplayListInvalidation::PaintCommands);
+    request_rendering_update(document);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_dom_document_clear_caret_hit_test_debug_rect(document: EntryNode<'_>) {
+    let (mut main_thread, document) = document.enter();
+    set_caret_hit_test_debug_rect(&mut main_thread, document, None);
 }
 
 /// Asks for a frame that shows what changed in the painting of `document`. Runs no script, and leaves the tree as it is.

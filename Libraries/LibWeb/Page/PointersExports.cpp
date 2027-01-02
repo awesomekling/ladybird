@@ -136,11 +136,6 @@ GC::ForeignCell* web_page_scrolling_of_compositor_context(DOM::Document* documen
     return navigable ? &navigable->scrolling() : nullptr;
 }
 
-void web_page_set_caret_hit_test_debug_rect(DOM::Document* document, CSSPixelRect const* rect)
-{
-    document->set_caret_hit_test_debug_rect(rect ? Optional<CSSPixelRect> { *rect } : OptionalNone {});
-}
-
 void web_page_forward_hover_to_remote_content(DOM::Node* container, CSSPixelPoint const* position, CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
 {
     auto content_navigable = HTML::content_navigable(as<HTML::NavigableContainer>(*container));

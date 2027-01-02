@@ -34,12 +34,6 @@ use crate::clipboard::system_clipboard::{self, Data};
 use crate::file_api::blob::{AnyBlob, Blob};
 use crate::file_api::file::File;
 
-unsafe extern "C" {
-    /// Whether the embedder lets the document read the system clipboard, or write it if
-    /// `write`, without the user's activation.
-    fn web_clipboard_access_granted_by_embedder(document: *mut c_void, write: bool) -> bool;
-}
-
 // https://w3c.github.io/clipboard-apis/#system-clipboard-representation
 #[derive(Clone, Trace)]
 pub(crate) struct SystemClipboardRepresentation {
@@ -232,8 +226,7 @@ fn check_clipboard_read_permission(realm: Gc<Realm>, is_running_from_paste: bool
 
     // INTEROP: A document that the embedder grants clipboard access, as other browsers grant the pages of an extension
     //          with the permission to read the clipboard, reads it with no gesture and no "Paste" element.
-    // SAFETY: The document is live.
-    if unsafe { web_clipboard_access_granted_by_embedder(window.associated_document().as_ptr(), false) } {
+    if window.associated_document().clipboard_access_granted_by_embedder().read {
         return ClipboardReadPermission::Granted;
     }
 
@@ -274,8 +267,11 @@ fn check_clipboard_write_permission(realm: Gc<Realm>) -> bool {
 
     // INTEROP: A document that the embedder grants clipboard access, as other browsers grant the pages of an extension
     //          with the permission to write the clipboard, writes it with no gesture.
-    // SAFETY: The document is live.
-    if unsafe { web_clipboard_access_granted_by_embedder(window.associated_document().as_ptr(), true) } {
+    if window
+        .associated_document()
+        .clipboard_access_granted_by_embedder()
+        .write
+    {
         return true;
     }
 

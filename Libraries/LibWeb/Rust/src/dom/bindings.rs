@@ -117,6 +117,7 @@ use super::move_node::move_node;
 use super::node::NodeCell;
 use super::node::{compress, decompress};
 use super::node_class::NodeClassId;
+use super::node_core::ClipboardAccessGrantedByEmbedder;
 use super::node_core::DOCUMENT_EDITING_CSS_STYLING_FLAG;
 use super::node_core::DOCUMENT_EDITING_DEFAULT_SINGLE_LINE_CONTAINER_IS_P;
 use super::node_core::DOCUMENT_EDITING_HAS_COMMAND_OVERRIDES;
@@ -361,6 +362,7 @@ use crate::html::web_view_hints::WebViewHints;
 use crate::html::window::WindowCore;
 use crate::html::xml_parser;
 use crate::layout::tear_down_layout_tree;
+use crate::layout::used_values::FfiCssPixelRect;
 use crate::painting::rasterize::{RasterImage, rasterize_image};
 use crate::painting::vector_image_cache::{FfiVectorImageKey, VectorImageKey};
 use crate::stage::MainThread;
@@ -2877,6 +2879,22 @@ pub fn document_is_ready_for_post_load_tasks(cx: impl OnMainThread, this: &NodeC
 
 pub fn document_is_decoded_svg(cx: impl OnMainThread, this: &NodeCell) -> bool {
     node(cx, this).document_core().is_decoded_svg()
+}
+
+pub fn document_clipboard_access_granted_by_embedder(
+    cx: impl OnMainThread,
+    this: &NodeCell,
+) -> ClipboardAccessGrantedByEmbedder {
+    node(cx, this).document_core().clipboard_access_granted_by_embedder()
+}
+
+pub fn document_wheel_event_listener_state_generation(cx: impl OnMainThread, this: &NodeCell) -> u64 {
+    node(cx, this).document_core().wheel_event_listener_state_generation()
+}
+
+pub fn set_document_caret_hit_test_debug_rect(cx: impl OnMainThread, this: &NodeCell, rect: Option<FfiCssPixelRect>) {
+    let (mut main_thread, document) = main_thread_and_node(cx, this);
+    document_steps::set_caret_hit_test_debug_rect(&mut main_thread, document, rect);
 }
 
 #[inline(always)]
