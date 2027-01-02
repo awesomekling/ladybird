@@ -237,6 +237,12 @@ impl CyclicModule {
         async_parent_modules
     }
 
+    /// NB: Nothing reads [[AsyncParentModules]] once the module is evaluated, and the module map would keep alive each
+    ///     module that waited for this one.
+    fn forget_async_parent_modules(&self, vm: &Vm) {
+        self.async_parent_modules.borrow_mut(vm).clear();
+    }
+
     // 16.2.1.5.1 LoadRequestedModules ( [ hostDefined ] ), https://tc39.es/ecma262/#sec-LoadRequestedModules
     fn load_requested_modules(&self, vm: &Vm, host_defined: ForeignCellSlot) -> Gc<PromiseCapability> {
         // 1. If hostDefined is not present, let hostDefined be EMPTY.
@@ -859,6 +865,7 @@ impl CyclicModule {
 
         // 9. Perform GatherAvailableAncestors(module, execList).
         self.gather_available_ancestors(vm, &exec_list);
+        self.forget_async_parent_modules(vm);
 
         // 10. Assert: All elements of _execList_ have their [[AsyncEvaluationOrder]] field set to an integer,
         //     [[PendingAsyncDependencies]] field set to 0, and [[EvaluationError]] field set to ~empty~.
@@ -908,6 +915,7 @@ impl CyclicModule {
 
                     // 2. Set _m_.[[Status]] to ~evaluated~.
                     module.set_status(ModuleStatus::Evaluated);
+                    module.forget_async_parent_modules(vm);
 
                     // 3. If _m_.[[TopLevelCapability]] is not ~empty~, then
                     if let Some(top_level_capability) = module.top_level_capability.get() {
@@ -981,6 +989,7 @@ impl CyclicModule {
             // a. Perform AsyncModuleExecutionRejected(m, error).
             module.async_module_execution_rejected(vm, error);
         }
+        self.forget_async_parent_modules(vm);
 
         // 11. Return unused.
     }
