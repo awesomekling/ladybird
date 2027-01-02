@@ -94,6 +94,7 @@ private:
     QIcon m_compositor_icon;
     QIcon m_hub_icon;
     QIcon m_image_icon;
+    QIcon m_store_icon;
     QIcon m_service_icon;
     HashMap<String, QIcon> m_favicons;
     HashTable<String> m_expanded_sites;

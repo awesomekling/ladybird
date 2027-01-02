@@ -65,6 +65,7 @@ enum class ChromeIcon {
     Compositor,
     Hub,
     Image,
+    Store,
     Warning,
     Pause,
     Feedback,

@@ -693,6 +693,7 @@ QTreeWidget::item {{
     m_compositor_icon = create_chrome_icon(ChromeIcon::Compositor, panel.body);
     m_hub_icon = create_chrome_icon(ChromeIcon::Hub, panel.body);
     m_image_icon = create_chrome_icon(ChromeIcon::Image, panel.body);
+    m_store_icon = create_chrome_icon(ChromeIcon::Store, panel.body);
     m_service_icon = create_chrome_icon(ChromeIcon::WindowRestore, panel.body);
     auto search_icon = create_chrome_icon(ChromeIcon::Search, panel.muted);
     if (m_search_icon)
@@ -885,6 +886,9 @@ void ProcessManagerWindow::refresh()
             break;
         case WebView::ProcessType::ImageDecoder:
             item->setIcon(Name, m_image_icon);
+            break;
+        case WebView::ProcessType::Store:
+            item->setIcon(Name, m_store_icon);
             break;
         default:
             item->setIcon(Name, m_service_icon);
