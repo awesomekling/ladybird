@@ -45,6 +45,7 @@ const AROUND_THE_PAGE: &[&str] = &[
     "PageState",
     "Pointers",
     "SVGPageClient",
+    "Task",
     "TaskQueue",
     "WebLocksAgentObjects",
     "WindowProxy",
