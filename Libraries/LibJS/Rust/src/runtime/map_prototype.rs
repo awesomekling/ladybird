@@ -13,7 +13,7 @@ use crate::layout::member::RecordedCell;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::call;
+use crate::runtime::abstract_operations::call_function_object;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
@@ -194,6 +194,7 @@ impl MapPrototype {
         if !callbackfn.is_function() {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAFunction, &[&callbackfn]);
         }
+        let callbackfn = callbackfn.as_function();
 
         // 4. Let entries be M.[[MapData]].
         // 5. Let numEntries be the number of elements in entries.
@@ -205,7 +206,7 @@ impl MapPrototype {
             // c. If e.[[Key]] is not empty, then
 
             // i. Perform ? Call(callbackfn, thisArg, « e.[[Value]], e.[[Key]], M »).
-            call(vm, callbackfn, this_arg, &[value, key, Value::from_object(map)])?;
+            call_function_object(vm, callbackfn, this_arg, &[value, key, Value::from_object(map)])?;
 
             // ii. NOTE: The number of elements in entries may have increased during execution of callbackfn.
             // iii. Set numEntries to the number of elements in entries.
@@ -286,7 +287,7 @@ impl MapPrototype {
         }
 
         // 6. Let value be ? Call(callback, undefined, « key »).
-        let value = call(vm, callback, Value::UNDEFINED, &[key])?;
+        let value = call_function_object(vm, callback.as_function(), Value::UNDEFINED, &[key])?;
 
         // 7. NOTE: The Map may have been modified during execution of callback.
 

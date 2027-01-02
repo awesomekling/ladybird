@@ -13,7 +13,7 @@ use crate::layout::member::RecordedCell;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::call;
+use crate::runtime::abstract_operations::call_function_object;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Completion, ThrowCompletionOr};
 use crate::runtime::error::ErrorKind;
@@ -280,6 +280,7 @@ impl SetPrototype {
         if !callback_fn.is_function() {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAFunction, &[&vm.argument(0)]);
         }
+        let callback_fn = callback_fn.as_function();
 
         // 4. Let entries be S.[[SetData]].
         // 5. Let numEntries be the number of elements in entries.
@@ -291,7 +292,7 @@ impl SetPrototype {
             // c. If e is not empty, then
 
             // i. Perform ? Call(callbackfn, thisArg, « e, e, S »).
-            call(vm, callback_fn, this_arg, &[value, value, Value::from_object(set)])?;
+            call_function_object(vm, callback_fn, this_arg, &[value, value, Value::from_object(set)])?;
 
             // ii. NOTE: The number of elements in entries may have increased during execution of callbackfn.
             // iii. Set numEntries to the number of elements in entries.
