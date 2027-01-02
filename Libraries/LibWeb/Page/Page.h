@@ -239,6 +239,8 @@ public:
 
     // Brings the layout of the document with the focus up to date.
     void update_input_method_state();
+    // Has the mouse leave the page as if it left the window. A press or a drag that is going on is cancelled.
+    void tell_documents_that_mouse_left();
     void update_focused_navigable(GC::Ptr<HTML::Navigable>);
     void focused_navigable_changed_in_another_page(HTML::CrossProcessId);
     void navigable_document_destroyed(Badge<DOM::Document>, HTML::LocalNavigable&);

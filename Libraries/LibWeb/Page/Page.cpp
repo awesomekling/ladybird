@@ -291,6 +291,15 @@ void Page::update_visibility_state(DOM::Document& document, HTML::VisibilityStat
     document.update_the_visibility_state(visibility_state);
 }
 
+void Page::tell_documents_that_mouse_left()
+{
+    HTML::main_thread_event_loop().finish_rendering_update_in_flight();
+    for (auto const& navigable : hosted_navigables()) {
+        if (navigable->is_local_root() && !navigable->has_been_destroyed())
+            (void)handle_mousecancel(*navigable);
+    }
+}
+
 void Page::set_focused_navigable(HTML::Navigable& navigable)
 {
     if (m_focused_navigable == &navigable)

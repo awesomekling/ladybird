@@ -86,7 +86,10 @@ static bool has_input_to_handle(Page& page)
 {
     bool has_input = false;
     page.client().input_event_queue().for_each([&](QueuedInputEvent const& event) {
-        has_input |= event.page_id == page.client().id();
+        // NB: The page heard that the mouse left before it froze.
+        auto const* mouse_event = event.event.get_pointer<MouseEvent>();
+        auto is_heard_already = mouse_event && mouse_event->type == MouseEvent::Type::MouseLeave;
+        has_input |= event.page_id == page.client().id() && !is_heard_already;
     });
     return has_input;
 }
@@ -197,6 +200,9 @@ private:
     {
         if (!may_go_on())
             return;
+        // NB: The page goes on in a process that does not know what the mouse was over.
+        if (!page().is_frozen())
+            page().tell_documents_that_mouse_left();
         page().begin_freezing();
         // NB: The documents may have started something when they heard of it, which events that are not dispatched yet belong to.
         Core::EventLoop::current().run_between_pumps([self = NonnullRefPtr { *this }] { self->write_once_settled(); });
