@@ -1,0 +1,31 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+
+        async function put(name, allowedMethods) {
+            const path = `/preflight-empty-allow-methods/${name}`;
+            await server.createEcho("OPTIONS", path, {
+                status: 204,
+                headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": allowedMethods },
+            });
+            const url = await server.createEcho("PUT", path, {
+                status: 200,
+                headers: { "Access-Control-Allow-Origin": "*" },
+            });
+            const xhr = new XMLHttpRequest();
+            // An upload listener sets the use-CORS-preflight flag of the request.
+            xhr.upload.onprogress = () => {};
+            xhr.open("PUT", url);
+            await new Promise(resolve => {
+                xhr.onloadend = resolve;
+                xhr.send("body");
+            });
+            return xhr.status === 200 ? "allowed" : "blocked";
+        }
+
+        println(`PUT: ${await put("put", "PUT")}`);
+        println(`Empty: ${await put("empty", "")}`);
+    });
+</script>

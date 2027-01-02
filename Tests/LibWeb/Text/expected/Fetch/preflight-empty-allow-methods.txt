@@ -1,0 +1,2 @@
+PUT: allowed
+Empty: blocked
