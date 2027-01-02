@@ -6,6 +6,7 @@
 
 #include <AK/BuiltinWrappers.h>
 #include <AK/Checked.h>
+#include <AK/IntegralMath.h>
 #include <AK/NeverDestroyed.h>
 #include <AK/ScopeGuard.h>
 #include <LibCore/System.h>
@@ -28,26 +29,6 @@ static size_t round_up_to_page(size_t value)
 {
     auto page = static_cast<size_t>(PAGE_SIZE);
     return align_up_to(value, page);
-}
-
-static Optional<u16> small_size_class_index(size_t size)
-{
-    auto slot_size = max(size, minimum_small_slot_size);
-    if (slot_size > maximum_small_slot_size)
-        return {};
-
-    size_t class_size = minimum_small_slot_size;
-    u16 index = 0;
-    while (class_size < slot_size) {
-        class_size <<= 1;
-        ++index;
-    }
-    return index;
-}
-
-static size_t small_slot_size_for_class(u16 index)
-{
-    return minimum_small_slot_size << index;
 }
 
 PrimitiveStorage& PrimitiveStorage::the()
@@ -116,26 +97,26 @@ ErrorOr<void> PrimitiveStorage::Allocator::ensure_cage()
 ErrorOr<PrimitiveStorage::Allocator::Allocation> PrimitiveStorage::Allocator::allocate(size_t size, size_t capacity, ZeroFillNewBytes zero_fill_new_bytes, size_t guard_size, bool force_large)
 {
     VERIFY(size <= capacity);
-    if (!force_large && guard_size == 0 && size == capacity && small_size_class_index(size).has_value())
+    if (!force_large && guard_size == 0 && size == capacity && size <= maximum_small_slot_size)
         return allocate_small_storage(size, zero_fill_new_bytes);
     return allocate_large_storage(size, capacity, guard_size);
 }
 
 ErrorOr<PrimitiveStorage::Allocator::Allocation> PrimitiveStorage::Allocator::allocate_small_storage(size_t size, ZeroFillNewBytes zero_fill_new_bytes)
 {
-    auto size_class_index = small_size_class_index(size);
-    VERIFY(size_class_index.has_value());
-
-    auto slot_size = small_slot_size_for_class(*size_class_index);
-    auto& slabs_with_free_slots = m_small_slabs_with_free_slots[*size_class_index];
+    VERIFY(size <= maximum_small_slot_size);
+    auto exponent = AK::ceil_log2(max(size, minimum_small_slot_size));
+    auto slot_size = AK::exp2(exponent);
+    auto size_class_index = static_cast<u16>(exponent - AK::log2(minimum_small_slot_size));
+    auto& slabs_with_free_slots = m_small_slabs_with_free_slots[size_class_index];
     if (slabs_with_free_slots.is_empty()) {
         // NB: The slabs are in the cage, so there is one if any slab has a free slot.
         TRY(ensure_cage());
-        return allocate_from_new_slab(*size_class_index, slot_size);
+        return allocate_from_new_slab(size_class_index, slot_size);
     }
 
     auto slab_index = slabs_with_free_slots.last();
-    auto& slab = m_small_slabs[*size_class_index][slab_index];
+    auto& slab = m_small_slabs[size_class_index][slab_index];
     auto slot_index = slab.free_slots.take_last();
     if (slab.free_slots.is_empty())
         slabs_with_free_slots.take_last();
@@ -148,7 +129,7 @@ ErrorOr<PrimitiveStorage::Allocator::Allocation> PrimitiveStorage::Allocator::al
         .capacity = slot_size,
         .reservation_size = slot_size,
         .committed_size = slot_size,
-        .small_allocation = SmallAllocation { *size_class_index, slab_index, slot_index },
+        .small_allocation = SmallAllocation { size_class_index, slab_index, slot_index },
     };
 }
 

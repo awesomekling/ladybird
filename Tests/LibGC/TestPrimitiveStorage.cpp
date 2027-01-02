@@ -33,6 +33,21 @@ TEST_CASE(small_allocation)
     storage.free(handle);
 }
 
+TEST_CASE(small_size_classes)
+{
+    auto& storage = GC::PrimitiveStorage::the();
+    size_t first_size = 0;
+    for (size_t capacity = 16; capacity <= 64 * KiB; capacity *= 2) {
+        for (auto size : { first_size, capacity }) {
+            auto handle = MUST(storage.try_allocate(size));
+            EXPECT_EQ(storage.size(handle), size);
+            EXPECT_EQ(storage.capacity(handle), capacity);
+            storage.free(handle);
+        }
+        first_size = capacity + 1;
+    }
+}
+
 TEST_CASE(free_maximum_small_allocation)
 {
     auto& storage = GC::PrimitiveStorage::the();
