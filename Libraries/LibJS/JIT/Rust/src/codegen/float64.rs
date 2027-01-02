@@ -325,15 +325,6 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.emit_box_int32(output, input);
         self.masm.bind(done);
     }
-
-    /// `Uint32ToFloat64`: the double of the bits of an int32, as an unsigned
-    /// integer.
-    pub(in crate::codegen) fn emit_uint32_to_float64(&mut self, node: NodeId) {
-        let (input, output) = (self.input(node, 0), self.float_output(node));
-        let scratch = self.pinned.scratch;
-        self.masm.move32(scratch, input);
-        self.masm.convert_int64_to_double(output, scratch);
-    }
 }
 
 /// The condition of a comparison of doubles: false if either is NaN, but
