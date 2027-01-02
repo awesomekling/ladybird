@@ -65,6 +65,7 @@ pub struct IteratorRecordImpl {
 
 /// An iterator whose captured next method we can call without entering a native function or
 /// creating a result object. Check the receiver as well, as next methods can be borrowed.
+#[derive(Clone, Copy)]
 enum BuiltinIterator {
     Array(Gc<ArrayIterator>),
     Generator(Gc<GeneratorObject>),
@@ -121,11 +122,17 @@ impl IteratorRecordImpl {
         }
     }
 
+    /// Consume the iterator in the current realm, checking the captured next method only once.
+    pub(super) fn values(&self, vm: &Vm) -> impl core::iter::Iterator<Item = ThrowCompletionOr<Value>> {
+        let builtin = self.builtin_iterator(vm);
+        core::iter::from_fn(move || iterator_step_impl(vm, self, builtin, WithValue::Yes).transpose())
+    }
+
     /// Collect into an array that has not escaped. Creating its elements cannot run user code.
     pub(crate) fn append_to_array(&self, vm: &Vm, array: &Object) -> ThrowCompletionOr<()> {
         if !self.try_append_to_array(vm, array) {
-            while let Some(value) = iterator_step_value(vm, self)? {
-                array.indexed_append(value, DEFAULT_ATTRIBUTES);
+            for value in self.values(vm) {
+                array.indexed_append(value?, DEFAULT_ATTRIBUTES);
             }
         }
         Ok(())
@@ -575,10 +582,11 @@ enum WithValue {
 fn iterator_step_impl(
     vm: &Vm,
     iterator_record: &IteratorRecordImpl,
+    builtin: Option<BuiltinIterator>,
     with_value: WithValue,
 ) -> ThrowCompletionOr<Option<Value>> {
     // NB: IteratorNext, IteratorStep and IteratorStepValue all mark the record done on abrupt completion.
-    let step = iterator_next_value(vm, iterator_record, with_value);
+    let step = iterator_next_value(vm, iterator_record, builtin, with_value);
     if !matches!(step, Ok(Some(_))) {
         iterator_record.set_done(true);
     }
@@ -588,11 +596,12 @@ fn iterator_step_impl(
 fn iterator_next_value(
     vm: &Vm,
     iterator_record: &IteratorRecordImpl,
+    builtin: Option<BuiltinIterator>,
     with_value: WithValue,
 ) -> ThrowCompletionOr<Option<Value>> {
     // 7.4.9 IteratorStep ( iteratorRecord ), https://tc39.es/ecma262/#sec-iteratorstep
     // 1. Let result be ? IteratorNext(iteratorRecord).
-    let result = match iterator_record.builtin_iterator(vm) {
+    let result = match builtin {
         Some(BuiltinIterator::Array(iterator)) => return iterator.step(vm),
         Some(BuiltinIterator::Map(iterator)) => return Ok(iterator.step(vm)),
         Some(BuiltinIterator::Set(iterator)) => return Ok(iterator.step(vm)),
@@ -634,12 +643,17 @@ fn iterator_next_value(
 // 7.4.9 IteratorStep ( iteratorRecord ), https://tc39.es/ecma262/#sec-iteratorstep
 /// Whether there was another result, without accessing its value.
 pub fn iterator_step(vm: &Vm, iterator_record: &IteratorRecordImpl) -> ThrowCompletionOr<bool> {
-    Ok(iterator_step_impl(vm, iterator_record, WithValue::No)?.is_some())
+    Ok(iterator_step_impl(vm, iterator_record, iterator_record.builtin_iterator(vm), WithValue::No)?.is_some())
 }
 
 // 7.4.10 IteratorStepValue ( iteratorRecord ), https://tc39.es/ecma262/#sec-iteratorstepvalue
 pub fn iterator_step_value(vm: &Vm, iterator_record: &IteratorRecordImpl) -> ThrowCompletionOr<Option<Value>> {
-    iterator_step_impl(vm, iterator_record, WithValue::Yes)
+    iterator_step_impl(
+        vm,
+        iterator_record,
+        iterator_record.builtin_iterator(vm),
+        WithValue::Yes,
+    )
 }
 
 // 7.4.11 IteratorClose ( iteratorRecord, completion , https://tc39.es/ecma262/#sec-iteratorclose
@@ -878,19 +892,16 @@ pub fn get_iterator_values(
         Err(throw) => return throw.into(),
     };
 
-    loop {
-        let next = match iterator_step_value(vm, &iterator_record) {
-            Ok(next) => next,
+    for next in iterator_record.values(vm) {
+        let value = match next {
+            Ok(value) => value,
             Err(throw) => return throw.into(),
         };
-        let Some(next) = next else {
-            return Completion::normal(Value::UNDEFINED);
-        };
-
-        if let Some(completion) = callback(next) {
+        if let Some(completion) = callback(value) {
             return iterator_close(vm, &iterator_record, completion);
         }
     }
+    Completion::normal(Value::UNDEFINED)
 }
 
 // 24.1.1.2 AddEntriesFromIterable ( target, iterable, adder ), https://tc39.es/ecma262/#sec-add-entries-from-iterable

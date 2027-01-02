@@ -14,16 +14,19 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
+use crate::runtime::abstract_operations::call_function_object;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Must, ThrowCompletionOr};
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
-use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
-use crate::runtime::map::{NoValue, Position, Storage};
+use crate::runtime::iterator::{IteratorRecordImpl, get_iterator_from_method_impl};
+use crate::runtime::map::{Map, NoValue, Position, Storage};
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
 use crate::runtime::realm::Realm;
+use crate::runtime::regexp_constructor::is_raw_native_function_running;
 use crate::runtime::set_iterator::SetIterator;
+use crate::runtime::{map_prototype, set_prototype};
 
 #[repr(C)]
 #[derive(Trace, Snapshot)]
@@ -134,15 +137,38 @@ impl Set {
 }
 
 // 24.2.1.1 Set Records, https://tc39.es/ecma262/#sec-set-records
-pub struct SetRecord {
-    pub set_object: Gc<Object>,   // [[SetObject]]
-    pub size: f64,                // [[Size]
-    pub has: Gc<FunctionObject>,  // [[Has]]
-    pub keys: Gc<FunctionObject>, // [[Keys]]
+pub(super) struct SetRecord {
+    set_object: Gc<Object>,   // [[SetObject]]
+    pub(super) size: f64,     // [[Size]]
+    has: Has,                 // [[Has]]
+    keys: Gc<FunctionObject>, // [[Keys]]
+}
+
+enum Has {
+    Set(Gc<Set>),
+    Map(Gc<Map>),
+    Function(Gc<FunctionObject>),
+}
+
+impl SetRecord {
+    /// All callers take the key from a Set, so it is already canonical.
+    pub(super) fn has(&self, vm: &Vm, key: Value) -> ThrowCompletionOr<bool> {
+        match self.has {
+            Has::Set(set) => Ok(set.set_has(key)),
+            Has::Map(map) => Ok(map.map_has(key)),
+            Has::Function(has) => {
+                Ok(call_function_object(vm, has, Value::from_object(self.set_object), &[key])?.to_boolean())
+            }
+        }
+    }
+
+    pub(super) fn keys_iterator(&self, vm: &Vm) -> ThrowCompletionOr<IteratorRecordImpl> {
+        get_iterator_from_method_impl(vm, Value::from_object(self.set_object), self.keys)
+    }
 }
 
 // 24.2.1.2 GetSetRecord ( obj ), https://tc39.es/ecma262/#sec-getsetrecord
-pub fn get_set_record(vm: &Vm, value: Value) -> ThrowCompletionOr<SetRecord> {
+pub(super) fn get_set_record(vm: &Vm, value: Value) -> ThrowCompletionOr<SetRecord> {
     // 1. If obj is not an Object, throw a TypeError exception.
     if !value.is_object() {
         return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&value]);
@@ -150,7 +176,7 @@ pub fn get_set_record(vm: &Vm, value: Value) -> ThrowCompletionOr<SetRecord> {
     let object = value.as_object();
 
     // 2. Let rawSize be ? Get(obj, "size").
-    let raw_size = object.get(vm, &NAMES.size)?;
+    let raw_size = object.get_with_keyed_cache(vm, &NAMES.size)?;
 
     // 3. Let numSize be ? ToNumber(rawSize).
     let number_size = raw_size.to_number(vm)?;
@@ -170,7 +196,7 @@ pub fn get_set_record(vm: &Vm, value: Value) -> ThrowCompletionOr<SetRecord> {
     }
 
     // 8. Let has be ? Get(obj, "has").
-    let has = object.get(vm, &NAMES.has)?;
+    let has = object.get_with_keyed_cache(vm, &NAMES.has)?;
 
     // 9. If IsCallable(has) is false, throw a TypeError exception.
     if !has.is_function() {
@@ -178,29 +204,32 @@ pub fn get_set_record(vm: &Vm, value: Value) -> ThrowCompletionOr<SetRecord> {
     }
 
     // 10. Let keys be ? Get(obj, "keys").
-    let keys = object.get(vm, &NAMES.keys)?;
+    let keys = object.get_with_keyed_cache(vm, &NAMES.keys)?;
 
     // 11. If IsCallable(keys) is false, throw a TypeError exception.
     if !keys.is_function() {
         return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAFunction, &[&keys]);
     }
 
+    // OPTIMIZATION: GetSetRecord captures the method once for the whole operation.
+    let has = has.as_function();
+    let has = if let Some(set) = object.downcast::<Set>()
+        && is_raw_native_function_running(vm, has, set_prototype::HAS_FUNCTION)
+    {
+        Has::Set(set)
+    } else if let Some(map) = object.downcast::<Map>()
+        && is_raw_native_function_running(vm, has, map_prototype::HAS_FUNCTION)
+    {
+        Has::Map(map)
+    } else {
+        Has::Function(has)
+    };
+
     // 12. Return a new Set Record { [[SetObject]]: obj, [[Size]]: intSize, [[Has]]: has, [[Keys]]: keys }.
     Ok(SetRecord {
         set_object: object,
         size: integer_size,
-        has: has.as_function(),
+        has,
         keys: keys.as_function(),
     })
-}
-
-// 24.2.1.3 SetDataHas ( setData, value ), https://tc39.es/ecma262/#sec-setdatahas
-pub fn set_data_has(set_data: Gc<Set>, value: Value) -> bool {
-    // NOTE: We do not need to implement SetDataIndex, as we do not implement the use of empty slots in Set. But we do
-    //       need to match its behavior of always canonicalizing the provided value.
-    let value = canonicalize_keyed_collection_key(value);
-
-    // 1. If SetDataIndex(setData, value) is not-found, return false.
-    // 2. Return true.
-    set_data.set_has(value)
 }

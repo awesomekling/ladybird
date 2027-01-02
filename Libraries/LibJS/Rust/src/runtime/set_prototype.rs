@@ -7,20 +7,19 @@
 use libgc_api::Trace;
 
 use crate::gc::class::{GcCell, define_cell};
-use crate::gc::root::MarkedVec;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::member::RecordedCell;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::{call, call_function_object};
+use crate::runtime::abstract_operations::call;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Completion, ThrowCompletionOr};
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
-use crate::runtime::iterator::{get_iterator_from_method_impl, iterator_close, iterator_step_value};
+use crate::runtime::iterator::iterator_close;
 use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::native_function::{RawNativeFunction, raw_native};
 use crate::runtime::object::{
@@ -28,7 +27,7 @@ use crate::runtime::object::{
 };
 use crate::runtime::prototype_object::typed_this_object;
 use crate::runtime::realm::Realm;
-use crate::runtime::set::{Set, get_set_record, set_data_has};
+use crate::runtime::set::{Set, get_set_record};
 use crate::runtime::set_iterator::SetIterator;
 use crate::runtime::static_properties::{alias, getter, intrinsic, method, static_property_table, string};
 
@@ -210,22 +209,11 @@ impl SetPrototype {
             // a. Let thisSize be the number of elements in O.[[SetData]].
             // b. Let index be 0.
             // c. Repeat, while index < thisSize,
-            let keys = MarkedVec::with_capacity(vm, result.set_size());
-            result.for_each_value(|key| keys.push(key));
-
-            for index in 0..keys.len() {
-                let key = keys.get(index).expect("the key was just collected");
-
+            for key in result.values() {
                 // i. Let e be resultSetData[index].
                 // ii. If e is not EMPTY, then
                 //     1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                let in_other = call_function_object(
-                    vm,
-                    other_record.has,
-                    Value::from_object(other_record.set_object),
-                    &[key],
-                )?
-                .to_boolean();
+                let in_other = other_record.has(vm, key)?;
 
                 //     2. If inOther is true, then
                 if in_other {
@@ -239,23 +227,20 @@ impl SetPrototype {
         // 6. Else,
         else {
             // a. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-            let keys_iterator =
-                get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+            let keys_iterator = other_record.keys_iterator(vm)?;
 
             // b. Let next be NOT-STARTED.
             // c. Repeat, while next is not DONE,
             // i. Set next to ? IteratorStepValue(keysIter).
             // ii. If next is not DONE, then
-            while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+            for next in keys_iterator.values(vm) {
                 // 1. Set next to CanonicalizeKeyedCollectionKey(next).
-                let next = canonicalize_keyed_collection_key(next);
+                let next = canonicalize_keyed_collection_key(next?);
 
                 // 2. Let valueIndex be SetDataIndex(resultSetData, next).
                 // 3. If valueIndex is not NOT-FOUND, then
-                if result.set_has(next) {
-                    // a. Set resultSetData[valueIndex] to EMPTY.
-                    result.set_remove(vm, next);
-                }
+                //    a. Set resultSetData[valueIndex] to EMPTY.
+                result.set_remove(vm, next);
             }
         }
 
@@ -357,18 +342,14 @@ impl SetPrototype {
                 // ii. Set index to index + 1.
                 // iii. If e is not empty, then
                 //     1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                let in_other =
-                    call_function_object(vm, other_record.has, Value::from_object(other_record.set_object), &[e])?
-                        .to_boolean();
+                let in_other = other_record.has(vm, e)?;
 
                 //     2. If inOther is true, then
                 if in_other {
                     // a. NOTE: It is possible for earlier calls to otherRec.[[Has]] to remove and re-add an element of O.[[SetData]], which can cause the same element to be visited twice during this iteration.
                     // b. If SetDataHas(resultSetData, e) is false, then
-                    if !set_data_has(result, e) {
-                        // i. Append e to resultSetData.
-                        result.set_add(vm, e);
-                    }
+                    //    i. Append e to resultSetData.
+                    result.set_add(vm, e);
                 }
 
                 //     3. NOTE: The number of elements in O.[[SetData]] may have increased during execution of otherRec.[[Has]].
@@ -378,29 +359,25 @@ impl SetPrototype {
         // 6. Else,
         else {
             // a. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-            let keys_iterator =
-                get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+            let keys_iterator = other_record.keys_iterator(vm)?;
 
             // b. Let next be NOT-STARTED.
             // c. Repeat, while next is not DONE,
             // i. Set next to ? IteratorStepValue(keysIter).
             // ii. If next is not DONE, then
-            while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+            for next in keys_iterator.values(vm) {
                 // 1. Set next to CanonicalizeKeyedCollectionKey(next).
-                let next = canonicalize_keyed_collection_key(next);
+                let next = canonicalize_keyed_collection_key(next?);
 
                 // 2. Let inThis be SetDataHas(O.[[SetData]], next).
-                let in_this = set_data_has(set, next);
+                let in_this = set.set_has(next);
 
                 // 3. If inThis is true, then
                 if in_this {
                     // a. NOTE: Because other is an arbitrary object, it is possible for its "keys" iterator to produce the same value more than once.
-
                     // b. If SetDataHas(resultSetData, next) is false, then
-                    if !set_data_has(result, next) {
-                        // i. Append next to resultSetData.
-                        result.set_add(vm, next);
-                    }
+                    //    i. Append next to resultSetData.
+                    result.set_add(vm, next);
                 }
             }
         }
@@ -431,9 +408,7 @@ impl SetPrototype {
                 // ii. Set index to index + 1.
                 // iii. If e is not empty, then
                 //     1. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-                let in_other =
-                    call_function_object(vm, other_record.has, Value::from_object(other_record.set_object), &[e])?
-                        .to_boolean();
+                let in_other = other_record.has(vm, e)?;
 
                 //     2. If inOther is true, return false.
                 if in_other {
@@ -447,16 +422,15 @@ impl SetPrototype {
         // 5. Else,
         else {
             // a. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-            let keys_iterator =
-                get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+            let keys_iterator = other_record.keys_iterator(vm)?;
 
             // b. Let next be NOT-STARTED.
             // c. Repeat, while next is not DONE,
             // i. Set next to ? IteratorStepValue(keysIter).
             // ii. If next is not DONE, then
-            while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+            for next in keys_iterator.values(vm) {
                 // 1. If SetDataHas(O.[[SetData]], next) is true, then
-                if set_data_has(set, next) {
+                if set.set_has(canonicalize_keyed_collection_key(next?)) {
                     // a. Perform ? IteratorClose(keysIter, NormalCompletion(UNUSED)).
                     iterator_close(vm, &keys_iterator, Completion::normal(Value::UNDEFINED))
                         .into_throw_completion_or()?;
@@ -493,9 +467,7 @@ impl SetPrototype {
             // b. Set index to index + 1.
             // c. If e is not empty, then
             //     i. Let inOther be ToBoolean(? Call(otherRec.[[Has]], otherRec.[[SetObject]], « e »)).
-            let in_other =
-                call_function_object(vm, other_record.has, Value::from_object(other_record.set_object), &[e])?
-                    .to_boolean();
+            let in_other = other_record.has(vm, e)?;
 
             //     ii. If inOther is false, return false.
             if !in_other {
@@ -525,16 +497,15 @@ impl SetPrototype {
         }
 
         // 5. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-        let keys_iterator =
-            get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+        let keys_iterator = other_record.keys_iterator(vm)?;
 
         // 6. Let next be NOT-STARTED.
         // 7. Repeat, while next is not DONE,
         // a. Set next to ? IteratorStepValue(keysIter).
         // b. If next is not DONE, then
-        while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+        for next in keys_iterator.values(vm) {
             // i. If SetDataHas(O.[[SetData]], next) is false, then
-            if !set_data_has(set, next) {
+            if !set.set_has(canonicalize_keyed_collection_key(next?)) {
                 // 1. Perform ? IteratorClose(keysIter, NormalCompletion(UNUSED)).
                 iterator_close(vm, &keys_iterator, Completion::normal(Value::UNDEFINED)).into_throw_completion_or()?;
 
@@ -572,8 +543,7 @@ impl SetPrototype {
         let other_record = get_set_record(vm, vm.argument(0))?;
 
         // 4. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-        let keys_iterator =
-            get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+        let keys_iterator = other_record.keys_iterator(vm)?;
 
         // 5. Let resultSetData be a copy of O.[[SetData]].
         let result = set.copy(vm);
@@ -582,27 +552,21 @@ impl SetPrototype {
         // 7. Repeat, while next is not DONE,
         // a. Set next to ? IteratorStepValue(keysIter).
         // b. If next is not DONE, then
-        while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+        for next in keys_iterator.values(vm) {
             // i. Set next to CanonicalizeKeyedCollectionKey(next).
-            let next = canonicalize_keyed_collection_key(next);
+            let next = canonicalize_keyed_collection_key(next?);
 
             // ii. Let resultIndex be SetDataIndex(resultSetData, next).
             // iii. If resultIndex is not-found, let alreadyInResult be false. Otherwise let alreadyInResult be true.
-            let already_in_result = result.set_has(next);
-
             // iv. If SetDataHas(O.[[SetData]], next) is true, then
-            if set_data_has(set, next) {
+            if set.set_has(next) {
                 // 1. If alreadyInResult is true, set resultSetData[resultIndex] to empty.
-                if already_in_result {
-                    result.set_remove(vm, next);
-                }
+                result.set_remove(vm, next);
             }
             // v. Else,
             else {
                 // 1. If alreadyInResult is false, append next to resultSetData.
-                if !already_in_result {
-                    result.set_add(vm, next);
-                }
+                result.set_add(vm, next);
             }
         }
 
@@ -623,8 +587,7 @@ impl SetPrototype {
         let other_record = get_set_record(vm, vm.argument(0))?;
 
         // 4. Let keysIter be ? GetIteratorFromMethod(otherRec.[[SetObject]], otherRec.[[Keys]]).
-        let keys_iterator =
-            get_iterator_from_method_impl(vm, Value::from_object(other_record.set_object), other_record.keys)?;
+        let keys_iterator = other_record.keys_iterator(vm)?;
 
         // 5. Let resultSetData be a copy of O.[[SetData]].
         let result = set.copy(vm);
@@ -633,15 +596,13 @@ impl SetPrototype {
         // 7. Repeat, while next is not DONE,
         // a. Set next to ? IteratorStepValue(keysIter).
         // b. If next is not DONE, then
-        while let Some(next) = iterator_step_value(vm, &keys_iterator)? {
+        for next in keys_iterator.values(vm) {
             // i. Set next to CanonicalizeKeyedCollectionKey(next).
-            let next = canonicalize_keyed_collection_key(next);
+            let next = canonicalize_keyed_collection_key(next?);
 
             // ii. If SetDataHas(resultSetData, next) is false, then
-            if !set_data_has(result, next) {
-                // 1. Append next to resultSetData.
-                result.set_add(vm, next);
-            }
+            //     1. Append next to resultSetData.
+            result.set_add(vm, next);
         }
 
         // 8. Let result be OrdinaryObjectCreate(%Set.prototype%, « [[SetData]] »).
