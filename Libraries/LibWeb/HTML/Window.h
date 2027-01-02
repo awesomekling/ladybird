@@ -78,11 +78,6 @@ public:
     void add_animation_frame_steps(GC::Ref<GC::Function<void(double)>>);
 
     void notify_about_user_activation();
-    enum class NotifyPageClient : u8 {
-        No,
-        Yes,
-    };
-    static void run_activation_notification_steps(DOM::Document&, NotifyPageClient = NotifyPageClient::Yes);
     void consume_user_activation();
 
     static bool in_test_mode();

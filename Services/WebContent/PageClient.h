@@ -340,6 +340,7 @@ private:
     virtual void did_terminate_dedicated_worker(Web::HTML::WorkerAgentOwnerToken) override;
     virtual void page_did_change_dom(String changes) override;
     virtual void page_did_change_accessibility_tree() override;
+    virtual void page_did_perform_accessibility_action() override;
     virtual void received_message_from_web_ui(Utf16String const& name, JsonValue data) override;
     virtual void page_did_block_resource(URL::URL const&, StringView kind) override;
     virtual void page_did_start_network_request(u64 request_id, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ReadonlyBytes, Optional<String>, String const& referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::Request::Priority) override;

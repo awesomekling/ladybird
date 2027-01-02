@@ -25,7 +25,7 @@ use crate::dom::devtools_edits::replace_with_html;
 use crate::dom::node::node_of;
 use crate::html::html_insertion::fragment_serializing_algorithm_steps;
 
-fn node_with_id(cx: OnMainThreadByContract, id: i64) -> Option<DomNode> {
+pub(crate) fn node_with_id(cx: OnMainThreadByContract, id: i64) -> Option<DomNode> {
     live_node_from_unique_id(cx, id).map(node_of)
 }
 

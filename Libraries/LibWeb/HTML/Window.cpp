@@ -32,7 +32,6 @@ Navigation* web_html_window_navigation(GC::ForeignCell&);
 bool web_html_window_has_sticky_activation(GC::ForeignCell&);
 bool web_html_window_has_transient_activation(GC::ForeignCell&);
 void web_html_window_notify_about_user_activation(GC::ForeignCell&);
-void web_html_run_activation_notification_steps(DOM::Document&, Window::NotifyPageClient);
 void web_html_window_consume_user_activation(GC::ForeignCell&);
 void web_html_window_focus(GC::ForeignCell&);
 Navigable* web_html_window_open_window(FlatPtr url, FlatPtr target, FlatPtr features);
@@ -113,11 +112,6 @@ bool Window::has_transient_activation() const
 void Window::notify_about_user_activation()
 {
     web_html_window_notify_about_user_activation(state());
-}
-
-void Window::run_activation_notification_steps(DOM::Document& document, NotifyPageClient notify_page_client)
-{
-    web_html_run_activation_notification_steps(document, notify_page_client);
 }
 
 void Window::consume_user_activation()

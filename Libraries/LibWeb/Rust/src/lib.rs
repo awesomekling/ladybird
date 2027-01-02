@@ -116,6 +116,7 @@ pub use css::style::sheet_imports::StyleSheetImport;
 pub use css::style::sheet_input;
 pub use css::style::sheet_parsing::FetchedStyleSheet;
 pub use css::style_sheet::{NativeStyleSheet, NativeStyleSheetFlag, StyleSheetSource};
+pub use html::accessibility_actions::AccessibilityActionValue;
 pub use html::event_loop::task::run_in_decoded_svg_document;
 pub use html::focus::FocusTrigger;
 

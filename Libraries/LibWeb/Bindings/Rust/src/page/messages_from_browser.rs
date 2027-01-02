@@ -23,6 +23,7 @@ use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
 use super::{dictionary_lookup, fullscreen, geolocation, media_context_menu, text_services, translation};
+use crate::bindings::dom_node::DomNode;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::world::on_main_thread;
 use crate::clipboard::clipboard_actions::ContentToPaste;
@@ -30,7 +31,7 @@ use crate::cookie_store::cookie_store::CookieStore;
 use crate::dom::document::{CppDocument, document_of};
 use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
-use crate::html::window::Window;
+use crate::html::window::{NotifyPageClient, Window};
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
 use crate::media_session::active_media_session;
@@ -38,6 +39,7 @@ use crate::media_session::media_session::MediaSessionActionDetails;
 use crate::notifications_api::notification::Notification;
 use crate::picture_in_picture::picture_in_picture_controller;
 use crate::pointer_lock;
+use crate::ui_events::platform_event::fire_a_click_event;
 
 type Handled = Result<(), Misbehavior>;
 
@@ -56,6 +58,14 @@ fn attributes(attributes: Vec<Attribute>) -> Vec<(Utf16FlyString, Utf16String)> 
         .into_iter()
         .map(|attribute| (fly_string(attribute.name), attribute.value.into()))
         .collect()
+}
+
+/// The node with the ID, if it is in a document of the page.
+fn node_of_page(page: PageStateRef, id: i64) -> Option<DomNode> {
+    let vm = Vm::of_this_thread();
+    let node = inspector_edits::node_with_id(on_main_thread(vm), id)?;
+    let page_of_node = PageState::of_document(&document_of(vm, node.cell()));
+    (page_of_node.as_non_null() == page.as_non_null()).then_some(node)
 }
 
 impl web_content_server::Stub for PageStateRef {
@@ -196,6 +206,37 @@ impl web_content_server::Stub for PageStateRef {
             let cx = on_main_thread(Vm::of_this_thread());
             let navigation_id = message.navigation_id.into();
             dom_bindings::clear_pending_resource_timing_start_time(cx, container.cell(), &navigation_id);
+        }
+        Ok(())
+    }
+
+    fn perform_accessibility_press(
+        &mut self,
+        message: PerformAccessibilityPress,
+        reply: Reply<PerformAccessibilityPressResponse>,
+    ) -> Handled {
+        let vm = Vm::of_this_thread();
+        let element = node_of_page(*self, message.node_id)
+            .and_then(|node| dom_bindings::element_for_accessibility_press(on_main_thread(vm), node.cell()));
+        if let Some(element) = element {
+            let document = document_of(vm, element.cell());
+            Window::run_activation_notification_steps(vm, &document, NotifyPageClient::No);
+            reply.send(PerformAccessibilityPressResponse {
+                document_id: document.cross_process_id(),
+            });
+            fire_a_click_event(element.cell());
+            self.client.did_perform_accessibility_action();
+        }
+        Ok(())
+    }
+
+    fn perform_accessibility_action(&mut self, message: PerformAccessibilityAction) -> Handled {
+        let action = utf8(message.action)?;
+        if let Some(node) = node_of_page(*self, message.node_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            if dom_bindings::perform_accessibility_action(cx, node.cell(), &action, &message.value) {
+                self.client.did_perform_accessibility_action();
+            }
         }
         Ok(())
     }

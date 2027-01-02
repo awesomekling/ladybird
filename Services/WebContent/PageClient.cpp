@@ -1176,6 +1176,13 @@ void PageClient::page_did_change_accessibility_tree()
     schedule_accessibility_tree_update();
 }
 
+void PageClient::page_did_perform_accessibility_action()
+{
+    // Push a fresh tree after the action — what it moved (the focus, a scroll position) isn't a DOM mutation, so no
+    // other path would push it.
+    schedule_accessibility_tree_update(AccessibilityUpdateDelay::Minimum);
+}
+
 void PageClient::schedule_accessibility_tree_update(AccessibilityUpdateDelay delay)
 {
     if (!page().accessibility_interested())

@@ -186,7 +186,6 @@ set(SOURCES
     StorageAPI/StorageKey.cpp
     Streams/ReadableStream.cpp
     SVG/SVGDecodedImageData.cpp
-    UIEvents/MouseEvent.cpp
     ViewTransition/ViewTransition.cpp
     WebLocks/AbstractOperations.cpp
     WebAudio/AudioWorkletGlobalScope.cpp

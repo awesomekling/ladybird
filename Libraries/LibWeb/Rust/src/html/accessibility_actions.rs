@@ -8,6 +8,7 @@
 //! ahead. They run script, unless they say otherwise.
 
 use ak::Utf16String;
+use libipc_rust::wire::{Decode, Encode};
 
 use super::accessibility_tree::{attribute_is, includes_element};
 use super::focus::{
@@ -27,14 +28,41 @@ use super::text_control::{
 use crate::css::style::reaction_application::{DisplayListInvalidation, request_document_repaint};
 use crate::dom::document::is_fully_active;
 use crate::dom::element_core::{INPUT_TYPE_STATE_EMAIL, INPUT_TYPE_STATE_PASSWORD};
-use crate::dom::entry_node::EntryNode;
 use crate::dom::layout_invalidation::set_needs_repaint_and_hit_test;
 use crate::dom::node_class::NodeClassId;
-use crate::dom::node_ref::{NodeRef, RawNullableNodeRef};
+use crate::dom::node_ref::NodeRef;
 use crate::dom::rare_extras::{ensure_rare_extras, rare_extras};
 use crate::editing::exec_command::is_mutable;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
+
+/// What an action of an assistive technology comes with, laid out on the wire as WebView::AccessibilityActionValue.
+#[derive(Clone, Debug, PartialEq, Encode, Decode)]
+pub enum AccessibilityActionValue {
+    None,
+    Number(f64),
+    Text(Utf16String),
+    TextRange { start: u32, end: u32 },
+}
+
+pub(crate) fn perform_action(
+    main_thread: &mut MayRunScript<'_>,
+    node: NodeRef,
+    action: &str,
+    value: &AccessibilityActionValue,
+) -> bool {
+    match (action, value) {
+        ("focus", _) => focus_or_show_focus_ring(main_thread, node),
+        ("scroll_into_view", _) => scroll_into_view(main_thread, node),
+        ("set_value", &AccessibilityActionValue::Number(value)) => set_value(main_thread, node, value),
+        ("set_text_selection", &AccessibilityActionValue::TextRange { start, end }) => {
+            select_text(main_thread, node, start, end)
+        }
+        ("set_text", AccessibilityActionValue::Text(text)) => replace_text(main_thread, node, text, true),
+        ("replace_selected_text", AccessibilityActionValue::Text(text)) => replace_text(main_thread, node, text, false),
+        _ => false,
+    }
+}
 
 /// The element of `document` that an assistive technology shows its focus ring on, if any.
 pub(crate) fn focus_target(document: NodeRef) -> Option<NodeRef> {
@@ -67,24 +95,20 @@ pub(crate) fn set_focus_target(main_thread: &mut MainThread<'_>, document: NodeR
     );
 }
 
-/// The element that a press of `node` clicks, or null where the tree does not offer it. Runs no script.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_element_to_press(node: EntryNode<'_>) -> RawNullableNodeRef {
-    let (mut main_thread, node) = node.enter_to_run_script();
+/// The element that a press of `node` clicks, unless the tree does not offer it. Runs no script.
+pub(crate) fn element_to_press(main_thread: &mut MayRunScript<'_>, node: NodeRef) -> Option<NodeRef> {
     let element = if node.is_element() {
         Some(node)
     } else {
         parent_element(node)
     };
-    element
-        .filter(|&element| {
-            is_fully_active(element.document())
-                && element.is_connected()
-                && includes_element(&mut main_thread, element)
-                && !is_inert(element)
-                && !is_actually_disabled(&main_thread, element)
-        })
-        .into()
+    element.filter(|&element| {
+        is_fully_active(element.document())
+            && element.is_connected()
+            && includes_element(main_thread, element)
+            && !is_inert(element)
+            && !is_actually_disabled(main_thread, element)
+    })
 }
 
 fn parent_element(node: NodeRef) -> Option<NodeRef> {
@@ -92,13 +116,11 @@ fn parent_element(node: NodeRef) -> Option<NodeRef> {
 }
 
 /// Sets the value of the range input `node`, as the user does.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_set_value(node: EntryNode<'_>, value: f64) -> bool {
-    let (mut main_thread, node) = node.enter_to_run_script();
+fn set_value(main_thread: &mut MayRunScript<'_>, node: NodeRef, value: f64) -> bool {
     if node.class_id() != NodeClassId::HTMLInputElement || !is_fully_active(node.document()) {
         return false;
     }
-    set_slider_value_from_user(&mut main_thread, node, value, true);
+    set_slider_value_from_user(main_thread, node, value, true);
     true
 }
 
@@ -160,10 +182,7 @@ fn focus_text_control(
 }
 
 /// Selects the text of the text control `node` from `start` to `end`.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_select_text(node: EntryNode<'_>, start: u32, end: u32) -> bool {
-    let (mut main_thread, node) = node.enter_to_run_script();
-    let main_thread = &mut main_thread;
+fn select_text(main_thread: &mut MayRunScript<'_>, node: NodeRef, start: u32, end: u32) -> bool {
     if !focus_text_control(main_thread, node, can_select_text_of)
         || start > end
         || end as usize > relevant_value_length(main_thread, node)
@@ -182,18 +201,8 @@ pub extern "C" fn rust_accessibility_select_text(node: EntryNode<'_>, start: u32
     true
 }
 
-/// Replaces the selected text of the text control `node`, or all of its text where `replaces_all` holds, with `text`,
-/// a raw string that the caller keeps.
-///
-/// # Safety
-///
-/// `text` must be the raw word of a live string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_accessibility_replace_text(node: EntryNode<'_>, text: usize, replaces_all: bool) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let text = unsafe { Utf16String::from_raw_borrowed(text) };
-    let (mut main_thread, node) = node.enter_to_run_script();
-    let main_thread = &mut main_thread;
+/// Replaces the selected text of the text control `node`, or all of its text where `replaces_all` holds, with `text`.
+fn replace_text(main_thread: &mut MayRunScript<'_>, node: NodeRef, text: &Utf16String, replaces_all: bool) -> bool {
     if !focus_text_control(main_thread, node, can_edit_text_of) {
         return false;
     }
@@ -222,12 +231,12 @@ pub unsafe extern "C" fn rust_accessibility_replace_text(node: EntryNode<'_>, te
             SELECTION_DIRECTION_NONE,
         );
         select(main_thread, all);
-        replace_selected_text(main_thread, document, &text);
+        replace_selected_text(main_thread, document, text);
         if relevant_value(main_thread, node) == original_value && selection_of(node) == all {
             select(main_thread, original_selection);
         }
     } else {
-        replace_selected_text(main_thread, document, &text);
+        replace_selected_text(main_thread, document, text);
     }
     input_method_context_changed(document);
     true
@@ -247,10 +256,7 @@ fn show_focus_ring(main_thread: &mut MayRunScript<'_>, element: NodeRef) {
     set_focus_target(main_thread, element.document(), Some(element));
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_focus(node: EntryNode<'_>) -> bool {
-    let (mut main_thread, node) = node.enter_to_run_script();
-    let main_thread = &mut main_thread;
+fn focus_or_show_focus_ring(main_thread: &mut MayRunScript<'_>, node: NodeRef) -> bool {
     // This early return prevents VoiceOver from incorrectly identifying elements with focused text nodes as "selectable
     // groups", and then unexpectedly interrupting its reading to announce them as such, and then stopping while it
     // waits for user action.
@@ -268,16 +274,14 @@ pub extern "C" fn rust_accessibility_focus(node: EntryNode<'_>) -> bool {
     true
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_scroll_into_view(node: EntryNode<'_>) -> bool {
-    let (mut main_thread, node) = node.enter_to_run_script();
+fn scroll_into_view(main_thread: &mut MayRunScript<'_>, node: NodeRef) -> bool {
     let element = if node.is_element() {
         Some(node)
     } else {
         parent_element(node)
     };
     if let Some(element) = element {
-        show_focus_ring(&mut main_thread, element);
+        show_focus_ring(main_thread, element);
     }
     element.is_some()
 }

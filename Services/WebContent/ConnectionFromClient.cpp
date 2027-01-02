@@ -83,7 +83,6 @@
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/UIEvents/EventNames.h>
-#include <LibWeb/UIEvents/MouseEvent.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
 #include <LibWeb/WebExtensions/ContentScripts.h>
 #include <LibWeb/WebExtensions/ExtensionAPI.h>
@@ -1770,32 +1769,6 @@ void ConnectionFromClient::request_accessibility_tree(Web::PageId page_id)
         page->page().set_accessibility_interested(true);
         page->publish_accessibility_tree(true);
     }
-}
-
-void ConnectionFromClient::perform_accessibility_press(Web::PageId page_id, Web::UniqueNodeID node_id, IPC::Reply<Web::HTML::CrossProcessId> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    auto element = page->page().element_for_accessibility_press(node_id);
-    if (!element)
-        return;
-
-    auto& document = element->document();
-    Web::HTML::Window::run_activation_notification_steps(document, Web::HTML::Window::NotifyPageClient::No);
-    reply(document.id());
-    Web::UIEvents::fire_a_click_event(*element);
-    page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
-}
-
-void ConnectionFromClient::perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, WebView::AccessibilityActionValue value)
-{
-    auto page = this->page(page_id);
-    // Push a fresh tree after the action — what it moved (the focus, a scroll position) isn't a DOM mutation, so no
-    // other path would push it.
-    if (page.has_value() && page->page().perform_accessibility_action(node_id, action, value))
-        page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum);
 }
 
 void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply)
