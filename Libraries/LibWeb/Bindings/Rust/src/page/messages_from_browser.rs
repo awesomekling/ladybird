@@ -316,6 +316,24 @@ impl web_content_server::Stub for PageStateRef {
         Ok(())
     }
 
+    // https://wicg.github.io/scroll-to-text-fragment/#restricting-the-text-fragment
+    // NB: Creating navigation params by fetching sets request's text directive user activation to navigable's active
+    //     document's, then sets the document's to false. This process holds that document, and the Hub asks it for the
+    //     activation once that algorithm creates the request.
+    fn take_text_directive_user_activation(
+        &mut self,
+        message: TakeTextDirectiveUserActivation,
+        reply: Reply<TakeTextDirectiveUserActivationResponse>,
+    ) -> Handled {
+        let document = self.active_document_of_hosted_navigable(message.navigable_id);
+        reply.send(TakeTextDirectiveUserActivationResponse {
+            text_directive_user_activation: document.is_some_and(|document| {
+                dom_bindings::take_text_directive_user_activation(on_main_thread(Vm::of_this_thread()), document.cell())
+            }),
+        });
+        Ok(())
+    }
+
     fn exit_fullscreen(&mut self, _: ExitFullscreen) -> Handled {
         let vm = Vm::of_this_thread();
         if let Some(document) = self.top_level_document(vm) {

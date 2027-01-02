@@ -1390,18 +1390,6 @@ void LocalNavigable::deliver_posted_message_from_another_process(MessageDescript
     window->queue_posted_message(move(message.serialize_with_transfer_result), message.target_origin, message.source_origin, source);
 }
 
-// https://wicg.github.io/scroll-to-text-fragment/#restricting-the-text-fragment
-// NB: Creating navigation params by fetching sets request's text directive user activation to navigable's active
-//     document's, then sets the document's to false. This process holds that document, and the Hub asks it for the
-//     activation once that algorithm creates the request.
-bool LocalNavigable::take_text_directive_user_activation()
-{
-    auto document = active_document();
-    if (!document)
-        return false;
-    return DOM::RustFFI::rust_html_take_text_directive_user_activation(document.ptr());
-}
-
 void LocalNavigable::navigation_ended(Utf16String const& navigation_id)
 {
     DOM::RustFFI::rust_html_local_navigable_navigation_ended(this, navigation_id.raw_identity());
