@@ -31,6 +31,7 @@ use super::prefix::{
     CharacterDataPrefix, DocumentFragmentPrefix, DocumentPrefix, ElementPrefix, HTMLElementPrefix, NodePrefix,
     TextPrefix, prefix_of,
 };
+use super::range::page_snapshot::has_range_of_selection;
 use super::slots::NodeListField;
 use super::strings::{FlyStringField, OptionalStringField, StringField};
 use super::trace::{ForeignCellMember, InterfaceObjectMember, WrappableMember};
@@ -76,6 +77,9 @@ fn refuse_what_files_lack_of_prefix(node: NodeRef, writer: &mut Writer<'_>) {
     unsafe {
         if node.is_document() {
             prefix_of::<DocumentPrefix, _>(node.cell()).refuse_what_files_lack(writer);
+            if has_range_of_selection(node) {
+                writer.refuse("a selection");
+            }
         } else if class.is_a(NodeClassId::HTMLElement) {
             prefix_of::<HTMLElementPrefix, _>(node.cell()).refuse_what_files_lack(writer);
         } else if class.is_a(NodeClassId::Element) {
