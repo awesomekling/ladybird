@@ -533,25 +533,6 @@ void ConnectionFromClient::report_violation_of_environment(Web::HTML::Environmen
     Web::ContentSecurityPolicy::report_a_violation_found_in_another_process(*settings, policy_index, directive, move(resource));
 }
 
-void ConnectionFromClient::service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source)
-{
-    if (m_service_worker_host)
-        m_service_worker_host->registration_state_changed(registration_id, target, source);
-    Web::ServiceWorker::service_worker_registration_state_changed(registration_id, target, move(source));
-}
-
-void ConnectionFromClient::service_worker_update_found(u64 registration_id)
-{
-    Web::ServiceWorker::service_worker_update_found(registration_id);
-}
-
-void ConnectionFromClient::service_worker_registration_update_via_cache_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache)
-{
-    if (m_service_worker_host)
-        m_service_worker_host->registration_update_via_cache_changed(registration_id, update_via_cache);
-    Web::ServiceWorker::service_worker_registration_update_via_cache_changed(registration_id, update_via_cache);
-}
-
 void ConnectionFromClient::service_worker_state_changed(Web::ServiceWorker::ServiceWorkerDescriptor worker)
 {
     if (m_service_worker_host)

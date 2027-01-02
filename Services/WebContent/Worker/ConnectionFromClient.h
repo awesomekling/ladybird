@@ -97,10 +97,7 @@ private:
     virtual void report_violation_of_environment(Web::HTML::EnvironmentId environment_id, u64 policy_index, Web::ContentSecurityPolicy::RemoteViolationDirective directive, URL::URL resource) override;
     virtual void compositor_process_reconnected(u64 compositor_generation) override;
     virtual void compositor_was_lost() override;
-    virtual void service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source) override;
     virtual void service_worker_state_changed(Web::ServiceWorker::ServiceWorkerDescriptor worker) override;
-    virtual void service_worker_update_found(u64 registration_id) override;
-    virtual void service_worker_registration_update_via_cache_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache) override;
     virtual void dispatch_service_worker_lifecycle_event(Web::ServiceWorker::ServiceWorkerLifecycleEvent event, u64 timeout_ms, IPC::Reply<bool> reply) override;
     virtual void service_worker_heartbeat(IPC::Reply<> reply) override;
     virtual void request_service_worker_client_snapshots(Vector<Web::HTML::EnvironmentId> client_ids, IPC::Reply<Vector<Web::ServiceWorker::ServiceWorkerClientSnapshot>> reply) override;

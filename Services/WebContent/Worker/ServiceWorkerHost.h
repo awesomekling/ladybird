@@ -47,8 +47,6 @@ public:
     void run_closing_steps();
 
     void service_worker_state_changed(Web::ServiceWorker::ServiceWorkerDescriptor const&);
-    void registration_state_changed(Web::ServiceWorker::ServiceWorkerRegistrationId, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> const& source);
-    void registration_update_via_cache_changed(Web::ServiceWorker::ServiceWorkerRegistrationId, Web::ServiceWorker::ServiceWorkerUpdateViaCache);
     void dispatch_lifecycle_event(Web::ServiceWorker::ServiceWorkerLifecycleEvent, AK::Duration timeout, IPC::Reply<bool>);
     void dispatch_message_event(Web::ServiceWorker::ServiceWorkerMessageSource, URL::Origin const&, Web::HTML::SerializedTransferRecord, AK::Duration timeout);
 

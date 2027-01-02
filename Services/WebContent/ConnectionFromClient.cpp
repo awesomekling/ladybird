@@ -1885,21 +1885,6 @@ void ConnectionFromClient::broadcast_channel_message(Web::HTML::BroadcastChannel
     Web::HTML::deliver_broadcast_channel_message_locally(move(message));
 }
 
-void ConnectionFromClient::service_worker_registration_state_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> source)
-{
-    Web::ServiceWorker::service_worker_registration_state_changed(registration_id, target, move(source));
-}
-
-void ConnectionFromClient::service_worker_update_found(u64 registration_id)
-{
-    Web::ServiceWorker::service_worker_update_found(registration_id);
-}
-
-void ConnectionFromClient::service_worker_registration_update_via_cache_changed(u64 registration_id, Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache)
-{
-    Web::ServiceWorker::service_worker_registration_update_via_cache_changed(registration_id, update_via_cache);
-}
-
 void ConnectionFromClient::request_service_worker_client_snapshots(Vector<Web::HTML::EnvironmentId> client_ids, IPC::Reply<Vector<Web::ServiceWorker::ServiceWorkerClientSnapshot>> reply)
 {
     reply(Web::ServiceWorker::service_worker_client_snapshots(client_ids));

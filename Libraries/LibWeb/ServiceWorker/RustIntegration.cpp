@@ -39,10 +39,7 @@ void web_service_worker_post_message_to_client(HTML::EnvironmentSettingsObject* 
 
 // Defined on the Rust side.
 void web_rust_service_worker_job_settled(GC::Cell& callback, ReadonlyBytes result);
-void web_rust_service_worker_registration_state_changed(u64 registration_id, ServiceWorkerRegistrationSlot target, ReadonlyBytes worker);
 void web_rust_service_worker_state_changed(ReadonlyBytes worker);
-void web_rust_service_worker_update_found(u64 registration_id);
-void web_rust_service_worker_registration_update_via_cache_changed(u64 registration_id, ServiceWorkerUpdateViaCache);
 void web_rust_service_worker_message_to_client(HTML::EnvironmentSettingsObject&, ReadonlyBytes source, ReadonlyBytes origin, HTML::SerializedTransferRecord* record);
 void web_rust_service_worker_enable_client_message_queue(HTML::EnvironmentSettingsObject&);
 void web_rust_service_worker_notify_controller_change(HTML::EnvironmentSettingsObject&);
@@ -164,22 +161,9 @@ void web_service_worker_post_message_to_client(HTML::EnvironmentSettingsObject* 
     page_of(*settings_object).client().page_did_post_message_to_service_worker_client(String::from_utf8_without_validation(client_id), move(*message));
 }
 
-// The steps that the Hub asks a process to queue a task for run in the order the process is told of them.
-static void queue_a_task_for_state_change(GC::Ref<GC::Function<void()>> steps)
-{
-    HTML::queue_a_task(HTML::Task::Source::DOMManipulation, HTML::current_event_loop(), nullptr, steps);
-}
-
-void service_worker_registration_state_changed(ServiceWorkerRegistrationId registration_id, ServiceWorkerRegistrationSlot target, Optional<ServiceWorkerDescriptor> source)
-{
-    queue_a_task_for_state_change(GC::create_function(GC::Heap::the(), GC::captures(registration_id, target, move(source)), [](auto registration_id, auto target, auto const& source) {
-        web_rust_service_worker_registration_state_changed(registration_id, target, IPC::encode_for_rust(source).data());
-    }));
-}
-
 void service_worker_state_changed(ServiceWorkerDescriptor worker)
 {
-    queue_a_task_for_state_change(GC::create_function(GC::Heap::the(), GC::captures(move(worker)), [](auto const& worker) {
+    HTML::queue_a_task(HTML::Task::Source::DOMManipulation, HTML::current_event_loop(), nullptr, GC::create_function(GC::Heap::the(), GC::captures(move(worker)), [](auto const& worker) {
         // NB: A client's active service worker is the worker, whose state this process only knows from these messages.
         HTML::current_event_loop().for_each_related_environment_settings_object([&](auto& settings) {
             if (settings.active_service_worker.has_value() && settings.active_service_worker->id == worker.id)
@@ -187,20 +171,6 @@ void service_worker_state_changed(ServiceWorkerDescriptor worker)
         });
 
         web_rust_service_worker_state_changed(IPC::encode_for_rust(worker).data());
-    }));
-}
-
-void service_worker_update_found(ServiceWorkerRegistrationId registration_id)
-{
-    queue_a_task_for_state_change(GC::create_function(GC::Heap::the(), GC::captures(registration_id), [](auto registration_id) {
-        web_rust_service_worker_update_found(registration_id);
-    }));
-}
-
-void service_worker_registration_update_via_cache_changed(ServiceWorkerRegistrationId registration_id, ServiceWorkerUpdateViaCache update_via_cache)
-{
-    queue_a_task_for_state_change(GC::create_function(GC::Heap::the(), GC::captures(registration_id, update_via_cache), [](auto registration_id, auto update_via_cache) {
-        web_rust_service_worker_registration_update_via_cache_changed(registration_id, update_via_cache);
     }));
 }
 

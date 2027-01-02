@@ -20,6 +20,10 @@ use crate::ipc_types::web_content_server::messages::{
 };
 use crate::ipc_types::web_content_server::{UnroutedStub, dispatch_unrouted};
 use crate::ipc_types::web_worker_server;
+use crate::service_worker::service_worker_registration::{
+    service_worker_registration_state_changed, service_worker_registration_update_via_cache_changed,
+    service_worker_update_found,
+};
 use crate::storage_api::storage_area_messages;
 use crate::storage_api::storage_area_mirror::{StorageAreaMirror, set_storage_area_mirror_client};
 use crate::web_locks;
@@ -84,6 +88,27 @@ impl UnroutedStub for Process {
         web_locks::agent::did_receive_notice(message.notice);
         Ok(())
     }
+
+    fn service_worker_registration_state_changed(
+        &mut self,
+        message: messages::ServiceWorkerRegistrationStateChanged,
+    ) -> Handled {
+        service_worker_registration_state_changed(message.registration_id, message.target, message.source);
+        Ok(())
+    }
+
+    fn service_worker_registration_update_via_cache_changed(
+        &mut self,
+        message: messages::ServiceWorkerRegistrationUpdateViaCacheChanged,
+    ) -> Handled {
+        service_worker_registration_update_via_cache_changed(message.registration_id, message.update_via_cache);
+        Ok(())
+    }
+
+    fn service_worker_update_found(&mut self, message: messages::ServiceWorkerUpdateFound) -> Handled {
+        service_worker_update_found(message.registration_id);
+        Ok(())
+    }
 }
 
 /// Receives the messages to a worker.
@@ -97,6 +122,30 @@ impl web_worker_server::Stub for Worker {
 
     fn web_lock_notice(&mut self, message: web_worker_server::messages::WebLockNotice) -> Handled {
         web_locks::agent::did_receive_notice(message.notice);
+        Ok(())
+    }
+
+    fn service_worker_registration_state_changed(
+        &mut self,
+        message: web_worker_server::messages::ServiceWorkerRegistrationStateChanged,
+    ) -> Handled {
+        service_worker_registration_state_changed(message.registration_id, message.target, message.source);
+        Ok(())
+    }
+
+    fn service_worker_registration_update_via_cache_changed(
+        &mut self,
+        message: web_worker_server::messages::ServiceWorkerRegistrationUpdateViaCacheChanged,
+    ) -> Handled {
+        service_worker_registration_update_via_cache_changed(message.registration_id, message.update_via_cache);
+        Ok(())
+    }
+
+    fn service_worker_update_found(
+        &mut self,
+        message: web_worker_server::messages::ServiceWorkerUpdateFound,
+    ) -> Handled {
+        service_worker_update_found(message.registration_id);
         Ok(())
     }
 }

@@ -21,8 +21,6 @@ GC::ForeignCell* web_service_worker_global_scope_create(ServiceWorkerGlobalScope
 void web_service_worker_global_scope_set_service_worker(GC::ForeignCell&, ReadonlyBytes service_worker);
 void web_service_worker_global_scope_set_registration(GC::ForeignCell&, ReadonlyBytes registration);
 void web_service_worker_global_scope_service_worker_state_changed(GC::ForeignCell&, u64 id, ServiceWorkerState);
-void web_service_worker_global_scope_registration_state_changed(GC::ForeignCell&, ServiceWorkerRegistrationSlot target, ReadonlyBytes source);
-void web_service_worker_global_scope_registration_update_via_cache_changed(GC::ForeignCell&, ServiceWorkerUpdateViaCache);
 void web_service_worker_global_scope_prune_script_resource_map(GC::ForeignCell&);
 void web_service_worker_global_scope_set_force_bypass_cache_for_import_scripts(GC::ForeignCell&, bool);
 void web_service_worker_global_scope_set_registration_is_stale(GC::ForeignCell&, bool);
@@ -73,16 +71,6 @@ void ServiceWorkerGlobalScope::set_registration(ServiceWorkerRegistrationSnapsho
 void ServiceWorkerGlobalScope::service_worker_state_changed(ServiceWorkerDescriptor const& worker)
 {
     web_service_worker_global_scope_service_worker_state_changed(service_worker_state(), worker.id, worker.state);
-}
-
-void ServiceWorkerGlobalScope::registration_state_changed(ServiceWorkerRegistrationSlot target, Optional<ServiceWorkerDescriptor> const& source)
-{
-    web_service_worker_global_scope_registration_state_changed(service_worker_state(), target, IPC::encode_for_rust(source).data());
-}
-
-void ServiceWorkerGlobalScope::registration_update_via_cache_changed(ServiceWorkerUpdateViaCache update_via_cache)
-{
-    web_service_worker_global_scope_registration_update_via_cache_changed(service_worker_state(), update_via_cache);
 }
 
 void ServiceWorkerGlobalScope::prune_script_resource_map()

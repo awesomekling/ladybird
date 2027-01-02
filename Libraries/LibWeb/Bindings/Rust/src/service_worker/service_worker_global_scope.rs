@@ -15,13 +15,12 @@ use std::collections::{HashMap, HashSet};
 use libfetch_rust::infrastructure::http::request::ServiceWorkersMode;
 use libfetch_rust::infrastructure::http::response::{CacheState, ResponseType};
 use libhttp_rust::cache::CacheMode;
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, Trace, Value, Vm};
+use libipc_rust::cpp_connection::EncodedValue;
+use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Value, Vm};
 use liburl_rust::{RustUrl, Url};
 use libweb_rust::dom::event_target::EVENT_TARGET_IS_SERVICE_WORKER_GLOBAL_SCOPE;
 use libweb_rust::service_worker::service_worker_global_scope::ServiceWorkerGlobalScopeCore;
 use libwebcommon_rust::fetch::mime::extract_mime_type;
-
-use libipc_rust::cpp_connection::EncodedValue;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
@@ -46,7 +45,7 @@ use crate::service_worker::clients::Clients;
 use crate::service_worker::service_worker::{ServiceWorkerState, get_the_service_worker_object};
 use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
 use crate::service_worker::service_worker_registration::{
-    ServiceWorkerRegistrationSlot, ServiceWorkerUpdateViaCache, get_the_service_worker_registration_object,
+    ServiceWorkerUpdateViaCache, get_the_service_worker_registration_object,
 };
 use crate::service_worker::{ServiceWorkerDescriptor, ServiceWorkerRegistrationSnapshot};
 
@@ -92,6 +91,16 @@ pub(crate) struct ServiceWorkerGlobalScope {
 }
 
 pub(crate) type ServiceWorkerGlobalScopeRef = Gc<EmbedderCell<ServiceWorkerGlobalScope>>;
+
+thread_local! {
+    /// The global scope of this thread's agent, if it is a service worker agent.
+    static GLOBAL_SCOPE_OF_AGENT: RefCell<Option<GcWeak<EmbedderCell<ServiceWorkerGlobalScope>>>> =
+        const { RefCell::new(None) };
+}
+
+pub(crate) fn forget_global_scope_of_agent() {
+    GLOBAL_SCOPE_OF_AGENT.take();
+}
 
 static SERVICE_WORKER_GLOBAL_SCOPE_CLASS: EmbedderClass<ServiceWorkerGlobalScope> =
     EmbedderClass::new("ServiceWorkerGlobalScopeState");
@@ -164,19 +173,17 @@ impl ServiceWorkerGlobalScope {
         }
     }
 
-    fn registration_state_changed(
-        &self,
-        target: ServiceWorkerRegistrationSlot,
-        source: Option<ServiceWorkerDescriptor>,
+    /// Updates the registration of this thread's service worker, if that is the one with the id.
+    pub(crate) fn update_registration_of_agent(
+        registration_id: u64,
+        update: impl FnOnce(&mut ServiceWorkerRegistrationSnapshot),
     ) {
-        let mut registration = self.registration.borrow_mut();
-        let Some(registration) = registration.as_mut() else {
-            return;
-        };
-        match target {
-            ServiceWorkerRegistrationSlot::Installing => registration.installing_worker = source,
-            ServiceWorkerRegistrationSlot::Waiting => registration.waiting_worker = source,
-            ServiceWorkerRegistrationSlot::Active => registration.active_worker = source,
+        let global_scope = GLOBAL_SCOPE_OF_AGENT.with_borrow(|scope| scope.as_ref().and_then(GcWeak::get));
+        if let Some(global_scope) = global_scope
+            && let Some(registration) = global_scope.registration.borrow_mut().as_mut()
+            && registration.id == registration_id
+        {
+            update(registration);
         }
     }
 
@@ -550,7 +557,8 @@ pub extern "C" fn web_service_worker_global_scope_create(
     global_scope: &LentCppCell<cpp_class::EventTarget>,
     worker_global_scope: WorkerGlobalScopeRef,
 ) -> ServiceWorkerGlobalScopeRef {
-    SERVICE_WORKER_GLOBAL_SCOPE_CLASS.allocate(global_scope.vm(), |_| ServiceWorkerGlobalScope {
+    let vm = global_scope.vm();
+    let global_scope = SERVICE_WORKER_GLOBAL_SCOPE_CLASS.allocate(vm, |_| ServiceWorkerGlobalScope {
         worker_global_scope,
         service_worker: RefCell::new(None),
         registration: RefCell::new(None),
@@ -559,7 +567,9 @@ pub extern "C" fn web_service_worker_global_scope_create(
         set_of_used_scripts: RefCell::new(HashSet::new()),
         force_bypass_cache_for_import_scripts: Cell::new(false),
         registration_is_stale: Cell::new(false),
-    })
+    });
+    GLOBAL_SCOPE_OF_AGENT.set(Some(GcWeak::new(vm.heap(), global_scope)));
+    global_scope
 }
 
 #[unsafe(no_mangle)]
@@ -585,25 +595,6 @@ pub extern "C" fn web_service_worker_global_scope_service_worker_state_changed(
     state: ServiceWorkerState,
 ) {
     global_scope.service_worker_state_changed(id, state);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_service_worker_global_scope_registration_state_changed(
-    global_scope: ServiceWorkerGlobalScopeRef,
-    target: ServiceWorkerRegistrationSlot,
-    source: EncodedValue<'_>,
-) {
-    global_scope.registration_state_changed(target, source.decode().expect("C++ encodes the service worker"));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_service_worker_global_scope_registration_update_via_cache_changed(
-    global_scope: ServiceWorkerGlobalScopeRef,
-    update_via_cache: ServiceWorkerUpdateViaCache,
-) {
-    if let Some(registration) = global_scope.registration.borrow_mut().as_mut() {
-        registration.update_via_cache = update_via_cache;
-    }
 }
 
 #[unsafe(no_mangle)]

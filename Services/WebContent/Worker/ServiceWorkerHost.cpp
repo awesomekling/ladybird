@@ -402,18 +402,6 @@ void ServiceWorkerHost::service_worker_state_changed(Web::ServiceWorker::Service
     dispatch_waiting_fetch_events();
 }
 
-void ServiceWorkerHost::registration_state_changed(Web::ServiceWorker::ServiceWorkerRegistrationId registration_id, Web::ServiceWorker::ServiceWorkerRegistrationSlot target, Optional<Web::ServiceWorker::ServiceWorkerDescriptor> const& source)
-{
-    if (m_global_scope && registration_id == m_request.registration.id)
-        m_global_scope->registration_state_changed(target, source);
-}
-
-void ServiceWorkerHost::registration_update_via_cache_changed(Web::ServiceWorker::ServiceWorkerRegistrationId registration_id, Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache)
-{
-    if (m_global_scope && registration_id == m_request.registration.id)
-        m_global_scope->registration_update_via_cache_changed(update_via_cache);
-}
-
 // https://w3c.github.io/ServiceWorker/#service-worker-postmessage-options
 void ServiceWorkerHost::dispatch_message_event(Web::ServiceWorker::ServiceWorkerMessageSource source, URL::Origin const& origin, Web::HTML::SerializedTransferRecord message, AK::Duration timeout)
 {

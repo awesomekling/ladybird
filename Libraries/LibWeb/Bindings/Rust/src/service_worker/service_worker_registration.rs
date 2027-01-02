@@ -17,6 +17,7 @@ use crate::bindings::conversions::UsvString;
 use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::global_object::service_worker_global_scope_from_global_object;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
+use crate::bindings::promise::{TaskSource, queue_a_task};
 use crate::bindings::realm_data::realm_data;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
@@ -25,6 +26,7 @@ use crate::html::worker::WorkerType;
 use crate::service_worker::navigation_preload_manager::NavigationPreloadManager;
 use crate::service_worker::service_worker::{ServiceWorker, ServiceWorkerState, get_the_service_worker_object};
 use crate::service_worker::service_worker_container::{ServiceWorkerJobType, schedule_job};
+use crate::service_worker::service_worker_global_scope::ServiceWorkerGlobalScope;
 use crate::service_worker::{LiveObjects, ServiceWorkerDescriptor, ServiceWorkerRegistrationSnapshot};
 
 // https://w3c.github.io/ServiceWorker/#enumdef-serviceworkerupdateviacache
@@ -214,61 +216,105 @@ impl ServiceWorkerRegistration {
     }
 }
 
-// https://w3c.github.io/ServiceWorker/#update-registration-state-algorithm
+/// A change of a registration on its way through the task that the Hub asks for.
+// NB: The tasks run in the order that the Hub sent the changes in.
+#[derive(Clone, Trace)]
+enum RegistrationChange {
+    State {
+        #[gc(untraced)]
+        target: ServiceWorkerRegistrationSlot,
+        #[gc(untraced)]
+        source: Option<ServiceWorkerDescriptor>,
+    },
+    UpdateViaCache(#[gc(untraced)] ServiceWorkerUpdateViaCache),
+    UpdateFound,
+}
+
+fn queue_a_task_for_change(registration_id: u64, change: RegistrationChange) {
+    queue_a_task(
+        Vm::of_this_thread(),
+        TaskSource::DOMManipulation,
+        (registration_id, change),
+        |vm, (registration_id, change)| {
+            let objects =
+                REGISTRATION_OBJECTS.with_borrow(|objects| objects.matching(vm, |object| object.id == registration_id));
+            for registration_object in objects.values().iter() {
+                match &change {
+                    RegistrationChange::State { target, source } => {
+                        registration_object.update_state(vm, *target, source.as_ref());
+                    }
+                    RegistrationChange::UpdateViaCache(update_via_cache) => {
+                        registration_object.update_via_cache.set(*update_via_cache);
+                    }
+                    RegistrationChange::UpdateFound => registration_object.fire_update_found(),
+                }
+            }
+        },
+    );
+}
+
+/// The Hub set a slot of a registration to the worker, if there is one, or to null.
 pub(crate) fn service_worker_registration_state_changed(
-    vm: &Vm,
     registration_id: u64,
     target: ServiceWorkerRegistrationSlot,
     source: Option<ServiceWorkerDescriptor>,
 ) {
-    // 2. For each registrationObject in registrationObjects:
-    //    1. Queue a task to set the installing attribute of registrationObject to null if registration's installing
-    //       worker is null, or the result of getting the service worker object that represents registration's
-    //       installing worker in registrationObject's relevant settings object.
-    // NB: The waiting and active attributes are set in the same way. The task is the one of the message from the
-    //     Hub.
-    let objects =
-        REGISTRATION_OBJECTS.with_borrow(|objects| objects.matching(vm, |object| object.id == registration_id));
-    for registration_object in objects.values().iter() {
-        let worker = source
-            .as_ref()
-            .map(|source| get_the_service_worker_object(vm, registration_object.realm, source));
-        let attribute = match target {
-            ServiceWorkerRegistrationSlot::Installing => &registration_object.installing,
-            ServiceWorkerRegistrationSlot::Waiting => &registration_object.waiting,
-            ServiceWorkerRegistrationSlot::Active => &registration_object.active,
+    ServiceWorkerGlobalScope::update_registration_of_agent(registration_id, |registration| {
+        let slot = match target {
+            ServiceWorkerRegistrationSlot::Installing => &mut registration.installing_worker,
+            ServiceWorkerRegistrationSlot::Waiting => &mut registration.waiting_worker,
+            ServiceWorkerRegistrationSlot::Active => &mut registration.active_worker,
         };
-        attribute.set(worker);
-    }
+        slot.clone_from(&source);
+    });
+    queue_a_task_for_change(registration_id, RegistrationChange::State { target, source });
 }
 
+/// The Hub changed the update via cache mode of a registration.
 pub(crate) fn service_worker_registration_update_via_cache_changed(
-    vm: &Vm,
     registration_id: u64,
     update_via_cache: ServiceWorkerUpdateViaCache,
 ) {
-    let objects =
-        REGISTRATION_OBJECTS.with_borrow(|objects| objects.matching(vm, |object| object.id == registration_id));
-    for registration_object in objects.values().iter() {
-        registration_object.update_via_cache.set(update_via_cache);
-    }
+    ServiceWorkerGlobalScope::update_registration_of_agent(registration_id, |registration| {
+        registration.update_via_cache = update_via_cache;
+    });
+    queue_a_task_for_change(registration_id, RegistrationChange::UpdateViaCache(update_via_cache));
 }
 
-// https://w3c.github.io/ServiceWorker/#installation-algorithm
-pub(crate) fn service_worker_update_found(vm: &Vm, registration_id: u64) {
-    // 9. For each settingsObject of settingsObjects, queue a task on settingsObject's responsible event loop in the DOM
-    //    manipulation task source to run the following steps:
-    // NB: The task is the one of the message from the Hub.
-    // 1. Let registrationObjects be every ServiceWorkerRegistration object in settingsObject's realm, whose service
-    //    worker registration is registration.
-    let objects =
-        REGISTRATION_OBJECTS.with_borrow(|objects| objects.matching(vm, |object| object.id == registration_id));
+/// The Hub found an update of a registration, which it is installing.
+pub(crate) fn service_worker_update_found(registration_id: u64) {
+    queue_a_task_for_change(registration_id, RegistrationChange::UpdateFound);
+}
 
-    // 2. For each registrationObject of registrationObjects, fire an event on registrationObject named updatefound.
-    for registration_object in objects.values().iter() {
+impl ServiceWorkerRegistration {
+    // https://w3c.github.io/ServiceWorker/#update-registration-state-algorithm
+    fn update_state(&self, vm: &Vm, target: ServiceWorkerRegistrationSlot, source: Option<&ServiceWorkerDescriptor>) {
+        // 2. For each registrationObject in registrationObjects:
+        //    1. Queue a task to set the installing attribute of registrationObject to null if registration's installing
+        //       worker is null, or the result of getting the service worker object that represents registration's
+        //       installing worker in registrationObject's relevant settings object.
+        // NB: The waiting and active attributes are set in the same way. The task is the one of the message from the
+        //     Hub.
+        let worker = source.map(|source| get_the_service_worker_object(vm, self.realm, source));
+        let attribute = match target {
+            ServiceWorkerRegistrationSlot::Installing => &self.installing,
+            ServiceWorkerRegistrationSlot::Waiting => &self.waiting,
+            ServiceWorkerRegistrationSlot::Active => &self.active,
+        };
+        attribute.set(worker);
+    }
+
+    // https://w3c.github.io/ServiceWorker/#installation-algorithm
+    fn fire_update_found(&self) {
+        // 9. For each settingsObject of settingsObjects, queue a task on settingsObject's responsible event loop in the
+        //    DOM manipulation task source to run the following steps:
+        // NB: The task is the one of the message from the Hub.
+        // 1. Let registrationObjects be every ServiceWorkerRegistration object in settingsObject's realm, whose service
+        //    worker registration is registration.
+        // 2. For each registrationObject of registrationObjects, fire an event on registrationObject named updatefound.
         let event = Event::create("updatefound", false, false, false);
         event.core().set_is_trusted(true);
-        registration_object.event_target.dispatch_event(event);
+        self.event_target.dispatch_event(event);
     }
 }
 

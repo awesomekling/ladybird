@@ -21,10 +21,6 @@ use crate::service_worker::service_worker_container::{
     add_client_message, answered_request, enable_client_message_queue, notify_controller_change,
     service_worker_job_settled,
 };
-use crate::service_worker::service_worker_registration::{
-    ServiceWorkerRegistrationSlot, ServiceWorkerUpdateViaCache, service_worker_registration_state_changed,
-    service_worker_registration_update_via_cache_changed, service_worker_update_found,
-};
 
 fn string_from_abi(string: ak::Span<'_, u8>) -> String {
     String::from_utf8_lossy(string.as_slice()).into_owned()
@@ -44,40 +40,11 @@ pub unsafe extern "C" fn web_rust_service_worker_job_settled(callback: NonNull<c
     service_worker_job_settled(vm, request, result);
 }
 
-/// The Hub set a slot of a registration to the worker, if there is one, or to null.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_service_worker_registration_state_changed(
-    registration_id: u64,
-    target: ServiceWorkerRegistrationSlot,
-    worker: EncodedValue<'_>,
-) {
-    let vm = Vm::of_this_thread();
-    let worker = worker.decode().expect("C++ encodes the worker");
-    service_worker_registration_state_changed(vm, registration_id, target, worker);
-}
-
 /// The Hub set the state of a service worker.
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_service_worker_state_changed(worker: EncodedValue<'_>) {
     let vm = Vm::of_this_thread();
     service_worker_state_changed(vm, &worker.decode().expect("C++ encodes the worker"));
-}
-
-/// The Hub found an update of a registration, which it is installing.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_service_worker_update_found(registration_id: u64) {
-    let vm = Vm::of_this_thread();
-    service_worker_update_found(vm, registration_id);
-}
-
-/// The Hub changed the update via cache mode of a registration.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_service_worker_registration_update_via_cache_changed(
-    registration_id: u64,
-    update_via_cache: ServiceWorkerUpdateViaCache,
-) {
-    let vm = Vm::of_this_thread();
-    service_worker_registration_update_via_cache_changed(vm, registration_id, update_via_cache);
 }
 
 /// A service worker posted a message to the service worker client whose realm this is.

@@ -37,6 +37,7 @@ use crate::bindings::interface::{Interface, Ref, Wrapped};
 pub(crate) fn shut_down_service_workers_of_agent() {
     service_worker::forget_service_worker_objects_of_agent();
     service_worker_registration::forget_registration_objects_of_agent();
+    service_worker_global_scope::forget_global_scope_of_agent();
     lifecycle_events::forget_lifecycle_event_of_agent();
     messages::forget_extended_events_of_agent();
     fetch_event::forget_fetch_events_of_agent();

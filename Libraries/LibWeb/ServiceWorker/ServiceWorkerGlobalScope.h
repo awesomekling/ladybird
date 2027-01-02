@@ -31,8 +31,6 @@ public:
     void set_service_worker(ServiceWorkerDescriptor const&);
     void set_registration(ServiceWorkerRegistrationSnapshot const&);
     void service_worker_state_changed(ServiceWorkerDescriptor const&);
-    void registration_state_changed(ServiceWorkerRegistrationSlot, Optional<ServiceWorkerDescriptor> const&);
-    void registration_update_via_cache_changed(ServiceWorkerUpdateViaCache);
     void prune_script_resource_map();
     void set_force_bypass_cache_for_import_scripts(bool);
     void set_registration_is_stale(bool);
