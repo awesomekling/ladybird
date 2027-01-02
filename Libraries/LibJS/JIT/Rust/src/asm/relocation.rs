@@ -211,8 +211,13 @@ impl CellEncoding {
 
     /// Whether the 64-bit `imm` is one of `cells` (sorted addresses), as its address or as a value.
     pub fn is_one_of(&self, cells: &[u64], imm: u64) -> bool {
-        (imm != 0 && cells.binary_search(&imm).is_ok())
-            || (self.is_cell_value(imm) && cells.binary_search(&self.address_of_value(imm)).is_ok())
+        if cells.is_empty() {
+            return false;
+        }
+        // Most immediates are outside the range of embedded cells.
+        let range = cells[0]..=cells[cells.len() - 1];
+        let contains = |address| range.contains(&address) && cells.binary_search(&address).is_ok();
+        (imm != 0 && contains(imm)) || (self.is_cell_value(imm) && contains(self.address_of_value(imm)))
     }
 
     /// Whether the value `value` is a cell. No value is if cells have no tag bits, as in some tests.
@@ -376,6 +381,22 @@ mod tests {
         value_offset_mask: (1 << 35) - 1,
         value_is_cell_pattern: 0xfff8 << 48,
     };
+
+    #[test]
+    fn plain_bits_match_embedded_addresses_and_tagged_cells() {
+        let base = ENCODING.heap_region_base;
+        let cells = [base + 16, base + 48, base + 64];
+        for offset in [8, 16, 24, 48, 64, 72] {
+            let address = base + offset;
+            let value = ENCODING.value_is_cell_pattern | offset;
+            for imm in [address, value] {
+                assert!(!ENCODING.is_one_of(&[], imm));
+                assert_eq!(ENCODING.is_one_of(&cells[..1], imm), offset == 16);
+                assert_eq!(ENCODING.is_one_of(&cells, imm), cells.contains(&address));
+            }
+        }
+        assert!(!ENCODING.is_one_of(&[0], 0));
+    }
 
     #[test]
     fn pool_values_keep_their_tags() {
