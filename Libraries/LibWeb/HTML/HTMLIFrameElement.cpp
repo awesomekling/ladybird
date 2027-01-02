@@ -24,11 +24,6 @@ bool iframe_fullscreen_flag(HTMLIFrameElement const& iframe)
     return DOM::RustFFI::rust_html_iframe_element_fullscreen_flag(&iframe);
 }
 
-void clear_pending_resource_timing_start_time(HTMLIFrameElement& iframe, Utf16String const& navigation_id)
-{
-    DOM::RustFFI::rust_html_iframe_element_clear_pending_resource_timing_start_time(&iframe, navigation_id.raw_identity());
-}
-
 ReferrerPolicy::ReferrerPolicy determine_iframe_element_referrer_policy(GC::Ptr<DOM::Element> embedder)
 {
     // 1. If embedder is an iframe element, then return embedder's referrerpolicy attribute's state's corresponding

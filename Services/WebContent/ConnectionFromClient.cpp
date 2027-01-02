@@ -351,12 +351,6 @@ void ConnectionFromClient::set_ongoing_navigation(Web::PageId page_id, Web::HTML
         page->set_ongoing_navigation(navigable_id, move(navigation_id));
 }
 
-void ConnectionFromClient::adopt_held_navigation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->adopt_held_navigation(navigable_id, move(navigation_id));
-}
-
 void ConnectionFromClient::navigate_to_a_fragment(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, URL::URL url, Web::HTML::HistoryHandlingBehavior history_handling, Web::HTML::UserNavigationInvolvement user_involvement, Utf16String navigation_id)
 {
     if (auto page = this->page(page_id); page.has_value())
@@ -370,24 +364,6 @@ void ConnectionFromClient::navigate_to_a_javascript_url(Web::PageId page_id, Web
         return;
     }
     async_did_fail_navigation_population(page_id, navigable_id, move(navigation_id), Web::HTML::ResponseBodyAdopted::No);
-}
-
-void ConnectionFromClient::navigation_ended(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->navigation_ended(navigable_id, navigation_id);
-}
-
-void ConnectionFromClient::navigation_params_creation_started(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->navigation_params_creation_started(navigable_id, navigation_id);
-}
-
-void ConnectionFromClient::clear_pending_resource_timing_start_time_of_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->clear_pending_resource_timing_start_time_of_container(navigable_id, navigation_id);
 }
 
 void ConnectionFromClient::deliver_posted_message(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::MessageDescriptor message)
@@ -2473,31 +2449,6 @@ void ConnectionFromClient::set_browsing_context_group(Web::PageId page_id, u64 b
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().set_browsing_context_group(browsing_context_group_id);
-}
-
-void ConnectionFromClient::update_visibility_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::VisibilityState visibility_state)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr());
-    if (!navigable)
-        return;
-
-    // 1. Let document be navigable's active document.
-    auto document = navigable->active_document();
-    if (!document)
-        return;
-
-    // 2. Queue a global task on the user interaction task source given document's relevant global object
-    //    to update the visibility state of document with newState.
-    Web::HTML::queue_global_task(Web::HTML::Task::Source::UserInteraction, Web::HTML::relevant_settings_object(*document), GC::create_function(GC::Heap::the(), GC::captures(visibility_state, document), [](auto& visibility_state, auto& document) {
-        // NB: A window size that waits for the next rendering update would wait until the document is shown again.
-        if (auto navigable = document->navigable(); navigable && visibility_state == Web::HTML::VisibilityState::Hidden)
-            navigable->take_held_viewport_size();
-        document->update_the_visibility_state(visibility_state);
-    }));
 }
 
 void ConnectionFromClient::reset_zoom(Web::PageId page_id)

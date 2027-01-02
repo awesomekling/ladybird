@@ -66,6 +66,7 @@ use crate::html::navigation_type::NavigationType;
 use crate::html::running_scripts::run_a_classic_script;
 use crate::html::script_fetch_options::ScriptFetchOptions;
 use crate::html::scripts::create_a_classic_script;
+use crate::html::visibility_state::VisibilityState;
 use crate::webdriver::bidi::navigation_event;
 use crate::xhr::form_data::FormData;
 
@@ -131,6 +132,7 @@ unsafe extern "C" {
     fn web_html_navigable_container_name_is(navigable: *mut c_void, name: usize) -> bool;
     fn web_html_remote_navigable_request_set_opener(navigable: *mut c_void, opener: *mut c_void);
     fn web_html_navigable_set_target_name(navigable: *mut c_void, name: usize);
+    fn web_html_local_navigable_take_held_viewport_size(navigable: *mut c_void);
     fn web_html_navigable_is_closing(navigable: *mut c_void) -> bool;
     fn web_html_navigable_set_closing(navigable: *mut c_void, is_closing: bool);
     fn web_html_navigable_active_document_is_completely_loaded(navigable: *mut c_void) -> bool;
@@ -299,6 +301,36 @@ impl From<LocalNavigableRef> for CppNavigable {
 }
 
 impl CppNavigable {
+    /// Queues a task that updates the visibility state of the active document, as the Browser asks for it.
+    // NB: The navigable must be local.
+    pub(crate) fn queue_visibility_state_update(&self, vm: &Vm, visibility_state: VisibilityState) {
+        // 1. Let document be navigable's active document.
+        let Some(document) = self.active_document() else {
+            return;
+        };
+
+        // 2. Queue a global task on the user interaction task source given document's relevant global object
+        //    to update the visibility state of document with newState.
+        let global = document.relevant_settings_object().global_object();
+        let captures = (document, visibility_state as u8);
+        queue_a_global_task(
+            vm,
+            global,
+            TaskSource::UserInteraction,
+            captures,
+            |vm, (document, visibility_state)| {
+                // NB: A window size that waits for the next rendering update would wait until the document is shown again.
+                if visibility_state == VisibilityState::Hidden as u8
+                    && let Some(navigable) = document.navigable()
+                {
+                    // SAFETY: The navigable is live, and local, as it has the document.
+                    unsafe { web_html_local_navigable_take_held_viewport_size(navigable.as_ptr()) };
+                }
+                dom_bindings::update_the_visibility_state(on_main_thread(vm), document.cell(), visibility_state);
+            },
+        );
+    }
+
     /// Queues a task that ends the ongoing navigation of the navigation API, as the Browser asks for it.
     // NB: The navigable must be local.
     pub(crate) fn queue_navigation_api_state_clear_task(&self, vm: &Vm) {

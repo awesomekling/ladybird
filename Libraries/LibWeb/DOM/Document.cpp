@@ -887,12 +887,6 @@ bool Document::has_reported_first_contentful_paint() const
     return web_rust_paint_timing_has_reported_paint(*this, true);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#update-the-visibility-state
-void Document::update_the_visibility_state(HTML::VisibilityState visibility_state)
-{
-    RustFFI::rust_html_update_the_visibility_state(this, to_underlying(visibility_state));
-}
-
 // https://html.spec.whatwg.org/multipage/interaction.html#has-focus-steps
 bool Document::has_focus() const
 {

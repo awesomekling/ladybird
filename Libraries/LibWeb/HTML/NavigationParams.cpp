@@ -39,6 +39,7 @@ void web_html_navigable_set_target_name(LocalNavigable&, FlatPtr name);
 void web_html_remote_navigable_request_set_opener(RemoteNavigable&, Navigable const& opener);
 bool web_html_navigable_is_closing(Navigable const&);
 void web_html_navigable_set_closing(Navigable&, bool);
+void web_html_local_navigable_take_held_viewport_size(LocalNavigable&);
 bool web_html_navigable_is_script_closable(Navigable&);
 bool web_html_navigable_active_document_is_completely_loaded(Navigable const&);
 void web_html_remote_navigable_request_close(RemoteNavigable&, DOM::Document& incumbent_document);
@@ -125,6 +126,11 @@ bool web_html_navigable_is_closing(Navigable const& navigable)
 void web_html_navigable_set_closing(Navigable& navigable, bool is_closing)
 {
     navigable.set_closing(is_closing);
+}
+
+void web_html_local_navigable_take_held_viewport_size(LocalNavigable& navigable)
+{
+    navigable.take_held_viewport_size();
 }
 
 bool web_html_navigable_is_script_closable(Navigable& navigable)

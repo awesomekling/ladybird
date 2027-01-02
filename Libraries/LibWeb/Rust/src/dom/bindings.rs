@@ -270,6 +270,7 @@ use crate::html::dialog;
 pub use crate::html::dialog::DialogException;
 use crate::html::document_activation;
 pub use crate::html::document_followers::{DocumentFollower, DocumentStateChange};
+use crate::html::document_lifecycle;
 use crate::html::document_lifecycle::run_the_printing_steps;
 pub use crate::html::event_loop::task::{TaskRetention, TaskSource, UniqueTaskSource};
 use crate::html::file_input;
@@ -5667,6 +5668,47 @@ pub fn replace_ongoing_navigation(
 /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#checking-if-unloading-is-canceled
 pub fn check_if_unloading_is_canceled_without_a_prompt(cx: impl OnMainThread, navigable: LocalNavigableRef) -> bool {
     navigable.check_if_unloading_is_canceled_without_a_prompt(&mut may_run_script(cx))
+}
+
+/// Runs script. Makes the navigation that the Hub process held for a while the ongoing one of `navigable`.
+pub fn adopt_navigation_held_in_hub_process(
+    cx: impl OnMainThread,
+    navigable: LocalNavigableRef,
+    navigation_id: ak::Utf16String,
+) {
+    navigable.adopt_navigation_held_in_hub_process(&mut may_run_script(cx), navigation_id);
+}
+
+/// Runs script.
+pub fn navigation_ended(cx: impl OnMainThread, navigable: LocalNavigableRef, navigation_id: &ak::Utf16String) {
+    navigable.navigation_ended(&mut may_run_script(cx), navigation_id);
+}
+
+/// The navigation keeps delaying load events while it is the ongoing navigation.
+pub fn navigation_params_creation_started(
+    cx: impl OnMainThread,
+    navigable: LocalNavigableRef,
+    navigation_id: &ak::Utf16String,
+) {
+    navigable.navigation_params_creation_started(&mut may_run_script(cx), navigation_id);
+}
+
+/// Clears the pending resource-timing start time of `container`, if it is an iframe that navigates with the ID.
+pub fn clear_pending_resource_timing_start_time(
+    cx: impl OnMainThread,
+    container: &NodeCell,
+    navigation_id: &ak::Utf16String,
+) {
+    let container = node(cx, container);
+    if container.class_id() == NodeClassId::HTMLIFrameElement {
+        iframe::clear_pending_resource_timing_start_time(container, navigation_id);
+    }
+}
+
+/// Runs script. https://html.spec.whatwg.org/multipage/interaction.html#update-the-visibility-state
+pub fn update_the_visibility_state(cx: impl OnMainThread, document: &NodeCell, visibility_state: u8) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
+    document_lifecycle::update_the_visibility_state(&mut main_thread, document, visibility_state);
 }
 
 /// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#will-lazy-load-element-steps

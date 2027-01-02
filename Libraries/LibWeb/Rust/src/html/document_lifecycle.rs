@@ -327,7 +327,7 @@ pub extern "C" fn rust_html_set_the_initial_visibility_state(document: EntryNode
 
 /// Can run script.
 /// https://html.spec.whatwg.org/multipage/interaction.html#update-the-visibility-state
-fn update_the_visibility_state(main_thread: &mut MayRunScript<'_>, document: NodeRef, visibility_state: u8) {
+pub(crate) fn update_the_visibility_state(main_thread: &mut MayRunScript<'_>, document: NodeRef, visibility_state: u8) {
     let core = document.document_core();
 
     // 1. If document's visibility state equals visibilityState, then return.
@@ -372,12 +372,6 @@ fn update_the_visibility_state(main_thread: &mut MayRunScript<'_>, document: Nod
     } else {
         tell_fonts_environment_changed(document);
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_update_the_visibility_state(document: EntryNode<'_>, visibility_state: u8) {
-    let (mut main_thread, document) = document.enter_to_run_script();
-    update_the_visibility_state(&mut main_thread, document, visibility_state);
 }
 
 /// Step 2 of https://wicg.github.io/page-lifecycle/#freeze-steps, which Page::freeze() runs for each document.

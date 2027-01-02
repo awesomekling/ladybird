@@ -31,7 +31,6 @@ inline SandboxingFlagSet iframe_sandboxing_flag_set(HTMLIFrameElement const& ifr
 WEB_API bool iframe_fullscreen_flag(HTMLIFrameElement const&);
 
 // Sets the pending resource-timing start time of the iframe to null if it is for the navigation with the ID.
-WEB_API void clear_pending_resource_timing_start_time(HTMLIFrameElement&, Utf16String const& navigation_id);
 
 // https://html.spec.whatwg.org/multipage/browsers.html#determining-the-iframe-element-referrer-policy
 ReferrerPolicy::ReferrerPolicy determine_iframe_element_referrer_policy(GC::Ptr<DOM::Element> embedder);

@@ -352,7 +352,6 @@ public:
     bool has_reported_first_contentful_paint() const;
 
     // https://html.spec.whatwg.org/multipage/interaction.html#update-the-visibility-state
-    void update_the_visibility_state(HTML::VisibilityState);
 
     void set_needs_media_query_evaluation()
     {
