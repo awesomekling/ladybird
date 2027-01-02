@@ -160,14 +160,22 @@ void PageKeeper::save(Function<void(Optional<String> why_not_saved)> on_done)
         NonnullRefPtr page = m_view.page();
         auto on_answer = [this, page, file = move(file.value().reader), key, document_ids = m_view.traversable().active_document_ids(), on_done = move(on_done)](IPC::ReplyOr<Optional<String>> why_not_saved) mutable {
             if (why_not_saved.is_error()) {
-                if (why_not_saved.error() == IPC::ReplyError::Abandoned)
+                auto error = why_not_saved.error();
+                if (error == IPC::ReplyError::Abandoned)
                     return on_done("the process does not have the page any more"_string);
-                if (why_not_saved.error() != IPC::ReplyError::TimedOut) {
+                if (error == IPC::ReplyError::PeerDisconnected) {
                     m_is_saving = false;
                     return;
                 }
                 page->async_resume_saved_page();
-                return on_done("the process of the page did not answer in time"_string);
+                if (error == IPC::ReplyError::TimedOut)
+                    return on_done("the process of the page did not answer in time"_string);
+                // NB: The callback can open a dialog, which has to wait until the tab shows its new document.
+                Core::deferred_invoke([view = m_view.make_weak_ptr(), on_done = move(on_done)] mutable {
+                    if (view)
+                        on_done("the tab went on to another document"_string);
+                });
+                return;
             }
             if (why_not_saved.value().has_value())
                 return on_done(why_not_saved.release_value());
@@ -237,6 +245,8 @@ RefPtr<SavedPage> PageKeeper::page_of(Web::HTML::PendingSessionHistoryEntryDescr
 void PageKeeper::did_change_active_document()
 {
     m_page = nullptr;
+    // NB: The process of the page can end without an answer.
+    m_requests.cancel_all();
 }
 
 }
