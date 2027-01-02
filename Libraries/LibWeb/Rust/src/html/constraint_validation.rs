@@ -10,11 +10,21 @@
 //! An element keeps its custom validity error message, and a form-associated custom element its validity flags, its
 //! validation message and its validation anchor, in its rarer extras.
 
+use crate::css::css_pixels::CssPixelPoint;
 use crate::css::state_invalidation::invalidate_after_validity_change;
 use crate::dom::bindings;
+use crate::dom::bindings::OnMainThreadByContract;
 use crate::dom::dispatch::{EVENT_INIT_CANCELABLE, INVALID, fire_an_event};
-use crate::dom::entry_node::EntryNode;
+use crate::dom::document::is_fully_active;
+use crate::dom::element_visibility::{CheckVisibilityOptions, check_visibility_steps};
 use crate::dom::page_snapshot::saved_form_controls::SavedFormControl;
+use crate::dom::rooted_nodes::with_rooted_nodes;
+use crate::dom::scroll_hooks::ScrollBehavior;
+use crate::html::focus::run_focusing_steps_for;
+use crate::html::navigable_container::node_navigable;
+use crate::html::pickers::rect_on_page;
+use crate::html::scroll_into_view::{ScrollIntoViewAlignment, ScrollIntoViewMode, scroll_element_into_view};
+use crate::page::{Notice, tell_user_interface};
 use core::cell::Cell;
 use core::ptr::NonNull;
 
@@ -35,7 +45,6 @@ use crate::dom::element_core::INPUT_TYPE_STATE_RANGE;
 use crate::dom::element_core::INPUT_TYPE_STATE_RESET_BUTTON;
 use crate::dom::element_kind_facts::HTML_ELEMENT_CATEGORIES;
 use crate::dom::element_kind_facts::HTML_ELEMENT_IS_SUBMITTABLE;
-use crate::dom::hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
@@ -547,7 +556,7 @@ pub(crate) fn report_validity_steps(main_thread: &mut MayRunScript<'_>, element:
         //    element to the user's attention. User agents may report more than one constraint violation, if element
         //    suffers from multiple problems at once.
         if report {
-            hooks::show_validation_message(main_thread, element);
+            report_problems_to_the_user(main_thread, element);
         }
 
         // 3. Return false.
@@ -556,6 +565,53 @@ pub(crate) fn report_validity_steps(main_thread: &mut MayRunScript<'_>, element:
 
     // 2. Return true.
     true
+}
+
+/// Reports the problems with the constraints of `element` to the user, as the report validity steps and the interactive
+/// validation of the constraints of a form do. Answers false if the element can't show them.
+pub(crate) fn report_problems_to_the_user(main_thread: &mut MayRunScript<'_>, element: NodeRef) -> bool {
+    with_rooted_nodes(main_thread, |main_thread, pins| {
+        let anchor = face_validation_anchor(element).unwrap_or(element);
+        pins.push(element);
+        pins.push(anchor);
+
+        if !check_visibility_steps(main_thread, anchor, CheckVisibilityOptions::default()) {
+            return false;
+        }
+        run_focusing_steps_for(main_thread, anchor);
+        // A focus handler can hide the anchor. Keep the focus decision, and omit the prompt for the hidden field.
+        if !check_visibility_steps(main_thread, anchor, CheckVisibilityOptions::default()) {
+            return true;
+        }
+        scroll_element_into_view(
+            main_thread,
+            anchor,
+            ScrollBehavior::Instant,
+            ScrollIntoViewAlignment::Nearest,
+            ScrollIntoViewAlignment::Nearest,
+            ScrollIntoViewMode::Always,
+        );
+
+        let document = anchor.document();
+        if node_navigable(document).is_none() || !is_fully_active(document) || !anchor.is_connected() {
+            return false;
+        }
+        let message = if is_form_associated_custom_element(element) {
+            face_validation_message(element)
+        } else {
+            validation_message(main_thread, element)
+        };
+        if message.is_empty() {
+            return false;
+        }
+        let rect = rect_on_page(OnMainThreadByContract::of(main_thread), anchor.cell());
+        let position = CssPixelPoint {
+            x: rect.x,
+            y: rect.y + rect.height,
+        };
+        tell_user_interface(main_thread, document, Notice::ValidationMessage { position, message });
+        true
+    })
 }
 
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#dom-cva-setcustomvalidity
@@ -570,20 +626,4 @@ pub(crate) fn set_custom_validity(main_thread: &mut MainThread<'_>, element: Nod
 
     // AD-HOC: Setting a custom validity error changes which validity pseudo-classes match.
     invalidate_after_validity_change(main_thread, element);
-}
-
-/// The validation message that C++ shows the user for `element`, which passes to the caller as a raw reference.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_validation_message_to_show(element: EntryNode<'_>) -> usize {
-    let (mut main_thread, element) = element.enter_to_run_script();
-    if is_form_associated_custom_element(element) {
-        return face_validation_message(element).into_raw();
-    }
-    validation_message(&mut main_thread, element).into_raw()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_face_validation_anchor(element: EntryNode<'_>) -> *const NodeCell {
-    let (_, element) = element.enter();
-    face_validation_anchor(element).map_or(core::ptr::null(), |anchor| anchor.cell() as *const NodeCell)
 }

@@ -178,7 +178,7 @@ pub(crate) fn is_delegating_its_rendering_to_its_children(
 }
 
 /// https://drafts.csswg.org/cssom-view/#dom-element-checkvisibility
-fn check_visibility_steps(
+pub(crate) fn check_visibility_steps(
     main_thread: &mut MayRunScript<'_>,
     element: NodeRef,
     options: CheckVisibilityOptions,
@@ -252,13 +252,6 @@ fn check_visibility_steps(
 pub fn check_visibility(cx: impl OnMainThread, element: &NodeCell, options: CheckVisibilityOptions) -> bool {
     let (mut main_thread, element) = may_run_script_and_node(cx, element);
     check_visibility_steps(&mut main_thread, element, options)
-}
-
-/// See [`check_visibility`], with the default options, for C++.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_check_visibility(element: EntryNode<'_>) -> bool {
-    let (mut main_thread, element) = element.enter_to_run_script();
-    check_visibility_steps(&mut main_thread, element, CheckVisibilityOptions::default())
 }
 
 fn proximity_to_the_viewport(element: NodeRef) -> ProximityToTheViewport {

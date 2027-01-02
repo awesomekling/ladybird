@@ -9,6 +9,8 @@
 use std::borrow::Cow;
 
 use ak::Utf16String;
+use libcompositing_rust::css_pixels::CssPixels;
+use libgfx_rust::IntPoint;
 use libipc_rust::wire::{ByteString, Decode, Encode};
 use libjs_rust::api::Vm;
 use libweb_rust::dom::node::NodeCell;
@@ -22,7 +24,7 @@ use crate::ipc_types::web_content_client::messages::{
     DidDispatchDomContentLoadedForServiceWorkerJobs, DidEnterTooltipArea, DidFocusWebAuthenticationField,
     DidLeaveTooltipArea, DidRequestFocusingStepsForNavigable, DidRequestSequentialFocusNavigationIntoNavigable,
     DidRequestSequentialFocusNavigationOutOfNavigable, DidSetTextFragmentIndicationVisibility,
-    DidUpdateEditingHistoryState,
+    DidShowValidationMessage, DidUpdateEditingHistoryState,
 };
 
 /// WebView::MAX_PAGE_TITLE_LENGTH, the most code units of a title that the Browser takes.
@@ -78,6 +80,21 @@ pub(super) fn tell_user_interface(document: &NodeCell, notice: Notice) {
             page_id,
             title: ByteString(text.to_utf8().into()),
         }),
+        Notice::ValidationMessage { position, message } => {
+            if let Some(navigable) = document.navigable() {
+                let scale = client.device_pixels_per_css_pixel();
+                let in_device_pixels = |length: CssPixels| (length.to_double() * scale) as i32;
+                client.post_to_browser(DidShowValidationMessage {
+                    page_id,
+                    local_root_id: navigable.local_root().id(),
+                    position: IntPoint {
+                        x: in_device_pixels(position.x),
+                        y: in_device_pixels(position.y),
+                    },
+                    message: (&message).into(),
+                });
+            }
+        }
         Notice::NoAdvisoryInformation => client.post_to_browser(DidLeaveTooltipArea { page_id }),
         Notice::TextFragmentIndicationVisibility(visible) => {
             client.post_to_browser(DidSetTextFragmentIndicationVisibility { page_id, visible });

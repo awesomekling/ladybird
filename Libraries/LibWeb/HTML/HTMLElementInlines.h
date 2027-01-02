@@ -22,7 +22,4 @@ namespace Web::HTML {
 
 WEB_API Utf16String get_the_text_steps(HTMLElement const&);
 
-// NB: libweb_rust calls these, see Rust/src/dom/hooks.rs.
-bool show_validation_message(HTMLElement&);
-
 }

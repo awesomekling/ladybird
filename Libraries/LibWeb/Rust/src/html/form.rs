@@ -50,7 +50,6 @@ use crate::dom::element_objects::RustPayload;
 use crate::dom::element_objects::payload_class;
 use crate::dom::element_steps;
 use crate::dom::event::EventRef;
-use crate::dom::hooks;
 use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_object_hooks;
@@ -65,6 +64,7 @@ use crate::dom::strings::StringField;
 use crate::dom::strings::units_equal;
 use crate::dom::trace::{InterfaceObjectMember, InterfaceObjectRef};
 use crate::html::constraint_validation::is_candidate_for_constraint_validation;
+use crate::html::constraint_validation::report_problems_to_the_user;
 use crate::html::constraint_validation::satisfies_its_constraints;
 use crate::html::dialog;
 use crate::html::form_controls::is_disabled_form_control;
@@ -860,7 +860,7 @@ fn interactively_validate_constraints(main_thread: &mut MayRunScript<'_>, form: 
             //      agents may report a script error.
             for index in 0..unhandled_invalid_controls.len() {
                 let control = unhandled_invalid_controls.get(index);
-                if hooks::show_validation_message(main_thread, control) {
+                if report_problems_to_the_user(main_thread, control) {
                     break;
                 }
             }

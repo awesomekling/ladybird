@@ -23,6 +23,7 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::queries::{flat_tree_parent, is_shadow_including_inclusive_descendant_of};
 use crate::dom::range::{RangeCell, start_node_and_common_ancestor};
 use crate::dom::scroll_hooks;
+use crate::dom::scroll_hooks::ScrollBehavior;
 use crate::layout::host_reads::layout_row_flags;
 use crate::layout::node_data::NodeFlag;
 use crate::painting::ffi::{
@@ -109,16 +110,18 @@ pub trait ScrollIntoViewSteps {
     fn perform_a_scroll(&mut self, document: &NodeCell, element: Option<&NodeCell>, position: CssPixelPoint);
 }
 
-/// Scrolls `element` into view as scrollIntoView() does with the behavior "auto", `block` and `inline`.
+/// Scrolls `element` into view as scrollIntoView() does with the behavior, `block` and `inline`.
 pub(crate) fn scroll_element_into_view(
     main_thread: &mut MayRunScript<'_>,
     element: NodeRef,
+    behavior: ScrollBehavior,
     block: ScrollIntoViewAlignment,
     inline: ScrollIntoViewAlignment,
     scroll_mode: ScrollIntoViewMode,
 ) {
     (scroll_hooks::hooks().scroll_into_view.get(main_thread))(
         ScrollIntoViewTarget::Element(element.cell()),
+        behavior,
         block,
         inline,
         scroll_mode,
