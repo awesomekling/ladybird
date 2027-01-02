@@ -324,9 +324,11 @@ fn shared_resource_request_for_url(document: &NodeCell, url: &Url, cors_setting:
 /// Whether the document still has `request` as the one for its key, which a request that decodes an image from the body
 /// of a response never is.
 fn is_shared_resource_request_of_document(document: &NodeCell, request: SharedResourceRequestRef) -> bool {
-    let request = request_from_ref(request);
-    requests_of(&document_of(Vm::of_this_thread(), document))
-        .is_some_and(|requests| requests.0.borrow().0.get(&request.key) == Some(&request))
+    document_has_request(&document_of(Vm::of_this_thread(), document), request_from_ref(request))
+}
+
+pub(crate) fn document_has_request(document: &CppDocument, request: RequestRef) -> bool {
+    requests_of(document).is_some_and(|requests| requests.0.borrow().0.get(&request.key) == Some(&request))
 }
 
 /// Removes the least recently used images without clients from the shared resource requests of the document and from

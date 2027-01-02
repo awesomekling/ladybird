@@ -30,6 +30,7 @@ use std::rc::Rc;
 use ak::{SmallGeneration, SmallGenerationAdvance, SmallGenerationCounter};
 use libfetch_rust::infrastructure::http::request::{Destination, Mode};
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Visitor, Vm};
+use libsnapshot_rust::Writer;
 use libweb_rust::dom::node::NodeCell;
 use libweb_rust::dom::node_core::DocumentCell;
 use libweb_rust::domurl;
@@ -43,7 +44,8 @@ use crate::dom::document::{CppDocument, document_of};
 use crate::fetch::infrastructure::http::requests::materialize;
 use crate::html::decoded_image_data::{DecodedImageData, data_from_ref, register_client, unregister_client};
 use crate::html::shared_resource_request::{
-    PixelUse, RequestRef, SharedResourceRequest, add_callbacks, get_or_create_for_request, prune_image_caches,
+    PixelUse, RequestRef, SharedResourceRequest, add_callbacks, document_has_request, get_or_create_for_request,
+    prune_image_caches,
 };
 
 /// How many resources without clients wait for a new client before the first of them go.
@@ -698,6 +700,19 @@ pub(crate) fn drop_client_set(document: &NodeCell, id: u64) {
 pub(crate) fn remove_unused_image_resources(vm: &Vm, document: &CppDocument) {
     if let Some(resources) = resources_of(document) {
         resources.remove_unused(vm);
+    }
+}
+
+/// Refuses to save the page if a style shows an image whose request the document no longer has. The style of a loaded page
+/// takes its images from the requests of the document, and would fetch such an image again.
+pub(crate) fn refuse_images_without_request_of_document(document: &CppDocument, writer: &mut Writer<'_>) {
+    let Some(resources) = resources_of(document) else {
+        return;
+    };
+    let slots = resources.slots.borrow();
+    let mut live_resources = slots.iter().filter_map(|slot| slot.resource.as_ref());
+    if live_resources.any(|resource| !document_has_request(document, resource.request)) {
+        writer.refuse("an image of a style sheet that was stopped as it loaded");
     }
 }
 

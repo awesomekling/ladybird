@@ -38,6 +38,7 @@ use super::window::window_of;
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
 use crate::bindings::interface::Ref;
 use crate::bindings::world::on_main_thread;
+use crate::css::image_resources::refuse_images_without_request_of_document;
 use crate::dom::abstract_range::cell_of_range;
 use crate::dom::range::Range;
 use crate::html::custom_element_registry::registry_of;
@@ -141,6 +142,7 @@ impl SavedCell for SavedDocument {
         refuse_style_sheets_without_their_text(cx, document.cell(), writer);
         page.document.font_computer().refuse_what_files_lack(writer);
         page.document.history_if_any().refuse_what_files_lack(writer);
+        refuse_images_without_request_of_document(&page.document, writer);
         refuse_preloaded_resources(&page.document, writer);
         refuse_what_files_lack_of_intersection_observers(&page.document, writer);
         refuse_responses_that_requests_wait_for(&page.document, writer);

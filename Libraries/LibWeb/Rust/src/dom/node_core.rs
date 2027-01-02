@@ -1233,7 +1233,7 @@ pub struct DocumentCore {
     #[snapshot(refused = "a view transition")]
     view_transitions: ForeignCellMember,
     /// See Bindings/Rust/src/css/image_resources.rs.
-    #[snapshot(refused = "an image that a style sheet names")]
+    #[snapshot(made_again = "as the loaded page gets its style, from the requests of the document")]
     css_image_resources: ForeignCellMember,
     /// See Bindings/Rust/src/html/shared_resource_request.rs.
     #[snapshot(made_again = "by the bindings, which have the requests in the record of the document")]

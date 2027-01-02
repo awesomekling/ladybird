@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Images that style sheets name</title>
+        <style>
+            div {
+                width: 40px;
+                height: 40px;
+            }
+            #background {
+                background-image: url("../data/dot.png?background");
+            }
+            #several {
+                background:
+                    url("../data/dot.png?first") no-repeat,
+                    url("../data/dot.png?second");
+                border: 5px solid transparent;
+                border-image: url("../data/dot.png?border") 5;
+            }
+            #broken {
+                background-image: url("nowhere.png");
+            }
+            #generated::before {
+                content: url("../data/dot.png?generated");
+            }
+            #shownLater {
+                display: none;
+                width: auto;
+                height: auto;
+            }
+            #shownLater.shown {
+                display: inline-block;
+            }
+            #shownLater::before {
+                display: block;
+                content: url("../data/dot.png?generated");
+            }
+            ul {
+                list-style-image: url("../data/dot.png?list");
+            }
+        </style>
+    </head>
+    <body>
+        <div id="background"></div>
+        <div id="several"></div>
+        <div id="broken"></div>
+        <span id="generated"></span>
+        <div id="shownLater"></div>
+        <ul>
+            <li>one</li>
+        </ul>
+        <img id="image" src="../data/dot.png?background" />
+        <script>
+            // The images are there at the first layout, and nothing has to load.
+            const sizeOf = element => {
+                const { width, height } = element.getBoundingClientRect();
+                return [width, height];
+            };
+            const describe = () => ({
+                generated: sizeOf(generated),
+                background: getComputedStyle(background).backgroundImage.split("?").pop().replace('")', ""),
+                isLoading: internals.hasPendingImageLoads,
+            });
+            let before;
+            function rightBeforeSave() {
+                before = describe();
+            }
+            function afterLoad() {
+                shownLater.className = "shown";
+                return { before, ...describe(), shownLater: sizeOf(shownLater) };
+            }
+        </script>
+    </body>
+</html>

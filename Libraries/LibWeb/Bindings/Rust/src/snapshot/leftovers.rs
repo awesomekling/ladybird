@@ -53,6 +53,7 @@ const AROUND_THE_PAGE: &[&str] = &[
 /// becomes of them.
 const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "AnimationFrameCallbacks",
+    "CssImageResources",
     "CustomElementRegistry",
     "DOMStringList",
     "DevToolsConsole",

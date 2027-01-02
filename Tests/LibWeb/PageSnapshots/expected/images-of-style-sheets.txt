@@ -1,0 +1,5 @@
+afterLoad, before: {"generated":[24,16],"background":"background","isLoading":false}
+afterLoad, generated: [24,16]
+afterLoad, background: "background"
+afterLoad, isLoading: false
+afterLoad, shownLater: [24,16]
