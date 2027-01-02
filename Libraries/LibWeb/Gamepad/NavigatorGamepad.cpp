@@ -6,8 +6,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibIPC/Encoder.h>
-#include <LibIPC/Message.h>
+#include <LibIPC/EncodedBytes.h>
 #include <LibWeb/Gamepad/GamepadRegistry.h>
 #include <LibWeb/Gamepad/NavigatorGamepad.h>
 #include <LibWeb/Page/Page.h>
@@ -24,23 +23,14 @@ void web_page_gamepad_disconnected(GC::ForeignCell& page_state, GamepadHandle);
 void web_gamepad_for_each_connected_gamepad(void* context, void (*callback)(void* context, ReadonlyBytes description));
 }
 
-template<typename T>
-static IPC::MessageBuffer encoded(T const& value)
-{
-    IPC::MessageBuffer buffer;
-    IPC::Encoder encoder { buffer };
-    MUST(encoder.encode(value));
-    return buffer;
-}
-
 void handle_gamepad_connected(Page& page, GamepadDescription const& description)
 {
-    web_page_gamepad_connected(page.state(), encoded(description).data());
+    web_page_gamepad_connected(page.state(), IPC::encode_for_rust(description).data());
 }
 
 void handle_gamepad_updated(Page& page, GamepadState const& state)
 {
-    web_page_gamepad_updated(page.state(), encoded(state).data());
+    web_page_gamepad_updated(page.state(), IPC::encode_for_rust(state).data());
 }
 
 void handle_gamepad_disconnected(Page& page, GamepadHandle handle)
@@ -51,7 +41,7 @@ void handle_gamepad_disconnected(Page& page, GamepadHandle handle)
 void web_gamepad_for_each_connected_gamepad(void* context, void (*callback)(void* context, ReadonlyBytes description))
 {
     GamepadRegistry::the().for_each_connected_gamepad([&](GamepadDescription const& description) {
-        callback(context, encoded(description).data());
+        callback(context, IPC::encode_for_rust(description).data());
     });
 }
 

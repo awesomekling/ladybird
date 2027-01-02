@@ -1,0 +1,43 @@
+// Copyright (c) 2026-present, the Ladybird developers.
+
+// NB: The IPC compiler cannot check that each struct here lists every field of its C++ type. A field left out
+//     here does not cross IPC.
+
+#include <LibWebCommon/ServiceWorker/ServiceWorkerTypes.h>
+
+[ExistingCpp]
+struct Web::ServiceWorker::ServiceWorkerJobRequest {
+    Web::ServiceWorker::ServiceWorkerJobType job_type;
+    Web::HTML::HostedEnvironmentSettings client;
+    URL::URL scope_url;
+    Optional<URL::URL> script_url;
+    Web::HTML::WorkerType worker_type;
+    Web::Bindings::ServiceWorkerUpdateViaCache update_via_cache;
+    bool client_has_dispatched_dom_content_loaded;
+    Optional<u64> registration_id;
+}
+
+[ExistingCpp]
+struct Web::ServiceWorker::ServiceWorkerScriptResource {
+    URL::URL url;
+    Optional<URL::URL> response_url;
+    u16 status;
+    Vector<HTTP::Header> header_list;
+    ByteBuffer body;
+    bool is_cors_cross_origin;
+}
+
+[ExistingCpp]
+struct Web::ServiceWorker::ServiceWorkerStartRequest {
+    Web::ServiceWorker::ServiceWorkerDescriptor worker;
+    Web::HTML::WorkerType worker_type;
+    Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration;
+    Web::HTML::EnvironmentId environment_id;
+    URL::Origin origin;
+    bool has_cross_site_ancestor;
+    Optional<URL::Origin> top_level_origin;
+    Vector<Web::ServiceWorker::ServiceWorkerScriptResource> script_resources;
+    u64 extendable_event_timeout_ms;
+    bool force_bypass_cache_for_import_scripts;
+    bool registration_is_stale;
+}

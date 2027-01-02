@@ -37,30 +37,7 @@ unsafe extern "C" {
 }
 
 // https://w3c.github.io/ServiceWorker/#enumdef-serviceworkerstate
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum ServiceWorkerState {
-    Parsed,
-    Installing,
-    Installed,
-    Activating,
-    Activated,
-    Redundant,
-}
-
-impl ServiceWorkerState {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Parsed),
-            1 => Some(Self::Installing),
-            2 => Some(Self::Installed),
-            3 => Some(Self::Activating),
-            4 => Some(Self::Activated),
-            5 => Some(Self::Redundant),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::ipc_types::Web_Bindings_ServiceWorkerState as ServiceWorkerState;
 
 // https://w3c.github.io/ServiceWorker/#serviceworker-interface
 #[derive(Trace)]
@@ -194,7 +171,7 @@ pub(crate) fn get_the_service_worker_object(
         event_target: CppEventTarget::new(),
         realm,
         id: service_worker.id,
-        script_url: UsvString::from_utf8(&service_worker.script_url),
+        script_url: UsvString::from_utf8(&service_worker.script_url.serialization()),
         state: Cell::new(service_worker.state),
     });
     SERVICE_WORKER_OBJECTS.with_borrow_mut(|objects| objects.add(vm, service_worker_object));

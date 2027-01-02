@@ -5,15 +5,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use libipc_rust::wire::{Decode, Encode};
-
-/// https://html.spec.whatwg.org/multipage/interaction.html#visibility-state
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq, Encode, Decode)]
-pub(crate) enum VisibilityState {
-    Visible,
-    Hidden,
-}
+// https://html.spec.whatwg.org/multipage/interaction.html#visibility-state
+pub(crate) use crate::ipc_types::Web_Bindings_DocumentVisibilityState as VisibilityState;
 
 impl VisibilityState {
     pub(crate) fn as_str(self) -> &'static str {

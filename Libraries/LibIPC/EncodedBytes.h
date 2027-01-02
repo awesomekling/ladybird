@@ -31,6 +31,16 @@ ErrorOr<ByteBuffer> encode_to_bytes(T const& value)
     return ByteBuffer::copy(message.data().span());
 }
 
+// For a value without attachments that is lent to Rust, which decodes it from an EncodedValue.
+template<typename T>
+MessageBuffer encode_for_rust(T const& value)
+{
+    MessageBuffer buffer;
+    Encoder encoder { buffer };
+    MUST(encoder.encode(value));
+    return buffer;
+}
+
 template<typename T>
 ErrorOr<T> decode_from_bytes(ReadonlyBytes bytes, Vector<Attachment> attachments_of_value = {})
 {

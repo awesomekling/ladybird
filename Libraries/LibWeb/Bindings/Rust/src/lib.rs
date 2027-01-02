@@ -223,6 +223,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/GamepadSnapshot.rs"));
     include!(concat!(env!("OUT_DIR"), "/ScriptRegistryTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
+    include!(concat!(env!("OUT_DIR"), "/ServiceWorkerTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/AuthenticatorMessages.rs"));
     include!(concat!(env!("OUT_DIR"), "/Attribute.rs"));
     include!(concat!(env!("OUT_DIR"), "/ConsoleOutput.rs"));

@@ -32,8 +32,6 @@ pub(crate) mod window_client;
 use libjs_rust::api::{EmbedderCell, GcWeak, MarkedVec, Vm};
 
 use crate::bindings::interface::{Interface, Ref, Wrapped};
-use crate::service_worker::service_worker::ServiceWorkerState;
-use crate::service_worker::service_worker_registration::ServiceWorkerUpdateViaCache;
 
 /// Lets go of what the service worker code of an agent that is going away keeps outside its heap.
 pub(crate) fn shut_down_service_workers_of_agent() {
@@ -44,24 +42,13 @@ pub(crate) fn shut_down_service_workers_of_agent() {
     fetch_event::forget_fetch_events_of_agent();
 }
 
+pub(crate) use crate::ipc_types::Web_ServiceWorker_ServiceWorkerJobError as ServiceWorkerJobError;
+
 // https://w3c.github.io/ServiceWorker/#dfn-service-worker
-#[derive(Clone)]
-pub(crate) struct ServiceWorkerDescriptor {
-    pub(crate) id: u64,
-    pub(crate) script_url: String,
-    pub(crate) state: ServiceWorkerState,
-}
+pub(crate) use crate::ipc_types::Web_ServiceWorker_ServiceWorkerDescriptor as ServiceWorkerDescriptor;
 
 // https://w3c.github.io/ServiceWorker/#dfn-service-worker-registration
-#[derive(Clone)]
-pub(crate) struct ServiceWorkerRegistrationSnapshot {
-    pub(crate) id: u64,
-    pub(crate) scope_url: String,
-    pub(crate) update_via_cache: ServiceWorkerUpdateViaCache,
-    pub(crate) installing_worker: Option<ServiceWorkerDescriptor>,
-    pub(crate) waiting_worker: Option<ServiceWorkerDescriptor>,
-    pub(crate) active_worker: Option<ServiceWorkerDescriptor>,
-}
+pub(crate) use crate::ipc_types::Web_ServiceWorker_ServiceWorkerRegistrationSnapshot as ServiceWorkerRegistrationSnapshot;
 
 /// The objects of an interface in the realms of this thread's agent, held by references that do not keep them alive.
 pub(crate) struct LiveObjects<T: Interface> {

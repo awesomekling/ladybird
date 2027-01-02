@@ -92,7 +92,7 @@ enum Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation : u8 {
 struct Web::ServiceWorker::ServiceWorkerDescriptor {
     u64 id;
     URL::URL script_url;
-    Web::ServiceWorker::ServiceWorkerState state;
+    Web::Bindings::ServiceWorkerState state;
 }
 
 [ExistingCpp]
@@ -110,22 +110,10 @@ struct Web::ServiceWorker::ServiceWorkerClientSnapshot {
 struct Web::ServiceWorker::ServiceWorkerRegistrationSnapshot {
     u64 id;
     URL::URL scope_url;
-    Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache;
+    Web::Bindings::ServiceWorkerUpdateViaCache update_via_cache;
     Optional<Web::ServiceWorker::ServiceWorkerDescriptor> installing_worker;
     Optional<Web::ServiceWorker::ServiceWorkerDescriptor> waiting_worker;
     Optional<Web::ServiceWorker::ServiceWorkerDescriptor> active_worker;
-}
-
-[ExistingCpp]
-struct Web::ServiceWorker::ServiceWorkerJobRequest {
-    Web::ServiceWorker::ServiceWorkerJobType job_type;
-    Web::HTML::HostedEnvironmentSettings client;
-    URL::URL scope_url;
-    Optional<URL::URL> script_url;
-    Web::HTML::WorkerType worker_type;
-    Web::ServiceWorker::ServiceWorkerUpdateViaCache update_via_cache;
-    bool client_has_dispatched_dom_content_loaded;
-    Optional<u64> registration_id;
 }
 
 [ExistingCpp]
@@ -138,29 +126,4 @@ struct Web::ServiceWorker::ServiceWorkerControllerMatch {
 struct Web::ServiceWorker::ServiceWorkerNavigationPreloadState {
     bool enabled;
     ByteString header_value;
-}
-
-[ExistingCpp]
-struct Web::ServiceWorker::ServiceWorkerScriptResource {
-    URL::URL url;
-    Optional<URL::URL> response_url;
-    u16 status;
-    Vector<HTTP::Header> header_list;
-    ByteBuffer body;
-    bool is_cors_cross_origin;
-}
-
-[ExistingCpp]
-struct Web::ServiceWorker::ServiceWorkerStartRequest {
-    Web::ServiceWorker::ServiceWorkerDescriptor worker;
-    Web::HTML::WorkerType worker_type;
-    Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration;
-    Web::HTML::EnvironmentId environment_id;
-    URL::Origin origin;
-    bool has_cross_site_ancestor;
-    Optional<URL::Origin> top_level_origin;
-    Vector<Web::ServiceWorker::ServiceWorkerScriptResource> script_resources;
-    u64 extendable_event_timeout_ms;
-    bool force_bypass_cache_for_import_scripts;
-    bool registration_is_stale;
 }

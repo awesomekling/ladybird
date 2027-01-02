@@ -44,26 +44,7 @@ unsafe extern "C" {
 }
 
 // https://w3c.github.io/ServiceWorker/#enumdef-clienttype
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum ClientType {
-    Window,
-    Worker,
-    Sharedworker,
-    All,
-}
-
-impl ClientType {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Window),
-            1 => Some(Self::Worker),
-            2 => Some(Self::Sharedworker),
-            3 => Some(Self::All),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::ipc_types::Web_Bindings_ClientType as ClientType;
 
 /// The dictionary ClientQueryOptions of ServiceWorker/Clients.idl, whose members the bindings convert.
 pub(crate) struct ClientQueryOptions {

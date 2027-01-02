@@ -22,6 +22,7 @@ use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
+use crate::ipc_types::Web_ServiceWorker_ServiceWorkerNavigationPreloadState as ServiceWorkerNavigationPreloadState;
 use crate::service_worker::service_worker_container::{
     PendingRequestRef, ServiceWorkerRequestKind, add_pending_request,
 };
@@ -169,7 +170,7 @@ struct NavigationPreloadAnswer {
     #[gc(untraced)]
     is_state_request: bool,
     #[gc(untraced)]
-    state: Option<(bool, Vec<u8>)>,
+    state: Option<ServiceWorkerNavigationPreloadState>,
 }
 
 static NAVIGATION_PRELOAD_ANSWER_CLASS: EmbedderClass<NavigationPreloadAnswer> =
@@ -179,7 +180,11 @@ impl EmbedderValue for NavigationPreloadAnswer {
     const CLASS: &'static EmbedderClass<Self> = &NAVIGATION_PRELOAD_ANSWER_CLASS;
 }
 
-pub(crate) fn navigation_preload_settled(vm: &Vm, request: PendingRequestRef, state: Option<(bool, Vec<u8>)>) {
+pub(crate) fn navigation_preload_settled(
+    vm: &Vm,
+    request: PendingRequestRef,
+    state: Option<ServiceWorkerNavigationPreloadState>,
+) {
     let is_state_request = request.kind() == ServiceWorkerRequestKind::NavigationPreloadState;
     let promise = request.promise;
     let answer = NAVIGATION_PRELOAD_ANSWER_CLASS.allocate(vm, |_| NavigationPreloadAnswer {
@@ -196,7 +201,7 @@ pub(crate) fn navigation_preload_settled(vm: &Vm, request: PendingRequestRef, st
         |vm, answer: Gc<EmbedderCell<NavigationPreloadAnswer>>| {
             let realm = answer.promise.realm();
             with_temporary_execution_context_and_callbacks(realm, || {
-                let Some((enabled, header_value)) = answer.state.clone() else {
+                let Some(state) = &answer.state else {
                     answer.promise.reject_with_exception(
                         vm,
                         Exception::dom(
@@ -212,15 +217,18 @@ pub(crate) fn navigation_preload_settled(vm: &Vm, request: PendingRequestRef, st
                 }
 
                 with_call_context(vm, realm, |cx| {
-                    let state = create_dictionary_object(cx);
+                    let dictionary = create_dictionary_object(cx);
                     let members = [
-                        ("enabled", Value::from_bool(enabled)),
-                        ("headerValue", Utf16String::from_latin1(&header_value).to_js(cx).must()),
+                        ("enabled", Value::from_bool(state.enabled)),
+                        (
+                            "headerValue",
+                            Utf16String::from_latin1(&state.header_value.0).to_js(cx).must(),
+                        ),
                     ];
                     for (name, value) in members {
-                        set_dictionary_member(cx, state, &PropertyKey::from_utf8(name), value).must();
+                        set_dictionary_member(cx, dictionary, &PropertyKey::from_utf8(name), value).must();
                     }
-                    answer.promise.resolve(vm, Value::from_object(state));
+                    answer.promise.resolve(vm, Value::from_object(dictionary));
                 });
             });
         },

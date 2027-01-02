@@ -11,6 +11,8 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 
 use ak::Utf16String;
+use libipc_rust::cpp_connection::EncodedValue;
+use libipc_rust::wire::Decode;
 use libjs_rust::api::{CellRoot, EmbedderCell, Gc, MarkedVec, Realm, Vm, is_host_instance_of};
 use liburl_rust::FfiOrigin;
 use liburl_rust::origin::Origin;
@@ -28,9 +30,9 @@ use crate::html::message_port::MessagePort;
 use crate::html::structured_serialize::cpp::OwnedSerializedTransferRecord;
 use crate::html::structured_serialize::structured_deserialize_with_transfer;
 use crate::html::structured_serialize::transfer_record::TransferRecord;
+use crate::service_worker::ServiceWorkerDescriptor;
 use crate::service_worker::client::{AnyClient, Client, ServiceWorkerClientSnapshot};
 use crate::service_worker::clients::ClientType;
-use crate::service_worker::exports::{FfiServiceWorkerClientSnapshot, FfiServiceWorkerDescriptor};
 use crate::service_worker::extendable_event::{ExtendableEvent, ExtendableEventInit};
 use crate::service_worker::extendable_message_event::{
     ClientOrServiceWorkerOrMessagePort, ExtendableMessageEvent, ExtendableMessageEventFields,
@@ -39,7 +41,6 @@ use crate::service_worker::extendable_message_event::{
 use crate::service_worker::fetch_event::time_out_fetch_event;
 use crate::service_worker::service_worker::get_the_service_worker_object;
 use crate::service_worker::window_client::WindowClient;
-use crate::service_worker::{ServiceWorkerDescriptor, exports};
 
 /// Called with the context and whether the worker has pending events, whenever the set of extended events becomes
 /// empty or stops being empty.
@@ -185,6 +186,8 @@ pub(crate) fn update_service_worker_extended_events_set_with_end_steps(
     Some(id)
 }
 
+/// Web::ServiceWorker::ServiceWorkerMessageSource.
+#[derive(Decode)]
 enum MessageSource {
     Client(ServiceWorkerClientSnapshot),
     ServiceWorker(ServiceWorkerDescriptor),
@@ -294,16 +297,15 @@ fn dispatch_message_event(
 ///
 /// # Safety
 ///
-/// The settings object must be live, and the pointer must be the live global EventTarget of its realm. One of
-/// `client` and `worker` must be lent for the call, and the other null. LibWeb hands `record` over. `on_pending_events_changed`
-/// must be callable with `ctx` for as long as the process runs the worker.
+/// The settings object must be live, and the pointer must be the live global EventTarget of its realm. LibWeb
+/// hands `record` over. `on_pending_events_changed` must be callable with `ctx` for as long as the process runs the
+/// worker.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn web_rust_service_worker_dispatch_message_event(
     settings_object: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
     global: *mut c_void,
-    client: *const FfiServiceWorkerClientSnapshot<'_>,
-    worker: *const FfiServiceWorkerDescriptor<'_>,
+    source: EncodedValue<'_>,
     origin: *const FfiOrigin,
     record: *mut c_void,
     ctx: *mut c_void,
@@ -311,22 +313,17 @@ pub unsafe extern "C" fn web_rust_service_worker_dispatch_message_event(
 ) -> u64 {
     // SAFETY: The caller lends the origin for the call.
     let origin = unsafe { (*origin).to_origin() };
-    // SAFETY: The caller passes a live settings object, its global EventTarget, a lent source and the record.
-    let (vm, realm, global, source, record) = unsafe {
+    // SAFETY: The caller passes a live settings object, its global EventTarget, and the record.
+    let (vm, realm, global, record) = unsafe {
         let (vm, realm) = settings_object_argument(settings_object);
-        let source = if client.is_null() {
-            MessageSource::ServiceWorker(exports::descriptor_from_abi(&*worker).expect("C++ passes a service worker"))
-        } else {
-            MessageSource::Client(exports::client_snapshot_from_abi(&*client))
-        };
         (
             vm,
             realm,
             CppEventTarget::from_raw(global),
-            source,
             OwnedSerializedTransferRecord::from_raw(record),
         )
     };
+    let source = source.decode().expect("C++ encodes the source");
     set_on_pending_events_changed(ctx, on_pending_events_changed);
     dispatch_message_event(vm, realm, global, source, origin, record).unwrap_or(0)
 }

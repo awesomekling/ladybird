@@ -22,6 +22,7 @@ use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::document::DocumentVisibilityState;
+use crate::service_worker::ServiceWorkerJobError;
 use crate::service_worker::client::{Client, ServiceWorkerClientSnapshot};
 use crate::service_worker::service_worker_container::{
     PendingRequestRef, ServiceWorkerRequestKind, add_pending_request, parse_with_base, service_worker_client,
@@ -92,7 +93,7 @@ impl WindowClient {
             ancestor_origins: client
                 .ancestor_origins
                 .iter()
-                .map(|origin| UsvString::from_utf8(origin))
+                .map(|origin| UsvString::from_utf16_string(&origin.clone().into()))
                 .collect(),
             ancestor_origins_arrays: WorldArrays::default(),
         })
@@ -178,16 +179,8 @@ impl WindowClient {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum ClientNavigationError {
-    TypeError,
-    SecurityError,
-}
-
-pub(crate) enum ClientNavigationOutcome {
-    Rejected(ClientNavigationError),
-    Navigated(Option<ServiceWorkerClientSnapshot>),
-}
+/// The window client that was navigated, if the service worker may know it.
+pub(crate) type ClientNavigationOutcome = Result<Option<ServiceWorkerClientSnapshot>, ServiceWorkerJobError>;
 
 #[derive(Trace)]
 struct ClientNavigationResult {
@@ -219,12 +212,12 @@ pub(crate) fn service_worker_client_navigated(vm: &Vm, request: PendingRequestRe
         |vm, result: Gc<EmbedderCell<ClientNavigationResult>>| {
             let realm = result.promise.realm();
             with_temporary_execution_context_and_callbacks(realm, || match &result.outcome {
-                ClientNavigationOutcome::Rejected(error) => {
+                Err(error) => {
                     let exception = match error {
-                        ClientNavigationError::TypeError => {
+                        ServiceWorkerJobError::TypeError => {
                             Exception::type_error("The window client could not be navigated")
                         }
-                        ClientNavigationError::SecurityError => Exception::dom(
+                        ServiceWorkerJobError::SecurityError => Exception::dom(
                             "SecurityError",
                             "The window client is not allowed to navigate to the URL",
                         ),
@@ -233,11 +226,11 @@ pub(crate) fn service_worker_client_navigated(vm: &Vm, request: PendingRequestRe
                 }
                 // 1. If browsingContext's Window object's environment settings object's creation URL's origin is not
                 //    the same as the service worker's origin, resolve promise with null and abort these steps.
-                ClientNavigationOutcome::Navigated(None) => result.promise.resolve(vm, world::Value::NULL),
+                Ok(None) => result.promise.resolve(vm, world::Value::NULL),
                 // 2. Let windowClient be the result of running Create Window Client with this's service worker client,
                 //    frameType, visibilityState, focusState, and ancestorOriginsList.
                 // 3. Resolve promise with windowClient.
-                ClientNavigationOutcome::Navigated(Some(client)) => {
+                Ok(Some(client)) => {
                     with_call_context(vm, realm, |cx| {
                         let window_client = WindowClient::create(vm, realm, client);
                         result.promise.resolve(vm, Value::from_object(wrap(cx, window_client)));

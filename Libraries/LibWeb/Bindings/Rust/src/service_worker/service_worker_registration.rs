@@ -28,25 +28,7 @@ use crate::service_worker::service_worker_container::{ServiceWorkerJobType, sche
 use crate::service_worker::{LiveObjects, ServiceWorkerDescriptor, ServiceWorkerRegistrationSnapshot};
 
 // https://w3c.github.io/ServiceWorker/#enumdef-serviceworkerupdateviacache
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum ServiceWorkerUpdateViaCache {
-    #[default]
-    Imports,
-    All,
-    None,
-}
-
-impl ServiceWorkerUpdateViaCache {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Imports),
-            1 => Some(Self::All),
-            2 => Some(Self::None),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::ipc_types::Web_Bindings_ServiceWorkerUpdateViaCache as ServiceWorkerUpdateViaCache;
 
 // https://w3c.github.io/ServiceWorker/#serviceworkerregistration-interface
 #[derive(Trace)]
@@ -91,23 +73,7 @@ pub(crate) fn forget_registration_objects_of_agent() {
     REGISTRATION_OBJECTS.with_borrow_mut(LiveObjects::clear);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServiceWorkerRegistrationSlot {
-    Installing,
-    Waiting,
-    Active,
-}
-
-impl ServiceWorkerRegistrationSlot {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Installing),
-            1 => Some(Self::Waiting),
-            2 => Some(Self::Active),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::ipc_types::Web_ServiceWorker_ServiceWorkerRegistrationSlot as ServiceWorkerRegistrationSlot;
 
 impl ServiceWorkerRegistration {
     // https://w3c.github.io/ServiceWorker/#dom-serviceworkerregistration-installing
@@ -337,7 +303,7 @@ pub(crate) fn get_the_service_worker_registration_object(
         event_target: CppEventTarget::new(),
         realm,
         id: registration.id,
-        scope_url: UsvString::from_utf8(&registration.scope_url),
+        scope_url: UsvString::from_utf8(&registration.scope_url.serialization()),
         update_via_cache: Cell::new(registration.update_via_cache),
         installing: RecordedCell::new(None),
         waiting: RecordedCell::new(None),

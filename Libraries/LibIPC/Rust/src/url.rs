@@ -6,6 +6,8 @@
 
 //! The types of LibURL as they go over IPC, each encoded exactly like its C++ namesake.
 
+use std::borrow::Cow;
+
 use crate::wire::{ByteString, Decode, DecodeError, Decoder, Encode, EncodeError, Encoder, Utf8String};
 
 /// `URL::Host`, encoded as the `AK::Variant` it holds.
@@ -124,5 +126,9 @@ impl Url {
             serialized: ByteString(serialization.as_bytes().to_vec()),
             blob_url_entry: None,
         }
+    }
+
+    pub fn serialization(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.serialized.0)
     }
 }

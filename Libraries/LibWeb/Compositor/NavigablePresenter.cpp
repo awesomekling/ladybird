@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibIPC/Encoder.h>
-#include <LibIPC/Message.h>
+#include <LibIPC/EncodedBytes.h>
 #include <LibWeb/Compositor/NavigablePresenter.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 
@@ -100,18 +99,9 @@ Optional<u64> NavigablePresenter::last_keyboard_scroll_state_generation() const
     return generation;
 }
 
-template<typename T>
-static IPC::MessageBuffer encode_for_rust(T const& value)
-{
-    IPC::MessageBuffer buffer;
-    IPC::Encoder encoder { buffer };
-    MUST(encoder.encode(value));
-    return buffer;
-}
-
 void NavigablePresenter::lend_seal(SealedPresentation const& sealed, Function<void(Layout::RustFFI::FfiSeal const&)> const& take) const
 {
-    auto keyboard_scroll_state = encode_for_rust(sealed.keyboard_scroll_state);
+    auto keyboard_scroll_state = IPC::encode_for_rust(sealed.keyboard_scroll_state);
     Layout::RustFFI::FfiSeal seal {
         .presenter = m_presenter,
         .paint_config = paint_config_to_ffi(sealed.paint_config),

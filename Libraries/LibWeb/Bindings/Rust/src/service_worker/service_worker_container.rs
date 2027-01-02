@@ -13,7 +13,8 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
-use libgc_api::visitor::EdgeStores;
+use libipc_rust::cpp_connection::EncodedValue;
+use libipc_rust::wire::Decode;
 use libjs_rust::api::{
     Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, IntegrityLevel, MarkedVec, Must, Object, Realm,
     Trace, Value, Vm,
@@ -43,11 +44,11 @@ use crate::html::structured_serialize::cpp::OwnedSerializedTransferRecord;
 use crate::html::structured_serialize::structured_deserialize_with_transfer;
 use crate::html::structured_serialize::transfer_record::TransferRecord;
 use crate::html::worker::WorkerType;
-use crate::service_worker::service_worker::{ServiceWorker, ServiceWorkerState, get_the_service_worker_object};
+use crate::service_worker::service_worker::{ServiceWorker, get_the_service_worker_object};
 use crate::service_worker::service_worker_registration::{
     ServiceWorkerUpdateViaCache, get_the_service_worker_registration_object,
 };
-use crate::service_worker::{ServiceWorkerDescriptor, ServiceWorkerRegistrationSnapshot};
+use crate::service_worker::{ServiceWorkerDescriptor, ServiceWorkerJobError, ServiceWorkerRegistrationSnapshot};
 use crate::trusted_types::trusted_script_url::TrustedScriptURLOrUSVString;
 use crate::trusted_types::trusted_type_policy::{
     SCRIPT_SINK_GROUP, TrustedTypeName, TrustedTypeOrString, get_trusted_type_compliant_string,
@@ -67,7 +68,7 @@ unsafe extern "C" {
     fn web_service_worker_active_service_worker(
         settings_object: *mut c_void,
         ctx: *mut c_void,
-        on_service_worker: unsafe extern "C" fn(*mut c_void, u64, ak::Span<'_, u8>, u8),
+        on_service_worker: unsafe extern "C" fn(*mut c_void, EncodedValue<'_>),
     );
 
     /// Has the Hub schedule a job of the type, with the realm's settings object as its client, which settles as
@@ -192,19 +193,10 @@ pub(crate) enum ServiceWorkerRequestKind {
     CacheStorageMatch,
 }
 
-// SAFETY: A kind of request holds no cells.
-unsafe impl Trace for ServiceWorkerRequestKind {
-    fn trace<'c>(&'c self, _: &mut libjs_rust::api::Visitor<'c>) {}
-
-    fn edge_stores() -> EdgeStores {
-        // SAFETY: The value holds no cells.
-        unsafe { EdgeStores::assume_no_edges() }
-    }
-}
-
 #[derive(Trace)]
 pub(crate) struct PendingRequest {
     pub(crate) promise: StoredPromise,
+    #[gc(untraced)]
     kind: ServiceWorkerRequestKind,
 }
 
@@ -258,11 +250,16 @@ pub(crate) unsafe fn answered_request(vm: &Vm, callback: NonNull<c_void>) -> Pen
     request
 }
 
+/// Web::ServiceWorker::ServiceWorkerJobResult.
+#[derive(Decode)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a result lives until the task that settles its job"
+)]
 pub(crate) enum ServiceWorkerJobResult {
     Registration(ServiceWorkerRegistrationSnapshot),
     Boolean(bool),
-    TypeError,
-    SecurityError,
+    Error(ServiceWorkerJobError),
 }
 
 #[derive(Trace)]
@@ -281,6 +278,7 @@ impl EmbedderValue for JobSettlement {
 #[derive(Trace)]
 struct RegistrationLookup {
     promise: StoredPromise,
+    #[gc(untraced)]
     kind: ServiceWorkerRequestKind,
     #[gc(untraced)]
     registrations: Vec<ServiceWorkerRegistrationSnapshot>,
@@ -310,15 +308,10 @@ impl ServiceWorkerContainer {
 
     // https://w3c.github.io/ServiceWorker/#navigator-service-worker-controller
     pub(crate) fn controller(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<Ref<ServiceWorker>>> {
-        unsafe extern "C" fn on_service_worker(ctx: *mut c_void, id: u64, script_url: ak::Span<'_, u8>, state: u8) {
-            // SAFETY: ctx is the service worker below, and LibWeb lends the script URL for the call.
-            unsafe {
-                *ctx.cast::<Option<ServiceWorkerDescriptor>>() = Some(ServiceWorkerDescriptor {
-                    id,
-                    script_url: String::from_utf8_lossy(script_url.as_slice()).into_owned(),
-                    state: ServiceWorkerState::from_u8(state).expect("LibWeb passes a ServiceWorkerState"),
-                });
-            }
+        unsafe extern "C" fn on_service_worker(ctx: *mut c_void, service_worker: EncodedValue<'_>) {
+            let service_worker = service_worker.decode().expect("LibWeb encodes the service worker");
+            // SAFETY: ctx is the service worker below.
+            unsafe { *ctx.cast::<Option<ServiceWorkerDescriptor>>() = Some(service_worker) };
         }
 
         // 1. Let client be this's service worker client.
@@ -720,13 +713,15 @@ pub(crate) fn service_worker_job_settled(vm: &Vm, request: PendingRequestRef, re
             // 1. If job's client is not null, queue a task, on job's client's responsible event loop using the DOM
             //    manipulation task source, to reject job's job promise with a new exception with errorData, in job's
             //    client's Realm.
-            ServiceWorkerJobResult::TypeError => settlement
+            ServiceWorkerJobResult::Error(ServiceWorkerJobError::TypeError) => settlement
                 .promise
                 .reject_with_exception(vm, Exception::type_error("Service worker registration failed")),
-            ServiceWorkerJobResult::SecurityError => settlement.promise.reject_with_exception(
-                vm,
-                Exception::dom("SecurityError", "Service worker registration is not allowed"),
-            ),
+            ServiceWorkerJobResult::Error(ServiceWorkerJobError::SecurityError) => {
+                settlement.promise.reject_with_exception(
+                    vm,
+                    Exception::dom("SecurityError", "Service worker registration is not allowed"),
+                );
+            }
         });
     });
 }

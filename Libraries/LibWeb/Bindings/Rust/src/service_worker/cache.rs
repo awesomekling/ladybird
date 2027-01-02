@@ -816,6 +816,7 @@ fn run_cache_job(vm: &Vm, job: CacheJobRef, result: CacheJobResult) {
 struct CacheBatch {
     /// NB: The Cache object of the job is collected no earlier than the Hub has the batch.
     job: CacheJobRef,
+    #[gc(untraced)]
     kind: ServiceWorkerRequestKind,
     /// The request of each operation, as it was when the batch ran.
     #[gc(untraced)]

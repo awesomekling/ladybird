@@ -162,3 +162,5 @@ GC_UNTRACED_CAPTURE(Web::ServiceWorker::ServiceWorkerDescriptor);
 GC_UNTRACED_CAPTURE(Web::ServiceWorker::ServiceWorkerRegistrationSnapshot);
 
 #include <LibWebCommon/ServiceWorker/ServiceWorkerTypesCodecs.h>
+
+#include <LibWebCommon/ServiceWorker/ServiceWorkerRequestsCodecs.h>

@@ -21,6 +21,8 @@ use libweb_rust::dom::event_target::EVENT_TARGET_IS_SERVICE_WORKER_GLOBAL_SCOPE;
 use libweb_rust::service_worker::service_worker_global_scope::ServiceWorkerGlobalScopeCore;
 use libwebcommon_rust::fetch::mime::extract_mime_type;
 
+use libipc_rust::cpp_connection::EncodedValue;
+
 use crate::bindings::WebIdlResult;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::dom_event_target::DomEventTarget;
@@ -40,9 +42,6 @@ use crate::html::window_or_worker_global_scope::{
 };
 use crate::html::worker_global_scope::WorkerGlobalScopeRef;
 use crate::service_worker::clients::Clients;
-use crate::service_worker::exports::{
-    FfiServiceWorkerDescriptor, FfiServiceWorkerRegistrationSnapshot, descriptor_from_abi, snapshot_from_abi,
-};
 use crate::service_worker::service_worker::{ServiceWorkerState, get_the_service_worker_object};
 use crate::service_worker::service_worker_container::{
     PendingRequestRef, ServiceWorkerRequestKind, add_pending_request,
@@ -566,46 +565,42 @@ pub extern "C" fn web_service_worker_global_scope_create(
 #[unsafe(no_mangle)]
 pub extern "C" fn web_service_worker_global_scope_set_service_worker(
     global_scope: ServiceWorkerGlobalScopeRef,
-    service_worker: &FfiServiceWorkerDescriptor<'_>,
+    service_worker: EncodedValue<'_>,
 ) {
-    *global_scope.service_worker.borrow_mut() = descriptor_from_abi(service_worker);
+    *global_scope.service_worker.borrow_mut() = Some(service_worker.decode().expect("C++ encodes the service worker"));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn web_service_worker_global_scope_set_registration(
     global_scope: ServiceWorkerGlobalScopeRef,
-    registration: &FfiServiceWorkerRegistrationSnapshot<'_>,
+    registration: EncodedValue<'_>,
 ) {
-    *global_scope.registration.borrow_mut() = Some(snapshot_from_abi(registration));
+    *global_scope.registration.borrow_mut() = Some(registration.decode().expect("C++ encodes the registration"));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn web_service_worker_global_scope_service_worker_state_changed(
     global_scope: ServiceWorkerGlobalScopeRef,
     id: u64,
-    state: u8,
+    state: ServiceWorkerState,
 ) {
-    let state = ServiceWorkerState::from_u8(state).expect("C++ passes a ServiceWorkerState");
     global_scope.service_worker_state_changed(id, state);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn web_service_worker_global_scope_registration_state_changed(
     global_scope: ServiceWorkerGlobalScopeRef,
-    target: u8,
-    source: &FfiServiceWorkerDescriptor<'_>,
+    target: ServiceWorkerRegistrationSlot,
+    source: EncodedValue<'_>,
 ) {
-    let target = ServiceWorkerRegistrationSlot::from_u8(target).expect("C++ passes a ServiceWorkerRegistrationSlot");
-    global_scope.registration_state_changed(target, descriptor_from_abi(source));
+    global_scope.registration_state_changed(target, source.decode().expect("C++ encodes the service worker"));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn web_service_worker_global_scope_registration_update_via_cache_changed(
     global_scope: ServiceWorkerGlobalScopeRef,
-    update_via_cache: u8,
+    update_via_cache: ServiceWorkerUpdateViaCache,
 ) {
-    let update_via_cache =
-        ServiceWorkerUpdateViaCache::from_u8(update_via_cache).expect("C++ passes a ServiceWorkerUpdateViaCache");
     if let Some(registration) = global_scope.registration.borrow_mut().as_mut() {
         registration.update_via_cache = update_via_cache;
     }

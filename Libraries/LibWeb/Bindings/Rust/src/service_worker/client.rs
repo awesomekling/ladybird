@@ -17,7 +17,6 @@ use crate::bindings::conversions::{ToJs, UsvString};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::{self, BrandedCallContext, StoredValue};
-use crate::dom::document::DocumentVisibilityState;
 use crate::html::message_port::StructuredSerializeOptions;
 use crate::html::structured_serialize::transfer_record::TransferRecord;
 use crate::html::structured_serialize::{TransferListEntry, structured_serialize_with_transfer};
@@ -33,37 +32,10 @@ unsafe extern "C" {
 }
 
 // https://w3c.github.io/ServiceWorker/#enumdef-frametype
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum FrameType {
-    Auxiliary,
-    TopLevel,
-    Nested,
-    None,
-}
-
-impl FrameType {
-    pub(crate) fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::Auxiliary),
-            1 => Some(Self::TopLevel),
-            2 => Some(Self::Nested),
-            3 => Some(Self::None),
-            _ => None,
-        }
-    }
-}
+pub(crate) use crate::ipc_types::Web_Bindings_FrameType as FrameType;
 
 // https://w3c.github.io/ServiceWorker/#dfn-service-worker-client
-pub(crate) struct ServiceWorkerClientSnapshot {
-    pub(crate) id: String,
-    pub(crate) url: String,
-    pub(crate) r#type: ClientType,
-    pub(crate) frame_type: FrameType,
-    pub(crate) visibility_state: DocumentVisibilityState,
-    pub(crate) focused: bool,
-    pub(crate) ancestor_origins: Vec<String>,
-}
+pub(crate) use crate::ipc_types::Web_ServiceWorker_ServiceWorkerClientSnapshot as ServiceWorkerClientSnapshot;
 
 // https://w3c.github.io/ServiceWorker/#client-interface
 #[derive(Trace)]
@@ -123,8 +95,8 @@ impl Client {
     pub(crate) fn new(realm: Gc<Realm>, client: &ServiceWorkerClientSnapshot, frame_type: FrameType) -> Self {
         Self {
             realm,
-            id: Utf16String::from_utf8(&client.id),
-            url: UsvString::from_utf8(&client.url),
+            id: client.id.clone().into(),
+            url: UsvString::from_utf8(&client.url.serialization()),
             r#type: client.r#type,
             frame_type,
         }
