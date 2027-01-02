@@ -22,10 +22,11 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::iterator::{IteratorRecordImpl, get_iterator_from_method_impl};
 use crate::runtime::map::{Map, NoValue, Position, Storage};
-use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind, allocate_object};
 use crate::runtime::realm::Realm;
 use crate::runtime::regexp_constructor::is_raw_native_function_running;
 use crate::runtime::set_iterator::SetIterator;
+use crate::runtime::shape::Shape;
 use crate::runtime::{map_prototype, set_prototype};
 
 #[repr(C)]
@@ -58,22 +59,14 @@ impl Finalize for Set {
 }
 
 impl Set {
-    pub fn new(defer_gc: &DeferGc<'_>, vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> Set {
-        Set {
-            base: Object::new_with_prototype(
-                vm,
-                Self::CLASS,
-                realm,
-                Some(prototype),
-                MayInterfereWithIndexedPropertyAccess::No,
-            ),
-            storage: GcRefCell::new(Storage::new(defer_gc)),
-        }
+    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Self> {
+        Self::create_with_shape(vm, realm.intrinsics().new_set_shape(vm))
     }
 
-    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Set> {
-        realm.create_object(vm, |defer_gc| {
-            Set::new(defer_gc, vm, realm, realm.intrinsics().set_prototype(vm))
+    pub(super) fn create_with_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Self> {
+        allocate_object(vm, |defer_gc| Self {
+            base: Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No),
+            storage: GcRefCell::new(Storage::new(defer_gc)),
         })
     }
 

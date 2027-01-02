@@ -1153,29 +1153,15 @@ fn constructor_and_realm(constructor: u64) -> (Gc<FunctionObject>, Gc<Realm>) {
 /// `new Map()` of the Map constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_map(vm: &Vm, constructor: u64) -> ValueResult {
-    let (constructor, realm) = constructor_and_realm(constructor);
-    ValueResult(
-        Value::from_object(
-            MapConstructor::create_map(vm, realm, constructor)
-                .must()
-                .upcast::<Object>(),
-        )
-        .0,
-    )
+    let (_, realm) = constructor_and_realm(constructor);
+    ValueResult(Value::from_object(Map::create(vm, realm)).0)
 }
 
 /// `new Set()` of the Set constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_set(vm: &Vm, constructor: u64) -> ValueResult {
-    let (constructor, realm) = constructor_and_realm(constructor);
-    ValueResult(
-        Value::from_object(
-            SetConstructor::create_set(vm, realm, constructor)
-                .must()
-                .upcast::<Object>(),
-        )
-        .0,
-    )
+    let (_, realm) = constructor_and_realm(constructor);
+    ValueResult(Value::from_object(Set::create(vm, realm)).0)
 }
 
 /// `new WeakMap()` of the WeakMap constructor `constructor`.

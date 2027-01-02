@@ -24,9 +24,10 @@ use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::iterator::{entry_adder, get_array_values, packed_entry};
 use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map_iterator::MapIterator;
-use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind, allocate_object};
 use crate::runtime::realm::Realm;
 use crate::runtime::realm_watchpoints;
+use crate::runtime::shape::Shape;
 use crate::runtime::value::same_value;
 use crate::snapshot::{RealmLoader, expect};
 
@@ -231,25 +232,21 @@ unsafe impl<V: StoredValue> Trace for Storage<V> {
 }
 
 impl<V: StoredValue> Storage<V> {
+    const EMPTY: Self = Self {
+        entries: Vec::new(),
+        indices: None,
+        removed_entry_count: 0,
+        next_insertion_id: 0,
+        generation: 0,
+    };
+
     pub(crate) fn new(_: &DeferGc<'_>) -> Self {
-        Self {
-            entries: Vec::new(),
-            indices: None,
-            removed_entry_count: 0,
-            next_insertion_id: 0,
-            generation: 0,
-        }
+        Self::EMPTY
     }
 
     /// Frees the entries of a collection that is finalized.
     pub(crate) fn release(storage: &GcRefCell<Self>) {
-        drop(storage.replace(Self {
-            entries: Vec::new(),
-            indices: None,
-            removed_entry_count: 0,
-            next_insertion_id: 0,
-            generation: 0,
-        }));
+        drop(storage.replace(Self::EMPTY));
     }
 
     /// Changes the storage of a collection, and tells the heap how much the memory of the storage changed.
@@ -655,22 +652,14 @@ impl Finalize for Map {
 }
 
 impl Map {
-    pub fn new(defer_gc: &DeferGc<'_>, vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> Map {
-        Map {
-            base: Object::new_with_prototype(
-                vm,
-                Self::CLASS,
-                realm,
-                Some(prototype),
-                MayInterfereWithIndexedPropertyAccess::No,
-            ),
-            storage: GcRefCell::new(Storage::new(defer_gc)),
-        }
+    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Self> {
+        Self::create_with_shape(vm, realm.intrinsics().new_map_shape(vm))
     }
 
-    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Map> {
-        realm.create_object(vm, |defer_gc| {
-            Map::new(defer_gc, vm, realm, realm.intrinsics().map_prototype(vm))
+    pub(super) fn create_with_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Self> {
+        allocate_object(vm, |defer_gc| Self {
+            base: Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No),
+            storage: GcRefCell::new(Storage::new(defer_gc)),
         })
     }
 

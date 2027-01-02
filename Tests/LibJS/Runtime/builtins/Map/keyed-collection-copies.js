@@ -90,6 +90,30 @@ test("the adder getter can insert entries and start an iterator", () => {
     expect([...new CustomSet(new Set([1, 2]))]).toEqual([0, 1, 2]);
 });
 
+test("construction gets the new target's prototype before looking up the adder", () => {
+    for (const [Collection, adder] of [
+        [Map, "set"],
+        [Set, "add"],
+    ]) {
+        const log = [];
+        const prototype = {
+            get [adder]() {
+                log.push(adder);
+                return Collection.prototype[adder];
+            },
+        };
+        const newTarget = new Proxy(function () {}, {
+            get(target, key) {
+                log.push(key);
+                return prototype;
+            },
+        });
+        const copy = Reflect.construct(Collection, [new Collection()], newTarget);
+        expect(Object.getPrototypeOf(copy)).toBe(prototype);
+        expect(log).toEqual(["prototype", adder]);
+    }
+});
+
 test("construction respects the iterator kind and overrides", () => {
     const map = new Map([["a", ["b", 1]]]);
     expect([...new Map(map.values())]).toEqual([["b", 1]]);

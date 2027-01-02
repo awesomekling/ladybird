@@ -9,7 +9,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::{
-    SYMBOL_SPECIES_GETTER, call_function_object, ordinary_create_from_constructor_of,
+    SYMBOL_SPECIES_GETTER, call_function_object, get_prototype_from_constructor,
 };
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Completion, ThrowCompletionOr};
@@ -42,28 +42,24 @@ impl SetConstructor {
         );
     }
 
-    /// Steps 2 and 3 of `new Set(iterable)` with NewTarget, in the realm of the constructor.
-    pub(crate) fn create_set(vm: &Vm, realm: Gc<Realm>, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Set>> {
-        // 2. Let set be ? OrdinaryCreateFromConstructor(NewTarget, "%Set.prototype%", « [[SetData]] »).
-        // 3. Set set.[[SetData]] to a new empty List.
-        ordinary_create_from_constructor_of(
-            vm,
-            realm,
-            new_target,
-            Intrinsics::set_prototype,
-            |defer_gc, prototype| Set::new(defer_gc, vm, realm, prototype),
-        )
-    }
-
     // 24.2.1.1 Set ( [ iterable ] ), https://tc39.es/ecma262/#sec-set-iterable
-    fn construct(_: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
+    fn construct(function: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         // NB: The call() of define_constructor! does this.
 
         let realm = vm.current_realm().expect("a constructor runs in a realm");
         let iterable = vm.argument(0);
 
-        let set = Self::create_set(vm, realm, new_target)?;
+        // 2. Let set be ? OrdinaryCreateFromConstructor(NewTarget, "%Set.prototype%", « [[SetData]] »).
+        // 3. Set set.[[SetData]] to a new empty List.
+        // OPTIMIZATION: The intrinsic constructor's "prototype" is a non-writable, non-configurable data property.
+        let set = if new_target == function.as_function_object_gc() {
+            Set::create(vm, realm)
+        } else {
+            let prototype = get_prototype_from_constructor(vm, new_target, Intrinsics::set_prototype)?;
+            let shape = Object::shape_for_new_object_with_prototype(vm, realm, Some(prototype));
+            Set::create_with_shape(vm, shape)
+        };
 
         // 4. If iterable is either undefined or null, return set.
         if iterable.is_nullish() {
@@ -94,7 +90,7 @@ impl SetConstructor {
         get_iterator_values(vm, iterable, |next| {
             // a. Let next be ? IteratorStepValue(iteratorRecord).
             // b. If next is DONE, return set.
-            // c. Let status be Completion(Call(adder, set, « nextValue »)).
+            // c. Let status be Completion(Call(adder, set, « next »)).
             // d. IfAbruptCloseIterator(status, iteratorRecord).
             if adder_is_intrinsic {
                 set.set_add(vm, canonicalize_keyed_collection_key(next));
@@ -106,7 +102,6 @@ impl SetConstructor {
         })
         .into_throw_completion_or()?;
 
-        // b. If next is false, return set.
         Ok(set.upcast())
     }
 }

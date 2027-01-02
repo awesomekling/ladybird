@@ -9,7 +9,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::{
-    SYMBOL_SPECIES_GETTER, call_function_object, ordinary_create_from_constructor_of, require_object_coercible,
+    SYMBOL_SPECIES_GETTER, call_function_object, get_prototype_from_constructor, require_object_coercible,
 };
 use crate::runtime::array::Array;
 use crate::runtime::common_property_names::NAMES;
@@ -47,20 +47,33 @@ impl MapConstructor {
     }
 
     // 24.1.1.1 Map ( [ iterable ] ), https://tc39.es/ecma262/#sec-map-iterable
-    fn construct(_: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
+    fn construct(function: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         // NB: The call() of define_constructor! does this.
 
         let realm = vm.current_realm().expect("a constructor runs in a realm");
 
-        let map = Self::create_map(vm, realm, new_target)?;
+        // 2. Let map be ? OrdinaryCreateFromConstructor(NewTarget, "%Map.prototype%", « [[MapData]] »).
+        // 3. Set map.[[MapData]] to a new empty List.
+        // OPTIMIZATION: The intrinsic constructor's "prototype" is a non-writable, non-configurable data property.
+        let map = if new_target == function.as_function_object_gc() {
+            Map::create(vm, realm)
+        } else {
+            let prototype = get_prototype_from_constructor(vm, new_target, Intrinsics::map_prototype)?;
+            let shape = Object::shape_for_new_object_with_prototype(vm, realm, Some(prototype));
+            Map::create_with_shape(vm, shape)
+        };
 
+        // 4. If iterable is either undefined or null, return map.
         let iterable = vm.argument(0);
         if iterable.is_nullish() {
             return Ok(map.upcast());
         }
 
+        // 5. Let adder be ? Get(map, "set").
         let adder = map.get_with_keyed_cache(vm, &NAMES.set)?;
+
+        // 6. If IsCallable(adder) is false, throw a TypeError exception.
         if !adder.is_function() {
             return vm.throw_completion(
                 ErrorKind::TypeError,
@@ -72,6 +85,7 @@ impl MapConstructor {
         // OPTIMIZATION: Calling %Map.prototype.set% with the map as its this value only sets the entry.
         let adder_is_intrinsic = is_raw_native_function_running(vm, adder, map_prototype::SET_FUNCTION);
 
+        // 7. Return ? AddEntriesFromIterable(map, iterable, adder).
         if adder_is_intrinsic && iterable.is_object() && map.try_add_entries_from(vm, realm, iterable.as_object())? {
             return Ok(map.upcast());
         }
@@ -86,17 +100,6 @@ impl MapConstructor {
         })?;
 
         Ok(map.upcast())
-    }
-
-    /// The new empty Map of `new Map()` with NewTarget, in the realm of the constructor.
-    pub(crate) fn create_map(vm: &Vm, realm: Gc<Realm>, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Map>> {
-        ordinary_create_from_constructor_of(
-            vm,
-            realm,
-            new_target,
-            Intrinsics::map_prototype,
-            |defer_gc, prototype| Map::new(defer_gc, vm, realm, prototype),
-        )
     }
 
     // 24.1.2.1 Map.groupBy ( items, callback ), https://tc39.es/ecma262/#sec-map.groupby
