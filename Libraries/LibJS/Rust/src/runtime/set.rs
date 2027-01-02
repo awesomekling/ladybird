@@ -21,8 +21,9 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map::{NoValue, Position, Storage};
-use crate::runtime::object::MayInterfereWithIndexedPropertyAccess;
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
 use crate::runtime::realm::Realm;
+use crate::runtime::set_iterator::SetIterator;
 
 #[repr(C)]
 #[derive(Trace, Snapshot)]
@@ -93,6 +94,13 @@ impl Set {
         Storage::modify(&self.storage, vm, |storage| storage.set(key, NoValue));
     }
 
+    pub(super) fn try_add_entries_from(&self, vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> bool {
+        SetIterator::try_consume(vm, realm, object, |source, kind, start| {
+            (kind == PropertyKind::Value).then(|| Storage::extend(&self.storage, vm, &source.storage, start))
+        })
+        .is_some()
+    }
+
     /// Borrow the storage for an operation that neither runs user code nor collects.
     pub(super) fn borrow_storage(&self, _: &DeferGc<'_>) -> core::cell::Ref<'_, Storage<NoValue>> {
         self.storage.borrow()
@@ -119,12 +127,8 @@ impl Set {
 
     pub fn copy(&self, vm: &Vm) -> Gc<Set> {
         let realm = vm.current_realm().expect("a Set is copied in a realm");
-        // FIXME: This is inefficient: it searches the result for every value. Copy the live entries of the storage
-        //        instead.
         let result = Set::create(vm, realm);
-        for value in self.values() {
-            result.set_add(vm, value);
-        }
+        Storage::extend(&result.storage, vm, &self.storage, 0);
         result
     }
 }

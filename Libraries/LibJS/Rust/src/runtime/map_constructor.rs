@@ -55,7 +55,8 @@ impl MapConstructor {
 
         let map = Self::create_map(vm, realm, new_target)?;
 
-        if vm.argument(0).is_nullish() {
+        let iterable = vm.argument(0);
+        if iterable.is_nullish() {
             return Ok(map.upcast());
         }
 
@@ -71,7 +72,11 @@ impl MapConstructor {
         // OPTIMIZATION: Calling %Map.prototype.set% with the map as its this value only sets the entry.
         let adder_is_intrinsic = is_raw_native_function_running(vm, adder, map_prototype::SET_FUNCTION);
 
-        add_entries_from_iterable(vm, vm.argument(0), |key, value| {
+        if adder_is_intrinsic && iterable.is_object() && map.try_add_entries_from(vm, realm, iterable.as_object()) {
+            return Ok(map.upcast());
+        }
+
+        add_entries_from_iterable(vm, iterable, |key, value| {
             if adder_is_intrinsic {
                 map.map_set(vm, canonicalize_keyed_collection_key(key), value);
             } else {

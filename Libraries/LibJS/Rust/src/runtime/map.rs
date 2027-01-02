@@ -19,7 +19,8 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
-use crate::runtime::object::MayInterfereWithIndexedPropertyAccess;
+use crate::runtime::map_iterator::MapIterator;
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
 use crate::runtime::realm::Realm;
 use crate::runtime::value::same_value;
 use crate::snapshot::{RealmLoader, expect};
@@ -68,6 +69,7 @@ impl SnapshotField for NoValue {
     }
 }
 
+#[derive(Clone, Copy)]
 struct StoredEntry<V: StoredValue> {
     key: Value,
     value: V,
@@ -130,7 +132,7 @@ impl IndexedPosition {
 
 /// The positions of the live entries of a collection, found by the hashes of their keys. The keys themselves are only in
 /// the entries, where a collection that moves cells rewrites them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Indices {
     positions: HashTable<IndexedPosition>,
     hasher: foldhash::fast::RandomState,
@@ -283,6 +285,26 @@ impl<V: StoredValue> Storage<V> {
             entries.clone().count()
         };
         (0..count).map(move |_| entries.next().expect("one live entry per remaining item"))
+    }
+
+    /// Add the remaining entries of a builtin iterator to a different collection.
+    pub(super) fn extend(storage: &GcRefCell<Self>, vm: &Vm, source: &GcRefCell<Self>, start: u64) {
+        Self::modify(storage, vm, |target| {
+            let source = source.borrow();
+            // OPTIMIZATION: Copy a dense collection along with its index. An adder
+            //               getter may already have inserted keys in the destination.
+            if start == 0 && target.next_insertion_id == 0 && source.removed_entry_count == 0 {
+                target.entries = source.entries.clone();
+                if source.len() > MAX_ENTRY_COUNT_WITHOUT_INDICES {
+                    target.indices = source.indices.clone();
+                }
+                target.next_insertion_id = source.next_insertion_id;
+                return;
+            }
+            for (key, value) in source.live_entries_from(start) {
+                target.set(key, value);
+            }
+        });
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -448,6 +470,11 @@ impl<V: StoredValue> Storage<V> {
             for indexed in &mut indices.positions {
                 indexed.position = new_indices[indexed.position()];
             }
+            // NB: Bound the space and time a copy takes by the current size,
+            //     even if the collection used to be much larger.
+            indices
+                .positions
+                .shrink_to(live_entry_count + 1, |indexed| indexed.hash());
         } else {
             self.entries.retain(|entry| !entry.is_removed());
         }
@@ -639,6 +666,13 @@ impl Map {
     // 24.1.3.9 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set
     pub fn map_set(&self, vm: &Vm, key: Value, value: Value) {
         Storage::modify(&self.storage, vm, |storage| storage.set(key, value));
+    }
+
+    pub(super) fn try_add_entries_from(&self, vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> bool {
+        MapIterator::try_consume(vm, realm, object, |source, kind, start| {
+            (kind == PropertyKind::KeyAndValue).then(|| Storage::extend(&self.storage, vm, &source.storage, start))
+        })
+        .is_some()
     }
 
     /// Borrow the storage for an operation that neither runs user code nor collects.

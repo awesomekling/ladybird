@@ -87,6 +87,10 @@ impl SetConstructor {
 
         // 7. Let iteratorRecord be ? GetIterator(iterable, sync).
         // 8. Repeat,
+        if adder_is_intrinsic && iterable.is_object() && set.try_add_entries_from(vm, realm, iterable.as_object()) {
+            return Ok(set.upcast());
+        }
+
         get_iterator_values(vm, iterable, |next| {
             // a. Let next be ? IteratorStepValue(iteratorRecord).
             // b. If next is DONE, return set.
