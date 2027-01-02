@@ -114,13 +114,9 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
     set_peer_owns_this_process(true);
 
     Web::Page::set_connection_to_browser(*this);
-    Web::IndexedDB::set_indexed_db_client(this);
 }
 
-ConnectionFromClient::~ConnectionFromClient()
-{
-    Web::IndexedDB::set_indexed_db_client(nullptr);
-}
+ConnectionFromClient::~ConnectionFromClient() = default;
 
 Web::Compositor::CompositorConnection* ConnectionFromClient::compositor_process_connection() const
 {
@@ -1370,39 +1366,6 @@ void ConnectionFromClient::debug_request(Web::PageId page_id, ByteString request
         page->page().set_user_style({});
         return;
     }
-}
-
-Optional<u64> ConnectionFromClient::connect_to_indexed_db(Web::PageId page_id, Web::HTML::EnvironmentId const& environment_id)
-{
-    auto response = send_sync_but_allow_failure<Messages::WebContentClient::ConnectToIndexedDb>(page_id, environment_id);
-    if (!response) {
-        dbgln("WebContent client disconnected during ConnectToIndexedDb. Exiting peacefully.");
-        Core::Process::terminate_immediately(0);
-    }
-    return response->client_id();
-}
-
-void ConnectionFromClient::indexed_db_request(u64 client_id, ReadonlyBytes request)
-{
-    async_indexed_db_request(client_id, request);
-}
-
-void ConnectionFromClient::disconnect_from_indexed_db(u64 client_id)
-{
-    async_disconnect_from_indexed_db(client_id);
-}
-
-ByteBuffer ConnectionFromClient::inspect_indexed_db(u64 client_id, ReadonlyBytes inspection)
-{
-    auto response = send_sync_but_allow_failure<Messages::WebContentClient::IndexedDbInspect>(client_id, MUST(ByteBuffer::copy(inspection)));
-    if (!response)
-        return {};
-    return response->take_result();
-}
-
-void ConnectionFromClient::indexed_db_events(u64 client_id, ByteBuffer events)
-{
-    Web::IndexedDB::indexed_db_did_receive_events(client_id, events);
 }
 
 void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply)

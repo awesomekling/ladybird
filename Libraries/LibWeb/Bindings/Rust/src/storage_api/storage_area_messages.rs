@@ -8,13 +8,13 @@
 //! it relays.
 
 use ak::Utf16String;
+use libipc_rust::cpp_connection::CppConnection;
 use libipc_rust::wire::{self, Misbehavior};
 use libjs_rust::api::Vm;
 
 use super::storage_area_mirror::{
     RemoteChanges, Requester, StorageAreaConnection, StorageAreaMirror, StorageAreaMirrorClient, StorageEndpointType,
 };
-use crate::browser::connection_to_browser;
 use crate::html::storage::{StorageType, dispatch_storage_events};
 use crate::ipc_types::web_content_client::messages::{
     ClearStorageArea, ConnectToStorageArea, DisconnectFromStorageArea, RemoveStorageItem, SetStorageItem,
@@ -23,7 +23,7 @@ use crate::ipc_types::web_content_server::messages::{StorageAreaChanged, Storage
 use crate::page::page_client::response_to;
 
 /// The Browser, for the mirrors of this process.
-pub(crate) struct Browser;
+pub(crate) struct Browser(pub(crate) &'static CppConnection);
 
 fn strings(strings: Vec<wire::Utf16String>) -> Vec<Utf16String> {
     strings.into_iter().map(Into::into).collect()
@@ -36,7 +36,7 @@ impl StorageAreaMirrorClient for Browser {
         endpoint_type: StorageEndpointType,
     ) -> StorageAreaConnection {
         let response = response_to(
-            connection_to_browser(),
+            self.0,
             ConnectToStorageArea {
                 page_id: requester.page_id,
                 storage_endpoint: endpoint_type,
@@ -52,11 +52,11 @@ impl StorageAreaMirrorClient for Browser {
     }
 
     fn disconnect_from_storage_area(&self, area_id: u64) {
-        connection_to_browser().post(DisconnectFromStorageArea { area_id });
+        self.0.post(DisconnectFromStorageArea { area_id });
     }
 
     fn set_storage_item(&self, area_id: u64, key: &Utf16String, value: &Utf16String, document_url: &str) {
-        connection_to_browser().post(SetStorageItem {
+        self.0.post(SetStorageItem {
             area_id,
             key: key.into(),
             value: value.into(),
@@ -65,7 +65,7 @@ impl StorageAreaMirrorClient for Browser {
     }
 
     fn remove_storage_item(&self, area_id: u64, key: &Utf16String, document_url: &str) {
-        connection_to_browser().post(RemoveStorageItem {
+        self.0.post(RemoveStorageItem {
             area_id,
             key: key.into(),
             url: document_url.into(),
@@ -73,7 +73,7 @@ impl StorageAreaMirrorClient for Browser {
     }
 
     fn clear_storage_area(&self, area_id: u64, document_url: &str) {
-        connection_to_browser().post(ClearStorageArea {
+        self.0.post(ClearStorageArea {
             area_id,
             url: document_url.into(),
         });

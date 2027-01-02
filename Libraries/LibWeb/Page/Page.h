@@ -385,8 +385,13 @@ public:
     void handle_message_from_browser(IPC::FfiRawMessage);
     static void handle_message_about_no_page(IPC::FfiRawMessage);
 
+    static void handle_message_to_worker(IPC::FfiRawMessage);
+
     // Has Rust send the Browser what is about no page through the connection, which lives as long as the process.
     static void set_connection_to_browser(IPC::ConnectionBase&);
+    // Has Rust send what this worker thread tells the Browser through the connection, until it is to forget it.
+    static void set_worker_connection_to_browser(IPC::ConnectionBase&);
+    static void forget_worker_connection_to_browser();
 
     void restore_all_media_element_video_sinks();
     void detach_all_media_element_video_sinks_after_compositor_lost();

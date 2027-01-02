@@ -234,6 +234,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/WebContentServer.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentTestClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebWorkerClient.rs"));
+    include!(concat!(env!("OUT_DIR"), "/WebWorkerServer.rs"));
 
     use core::primitive::{
         i64 as Web_UniqueNodeID, u8 as Web_CSS_PseudoElement, u8 as WebView_ConsoleLogLevel,

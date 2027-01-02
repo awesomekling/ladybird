@@ -125,7 +125,7 @@ pub(crate) fn next_id(vm: &Vm) -> u64 {
 }
 
 /// The client of a realm's environment, connected on first use. None when the agent can't reach the backend.
-pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environment: *mut c_void) -> Option<u64> {
+pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environment_id: &str) -> Option<u64> {
     let storage = remote(vm);
     if let Some((_, id)) = storage
         .remote()
@@ -136,7 +136,7 @@ pub(crate) fn client_for_realm(vm: &Vm, realm: Gc<Realm>, page_id: u64, environm
     {
         return Some(id.0);
     }
-    let client_id = client::connect(page_id, environment)?;
+    let client_id = client::connect(page_id, environment_id)?;
     storage
         .remote()
         .clients
@@ -149,7 +149,7 @@ pub(crate) fn client_for(vm: &Vm, realm: Gc<Realm>) -> Option<u64> {
     let global = realm.global_object();
     let environment = relevant_settings_object(global);
     let page_id = window_from_global_object(global).map_or(0, |window| window.page_id());
-    client_for_realm(vm, realm, page_id, environment.as_ptr())
+    client_for_realm(vm, realm, page_id, &environment.id())
 }
 
 fn forget_realm(vm: &Vm, realm: Gc<Realm>) {

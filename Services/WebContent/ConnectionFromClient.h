@@ -24,7 +24,6 @@
 #include <LibWeb/Compositor/CompositorConnection.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
-#include <LibWeb/IndexedDB/IndexedDBClient.h>
 #include <LibWeb/Loader/FileRequest.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWebCommon/Bindings/Navigation.h>
@@ -62,7 +61,6 @@ namespace WebContent {
 
 class ConnectionFromClient final
     : public IPC::ConnectionFromClient<WebContentClientEndpoint, WebContentServerEndpoint>
-    , public Web::IndexedDB::IndexedDBClient
     , public Web::Compositor::CompositorConnectionClient {
     C_OBJECT(ConnectionFromClient);
 
@@ -176,11 +174,6 @@ private:
     virtual void pinch_event(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> navigable_id, Web::PinchEvent, u64 after_keyboard_dispatch_id) override;
     virtual void set_page_options(Web::PageId, WebView::PageOptions) override;
     virtual void debug_request(Web::PageId page_id, ByteString, ByteString) override;
-    virtual Optional<u64> connect_to_indexed_db(Web::PageId, Web::HTML::EnvironmentId const&) override;
-    virtual void indexed_db_request(u64 client_id, ReadonlyBytes request) override;
-    virtual void disconnect_from_indexed_db(u64 client_id) override;
-    virtual ByteBuffer inspect_indexed_db(u64 client_id, ReadonlyBytes inspection) override;
-    virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
     virtual void get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply) override;
 
     virtual void resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply) override;

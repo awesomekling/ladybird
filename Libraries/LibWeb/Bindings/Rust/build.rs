@@ -68,6 +68,7 @@ fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
         "Services/WebContent/WebContentServer",
         "Services/WebContent/WebContentTestClient",
         "Services/WebContent/WebWorkerClient",
+        "Services/WebContent/WebWorkerServer",
     ];
     ladybird_build_support::generate_ipc_rust_modules(definitions.map(|definition| {
         let (_, name) = definition.rsplit_once('/').unwrap();

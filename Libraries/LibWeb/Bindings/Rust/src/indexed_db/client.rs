@@ -6,53 +6,19 @@
 
 //! Each environment connects through its thread's client link; Hub binds the client to the environment's storage key.
 
-use core::cell::Cell;
-use core::ffi::c_void;
-
-use libipc_rust::wire::{Decoder, Encoder};
+use libipc_rust::wire::{Decoder, Encode, Encoder};
 use libjs_rust::api::Vm;
 use libwebcommon_rust::indexed_db::backend::inspection::{Inspection, InspectionResult};
 use libwebcommon_rust::indexed_db::backend::{Event, Request};
 
+use crate::browser::{ConnectionToBrowser, connection_to_browser};
 use crate::indexed_db::remote::{forget_idle_realms, handle_event};
+use crate::ipc_types::{web_content_client, web_worker_client};
+use crate::page::page_client::response_to;
 
-unsafe extern "C" {
-    fn web_indexed_db_client_connect(
-        client: *mut c_void,
-        page_id: u64,
-        environment: *mut c_void,
-        client_id: *mut u64,
-    ) -> bool;
-    fn web_indexed_db_client_request(client: *mut c_void, client_id: u64, bytes: *const u8, length: usize);
-    fn web_indexed_db_client_disconnect(client: *mut c_void, client_id: u64);
-    fn web_indexed_db_client_inspect(
-        client: *mut c_void,
-        client_id: u64,
-        bytes: *const u8,
-        length: usize,
-        context: *mut c_void,
-        on_result: unsafe extern "C" fn(*mut c_void, *const u8, usize),
-    );
-}
-
-thread_local! {
-    static CLIENT: Cell<*mut c_void> = const { Cell::new(core::ptr::null_mut()) };
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_indexed_db_set_client(client: *mut c_void) {
-    CLIENT.set(client);
-}
-
-/// # Safety
-///
-/// `bytes` must lend `length` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_indexed_db_did_receive_events(client_id: u64, bytes: *const u8, length: usize) {
+pub(crate) fn did_receive_events(client_id: u64, events: &[u8]) {
     let vm = Vm::of_this_thread();
-    // SAFETY: The caller lends `length` bytes.
-    let bytes = unsafe { ak::slice_from_raw_parts(bytes, length) };
-    let Ok(events) = Decoder::new(bytes, Vec::new()).decode::<Vec<Event>>() else {
+    let Ok(events) = Decoder::new(events, Vec::new()).decode::<Vec<Event>>() else {
         return;
     };
     for event in events {
@@ -62,75 +28,63 @@ pub unsafe extern "C" fn web_rust_indexed_db_did_receive_events(client_id: u64, 
 }
 
 /// Connects a client for an environment, or returns none when the thread has no link or Hub found no storage key.
-pub(crate) fn connect(page_id: u64, environment: *mut c_void) -> Option<u64> {
-    let client = CLIENT.get();
-    if client.is_null() {
-        return None;
+pub(crate) fn connect(page_id: u64, environment_id: &str) -> Option<u64> {
+    let environment_id = environment_id.into();
+    match connection_to_browser()? {
+        ConnectionToBrowser::OfProcess(connection) => {
+            let request = web_content_client::messages::ConnectToIndexedDb {
+                page_id,
+                environment_id,
+            };
+            response_to(connection, request).client_id
+        }
+        ConnectionToBrowser::OfWorker(connection) => {
+            let request = web_worker_client::messages::ConnectToIndexedDb { environment_id };
+            connection.send_sync(request)?.client_id
+        }
     }
-    let mut client_id = 0;
-    // SAFETY: The link outlives the thread's agent, and the environment is live for the call.
-    if !unsafe { web_indexed_db_client_connect(client, page_id, environment, &raw mut client_id) } {
-        return None;
-    }
-    Some(client_id)
+}
+
+fn encoded(value: &impl Encode) -> Option<Vec<u8>> {
+    let mut encoder = Encoder::new();
+    encoder.encode(value).ok()?;
+    Some(encoder.finish().0)
 }
 
 pub(crate) fn send(client_id: u64, request: &Request) {
-    let client = CLIENT.get();
-    if client.is_null() {
+    let (Some(connection), Some(request)) = (connection_to_browser(), encoded(request)) else {
         return;
+    };
+    match connection {
+        ConnectionToBrowser::OfProcess(connection) => {
+            connection.post(web_content_client::messages::IndexedDbRequest { client_id, request });
+        }
+        ConnectionToBrowser::OfWorker(connection) => {
+            connection.post(web_worker_client::messages::IndexedDbRequest { client_id, request });
+        }
     }
-    let mut encoder = Encoder::new();
-    if encoder.encode(request).is_err() {
-        return;
-    }
-    let (bytes, _) = encoder.finish();
-    // SAFETY: The link outlives the thread's agent, and the bytes are live for the call.
-    unsafe { web_indexed_db_client_request(client, client_id, bytes.as_ptr(), bytes.len()) };
 }
 
 pub(crate) fn disconnect(client_id: u64) {
-    // NB: A client that goes as its thread exits finds no link to disconnect through.
-    let Ok(client) = CLIENT.try_with(Cell::get) else {
-        return;
-    };
-    if client.is_null() {
-        return;
+    match connection_to_browser() {
+        Some(ConnectionToBrowser::OfProcess(connection)) => {
+            connection.post(web_content_client::messages::DisconnectFromIndexedDb { client_id });
+        }
+        Some(ConnectionToBrowser::OfWorker(connection)) => {
+            connection.post(web_worker_client::messages::DisconnectFromIndexedDb { client_id });
+        }
+        None => {}
     }
-    // SAFETY: The link outlives the thread's agent.
-    unsafe { web_indexed_db_client_disconnect(client, client_id) };
 }
 
+/// Asks what the developer tools show of a client's databases. Only the client of a document is ever asked.
 pub(crate) fn inspect(client_id: u64, inspection: &Inspection) -> Option<InspectionResult> {
-    unsafe extern "C" fn on_result(context: *mut c_void, bytes: *const u8, length: usize) {
-        // SAFETY: The context is the result below, and the bytes are lent for the call.
-        let (result, bytes) = unsafe {
-            (
-                &mut *context.cast::<Option<InspectionResult>>(),
-                ak::slice_from_raw_parts(bytes, length),
-            )
-        };
-        *result = Decoder::new(bytes, Vec::new()).decode::<InspectionResult>().ok();
-    }
-
-    let client = CLIENT.get();
-    if client.is_null() {
+    let Some(ConnectionToBrowser::OfProcess(connection)) = connection_to_browser() else {
         return None;
-    }
-    let mut encoder = Encoder::new();
-    encoder.encode(inspection).ok()?;
-    let (bytes, _) = encoder.finish();
-    let mut result: Option<InspectionResult> = None;
-    // SAFETY: The link outlives the thread's agent, and the bytes and the result are live for the call.
-    unsafe {
-        web_indexed_db_client_inspect(
-            client,
-            client_id,
-            bytes.as_ptr(),
-            bytes.len(),
-            (&raw mut result).cast(),
-            on_result,
-        );
-    }
-    result
+    };
+    let response = connection.send_sync(web_content_client::messages::IndexedDbInspect {
+        client_id,
+        inspection: encoded(inspection)?,
+    })?;
+    Decoder::new(&response.result, Vec::new()).decode().ok()
 }

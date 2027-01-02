@@ -79,6 +79,9 @@ void web_page_handle_message_from_browser(GC::ForeignCell&, IPC::FfiRawMessage);
 // Defined in Bindings/Rust/src/browser.rs.
 void web_handle_message_from_browser(IPC::FfiRawMessage);
 void web_set_connection_to_browser(IPC::FfiConnection);
+void web_handle_message_to_worker(IPC::FfiRawMessage);
+void web_set_worker_connection_to_browser(IPC::FfiConnection);
+void web_forget_worker_connection_to_browser();
 
 // Defined in Bindings/Rust/src/html/autoplay.rs.
 void web_html_set_autoplay_policy(HTML::AutoplayPolicy);

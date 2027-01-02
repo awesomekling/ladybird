@@ -1500,6 +1500,21 @@ void Page::set_connection_to_browser(IPC::ConnectionBase& connection)
     web_set_connection_to_browser(connection.to_ffi_with_one_reference());
 }
 
+void Page::handle_message_to_worker(IPC::FfiRawMessage message)
+{
+    web_handle_message_to_worker(message);
+}
+
+void Page::set_worker_connection_to_browser(IPC::ConnectionBase& connection)
+{
+    web_set_worker_connection_to_browser(connection.to_ffi_with_one_reference());
+}
+
+void Page::forget_worker_connection_to_browser()
+{
+    web_forget_worker_connection_to_browser();
+}
+
 void Page::restore_all_media_element_video_sinks()
 {
     web_page_register_video_sinks(m_state);
