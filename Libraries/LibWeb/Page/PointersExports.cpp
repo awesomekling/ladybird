@@ -139,7 +139,10 @@ GC::ForeignCell* web_page_scrolling_of_compositor_context(DOM::Document* documen
 void web_page_forward_hover_to_remote_content(DOM::Node* container, CSSPixelPoint const* position, CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
 {
     auto content_navigable = HTML::content_navigable(as<HTML::NavigableContainer>(*container));
-    container->document().page().client().forward_hover_to_remote_navigable(content_navigable->id(), position ? Optional<CSSPixelPoint> { *position } : OptionalNone {}, screen_position, buttons, modifiers);
+    Optional<CSSPixelPoint> unzoomed_position;
+    if (auto container_navigable = container->document().navigable(); position && container_navigable)
+        unzoomed_position = container_navigable->to_unzoomed_position(*position);
+    container->document().page().client().forward_hover_to_remote_navigable(content_navigable->id(), unzoomed_position, screen_position, buttons, modifiers);
 }
 }
 

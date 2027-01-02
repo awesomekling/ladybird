@@ -1907,7 +1907,7 @@ void LocalNavigable::set_viewport_size(CSSPixelSize size, CSS::StyleEngineFFI::D
     }
 }
 
-void LocalNavigable::set_viewport_in_container(CSSPixelSize size, double zoom)
+void LocalNavigable::set_viewport_in_container(CSSPixelSize size, double zoom, CSS::StyleEngineFFI::DisplayListInvalidation invalidate_display_list)
 {
     // NB: The zoom of an element multiplies that of its ancestors, which can run out of range.
     if (!(zoom > 0) || !isfinite(zoom))
@@ -1919,7 +1919,7 @@ void LocalNavigable::set_viewport_in_container(CSSPixelSize size, double zoom)
         };
     }
     if (m_local_core.container_zoom == zoom) {
-        set_viewport_size(size);
+        set_viewport_size(size, invalidate_display_list);
         return;
     }
 
@@ -1943,9 +1943,9 @@ void LocalNavigable::set_viewport_in_container(CSSPixelSize size, double zoom)
 }
 
 // https://drafts.csswg.org/css-viewport/#zoom-om
-static double zoom_from_containers(LocalNavigable const& navigable)
+double LocalNavigable::zoom_from_containers() const
 {
-    auto const* local_navigable = &navigable;
+    auto const* local_navigable = this;
     double zoom = 1;
     while (local_navigable) {
         zoom *= local_navigable->container_zoom();
@@ -1954,14 +1954,32 @@ static double zoom_from_containers(LocalNavigable const& navigable)
     return zoom;
 }
 
+CSSPixelPoint LocalNavigable::from_unzoomed_position(CSSPixelPoint position) const
+{
+    auto zoom = zoom_from_containers();
+    return {
+        CSSPixels::nearest_value_for(position.x().to_double() / zoom),
+        CSSPixels::nearest_value_for(position.y().to_double() / zoom),
+    };
+}
+
+CSSPixelPoint LocalNavigable::to_unzoomed_position(CSSPixelPoint position) const
+{
+    auto zoom = zoom_from_containers();
+    return {
+        CSSPixels::nearest_value_for(position.x().to_double() * zoom),
+        CSSPixels::nearest_value_for(position.y().to_double() * zoom),
+    };
+}
+
 double LocalNavigable::device_pixels_per_css_pixel() const
 {
-    return page().client().device_pixels_per_css_pixel() * zoom_from_containers(*this);
+    return page().client().device_pixels_per_css_pixel() * zoom_from_containers();
 }
 
 double LocalNavigable::device_pixels_per_css_pixel_for_style() const
 {
-    return page().client().device_pixels_per_css_pixel_for_style() * zoom_from_containers(*this);
+    return page().client().device_pixels_per_css_pixel_for_style() * zoom_from_containers();
 }
 
 Optional<CSSPixelRect> LocalNavigable::viewport_intersection() const

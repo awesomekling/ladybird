@@ -567,7 +567,7 @@ Page::MousePointer Page::mouse_pointer(HTML::LocalNavigable& root, DevicePixelPo
         if (auto navigable = document->navigable())
             return { navigable->event_handler(), locked_position, locked_screen_position };
     }
-    return { root.event_handler(), device_to_css_point(position), device_to_css_point(screen_position) };
+    return { root.event_handler(), root.from_unzoomed_position(device_to_css_point(position)), device_to_css_point(screen_position) };
 }
 
 EventResult Page::handle_mouseup(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Optional<RemoteInputEventTarget>* remote_target)
@@ -731,7 +731,7 @@ EventResult Page::handle_mousewheel(HTML::LocalNavigable& root, Web::MouseEvent 
 
 EventResult Page::handle_drag_and_drop_event(HTML::LocalNavigable& root, DragEvent::Type type, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Vector<HTML::SelectedFile> files)
 {
-    return root.event_handler().handle_drag_and_drop_event(type, device_to_css_point(position), device_to_css_point(screen_position), button, buttons, modifiers, move(files));
+    return root.event_handler().handle_drag_and_drop_event(type, root.from_unzoomed_position(device_to_css_point(position)), device_to_css_point(screen_position), button, buttons, modifiers, move(files));
 }
 
 EventResult Page::handle_drag_and_drop_event(DragEvent::Type type, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Vector<HTML::SelectedFile> files)
@@ -746,7 +746,7 @@ EventResult Page::handle_pinch_event(HTML::LocalNavigable& root, PinchEvent cons
     // The compositor forwards its scroll updates ahead of the event. Listeners must see the zoom already presented.
     if (root.is_top_level_traversable())
         root.adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::Pushed);
-    return root.event_handler().handle_pinch_event(device_to_css_point(event.position), event, remote_target);
+    return root.event_handler().handle_pinch_event(root.from_unzoomed_position(device_to_css_point(event.position)), event, remote_target);
 }
 
 EventResult Page::handle_pinch_event(DevicePixelPoint position, unsigned modifiers, double scale)

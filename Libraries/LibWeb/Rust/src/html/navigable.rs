@@ -509,7 +509,8 @@ pub struct LocalNavigableCore {
     keyboard_scroll: KeyboardScrollField,
     #[gc(untraced)]
     navigation_rate_limit: NavigationRateLimit,
-    /// The effective zoom of the box of the container that shows the navigable, or 1 where another process hosts that.
+    /// The effective zoom of the box of the container that shows the navigable. Where another process hosts that, the
+    /// zoom of all the containers around the navigable.
     #[gc(untraced)]
     container_zoom: Cell<f64>,
 }

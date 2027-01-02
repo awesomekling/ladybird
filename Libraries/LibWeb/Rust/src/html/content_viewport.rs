@@ -18,7 +18,9 @@ use crate::css::color_resolution::PREFERRED_COLOR_SCHEME_DARK;
 use crate::css::css_pixels::{CssPixelPoint, CssPixelRect, CssPixelSize, CssPixels};
 use crate::css::style::sheet_input::host_if_made;
 use crate::dom::bindings::{OnMainThread, OnMainThreadByContract, main_thread_and_node};
-use crate::dom::cssom_view::{forced_read, layout_node, page_scales, viewport_mapping_of, viewport_rect};
+use crate::dom::cssom_view::{
+    effective_zoom, forced_read, layout_node, page_scales, viewport_mapping_of, viewport_rect,
+};
 use crate::dom::document::layout_is_up_to_date;
 use crate::dom::entry_node::EntryNode;
 use crate::dom::hooks::intersection_observation_facts;
@@ -50,6 +52,8 @@ struct ContainerBox {
     content_viewport: CssPixelRect,
     /// How many CSS pixels of the container's document a CSS pixel of the content navigable is.
     content_zoom: f64,
+    /// The effective zoom of the box.
+    zoom: f64,
 }
 
 /// `rect` with its location and size multiplied by `scale`.
@@ -74,8 +78,11 @@ impl ContainerBox {
         let document = container.document();
         let (host, slot) = viewport_box(main_thread, container)?;
         let natural_size = natural_size_of_shown_content_document(container).unwrap_or_default();
-        let content_viewport = host.read_rows(forced_read(), false, |rows| {
-            content_navigable_rect_or_default(rows, slot, &natural_size).on_page()
+        let (content_viewport, zoom) = host.read_rows(forced_read(), false, |rows| {
+            (
+                content_navigable_rect_or_default(rows, slot, &natural_size).on_page(),
+                effective_zoom(rows, slot),
+            )
         });
         Some(Self {
             host,
@@ -84,6 +91,7 @@ impl ContainerBox {
             document_viewport_size: viewport_rect(document).size(),
             content_viewport,
             content_zoom: zoom_of_content_navigable(container),
+            zoom,
         })
     }
 
@@ -175,7 +183,8 @@ fn to_local_root_viewport(
 }
 
 /// Maps `rect`, in the layout viewport of the active document of `navigable`, to where the page shows it: to the visual
-/// viewport of its local root. A rect that is not rendered keeps its size, and lies at the origin.
+/// viewport of its local root, in CSS pixels that the containers in other processes do not zoom. A rect that is not
+/// rendered keeps its size, and lies at the origin.
 pub(super) fn map_rect_to_page(
     main_thread: &MainThread<'_>,
     navigable: LocalNavigableRef,
@@ -184,10 +193,12 @@ pub(super) fn map_rect_to_page(
     let Some(mapped) = to_local_root_viewport(main_thread, navigable, rect) else {
         return CssPixelRect::from_location_and_size(CssPixelPoint::default(), rect.size());
     };
-    match navigable.local_root().active_document() {
+    let local_root = navigable.local_root();
+    let mapped = match local_root.active_document() {
         Some(document) => map_from_layout_viewport(OnMainThreadByContract::of(main_thread), document.cell(), mapped),
         None => mapped,
-    }
+    };
+    scaled(mapped, local_root.container_zoom())
 }
 
 /// Has the box of each navigable container in `document` paint what its content navigable composites, and returns
@@ -277,12 +288,17 @@ fn report_content_navigable_viewport(main_thread: &mut MainThread<'_>, container
     };
     let viewport_size = container_box.content_viewport.size();
     let content_zoom = container_box.content_zoom;
+    let box_zoom = container_box.zoom;
     let mut origin = container_box.to_document_viewport(CssPixelRect::default(), space);
     let mut visible = container_box.visible_part_of_content_box(space);
     let mut boxes = vec![container_box];
     let Some(mut navigable) = node_navigable(document) else {
         return;
     };
+    // NB: The zoom of an element multiplies that of its ancestors, which can run out of range.
+    let zoom = Some(navigable.zoom_from_containers() * box_zoom)
+        .filter(|zoom| zoom.is_finite() && *zoom > 0.0)
+        .unwrap_or(1.0);
     while let Some(parent) = navigable.local_parent() {
         let Some(ancestor) = navigable.container() else {
             return;
@@ -340,6 +356,7 @@ fn report_content_navigable_viewport(main_thread: &mut MainThread<'_>, container
         ],
         intersection: [visible.x, visible.y, visible.width, visible.height]
             .map(|length| in_device_pixels(length, content_scale)),
+        zoom,
     };
     report_viewport(main_thread, container, viewport);
 }

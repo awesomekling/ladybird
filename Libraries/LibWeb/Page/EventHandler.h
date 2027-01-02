@@ -49,6 +49,7 @@ namespace Web {
 // viewport of the navigable it hosts.
 struct RemoteInputEventTarget {
     HTML::CrossProcessId navigable_id;
+    // In the viewport of the navigable, in CSS pixels that no container zooms.
     CSSPixelPoint position;
 };
 

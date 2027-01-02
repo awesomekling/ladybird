@@ -209,13 +209,20 @@ public:
     void set_viewport_size(CSSPixelSize, CSS::StyleEngineFFI::DisplayListInvalidation = CSS::StyleEngineFFI::DisplayListInvalidation::No);
 
     // Gives the navigable the viewport that the box of its container shows it in: one of `size`, in the CSS pixels of
-    // the container's document, at the effective zoom of the box.
-    void set_viewport_in_container(CSSPixelSize size, double zoom);
+    // the container's document, at the effective zoom of the box. Where another process hosts the container, `size` is
+    // in CSS pixels that no container zooms, and `zoom` is that of all the containers around the navigable.
+    void set_viewport_in_container(CSSPixelSize size, double zoom, CSS::StyleEngineFFI::DisplayListInvalidation = CSS::StyleEngineFFI::DisplayListInvalidation::No);
+
+    // A position crosses from one process to another in CSS pixels that no container zooms. These convert it from and to
+    // the CSS pixels of the navigable, without moving it into another viewport.
+    CSSPixelPoint from_unzoomed_position(CSSPixelPoint) const;
+    CSSPixelPoint to_unzoomed_position(CSSPixelPoint) const;
 
     // The device pixels per CSS pixel of the documents of the navigable, which the zoom of its containers multiplies.
     double device_pixels_per_css_pixel() const;
     double device_pixels_per_css_pixel_for_style() const;
     double container_zoom() const { return m_local_core.container_zoom; }
+    double zoom_from_containers() const;
     Gfx::IntSize viewport_size_in_device_pixels() const;
     Gfx::IntRect present_viewport_rect() const;
 

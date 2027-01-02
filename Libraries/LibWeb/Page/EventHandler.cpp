@@ -141,7 +141,11 @@ EventResult EventHandler::finish_pointer_input(EventResult result, PointerInputO
         auto content_navigable = HTML::content_navigable(as<HTML::NavigableContainer>(*remote_container));
         if (!content_navigable)
             return EventResult::Dropped;
-        *remote_target = RemoteInputEventTarget { content_navigable->id(), outcome.position_in_remote_container };
+        // NB: The container can be in a document nested in that of this event handler, so the zoom is that around its own.
+        auto container_navigable = remote_container->document().navigable();
+        if (!container_navigable)
+            return EventResult::Dropped;
+        *remote_target = RemoteInputEventTarget { content_navigable->id(), container_navigable->to_unzoomed_position(outcome.position_in_remote_container) };
     }
     // NB: The nodes and documents may be in a document nested in that of this event handler.
     if (auto document = outcome.middle_button_scroll_document) {

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<script src="../../include.js"></script>
+<style>
+    body {
+        margin: 0;
+    }
+    iframe {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 200px;
+        height: 100px;
+        border: 0;
+        margin: 10px;
+        zoom: 2;
+    }
+</style>
+<script>
+    // The documents that other processes host in a zoomed iframe are laid out at its zoom as well, also those further
+    // down, and they see the mouse in their own CSS pixels.
+    promiseTest(async () => {
+        const report = `
+            const report = (what, event) => top.postMessage({
+                what, x: event?.clientX, y: event?.clientY, ratio: devicePixelRatio, width: innerWidth, height: innerHeight,
+            }, "*");
+            addEventListener("mousedown", event => report("mousedown", event));
+            addEventListener("message", () => requestAnimationFrame(() => requestAnimationFrame(() => report("size"))));
+        `;
+        const page = async (name, body) => {
+            const url = new URL(
+                await httpTestServer().createEcho("GET", `/${name}`, {
+                    status: 200,
+                    headers: { "Content-Type": "text/html" },
+                    body: `<!DOCTYPE html><style>body { margin: 0; }</style><script>${report}<\/script>${body}`,
+                })
+            );
+            url.hostname = uniqueLocalhostHostname(name);
+            return url;
+        };
+        const innerUrl = await page("zoomed-inner", `<script>report("loaded");<\/script>`);
+        const outerUrl = await page(
+            "zoomed-outer",
+            `<iframe src="${innerUrl}" style="display: block; border: 0; width: 80px; height: 40px; margin: 20px; zoom: 1.5;"></iframe>`
+        );
+
+        const next = what =>
+            new Promise(resolve => {
+                addEventListener("message", function listener(event) {
+                    if (event.data.what !== what) return;
+                    removeEventListener("message", listener);
+                    resolve(event.data);
+                });
+            });
+        const loaded = next("loaded");
+        const outer = document.createElement("iframe");
+        outer.src = outerUrl;
+        document.body.appendChild(outer);
+        await loaded;
+        println(internals.dumpSiteIsolationProcessTree().trimEnd());
+
+        // NB: The zoom reaches the processes with the frame after the one that lays it out, so wait for it.
+        const sizeOnceZoomed = async (target, zoom) => {
+            let size;
+            do {
+                const reply = next("size");
+                target.postMessage("size?", "*");
+                size = await reply;
+            } while (Math.abs(size.ratio / devicePixelRatio - zoom) > 0.01);
+            return `${size.width}x${size.height} at ${size.ratio / devicePixelRatio}`;
+        };
+        const click = async (x, y) => {
+            const seen = next("mousedown");
+            internals.clickThroughUIProcess(x, y);
+            const { x: seenX, y: seenY } = await seen;
+            return `${seenX}, ${seenY}`;
+        };
+        for (const zoom of [2, 1, 3]) {
+            outer.style.zoom = zoom;
+            println(`zoom ${zoom}`);
+            println(`  outer: ${await sizeOnceZoomed(outer.contentWindow, zoom)}`);
+            println(`  inner: ${await sizeOnceZoomed(outer.contentWindow[0], zoom * 1.5)}`);
+            // The margins of the iframes are zoomed as well.
+            println(`  click in outer: ${await click((10 + 5) * zoom, (10 + 6) * zoom)}`);
+            println(`  click in inner: ${await click((10 + 20 * 1.5 + 30) * zoom, (10 + 20 * 1.5 + 15) * zoom)}`);
+        }
+    });
+</script>

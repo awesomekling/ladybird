@@ -1524,11 +1524,12 @@ void CanonicalNavigable::send_stats_displayed_to(WebContentPage& host) const
     host.async_set_rendering_stats_displayed(id(), displayed);
 }
 
-void CanonicalNavigable::set_viewport(Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio)
+void CanonicalNavigable::set_viewport(Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio, double zoom)
 {
     m_viewport_rect = viewport_rect;
     m_viewport_intersection = viewport_intersection;
     m_device_pixel_ratio = device_pixel_ratio;
+    m_zoom_from_containers = zoom;
     send_viewport_to_host();
 }
 
@@ -1547,7 +1548,7 @@ void CanonicalNavigable::send_viewport_to_host() const
 
 void CanonicalNavigable::send_viewport_to(WebContentPage& host) const
 {
-    host.async_set_hosted_root_viewport(id(), m_viewport_rect->size(), m_viewport_intersection, m_device_pixel_ratio);
+    host.async_set_hosted_root_viewport(id(), m_viewport_rect->size(), m_viewport_intersection, m_device_pixel_ratio, m_zoom_from_containers);
     if (Core::StatsLog::the())
         send_stats_displayed_to(host);
 }

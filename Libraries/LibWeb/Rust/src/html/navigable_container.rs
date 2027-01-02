@@ -141,14 +141,17 @@ pub(super) enum InitialInsertion {
     No,
 }
 
-/// The rects, in device pixels, that a container last reported to the UI process for its content navigable.
+/// What a container last reported to the UI process of the viewport of its content navigable, with rects in device
+/// pixels.
 #[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct ReportedContentNavigableViewport {
     /// The x, y, width and height of the content box, in the viewport of the local root.
     pub rect: [i32; 4],
     /// The x, y, width and height of the part of the content box that the top-level viewport shows.
     pub intersection: [i32; 4],
+    /// The effective zoom of the box, which that of the containers around the document of the container multiplies.
+    pub zoom: f64,
 }
 
 pub(crate) struct NavigableContainerState {
@@ -258,9 +261,8 @@ pub(super) fn composited_context_of_content_navigable(_: &MainThread<'_>, contai
 }
 
 /// Gives the content navigable of `container` the viewport that a box of the effective zoom `zoom` shows at `size`. A
-/// navigable another process hosts learns its viewport from the UI process, which the container tells of the viewport's
-/// rect when its document is painted.
-// FIXME: Such a navigable does not take the zoom over.
+/// navigable another process hosts learns its viewport and zoom from the UI process, which the container tells of them
+/// when its document is painted.
 pub(crate) fn set_viewport_of_content_navigable(
     main_thread: &mut MayRunScript<'_>,
     container: NodeRef,
@@ -271,7 +273,8 @@ pub(crate) fn set_viewport_of_content_navigable(
     unsafe { web_html_set_viewport_of_content_navigable(main_thread, container, &size, zoom) };
 }
 
-/// How many CSS pixels of the document of `container` a CSS pixel of its content navigable is.
+/// How many CSS pixels of the document of `container` a CSS pixel of its content navigable is, or 1 where another
+/// process hosts that, which scales what crosses into it itself.
 pub(crate) fn zoom_of_content_navigable(container: NodeRef) -> f64 {
     content_navigable(container)
         .and_then(NavigableRef::as_local)

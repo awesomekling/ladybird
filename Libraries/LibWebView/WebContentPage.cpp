@@ -4242,12 +4242,12 @@ void WebContentPage::did_update_frame_stats_displayed(Web::HTML::CrossProcessId 
     child_frame->set_stats_displayed(displayed);
 }
 
-void WebContentPage::did_update_child_frame_viewport(Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio)
+void WebContentPage::did_update_child_frame_viewport(Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio, double zoom)
 {
     auto child_frame = traversable().find(frame_id);
     if (!child_frame.has_value() || !holds_container_of(*child_frame, "did_update_child_frame_viewport"sv))
         return;
-    child_frame->set_viewport(viewport_rect, viewport_intersection, device_pixel_ratio);
+    child_frame->set_viewport(viewport_rect, viewport_intersection, device_pixel_ratio, zoom);
 }
 
 void WebContentPage::did_forward_hover_to_child_frame(Web::HTML::CrossProcessId frame_id, Optional<Web::CSSPixelPoint> position, Web::CSSPixelPoint screen_position, u32 buttons, u32 modifiers)

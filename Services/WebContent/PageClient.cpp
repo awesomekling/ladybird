@@ -394,9 +394,9 @@ void PageClient::page_did_update_frame_stats_displayed(Web::HTML::CrossProcessId
     client().async_did_update_frame_stats_displayed(m_id, frame_id, displayed);
 }
 
-void PageClient::page_did_update_child_frame_viewport(Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection)
+void PageClient::page_did_update_child_frame_viewport(Web::HTML::CrossProcessId frame_id, Web::DevicePixelRect viewport_rect, Web::DevicePixelRect viewport_intersection, double zoom)
 {
-    client().async_did_update_child_frame_viewport(m_id, frame_id, viewport_rect, viewport_intersection, page().client().device_pixel_ratio());
+    client().async_did_update_child_frame_viewport(m_id, frame_id, viewport_rect, viewport_intersection, page().client().device_pixel_ratio(), zoom);
 }
 
 void PageClient::page_did_destroy_child_frame(Web::HTML::CrossProcessId frame_id, Optional<Web::HTML::CrossProcessId> parent_document_state_id)
@@ -608,7 +608,7 @@ void PageClient::device_pixels_per_css_pixel_did_change()
     request_frame();
 }
 
-void PageClient::set_hosted_root_viewport(Web::HTML::CrossProcessId navigable_id, Web::DevicePixelSize const& size, Web::DevicePixelRect const& viewport_intersection, double device_pixel_ratio)
+void PageClient::set_hosted_root_viewport(Web::HTML::CrossProcessId navigable_id, Web::DevicePixelSize const& size, Web::DevicePixelRect const& viewport_intersection, double device_pixel_ratio, double zoom)
 {
     auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr());
     if (!navigable || !navigable->is_local_root())
@@ -620,8 +620,11 @@ void PageClient::set_hosted_root_viewport(Web::HTML::CrossProcessId navigable_id
         : Web::CSS::StyleEngineFFI::DisplayListInvalidation::No;
     m_device_pixel_ratio = device_pixel_ratio;
 
-    navigable->set_viewport_size(page().device_to_css_size(size), invalidate);
-    navigable->set_viewport_intersection(page().device_to_css_rect(viewport_intersection));
+    navigable->set_viewport_in_container(page().device_to_css_size(size), zoom, invalidate);
+    auto intersection = page().device_to_css_rect(viewport_intersection);
+    auto intersection_location = navigable->from_unzoomed_position(intersection.location());
+    auto intersection_end = navigable->from_unzoomed_position(intersection.bottom_right());
+    navigable->set_viewport_intersection({ intersection_location, { intersection_end.x() - intersection_location.x(), intersection_end.y() - intersection_location.y() } });
     if (invalidate == Web::CSS::StyleEngineFFI::DisplayListInvalidation::PaintCommandsAndHitTestList)
         device_pixels_per_css_pixel_did_change();
     hurry_outstanding_rendering_opportunity();

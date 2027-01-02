@@ -293,7 +293,7 @@ void web_html_navigable_container_report_viewport(Node* node, ReportedContentNav
 {
     auto& container = as<HTML::NavigableContainer>(*node);
     auto to_rect = [](int const(&rect)[4]) { return DevicePixelRect { rect[0], rect[1], rect[2], rect[3] }; };
-    container.document().page().client().page_did_update_child_frame_viewport(HTML::content_navigable(container)->id(), to_rect(viewport->rect), to_rect(viewport->intersection));
+    container.document().page().client().page_did_update_child_frame_viewport(HTML::content_navigable(container)->id(), to_rect(viewport->rect), to_rect(viewport->intersection), viewport->zoom);
 }
 
 bool web_html_composited_context_of_content_navigable(Node* node, u64* id)

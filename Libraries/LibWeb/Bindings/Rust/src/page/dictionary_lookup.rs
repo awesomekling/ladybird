@@ -25,7 +25,12 @@ pub(crate) fn text_to_look_up(page: PageStateRef, position: Option<CssPixelPoint
     let document = focused_document(&page.page, None)?;
     let range = match position {
         Some(position) => {
-            let root_document = document.navigable()?.local_root().active_document()?;
+            let local_root = document.navigable()?.local_root();
+            let root_document = local_root.active_document()?;
+            // NB: The containers of other processes around the local root can be zoomed.
+            let zoom = local_root.as_local_navigable_ref().zoom_from_containers();
+            let unzoomed = |position: CssPixels| CssPixels::nearest_value_for(position.to_double() / zoom);
+            let position = CssPixelPoint::new(unzoomed(position.x), unzoomed(position.y));
             Some(dictionary_lookup_range_at(vm, &root_document, position)?)
         }
         None => None,

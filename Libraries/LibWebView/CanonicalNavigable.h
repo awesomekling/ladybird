@@ -236,7 +236,7 @@ public:
     Optional<Web::DevicePixelRect> const& viewport_rect() const { return m_viewport_rect; }
     Web::DevicePixelRect const& viewport_intersection() const { return m_viewport_intersection; }
     double device_pixel_ratio() const { return m_device_pixel_ratio; }
-    void set_viewport(Web::DevicePixelRect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio);
+    void set_viewport(Web::DevicePixelRect, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio, double zoom);
     void send_viewport_to_host() const;
     void send_viewport_to(WebContentPage&) const;
     void set_stats_displayed(bool);
@@ -367,6 +367,7 @@ private:
     Optional<Web::DevicePixelRect> m_viewport_rect;
     Web::DevicePixelRect m_viewport_intersection;
     double m_device_pixel_ratio { 1 };
+    double m_zoom_from_containers { 1 };
 };
 
 }

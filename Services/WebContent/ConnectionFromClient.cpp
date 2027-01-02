@@ -328,10 +328,10 @@ void ConnectionFromClient::set_rendering_stats_displayed(Web::PageId page_id, We
     }
 }
 
-void ConnectionFromClient::set_hosted_root_viewport(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::DevicePixelSize size, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio)
+void ConnectionFromClient::set_hosted_root_viewport(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::DevicePixelSize size, Web::DevicePixelRect viewport_intersection, double device_pixel_ratio, double zoom)
 {
     if (auto page = this->page(page_id); page.has_value())
-        page->set_hosted_root_viewport(navigable_id, size, viewport_intersection, device_pixel_ratio);
+        page->set_hosted_root_viewport(navigable_id, size, viewport_intersection, device_pixel_ratio, zoom);
 }
 
 void ConnectionFromClient::set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen)
@@ -1081,6 +1081,8 @@ void ConnectionFromClient::update_hover_in_hosted_root(Web::PageId page_id, Web:
     auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr());
     if (!navigable || !navigable->is_local_root() || navigable->is_top_level_traversable())
         return;
+    if (position.has_value())
+        position = navigable->from_unzoomed_position(*position);
     navigable->event_handler().update_hover_from_embedder(position, screen_position, buttons, modifiers);
 }
 

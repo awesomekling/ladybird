@@ -1,0 +1,18 @@
+WebContent#0
+  iframe#0: remote WebContent#1
+    iframe#0: remote WebContent#2
+zoom 2
+  outer: 200x100 at 2
+  inner: 80x40 at 3
+  click in outer: 5, 6
+  click in inner: 20, 10
+zoom 1
+  outer: 200x100 at 1
+  inner: 80x40 at 1.5
+  click in outer: 5, 6
+  click in inner: 20, 10
+zoom 3
+  outer: 200x100 at 3
+  inner: 80x40 at 4.5
+  click in outer: 5, 6
+  click in inner: 20, 10
