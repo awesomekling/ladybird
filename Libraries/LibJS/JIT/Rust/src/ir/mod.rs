@@ -2080,6 +2080,11 @@ pub struct FrameState<'z> {
     /// where the instruction did not continue (it threw, or its callee runs
     /// in the interpreter and writes it when it returns), that is what the
     /// frame needs. Exits after the instruction keep what it wrote.
+    ///
+    /// In code compiled for a debugger, the slots that an instruction
+    /// writes back to the frame when it throws are in `values` as well,
+    /// with the values they have while it runs, which only the debugger
+    /// reads (see `SiteKind::Suspended`).
     pub in_frame: ZoneVec<'z, u32>,
     /// For frames of inlined calls, the frame state of the caller: resuming
     /// after its `Call` instruction, with the call's result in `dst`.
@@ -2112,6 +2117,8 @@ pub struct Graph<'z> {
     pub has_virtual_arguments: bool,
     /// Stress exits can take a node's exit before running its check.
     pub stress_exits: bool,
+    /// See `CompileOptions::is_debuggable`.
+    pub is_debuggable: bool,
     /// Blocks in linear order. Block 0 is the entry, and every block comes
     /// after all its predecessors except those reaching it over a loop back
     /// edge, and cold ones once the passes moved cold blocks last.
@@ -2216,6 +2223,7 @@ impl<'z> Graph<'z> {
             has_virtual_objects: false,
             has_virtual_arguments: false,
             stress_exits: false,
+            is_debuggable: false,
             blocks: ZoneVec::new_in(zone),
             frame_states: ZoneVec::new_in(zone),
             embedded_cells: ZoneVec::new_in(zone),
@@ -2256,6 +2264,7 @@ impl<'z> Graph<'z> {
             has_virtual_objects,
             has_virtual_arguments,
             stress_exits,
+            is_debuggable,
             blocks,
             frame_states,
             embedded_cells,
@@ -2293,6 +2302,7 @@ impl<'z> Graph<'z> {
             has_virtual_objects: *has_virtual_objects,
             has_virtual_arguments: *has_virtual_arguments,
             stress_exits: *stress_exits,
+            is_debuggable: *is_debuggable,
             nodes: ZoneVec::from_iter_in(
                 nodes.iter().map(|node| Node {
                     op: node.op.clone(),
