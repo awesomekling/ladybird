@@ -1,0 +1,34 @@
+<!doctype html>
+<script src="../include.js"></script>
+<p id="target">text</p>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const css = (path, body) =>
+            server.createEcho("GET", path, {
+                status: 200,
+                headers: { "Content-Type": "text/css" },
+                body,
+            });
+        await css("/import-rule-style-sheet-href-after-redirect/moved/child.css", "#target { color: rgb(0, 128, 0); }");
+        const movedURL = await css(
+            "/import-rule-style-sheet-href-after-redirect/moved/sheet.css",
+            `@import url("child.css");`
+        );
+        const requestedURL = await server.createEcho("GET", "/import-rule-style-sheet-href-after-redirect/sheet.css", {
+            status: 302,
+            headers: { Location: `${movedURL}?secret` },
+        });
+
+        const style = document.createElement("style");
+        style.textContent = `@import url("${requestedURL}");`;
+        await new Promise(resolve => {
+            style.onload = resolve;
+            document.head.appendChild(style);
+        });
+
+        const importedSheet = style.sheet.cssRules[0].styleSheet;
+        println(`href is the requested URL: ${importedSheet.href === requestedURL}`);
+        println(`relative import resolves against the redirected URL: ${getComputedStyle(target).color}`);
+    });
+</script>

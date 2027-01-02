@@ -1,0 +1,2 @@
+href is the requested URL: true
+relative import resolves against the redirected URL: rgb(0, 128, 0)

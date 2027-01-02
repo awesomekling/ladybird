@@ -92,9 +92,10 @@ impl ProcessResponseConsumeBody for ProcessImportResponse {
         }
 
         // 4. Let importedStylesheet be the result of parsing byteStream given parsedUrl.
-        // FIXME: Spec issue: parsedURL is not defined - we instead need to get that from the response.
+        // FIXME: Spec issue: parsedURL is not defined. The location of the sheet is the URL of its first request, and its
+        //        relative URLs resolve against the URL of the response.
         //        https://github.com/w3c/csswg-drafts/issues/12288
-        let url = unsafe_response.url().expect("a response with a body has a URL").clone();
+        let base_url = unsafe_response.url().expect("a response with a body has a URL").clone();
         // The environment encoding of an imported style sheet is the encoding of the style sheet that imported it.
         // [css-syntax-3]
         // FIXME: Save encoding on Stylesheet to get it here
@@ -112,7 +113,7 @@ impl ProcessResponseConsumeBody for ProcessImportResponse {
         )]
         let captures = ParsedImport {
             load: load.clone(),
-            url,
+            base_url,
             referrer_policy: response.unsafe_response().parse_referrer_policy().to_record(),
             // 5. Set importedStylesheet’s origin-clean flag to parentStylesheet’s origin-clean flag.
             // 6. If response is not CORS-same-origin, unset importedStylesheet’s origin-clean flag.
@@ -126,7 +127,7 @@ impl ProcessResponseConsumeBody for ProcessImportResponse {
 struct ParsedImport {
     load: ImportLoad,
     #[gc(untraced)]
-    url: Url,
+    base_url: Url,
     #[gc(untraced)]
     referrer_policy: ReferrerPolicy,
     is_origin_clean: bool,
@@ -144,9 +145,8 @@ impl ParsedImport {
         let load = &this.load;
         // NB: The sheet has its source as it is created, before its own imports start to load, which read it.
         let source = StyleSheetSource {
-            location: Some(this.url),
-            base_url: None,
-            requested_url: Some(load.requested_url.clone()),
+            location: Some(load.requested_url.clone()),
+            base_url: Some(this.base_url),
             fetched_referrer_policy: Some(this.referrer_policy),
         };
         #[cfg_attr(

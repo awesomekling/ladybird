@@ -144,7 +144,6 @@ impl SavedLoadedStyleSheet {
         let source = StyleSheetSource {
             location: parse(&self.location)?,
             base_url: parse(&self.base_url)?,
-            requested_url: None,
             fetched_referrer_policy: self.fetched_referrer_policy.as_ref().map(parse_policy).transpose()?,
         };
         let rules = parse_the_rules_of_a_style_sheet(Some(document), self.text.as_units().into(), false);

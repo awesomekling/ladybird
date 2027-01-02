@@ -1479,7 +1479,6 @@ fn process_the_linked_stylesheet_resource(
             source: StyleSheetSource {
                 location: Some(location.clone()),
                 base_url: Some(base_url.clone()),
-                requested_url: None,
                 fetched_referrer_policy: Some(resource.referrer_policy),
             },
             origin_clean: resource.is_cors_same_origin,

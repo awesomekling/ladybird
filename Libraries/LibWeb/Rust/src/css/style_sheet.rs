@@ -65,9 +65,6 @@ pub struct StyleSheetSource {
     /// https://drafts.csswg.org/cssom/#concept-css-style-sheet-stylesheet-base-url
     #[snapshot(in_part = SavedLoadedStyleSheet::base_url)]
     pub base_url: Option<Url>,
-    /// The URL the import that loaded this sheet requested, before any redirect.
-    #[snapshot(refused = "a style sheet that an @import rule loaded")]
-    pub requested_url: Option<Url>,
     /// AD-HOC: The referrer policy of the response that this style sheet was fetched from, or none if it was not
     ///         fetched.
     #[snapshot(in_part = SavedLoadedStyleSheet::fetched_referrer_policy)]
@@ -309,7 +306,7 @@ impl NativeStyleSheet {
     /// Whether this sheet, or one that imports it, came from `url`, which its fragment does not tell apart.
     pub fn is_or_is_imported_by_a_sheet_from(&self, url: &Url) -> bool {
         let is_from_url = |source: &StyleSheetSource| {
-            [&source.location, &source.base_url, &source.requested_url]
+            [&source.location, &source.base_url]
                 .into_iter()
                 .flatten()
                 .any(|other| other.serialize(ExcludeFragment::Yes) == url.serialize(ExcludeFragment::Yes))
