@@ -1410,7 +1410,7 @@ impl Request {
         let (status, status_of_importer) = pipe::status().map_err(|_| "Failed to create the status pipe")?;
         let status = Rc::new(
             status
-                .watch(Interest::READABLE)
+                .watch(Interest::READABLE | Interest::WRITABLE)
                 .map_err(|_| "Failed to watch the status pipe")?,
         );
         let body = pipe
@@ -1444,7 +1444,13 @@ impl Request {
             network_error: self.network_error,
         }
         .to_bytes();
-        let _ = status.write(&result);
+        // NB: On Windows, a pipe takes no write until the runtime has reported it as writable, which it has not yet if
+        //     the transfer was over before the pipe was made.
+        tokio::task::spawn_local(async move {
+            if status.wait_until_writable().await.is_ok() {
+                let _ = status.write(&result);
+            }
+        });
 
         if let Some(export) = &mut self.export {
             export.close();
