@@ -35,6 +35,7 @@ use super::wrappers::ReferenceToWrapper;
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
 use crate::bindings::world::on_main_thread;
 use crate::bindings::wrapper::preserve_wrapper_and_allow_cached_additions;
+use crate::html::favicon::SavedFavicon;
 
 pub(super) fn cell_of(node: &NodeCell) -> Gc<CellHeader> {
     // SAFETY: The node is a live cell.
@@ -86,6 +87,8 @@ pub(super) const NODE_WITH_HEAD: KindWithHead = KindWithHead {
 struct SavedNode {
     #[snapshot("element")]
     element: Option<SavedElement>,
+    #[snapshot("icon")]
+    icon: Option<SavedFavicon>,
     #[snapshot("tree")]
     tree: PlaceInTree,
     #[snapshot("wrapper")]
@@ -116,6 +119,7 @@ impl SavedCell for SavedNode {
     fn of(node: NodeRef, page: &PageWriter<'_>) -> Self {
         Self {
             element: SavedElement::of(on_main_thread(page.vm), node.cell()),
+            icon: SavedFavicon::of_node(node),
             tree: PlaceInTree::of(node),
             wrapper: ReferenceToWrapper::of_preserving_node(page, node),
             wrappers_of_attributes: ReferenceToWrapper::of_attributes_of_node(page, node),
@@ -184,6 +188,11 @@ impl SavedCell for SavedNode {
                     style_sheet.restore(on_main_thread(page.vm), node.cell())
                 });
             }
+        }
+        if let Some(icon) = self.icon {
+            page.in_stage(Stage::OnceLoaded, move |page| {
+                icon.restore_of_node(page.vm, &page.document, node)
+            });
         }
         self.tree.restore(page, node);
         if let Some(wrapper) = self.wrapper {

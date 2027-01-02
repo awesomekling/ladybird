@@ -591,7 +591,7 @@ impl ImageToDecode {
     }
 }
 
-fn ref_to(data: DataRef) -> DecodedImageDataRef {
+pub(crate) fn ref_to(data: DataRef) -> DecodedImageDataRef {
     // SAFETY: The image data is live, on the main thread, which runs the bindings.
     unsafe { DecodedImageDataRef::from_cell(data.as_non_null().cast()) }
 }

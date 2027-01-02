@@ -10,18 +10,26 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+use ak::Utf16String;
 use libfetch_rust::infrastructure::http::request::{CredentialsMode, Destination};
 use libgfx_rust::image_frame::ImageFrameHandle;
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, Trace, Value, Vm};
+use libimagedecoderclient_rust::client::share_encoded_data;
+use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Value, Vm};
+use libsnapshot_rust::field::SavedBytes;
+use libsnapshot_rust::{Refusal, Snapshot, Writer};
 use liburl_rust::Url;
 use libweb_rust::dom::node_core::DocumentCell;
+use libweb_rust::dom::node_ref::NodeRef;
 use libweb_rust::domurl;
+use libweb_rust::html::decoded_image::DecodedImageDataRef;
 use libweb_rust::html::link::{self, LinkedResource};
+use libweb_rust::image_decoder::decode_first_frame_synchronously;
 use libwebcommon_rust::fetch::mime::extract_mime_type;
 use libwebcommon_rust::mime_sniff::mime_type::MimeType;
 
-use super::decoded_image_data::{DataRef, data_from_ref, decode_svg_image, vector_frame};
+use super::decoded_image_data::{DataRef, data_from_ref, decode_svg_image, ref_to, vector_frame};
 use super::fetch_client::FetchClient;
+use super::offscreen_canvas::serialize_bitmap;
 use super::shared_resource_request::file_name_ends_with;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, WeakCppCell, cpp_class};
 use crate::bindings::dom_node::DomNode;
@@ -112,6 +120,16 @@ fn decode(
     mime_type: Option<&MimeType>,
     on_decoded: impl FnOnce(&Vm, Option<FaviconRef>) + 'static,
 ) {
+    let favicons = ensure_favicons_of(vm, document);
+    favicons.number_of_icons_being_decoded.update(|number| number + 1);
+    let favicons = GcWeak::new(vm.heap(), favicons);
+    let on_decoded = move |vm: &Vm, favicon| {
+        if let Some(favicons) = favicons.get() {
+            favicons.number_of_icons_being_decoded.update(|number| number - 1);
+        }
+        on_decoded(vm, favicon);
+    };
+
     let is_svg_icon = mime_type.is_some_and(|mime_type| mime_type.essence().is("image/svg+xml"))
         || file_name_ends_with(response_url, b".svg");
     if is_svg_icon {
@@ -194,8 +212,10 @@ fn set_icon_of_link_element(vm: &Vm, link: DomNode, favicon: Option<FaviconRef>,
 struct DocumentFavicons {
     /// The link element whose icon the page shows.
     active: GcRefCell<Option<DomNode>>,
-    /// The icon from /favicon.ico, if it is an SVG image.
-    fallback_svg: GcRefCell<Option<FaviconRef>>,
+    /// The icon from /favicon.ico.
+    fallback: GcRefCell<Option<FaviconRef>>,
+    #[gc(untraced)]
+    number_of_icons_being_decoded: Cell<usize>,
 }
 
 static DOCUMENT_FAVICONS_CLASS: EmbedderClass<DocumentFavicons> = EmbedderClass::new("DocumentFavicons");
@@ -221,6 +241,101 @@ fn ensure_favicons_of(vm: &Vm, document: &CppDocument) -> Gc<EmbedderCell<Docume
 /// The link element whose icon the page of the document shows.
 pub(crate) fn active_favicon(document: &CppDocument) -> Option<DomNode> {
     *favicons_of(document)?.active.borrow()
+}
+
+fn fallback_favicon(document: &CppDocument) -> Option<FaviconRef> {
+    *favicons_of(document)?.fallback.borrow()
+}
+
+pub(crate) fn wait_for_icons_being_decoded(document: &CppDocument, writer: &mut Writer<'_>) {
+    if favicons_of(document).is_some_and(|favicons| favicons.number_of_icons_being_decoded.get() != 0) {
+        writer.refuse_for_now("an icon that is being decoded");
+    }
+}
+
+/// What a file has of an icon.
+#[derive(Snapshot)]
+pub(crate) struct SavedFavicon {
+    #[snapshot("URL")]
+    url: String,
+    #[snapshot("image")]
+    image: ImageOfSavedFavicon,
+}
+
+#[derive(Snapshot)]
+enum ImageOfSavedFavicon {
+    #[snapshot("PNG file")]
+    Raster(SavedBytes),
+    #[snapshot("SVG image")]
+    Svg(DecodedImageDataRef),
+}
+
+impl SavedFavicon {
+    pub(crate) fn of_node(node: NodeRef) -> Option<Self> {
+        // SAFETY: The icon of a link element is a Favicon, see set_icon_of_link_element().
+        link::icon_of(node).map(|icon| Self::of(unsafe { Gc::from_non_null(icon.cast()) }))
+    }
+
+    pub(crate) fn fallback_of(document: &CppDocument) -> Option<Self> {
+        fallback_favicon(document).map(Self::of)
+    }
+
+    fn of(favicon: FaviconRef) -> Self {
+        let image = match &favicon.svg {
+            Some(svg) => ImageOfSavedFavicon::Svg(ref_to(svg.image)),
+            None => {
+                let png = Utf16String::from_ascii(b"image/png");
+                let file = serialize_bitmap(&favicon.frame.borrow(), &png, None, |file, _| file.to_vec());
+                // NB: No icon can be made from an empty file, so the page is loaded anew then.
+                ImageOfSavedFavicon::Raster(SavedBytes(file.unwrap_or_default()))
+            }
+        };
+        Self {
+            url: favicon.url.as_str().to_owned(),
+            image,
+        }
+    }
+
+    fn make(self, vm: &Vm, document: &CppDocument) -> Result<FaviconRef, Refusal> {
+        let color_scheme = document.page().preferred_color_scheme();
+        let (frame, svg) = match self.image {
+            ImageOfSavedFavicon::Raster(SavedBytes(file)) => {
+                let frame = decode_first_frame_synchronously(share_encoded_data(&file), true).ok();
+                (frame.and_then(ImageFrameHandle::receive), None)
+            }
+            ImageOfSavedFavicon::Svg(image) => {
+                let image = data_from_ref(image);
+                let svg = SvgIcon {
+                    image,
+                    color_scheme: Cell::new(color_scheme),
+                };
+                (vector_frame(image, FAVICON_SIZE, color_scheme), Some(svg))
+            }
+        };
+        let (Some(url), Some(frame)) = (domurl::parse(&self.url, None, None), frame) else {
+            return Err(Refusal::damaged("an icon without a URL or pixels"));
+        };
+        Ok(FAVICON_CLASS.allocate(vm, |_| Favicon {
+            url,
+            frame: RefCell::new(frame),
+            svg,
+        }))
+    }
+
+    /// To be called once the page is back, as it shows the icon.
+    pub(crate) fn restore_of_node(self, vm: &Vm, document: &CppDocument, link: NodeRef) -> Result<(), Refusal> {
+        let favicon = self.make(vm, document)?;
+        // SAFETY: The icon is a live cell.
+        unsafe { link::restore_icon(on_main_thread(vm), link.cell(), favicon.as_non_null().cast()) }?;
+        update_favicon(vm, document, FaviconChangeCause::Page);
+        Ok(())
+    }
+
+    /// As restore_of_node().
+    pub(crate) fn restore_fallback(self, vm: &Vm, document: &CppDocument) -> Result<(), Refusal> {
+        show_fallback_favicon(vm, document, self.make(vm, document)?);
+        Ok(())
+    }
 }
 
 /// https://html.spec.whatwg.org/multipage/links.html#rel-icon
@@ -257,16 +372,15 @@ pub(crate) fn update_favicon(vm: &Vm, document: &CppDocument, cause: FaviconChan
         return;
     }
 
-    let fallback_svg = favicons_of(document).and_then(|favicons| *favicons.fallback_svg.borrow());
-    let Some(fallback_svg) = fallback_svg else {
+    let Some(fallback) = fallback_favicon(document) else {
         if changed {
             document.page().client().page_did_change_favicon(document, None, cause);
         }
         return;
     };
-    changed |= fallback_svg.update_svg_for_color_scheme(document.page().preferred_color_scheme());
+    changed |= fallback.update_svg_for_color_scheme(document.page().preferred_color_scheme());
     if changed {
-        fallback_svg.show(document, cause);
+        fallback.show(document, cause);
     }
 }
 
@@ -409,6 +523,6 @@ fn show_fallback_favicon(vm: &Vm, document: &CppDocument, favicon: FaviconRef) {
         return;
     }
     let favicons = ensure_favicons_of(vm, document);
-    *favicons.fallback_svg.borrow_mut(vm) = favicon.svg.is_some().then_some(favicon);
+    *favicons.fallback.borrow_mut(vm) = Some(favicon);
     favicon.show(document, FaviconChangeCause::Page);
 }

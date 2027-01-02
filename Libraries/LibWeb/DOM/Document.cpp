@@ -838,10 +838,10 @@ void Document::did_load_saved_page()
     m_waits_for_saved_page = false;
     // NB: Otherwise, it does once it is loaded.
     if (readiness() == HTML::DocumentReadyState::Complete)
-        report_finished_loading();
+        report_finished_loading(HasRequestedFallbackIcon::Yes);
 }
 
-void Document::report_finished_loading()
+void Document::report_finished_loading(HasRequestedFallbackIcon has_requested_fallback_icon)
 {
     if (m_waits_for_saved_page) {
         // NB: The steps that finish loading the document are still on the stack. Script of the saved page can have the
@@ -856,7 +856,8 @@ void Document::report_finished_loading()
         navigable->restore_pending_persisted_state_for_completed_document(*this);
     if (navigable && navigable->is_traversable()) {
         if (!is_decoded_svg()) {
-            web_html_load_fallback_favicon_if_needed(*this);
+            if (has_requested_fallback_icon == HasRequestedFallbackIcon::No)
+                web_html_load_fallback_favicon_if_needed(*this);
             navigable->page().client().page_did_finish_loading(navigable->id(), id());
         }
     } else {

@@ -42,6 +42,7 @@ use crate::css::image_resources::refuse_images_without_request_of_document;
 use crate::dom::abstract_range::cell_of_range;
 use crate::dom::range::Range;
 use crate::html::custom_element_registry::registry_of;
+use crate::html::favicon::{SavedFavicon, wait_for_icons_being_decoded};
 use crate::html::navigable_scrolling::page_snapshot::refuse_scrolls_under_way;
 use crate::html::preload_entry::refuse_preloaded_resources;
 use crate::html::shared_resource_request::{requests_to_save, restore_requests};
@@ -77,6 +78,9 @@ struct SavedDocument {
     requests_for_images: Vec<SharedResourceRequestRef>,
     #[snapshot("list of available images")]
     available_images: SavedListOfAvailableImages,
+    /// The icon of the server, if it is there and no link element has one.
+    #[snapshot("fallback icon")]
+    fallback_icon: Option<SavedFavicon>,
     #[snapshot("tree")]
     tree: SavedTree,
     #[snapshot("editing")]
@@ -143,6 +147,7 @@ impl SavedCell for SavedDocument {
         page.document.font_computer().refuse_what_files_lack(writer);
         page.document.history_if_any().refuse_what_files_lack(writer);
         refuse_images_without_request_of_document(&page.document, writer);
+        wait_for_icons_being_decoded(&page.document, writer);
         refuse_preloaded_resources(&page.document, writer);
         refuse_what_files_lack_of_intersection_observers(&page.document, writer);
         refuse_responses_that_requests_wait_for(&page.document, writer);
@@ -160,6 +165,7 @@ impl SavedCell for SavedDocument {
             policies: policies_of(&page.document),
             requests_for_images: requests_to_save(&page.document),
             available_images: SavedListOfAvailableImages::of(on_main_thread(page.vm), document.cell()),
+            fallback_icon: SavedFavicon::fallback_of(&page.document),
             tree: SavedTree::of(document),
             editing: SavedEditing::of(on_main_thread(page.vm), document),
             // SAFETY: The selection keeps its range alive.
@@ -185,6 +191,7 @@ impl SavedCell for SavedDocument {
             times,
             requests_for_images,
             available_images,
+            fallback_icon,
             editing,
             selection,
             focus,
@@ -234,6 +241,9 @@ impl SavedCell for SavedDocument {
             });
             Ok(())
         });
+        if let Some(icon) = fallback_icon {
+            page.in_stage(Stage::OnceLoaded, |page| icon.restore_fallback(page.vm, &page.document));
+        }
         self.tree.restore(page, document);
         self.listeners.restore(page, NonNull::from(document.cell()).cast());
         self.registered_observers.restore(page, document);

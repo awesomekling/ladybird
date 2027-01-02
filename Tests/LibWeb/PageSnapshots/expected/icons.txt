@@ -1,0 +1,2 @@
+afterLoad, shown: "vector"
+afterLoad, shownInTheDark: "raster"

@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Icons</title>
+        <link
+            id="vector"
+            rel="icon"
+            media="(prefers-color-scheme: light)"
+            href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>"
+        />
+        <link id="raster" rel="icon" href="../data/dot.png?icon" />
+    </head>
+    <body>
+        <script>
+            // The page shows the larger one of its icons. It has both again after loading, and shows the other one as soon as
+            // that is the only one for the color scheme.
+            function isReadyFor(step) {
+                return step !== "save" || internals.activeFavicon() === vector;
+            }
+            function afterLoad() {
+                const shown = internals.activeFavicon()?.id;
+                internals.setPreferredColorScheme("dark");
+                const shownInTheDark = internals.activeFavicon()?.id;
+                internals.setPreferredColorScheme("auto");
+                return { shown, shownInTheDark };
+            }
+        </script>
+    </body>
+</html>

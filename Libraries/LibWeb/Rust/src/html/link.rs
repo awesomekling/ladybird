@@ -22,8 +22,8 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 use libgc_api::Trace;
-use libsnapshot_rust::SnapshotInParts;
 use libsnapshot_rust::field::AtRest;
+use libsnapshot_rust::{Refusal, SnapshotInParts};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -144,7 +144,7 @@ pub(crate) struct LinkCore {
     #[snapshot(waits_for = "a link that loads")]
     fetch_controller: WrappableMember,
     /// The loaded icon, a cell of the bindings.
-    #[snapshot(refused = "an icon")]
+    #[snapshot(made_again = "by the bindings, which have the icon in the record of the node")]
     favicon: WrappableMember,
 }
 
@@ -1742,6 +1742,26 @@ pub unsafe fn set_icon(
         None => core.favicon.clear(),
     }
     true
+}
+
+/// The loaded icon of `node`, if that is a link element with one.
+pub fn icon_of(node: NodeRef) -> Option<NonNull<c_void>> {
+    let is_link = node.class_id() == NodeClassId::HTMLLinkElement;
+    is_link.then(|| link_core(&node).favicon.get()).flatten()
+}
+
+/// Gives `link`, an element of a page that is loaded from its file, the icon that it had.
+///
+/// # Safety
+///
+/// `icon` must be a live cell.
+pub unsafe fn restore_icon(cx: impl OnMainThread, link: &NodeCell, icon: NonNull<c_void>) -> Result<(), Refusal> {
+    let link = bindings::node(cx, link);
+    if link.class_id() != NodeClassId::HTMLLinkElement {
+        return Err(Refusal::damaged("an icon of an element that is no link"));
+    }
+    link_core(&link).favicon.set(icon);
+    Ok(())
 }
 
 /// The loaded icon, whose link element has the icon keyword and a media attribute that matches the environment, with

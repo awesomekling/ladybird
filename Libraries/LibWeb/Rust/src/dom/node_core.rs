@@ -1241,7 +1241,7 @@ pub struct DocumentCore {
     /// See Bindings/Rust/src/svg/resource_document.rs.
     #[snapshot(refused = "a file with SVG resources")]
     svg_resource_documents: ForeignCellMember,
-    #[snapshot(refused = "an icon")]
+    #[snapshot(made_again = "by the bindings, which have the icons in the records of the document and of the nodes")]
     favicons: ForeignCellMember,
     /// https://drafts.csswg.org/css-font-loading/#font-source
     #[snapshot(made_again = "with the document, and the bindings refuse what files lack")]

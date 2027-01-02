@@ -4,8 +4,6 @@
 <script>
     const element = (name, attributes) => Object.assign(document.createElement(name), attributes);
     const linkTo = text => element("link", { rel: "stylesheet", href: `data:text/css,${text}` });
-    const icon =
-        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
     // Each has an element in the page and does something with it once its sheet is there.
     const reasons = {
@@ -16,7 +14,6 @@
             style => style.sheet.cssRules[0].style.setProperty("color", "red"),
         ],
         "an @import rule": [linkTo("@import 'data:text/css,s {}';")],
-        "an icon": [element("link", { rel: "icon", href: icon })],
     };
 
     async function waitUntilPageCannotBeSavedFor(reason, limit) {

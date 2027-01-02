@@ -310,7 +310,11 @@ public:
     bool waits_for_saved_page() const { return m_waits_for_saved_page; }
     void did_load_saved_page();
 
-    void report_finished_loading();
+    enum class HasRequestedFallbackIcon {
+        No,
+        Yes,
+    };
+    void report_finished_loading(HasRequestedFallbackIcon = HasRequestedFallbackIcon::No);
     void notify_of_readiness();
 
     [[nodiscard]] GC::Ptr<HTML::Window> window() const { return m_document_core.window; }
