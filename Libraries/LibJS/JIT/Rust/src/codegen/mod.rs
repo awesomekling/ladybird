@@ -2656,6 +2656,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.float_output(node_id), self.input(node_id, 0));
                 self.masm.convert_int32_to_double(output, input);
             }
+            Op::Uint32ToFloat64 => {
+                // NB: All Repr::Int32 inputs have zeroes in the high 32 bits.
+                let (output, input) = (self.float_output(node_id), self.input(node_id, 0));
+                self.masm.convert_int64_to_double(output, input);
+            }
             // NB: Booleans are 0 or 1 in the low 32 bits already.
             Op::BoolToInt32 => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
@@ -2689,7 +2694,6 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             Op::Float64Compare { comparison } => self.emit_float64_compare(node_id, *comparison),
             Op::Float64ToInt32 => self.emit_float64_to_int32(node_id),
             Op::Float64ToUint8Clamped => self.emit_float64_to_uint8_clamped(node_id),
-            Op::Uint32ToFloat64 => self.emit_uint32_to_float64(node_id),
             Op::StringsEqual { equal } => self.emit_strings_equal(node_id, *equal, false, false),
             Op::StringEqualsValue {
                 equal, short_string, ..
