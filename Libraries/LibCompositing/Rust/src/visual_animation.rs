@@ -17,12 +17,16 @@ use crate::easing::Easing;
 use crate::filter_bytes::filter_functions_graph;
 use crate::filter_bytes::{FfiFilterFunction, FfiFilterFunctionKind};
 use crate::host::{FfiVisualAnimationTargetKind, FfiVisualAnimationTransformOperationKind};
+use crate::matrix_interpolation::{
+    Interpolated2dParts, Matrix4, decompose_matrix, interpolate_matrices, is_2d_matrix,
+    parts_2d_matrices_interpolate_through, slerp_quaternions_along_shortest_path, vector_length,
+};
 use libgfx_rust::filter::Filter;
 use libgfx_rust::trigonometry;
 use libgfx_rust::{Color, ColorFilterType, FloatMatrix4x4, rotation_matrix, scale_matrix, translation_matrix};
 use libipc_rust::wire::{Decode, Encode};
 
-pub const MAXIMUM_TRANSFORM_OPERATION_VALUE_COUNT: usize = 3;
+pub const MAXIMUM_TRANSFORM_OPERATION_VALUE_COUNT: usize = 16;
 
 /// One operation of a transform list, holding as many values as any operation takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,16 +36,63 @@ pub struct VisualAnimationTransformOperation {
     value_count: u8,
 }
 
-/// Whether `values` is a value list `kind` takes: the 2D translate, scale and skew take one or two
-/// values, the 3D ones three, and every other operation one, all finite.
+/// Whether `values` is a value list `kind` takes: the 2D translate, scale and skew take one or two values, the 3D
+/// translate and scale three, the 3D rotation four, a matrix those of its function, and every other operation one, all
+/// finite. A matrix has to be one that decomposes, as it interpolates with another that way.
 pub fn transform_operation_values_are_valid(kind: FfiVisualAnimationTransformOperationKind, values: &[f32]) -> bool {
     use FfiVisualAnimationTransformOperationKind as Kind;
     let count_is_valid = match kind {
         Kind::Translate | Kind::Scale | Kind::Skew => values.len() == 1 || values.len() == 2,
         Kind::Translate3d | Kind::Scale3d => values.len() == 3,
+        Kind::Rotate3d => values.len() == 4,
+        Kind::Matrix => values.len() == 6,
+        Kind::Matrix3d => values.len() == 16,
         _ => values.len() == 1,
     };
-    count_is_valid && values.iter().all(|value| value.is_finite())
+    count_is_valid
+        && values.iter().all(|value| value.is_finite())
+        && (!is_matrix(kind) || decompose_matrix(matrix_of_values(kind, values)).is_some())
+}
+
+fn is_matrix(kind: FfiVisualAnimationTransformOperationKind) -> bool {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    matches!(kind, Kind::Matrix | Kind::Matrix3d)
+}
+
+fn matrix_of_values(kind: FfiVisualAnimationTransformOperationKind, values: &[f32]) -> Matrix4 {
+    let value = |index: usize| f64::from(values[index]);
+    if kind == FfiVisualAnimationTransformOperationKind::Matrix {
+        return [
+            [value(0), value(2), 0.0, value(4)],
+            [value(1), value(3), 0.0, value(5)],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+    }
+    std::array::from_fn(|row| std::array::from_fn(|column| value(column * 4 + row)))
+}
+
+/// The unit quaternion of a rotation by `angle` about the unit vector `axis`.
+fn quaternion_of_rotation([x, y, z, angle]: [f64; 4]) -> [f64; 4] {
+    let (sine, cosine) = trigonometry::sincos_f64(angle / 2.0);
+    [x * sine, y * sine, z * sine, cosine]
+}
+
+/// https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
+fn interpolate_rotation(from: [f64; 4], to: [f64; 4], progress: f64) -> [f64; 4] {
+    let ([from_x, from_y, from_z, from_angle], [to_x, to_y, to_z, to_angle]) = (from, to);
+    let axes_are_equal = vector_length([from_x - to_x, from_y - to_y, from_z - to_z]) < 1e-5;
+    if axes_are_equal || from_angle == 0.0 || to_angle == 0.0 {
+        let [x, y, z, _] = if to_angle != 0.0 { to } else { from };
+        return [x, y, z, from_angle + (to_angle - from_angle) * progress];
+    }
+    let [x, y, z, w] =
+        slerp_quaternions_along_shortest_path(quaternion_of_rotation(from), quaternion_of_rotation(to), progress);
+    let sine = vector_length([x, y, z]);
+    if sine < 1e-5 {
+        return [0.0, 0.0, 1.0, 0.0];
+    }
+    [x / sine, y / sine, z / sine, 2.0 * ak::math::atan2(sine, w)]
 }
 
 impl VisualAnimationTransformOperation {
@@ -100,6 +151,13 @@ impl VisualAnimationTransformOperation {
             Kind::Skew => skew(first, self.value(1).unwrap_or(0.0)),
             Kind::SkewX => skew(first, 0.0),
             Kind::SkewY => skew(0.0, first),
+            Kind::Rotate3d => {
+                let [x, y, z, angle] = self.rotation();
+                rotation_matrix([x as f32, y as f32, z as f32], angle as f32)
+            }
+            Kind::Matrix | Kind::Matrix3d => FloatMatrix4x4 {
+                elements: matrix_of_values(self.kind, &self.values).map(|row| row.map(|value| value as f32)),
+            },
         }
     }
 
@@ -108,14 +166,44 @@ impl VisualAnimationTransformOperation {
         self.values
     }
 
-    /// The operation between this one and `other`, which has the same kind and value count.
-    fn interpolated_with(&self, other: &Self, progress: f64) -> Self {
+    fn rotation(&self) -> [f64; 4] {
+        std::array::from_fn(|index| f64::from(self.values[index]))
+    }
+
+    /// Where this operation and `other` are matrices that interpolate in the plane, what they interpolate through.
+    pub(crate) fn parts_matrices_interpolate_through(&self, other: &Self) -> Option<Interpolated2dParts> {
+        if !is_matrix(self.kind) || !is_matrix(other.kind) {
+            return None;
+        }
+        let [from, to] = [self, other].map(|operation| matrix_of_values(operation.kind, &operation.values));
+        if !is_2d_matrix(&from) || !is_2d_matrix(&to) {
+            return None;
+        }
+        parts_2d_matrices_interpolate_through(&from, &to)
+    }
+
+    /// The operation between this one and `other`, which has the same kind and value count. None for matrices that do
+    /// not interpolate.
+    fn interpolated_with(&self, other: &Self, progress: f64) -> Option<Self> {
+        use FfiVisualAnimationTransformOperationKind as Kind;
+        if is_matrix(self.kind) {
+            let [from, to] = [self, other].map(|operation| matrix_of_values(operation.kind, &operation.values));
+            let matrix = interpolate_matrices(from, to, progress)?;
+            return Self::new(
+                Kind::Matrix3d,
+                &std::array::from_fn::<f32, 16, _>(|index| matrix[index % 4][index / 4] as f32),
+            );
+        }
+        if self.kind == Kind::Rotate3d {
+            let rotation = interpolate_rotation(self.rotation(), other.rotation(), progress);
+            return Self::new(Kind::Rotate3d, &rotation.map(|value| value as f32));
+        }
         let mut interpolated = *self;
         for (index, value) in interpolated.values.iter_mut().enumerate() {
             let to = other.values[index];
             *value = interpolate_f32(*value, to, progress);
         }
-        interpolated
+        Some(interpolated)
     }
 }
 
@@ -270,13 +358,12 @@ impl VisualAnimationValue {
                 if from_operations.len() != to_operations.len() {
                     return None;
                 }
-                Some(Self::Transform(
-                    from_operations
-                        .iter()
-                        .zip(to_operations)
-                        .map(|(from, to)| from.interpolated_with(to, progress))
-                        .collect(),
-                ))
+                from_operations
+                    .iter()
+                    .zip(to_operations)
+                    .map(|(from, to)| from.interpolated_with(to, progress))
+                    .collect::<Option<_>>()
+                    .map(Self::Transform)
             }
             _ => None,
         }
@@ -1100,6 +1187,61 @@ mod tests {
             TransformKind::RotateX,
             &[f32::NAN]
         ));
-        assert!(VisualAnimationTransformOperation::new(TransformKind::Skew, &[1.0, 2.0, 3.0, 4.0]).is_none());
+        assert!(transform_operation_values_are_valid(
+            TransformKind::Matrix,
+            &[1.0, 0.0, 0.0, 1.0, 5.0, 5.0]
+        ));
+        assert!(!transform_operation_values_are_valid(TransformKind::Matrix, &[1.0; 6]));
+        assert!(!transform_operation_values_are_valid(
+            TransformKind::Matrix3d,
+            &[1.0; 16]
+        ));
+        assert!(VisualAnimationTransformOperation::new(TransformKind::Skew, &[1.0; 17]).is_none());
+    }
+
+    #[test]
+    fn matrices_and_rotations_about_different_axes_interpolate_by_decomposing() {
+        let halfway = |from: (TransformKind, &[f32]), to: (TransformKind, &[f32])| {
+            let animation = one_second_animation_of_node_zero(
+                TargetKind::Transform,
+                500.0,
+                vec![keyframe(0.0, transform(&[from])), keyframe(1.0, transform(&[to]))],
+            );
+            assert!(animation.is_valid());
+            match animation.sample(0) {
+                Some(VisualAnimationSample::Transform(matrix)) => matrix.elements,
+                other => panic!("not a transform sample: {other:?}"),
+            }
+        };
+        let assert_matrices_are_close = |actual: [[f32; 4]; 4], expected: [[f32; 4]; 4]| {
+            for (actual, expected) in actual.iter().flatten().zip(expected.iter().flatten()) {
+                assert_approximately(*actual, *expected);
+            }
+        };
+        let half_root = std::f32::consts::FRAC_1_SQRT_2;
+
+        // From no transform to a quarter turn with twice the size, 10 pixels to the right.
+        assert_matrices_are_close(
+            halfway(
+                (TransformKind::Matrix, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                (TransformKind::Matrix, &[0.0, 2.0, -2.0, 0.0, 10.0, 0.0]),
+            ),
+            [
+                [1.5 * half_root, -1.5 * half_root, 0.0, 5.0],
+                [1.5 * half_root, 1.5 * half_root, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        );
+
+        // Halfway from a quarter turn about x to one about y is acos(1/3) about the axis between them.
+        let quarter_turn = std::f32::consts::FRAC_PI_2;
+        assert_matrices_are_close(
+            halfway(
+                (TransformKind::Rotate3d, &[1.0, 0.0, 0.0, quarter_turn]),
+                (TransformKind::Rotate3d, &[0.0, 1.0, 0.0, quarter_turn]),
+            ),
+            rotation_matrix([half_root, half_root, 0.0], (1.0f32 / 3.0).acos()).elements,
+        );
     }
 }

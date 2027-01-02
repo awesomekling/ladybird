@@ -62,9 +62,15 @@ pub enum FfiVisualAnimationTransformOperationKind {
     RotateX,
     RotateY,
     RotateZ,
+    /// A rotation about any axis: the components of its unit vector, then the angle.
+    Rotate3d,
     Skew,
     SkewX,
     SkewY,
+    /// The arguments of `matrix()`.
+    Matrix,
+    /// The arguments of `matrix3d()`.
+    Matrix3d,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

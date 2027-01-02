@@ -28,6 +28,7 @@ pub mod font_description;
 pub mod force_dark;
 pub mod host;
 pub mod ipc_types;
+pub mod matrix_interpolation;
 pub mod node_slot_id;
 pub mod overlays;
 pub mod scrolling;

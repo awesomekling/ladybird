@@ -14,6 +14,7 @@ use crate::animations::keyframes::{
 };
 use crate::animations::timing::AnimationEffectTiming;
 use crate::css::absolutize::number_from_value;
+use crate::css::animation::{matrix_of_transform_functions, normalized_rotation_axis, same_rotation_axis};
 use crate::css::color_resolution::{ColorResolutionInput, to_color};
 use crate::css::css_enums::keyword;
 use crate::css::css_pixels::CssPixels;
@@ -40,6 +41,7 @@ use crate::painting::host::{
 use crate::painting::visual_animation::{
     VisualAnimation, VisualAnimationKeyframe, VisualAnimationTransformOperation, VisualAnimationValue,
 };
+use libcompositing_rust::matrix_interpolation::vector_length;
 use libgfx_rust::{Color, ColorFilterType};
 use std::sync::Arc;
 
@@ -375,6 +377,39 @@ fn percentage_basis(function: u8, argument_index: usize, reference_box: (f32, f3
     }
 }
 
+/// The operation of a `rotate3d()` about `axis`, and its values. A rotation about the positive side of one of the
+/// coordinate axes is the one that the function of that axis gives.
+fn operation_of_rotation(axis: [f32; 3], angle: f32) -> (FfiVisualAnimationTransformOperationKind, Vec<f32>) {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    // NB: The main thread takes an axis too short to normalize as the z axis, and keeps no axis of a zero angle.
+    let length = vector_length(axis.map(f64::from));
+    if length <= 1e-5 || angle == 0.0 {
+        return (Kind::Rotate, vec![angle]);
+    }
+    match axis {
+        [x, 0.0, 0.0] if x > 0.0 => (Kind::RotateX, vec![angle]),
+        [0.0, y, 0.0] if y > 0.0 => (Kind::RotateY, vec![angle]),
+        [0.0, 0.0, z] if z > 0.0 => (Kind::Rotate, vec![angle]),
+        _ => {
+            let [x, y, z] = axis.map(|component| (f64::from(component) / length) as f32);
+            (Kind::Rotate3d, vec![x, y, z, angle])
+        }
+    }
+}
+
+/// The operation of the kind of `operation` that changes nothing.
+fn identity_of_operation(operation: &VisualAnimationTransformOperation) -> Option<VisualAnimationTransformOperation> {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    let values = match operation.kind {
+        Kind::Rotate3d => vec![0.0, 0.0, 1.0, 0.0],
+        Kind::Matrix => vec![1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        Kind::Matrix3d => (0..16).map(|index| if index % 5 == 0 { 1.0 } else { 0.0 }).collect(),
+        kind if is_scale_operation(kind) => vec![1.0; operation.values().len()],
+        _ => vec![0.0; operation.values().len()],
+    };
+    VisualAnimationTransformOperation::new(operation.kind, &values)
+}
+
 /// One transform function lowered to the operation the compositor interpolates, with lengths in
 /// device pixels and angles in radians; none for a function the compositor cannot interpolate.
 fn transform_operation(
@@ -402,6 +437,8 @@ fn transform_operation(
         transform_function::SKEW => Kind::Skew,
         transform_function::SKEW_X => Kind::SkewX,
         transform_function::SKEW_Y => Kind::SkewY,
+        transform_function::MATRIX => Kind::Matrix,
+        transform_function::MATRIX3D => Kind::Matrix3d,
         _ => return None,
     };
     let parameters = TRANSFORM_FUNCTION_PARAMETER_TYPES.get(function as usize)?;
@@ -433,29 +470,23 @@ fn transform_operation(
         lowered.push(lowered_value);
     }
     if function == transform_function::ROTATE3D {
-        // Only a rotation about one axis interpolates as an angle.
-        if lowered.len() != 4 {
-            return None;
-        }
-        let axis = if lowered[0] != 0.0 && lowered[1] == 0.0 && lowered[2] == 0.0 {
-            kind = Kind::RotateX;
-            lowered[0]
-        } else if lowered[0] == 0.0 && lowered[1] != 0.0 && lowered[2] == 0.0 {
-            kind = Kind::RotateY;
-            lowered[1]
-        } else if lowered[0] == 0.0 && lowered[1] == 0.0 && lowered[2] != 0.0 {
-            kind = Kind::RotateZ;
-            lowered[2]
-        } else {
+        let &[x, y, z, angle] = lowered.as_slice() else {
             return None;
         };
-        // NB: A rotation about a negative axis is the opposite rotation about the positive one, but it interpolates
-        //     with a rotation about the positive axis through a quaternion, which the compositor does not do. The main
-        //     thread also takes an axis too short to normalize as the z axis.
-        if axis <= 1e-5 {
-            return None;
+        (kind, lowered) = operation_of_rotation([x, y, z], angle);
+    }
+    // Lengths in a matrix are those of its translation, and its perspective is in reciprocal lengths.
+    if kind == Kind::Matrix {
+        for index in [4, 5] {
+            *lowered.get_mut(index)? *= device_pixels_per_css_pixel;
         }
-        lowered = vec![lowered[3]];
+    } else if kind == Kind::Matrix3d {
+        for index in [12, 13, 14] {
+            *lowered.get_mut(index)? *= device_pixels_per_css_pixel;
+        }
+        for index in [3, 7, 11] {
+            *lowered.get_mut(index)? /= device_pixels_per_css_pixel;
+        }
     }
     // https://drafts.csswg.org/css-transforms-2/#transform-primitives
     // Translations and scales take the operation of their primitive, through which the main thread interpolates two
@@ -490,14 +521,7 @@ fn transform_operations_from_style_value(
     use FfiVisualAnimationTransformOperationKind as Kind;
     if is_none_keyword(value) {
         if let Some(shape) = identity_shape {
-            return shape
-                .iter()
-                .map(|operation| {
-                    let identity_value = if is_scale_operation(operation.kind) { 1.0 } else { 0.0 };
-                    let values = vec![identity_value; operation.values().len()];
-                    VisualAnimationTransformOperation::new(operation.kind, &values)
-                })
-                .collect();
+            return shape.iter().map(identity_of_operation).collect();
         }
         return match property {
             AnimatedProperty::Translate => Some(vec![VisualAnimationTransformOperation::new(
@@ -670,16 +694,190 @@ fn build_keyframe_value_cache(
     key: KeyframeValueCacheKey,
 ) -> KeyframeValueCache {
     let mut identity_shapes: TransformIdentityShapes = Default::default();
+    let mut transform_values = Vec::new();
     let mut values: Option<Vec<Option<VisualAnimationValue>>> = request
         .keyframes()
         .iter()
-        .map(|keyframe| lower_keyframe(request, host, keyframe, &mut identity_shapes))
+        .map(|keyframe| lower_keyframe(request, host, keyframe, &mut identity_shapes, &mut transform_values))
         .collect();
     if let Some(values) = &mut values {
+        give_transform_lists_one_length(request, values, &transform_values);
         give_each_transform_list_position_one_translation_and_scale_primitive(values);
+        drop_whole_turns_about_other_axes(values);
         give_zero_rotations_the_axis_of_the_other_keyframes(values);
+        give_rotations_about_different_axes_one_primitive(values);
+        append_additional_translation(request, values);
+    }
+    if values.as_mut().is_some_and(|values| rotates_either_way_around(values)) {
+        values = None;
     }
     KeyframeValueCache { key, values }
+}
+
+fn transform_lists_of(values: &mut [Option<VisualAnimationValue>]) -> Vec<&mut Vec<VisualAnimationTransformOperation>> {
+    values
+        .iter_mut()
+        .filter_map(|value| match value {
+            Some(VisualAnimationValue::Transform(operations)) => Some(operations),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether two functions interpolate by their arguments, rather than through their matrices.
+fn operations_share_a_primitive(a: &VisualAnimationTransformOperation, b: &VisualAnimationTransformOperation) -> bool {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    const PRIMITIVES: [&[Kind]; 3] = [
+        &[Kind::Translate, Kind::Translate3d],
+        &[Kind::Scale, Kind::Scale3d],
+        &[Kind::Rotate, Kind::RotateX, Kind::RotateY, Kind::Rotate3d],
+    ];
+    (a.kind == b.kind && a.values().len() == b.values().len())
+        || PRIMITIVES
+            .iter()
+            .any(|primitive| primitive.contains(&a.kind) && primitive.contains(&b.kind))
+}
+
+/// https://drafts.csswg.org/css-transforms-1/#interpolation-of-transforms
+/// Two lists interpolate function by function up to the first pair of functions that share no primitive, and what
+/// remains of each from there on through the matrix it multiplies to. The compositor interpolates lists of the same
+/// operations, so where every two keyframes next to each other part at the same position, each list ends in its matrix
+/// there. Where none of them part, shorter lists are extended with functions that change nothing. Lists that part at
+/// some keyframes only are left as they are, which keeps the animation on the main thread. So are lists beside a none
+/// value, which takes the functions of the list it interpolates with, and so never parts from it.
+fn give_transform_lists_one_length(
+    request: &Request,
+    values: &mut [Option<VisualAnimationValue>],
+    transform_values: &[RetainedStyleValueData],
+) {
+    let lists = transform_lists_of(values);
+    if lists.len() < 2 || lists.len() != transform_values.len() {
+        return;
+    }
+    // The other transform properties hold one function each, before those of the transform property.
+    let first_position = request.targeted_transform_property_count() - 1;
+    let parting_positions: Vec<Option<usize>> = lists
+        .windows(2)
+        .map(|pair| {
+            pair[0]
+                .iter()
+                .zip(pair[1].iter())
+                .position(|(from, to)| !operations_share_a_primitive(from, to))
+        })
+        .collect();
+    if parting_positions.iter().all(Option::is_none) {
+        let Some(longest) = lists.iter().max_by_key(|operations| operations.len()) else {
+            return;
+        };
+        let longest = (*longest).clone();
+        for operations in lists {
+            operations.extend(longest[operations.len()..].iter().filter_map(identity_of_operation));
+        }
+        return;
+    }
+    if transform_values.iter().any(|value| is_none_keyword(value.data())) {
+        return;
+    }
+    let Some(parting_position) = parting_positions[0].filter(|position| *position >= first_position) else {
+        return;
+    };
+    if parting_positions
+        .iter()
+        .any(|position| *position != Some(parting_position))
+    {
+        return;
+    }
+    let matrices: Option<Vec<VisualAnimationTransformOperation>> = transform_values
+        .iter()
+        .map(|value| matrix_operation_of_functions_from(request, value, parting_position - first_position))
+        .collect();
+    let Some(matrices) = matrices else {
+        return;
+    };
+    for (operations, matrix) in lists.into_iter().zip(matrices) {
+        operations.truncate(parting_position);
+        operations.push(matrix);
+    }
+}
+
+/// The matrix that the functions of the transform list `value` from `first_function` on multiply to.
+fn matrix_operation_of_functions_from(
+    request: &Request,
+    value: &RetainedStyleValueData,
+    first_function: usize,
+) -> Option<VisualAnimationTransformOperation> {
+    let StyleValueData::ValueList { values, .. } = value.data() else {
+        return None;
+    };
+    let functions = values.as_slice().get(first_function..)?;
+    // NB: The matrix is made from the values in full precision, as which way around two rotations half a turn apart
+    //     interpolate depends on it.
+    let (width, height) = request.reference_box;
+    let mut matrix = matrix_of_transform_functions(functions, (f64::from(width), f64::from(height)))?;
+    let scale = f64::from(request.device_pixels_per_css_pixel);
+    for row in &mut matrix[..3] {
+        row[3] *= scale;
+    }
+    for perspective in &mut matrix[3][..3] {
+        *perspective /= scale;
+    }
+    let values: [f32; 16] = std::array::from_fn(|index| matrix[index % 4][index / 4] as f32);
+    VisualAnimationTransformOperation::new(FfiVisualAnimationTransformOperationKind::Matrix3d, &values)
+}
+
+/// https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
+/// Where the keyframes rotate about different axes at a position of their transform lists, every keyframe takes the
+/// rotation about any axis, which the compositor interpolates with another one through quaternions.
+fn give_rotations_about_different_axes_one_primitive(values: &mut [Option<VisualAnimationValue>]) {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    let mut lists = transform_lists_of(values);
+    let Some(position_count) = lists.iter().map(|operations| operations.len()).min() else {
+        return;
+    };
+    for position in 0..position_count {
+        let kind_of_first = lists[0][position].kind;
+        if lists
+            .iter()
+            .all(|operations| operations[position].kind == kind_of_first)
+        {
+            continue;
+        }
+        let rotations: Option<Vec<VisualAnimationTransformOperation>> = lists
+            .iter()
+            .map(|operations| {
+                let operation = operations[position];
+                let axis = match operation.kind {
+                    Kind::Rotate3d => return Some(operation),
+                    Kind::Rotate => [0.0, 0.0, 1.0],
+                    Kind::RotateX => [1.0, 0.0, 0.0],
+                    Kind::RotateY => [0.0, 1.0, 0.0],
+                    _ => return None,
+                };
+                let [x, y, z] = axis;
+                VisualAnimationTransformOperation::new(Kind::Rotate3d, &[x, y, z, operation.values()[0]])
+            })
+            .collect();
+        for (operations, rotation) in lists.iter_mut().zip(rotations.into_iter().flatten()) {
+            operations[position] = rotation;
+        }
+    }
+}
+
+/// The compositor interpolates transform lists function by function, so a function that is the same at the end of every
+/// list applies after whatever the others have interpolated to.
+fn append_additional_translation(request: &Request, values: &mut [Option<VisualAnimationValue>]) {
+    let (x, y) = request.additional_translation;
+    if x == 0.0 && y == 0.0 {
+        return;
+    }
+    let scale = request.device_pixels_per_css_pixel;
+    let translation = VisualAnimationTransformOperation::new(
+        FfiVisualAnimationTransformOperationKind::Translate,
+        &[x * scale, y * scale],
+    );
+    for operations in transform_lists_of(values) {
+        operations.extend(translation);
+    }
 }
 
 /// https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
@@ -692,13 +890,7 @@ fn give_each_transform_list_position_one_translation_and_scale_primitive(values:
         (Kind::Translate, Kind::Translate3d, 0.0),
         (Kind::Scale, Kind::Scale3d, 1.0),
     ];
-    let mut transform_lists: Vec<&mut Vec<VisualAnimationTransformOperation>> = values
-        .iter_mut()
-        .filter_map(|value| match value {
-            Some(VisualAnimationValue::Transform(operations)) => Some(operations),
-            _ => None,
-        })
-        .collect();
+    let mut transform_lists = transform_lists_of(values);
     let Some(position_count) = transform_lists.iter().map(|operations| operations.len()).min() else {
         return;
     };
@@ -752,6 +944,85 @@ fn give_each_transform_list_position_one_translation_and_scale_primitive(values:
     }
 }
 
+/// The normalized axis and the angle of `operation`, if it is a rotation.
+fn rotation_axis_and_angle(operation: &VisualAnimationTransformOperation) -> Option<([f64; 3], f32)> {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    let values = operation.values();
+    Some(match operation.kind {
+        Kind::Rotate => ([0.0, 0.0, 1.0], values[0]),
+        Kind::RotateX => ([1.0, 0.0, 0.0], values[0]),
+        Kind::RotateY => ([0.0, 1.0, 0.0], values[0]),
+        Kind::Rotate3d => (
+            normalized_rotation_axis([values[0], values[1], values[2]].map(f64::from)),
+            values[3],
+        ),
+        _ => return None,
+    })
+}
+
+/// Two rotations about different axes interpolate through their quaternions, along the shortest path. That path is the
+/// same from a whole number of turns as from no rotation, which interpolates by its angle. Where the turns are about an
+/// axis that leaves the plane, rounding them would take the samples out of the plane.
+fn drop_whole_turns_about_other_axes(values: &mut [Option<VisualAnimationValue>]) {
+    use FfiVisualAnimationTransformOperationKind as Kind;
+    use std::f32::consts::{PI, TAU};
+    let mut lists = transform_lists_of(values);
+    let position_count = lists.iter().map(|operations| operations.len()).min().unwrap_or(0);
+    for position in 0..position_count {
+        for index in 0..lists.len() {
+            let operation = lists[index][position];
+            if !matches!(operation.kind, Kind::Rotate | Kind::RotateX | Kind::RotateY) {
+                continue;
+            }
+            let turns = operation.values()[0] / TAU;
+            if turns == 0.0 || (turns - turns.round()).abs() > 1e-6 {
+                continue;
+            }
+            // NB: Rotations about one axis, and those to or from no rotation, interpolate by their angle, which makes the
+            //     turns.
+            let interpolates_the_same_from_no_rotation = |neighbor: usize| {
+                lists.get(neighbor).is_none_or(|operations| {
+                    let neighbor = &operations[position];
+                    let (Some((axis, _)), Some((neighbor_axis, angle))) =
+                        (rotation_axis_and_angle(&operation), rotation_axis_and_angle(neighbor))
+                    else {
+                        return false;
+                    };
+                    !same_rotation_axis(axis, neighbor_axis) && angle != 0.0 && angle.abs() <= PI
+                })
+            };
+            if interpolates_the_same_from_no_rotation(index.wrapping_sub(1))
+                && interpolates_the_same_from_no_rotation(index + 1)
+                && let Some(no_rotation) = VisualAnimationTransformOperation::new(operation.kind, &[0.0])
+            {
+                lists[index][position] = no_rotation;
+            }
+        }
+    }
+}
+
+/// Whether two rotations about different axes that interpolate with each other are half a turn apart. Which way around
+/// they then go depends on how their angles are rounded, which differs between the compositor and the main thread.
+fn rotates_either_way_around(values: &mut [Option<VisualAnimationValue>]) -> bool {
+    let lists = transform_lists_of(values);
+    lists.windows(2).any(|pair| {
+        pair[0].iter().zip(pair[1].iter()).any(|(from, to)| {
+            let (Some((from_axis, from_angle)), Some((to_axis, to_angle))) =
+                (rotation_axis_and_angle(from), rotation_axis_and_angle(to))
+            else {
+                return false;
+            };
+            if from_angle == 0.0 || to_angle == 0.0 || same_rotation_axis(from_axis, to_axis) {
+                return false;
+            }
+            let (from_sine, from_cosine) = ak::math::sincos(f64::from(from_angle) / 2.0);
+            let (to_sine, to_cosine) = ak::math::sincos(f64::from(to_angle) / 2.0);
+            let product_of_axes: f64 = from_axis.iter().zip(to_axis).map(|(from, to)| from * to).sum();
+            (from_cosine * to_cosine + from_sine * to_sine * product_of_axes).abs() < 1e-5
+        })
+    })
+}
+
 /// https://drafts.csswg.org/css-transforms-2/#interpolation-of-transform-functions
 /// "Otherwise the rotation angle gets interpolated numerically and the rotation vector of the non-zero angle is used"
 /// Where the keyframes rotate about different axes at a position of their transform lists, and only the ones rotating
@@ -760,13 +1031,7 @@ fn give_each_transform_list_position_one_translation_and_scale_primitive(values:
 fn give_zero_rotations_the_axis_of_the_other_keyframes(values: &mut [Option<VisualAnimationValue>]) {
     use FfiVisualAnimationTransformOperationKind as Kind;
     const ROTATIONS: [Kind; 3] = [Kind::Rotate, Kind::RotateX, Kind::RotateY];
-    let mut transform_lists: Vec<&mut Vec<VisualAnimationTransformOperation>> = values
-        .iter_mut()
-        .filter_map(|value| match value {
-            Some(VisualAnimationValue::Transform(operations)) => Some(operations),
-            _ => None,
-        })
-        .collect();
+    let mut transform_lists = transform_lists_of(values);
     let Some(position_count) = transform_lists.iter().map(|operations| operations.len()).min() else {
         return;
     };
@@ -806,6 +1071,7 @@ fn lower_keyframe(
     host: &dyn ResolveKeyframeValues,
     keyframe: &Keyframe,
     identity_shapes: &mut TransformIdentityShapes,
+    transform_values: &mut Vec<RetainedStyleValueData>,
 ) -> Option<Option<VisualAnimationValue>> {
     let kind = request.target_kind;
     let property = match kind {
@@ -813,7 +1079,7 @@ fn lower_keyframe(
         FfiVisualAnimationTargetKind::BackgroundColor => AnimatedProperty::BackgroundColor,
         FfiVisualAnimationTargetKind::Filter => AnimatedProperty::Filter,
         FfiVisualAnimationTargetKind::Transform => {
-            return lower_transform_keyframe(request, host, keyframe, identity_shapes);
+            return lower_transform_keyframe(request, host, keyframe, identity_shapes, transform_values);
         }
     };
     let value = request.value_of(keyframe, property);
@@ -838,6 +1104,7 @@ fn lower_transform_keyframe(
     host: &dyn ResolveKeyframeValues,
     keyframe: &Keyframe,
     identity_shapes: &mut TransformIdentityShapes,
+    transform_values: &mut Vec<RetainedStyleValueData>,
 ) -> Option<Option<VisualAnimationValue>> {
     let mut operations = Vec::new();
     for (property_index, property) in AnimatedProperty::TRANSFORM_FAMILY.iter().enumerate() {
@@ -865,16 +1132,9 @@ fn lower_transform_keyframe(
             request.device_pixels_per_css_pixel,
             identity_shape,
         )?);
-    }
-    // The compositor interpolates transform lists function by function, so a function that is the same at the end of
-    // every list applies after whatever the others have interpolated to.
-    let (x, y) = request.additional_translation;
-    if x != 0.0 || y != 0.0 {
-        let scale = request.device_pixels_per_css_pixel;
-        operations.push(VisualAnimationTransformOperation::new(
-            FfiVisualAnimationTransformOperationKind::Translate,
-            &[x * scale, y * scale],
-        )?);
+        if *property == AnimatedProperty::Transform {
+            transform_values.push(resolved);
+        }
     }
     Some(Some(VisualAnimationValue::Transform(operations)))
 }
@@ -1530,8 +1790,8 @@ mod tests {
                 operation(Kind::Rotate, &[std::f32::consts::FRAC_PI_2]),
             ])
         );
-        // A rotation about a negative axis stays on the main thread, which interpolates it with a rotation about the
-        // positive axis through a quaternion.
+        // A rotation about a negative axis keeps it, as it interpolates with a rotation about the positive axis through a
+        // quaternion.
         let about_negative_axis = transform_operations_from_style_value(
             AnimatedProperty::Transform,
             &value_list(vec![transformation(
@@ -1542,7 +1802,13 @@ mod tests {
             2.0,
             None,
         );
-        assert_eq!(about_negative_axis, None);
+        assert_eq!(
+            about_negative_axis,
+            Some(vec![operation(
+                Kind::Rotate3d,
+                &[0.0, 0.0, -1.0, std::f32::consts::FRAC_PI_2]
+            )])
+        );
         let about_tiny_axis = transform_operations_from_style_value(
             AnimatedProperty::Transform,
             &value_list(vec![transformation(
@@ -1553,7 +1819,10 @@ mod tests {
             2.0,
             None,
         );
-        assert_eq!(about_tiny_axis, None);
+        assert_eq!(
+            about_tiny_axis,
+            Some(vec![operation(Kind::Rotate, &[std::f32::consts::FRAC_PI_2])])
+        );
         let by_underflowing_angle = transform_operations_from_style_value(
             AnimatedProperty::Transform,
             &value_list(vec![transformation(transform_function::ROTATE_X, vec![deg(1e-45)])]),
@@ -1566,24 +1835,130 @@ mod tests {
             AnimatedProperty::Transform,
             &value_list(vec![transformation(
                 transform_function::ROTATE3D,
-                vec![number_value(1.0), number_value(1.0), number_value(0.0), deg(90.0)],
+                vec![number_value(0.0), number_value(3.0), number_value(4.0), deg(90.0)],
             )]),
             (200.0, 100.0),
             2.0,
             None,
         );
-        assert_eq!(tilted, None);
-        let matrix = transform_operations_from_style_value(
-            AnimatedProperty::Transform,
-            &value_list(vec![transformation(
-                transform_function::MATRIX,
-                vec![number_value(1.0); 6],
-            )]),
-            (200.0, 100.0),
-            2.0,
-            None,
+        assert_eq!(
+            tilted,
+            Some(vec![operation(
+                Kind::Rotate3d,
+                &[0.0, 0.6, 0.8, std::f32::consts::FRAC_PI_2]
+            )])
         );
-        assert_eq!(matrix, None);
+        let matrix = |values: [f64; 6]| {
+            transform_operations_from_style_value(
+                AnimatedProperty::Transform,
+                &value_list(vec![transformation(
+                    transform_function::MATRIX,
+                    values.into_iter().map(number_value).collect(),
+                )]),
+                (200.0, 100.0),
+                2.0,
+                None,
+            )
+        };
+        assert_eq!(
+            matrix([1.0, 2.0, 0.0, 1.0, 10.0, 20.0]),
+            Some(vec![operation(Kind::Matrix, &[1.0, 2.0, 0.0, 1.0, 20.0, 40.0])])
+        );
+        // A matrix that does not decompose does not interpolate.
+        assert_eq!(matrix([1.0; 6]), None);
+    }
+
+    #[test]
+    fn transform_lists_that_part_at_one_position_end_in_their_matrices() {
+        use transform_function::{ROTATE, ROTATE_X, ROTATE_Z, SCALE, TRANSLATE};
+        let kinds_of_keyframes = |lists: &[StyleValueData]| {
+            let mut host = TestHost::default();
+            for (index, list) in lists.iter().enumerate() {
+                host = host.with_value(index, AnimatedProperty::Transform, list.clone());
+            }
+            #[expect(clippy::cast_precision_loss)]
+            let keyframes: Vec<TestKeyframe> = (0..lists.len())
+                .map(|index| present(index as f64 / (lists.len() - 1) as f64, AnimatedProperty::Transform))
+                .collect();
+            let base_request = build_request(
+                FfiVisualAnimationTargetKind::Transform,
+                TARGETED_TRANSFORM_PROPERTY_TRANSFORM,
+            );
+            let request = base_request.with_keyframe_set(&keyframe_set(&keyframes));
+            let mut state = CompositorAnimationEffectState::default();
+            state.build(&request, &host, |_| vec![1]).built.then(|| {
+                let kinds: Vec<Vec<Kind>> = pending_animation(&state, FfiVisualAnimationTargetKind::Transform)
+                    .keyframes
+                    .iter()
+                    .map(|keyframe| match &keyframe.value {
+                        VisualAnimationValue::Transform(operations) => {
+                            operations.iter().map(|operation| operation.kind).collect()
+                        }
+                        _ => unreachable!("a transform animation holds transform values"),
+                    })
+                    .collect();
+                assert!(kinds.iter().all(|kinds_of_keyframe| *kinds_of_keyframe == kinds[0]));
+                kinds[0].clone()
+            })
+        };
+        let translate = || transformation(TRANSLATE, vec![px(10.0), px(0.0)]);
+        let rotate = || transformation(ROTATE, vec![deg(90.0)]);
+        let scale = || transformation(SCALE, vec![number_value(2.0), number_value(2.0)]);
+
+        assert_eq!(
+            kinds_of_keyframes(&[
+                value_list(vec![translate(), rotate()]),
+                value_list(vec![translate(), scale(), rotate()]),
+            ]),
+            Some(vec![Kind::Translate, Kind::Matrix3d])
+        );
+        // A shorter list that parts nowhere is extended.
+        assert_eq!(
+            kinds_of_keyframes(&[
+                value_list(vec![translate()]),
+                value_list(vec![translate(), rotate()]),
+                value_list(vec![translate()]),
+            ]),
+            Some(vec![Kind::Translate, Kind::Rotate])
+        );
+        // The first two lists interpolate function by function, and the last two do not.
+        assert_eq!(
+            kinds_of_keyframes(&[
+                value_list(vec![rotate()]),
+                value_list(vec![rotate()]),
+                value_list(vec![scale()]),
+            ]),
+            None
+        );
+        // Rotations about different axes interpolate through quaternions, and a whole turn as no rotation.
+        let rotation = |function: u8, degrees: f64| value_list(vec![transformation(function, vec![deg(degrees)])]);
+        assert_eq!(
+            kinds_of_keyframes(&[rotation(ROTATE_X, 90.0), rotation(ROTATE_Z, 90.0)]),
+            Some(vec![Kind::Rotate3d])
+        );
+        assert_eq!(
+            kinds_of_keyframes(&[rotation(ROTATE_X, 360.0), rotation(ROTATE_Z, 90.0)]),
+            Some(vec![Kind::Rotate])
+        );
+        // Towards no rotation, the turn is one that the element makes.
+        assert_eq!(
+            kinds_of_keyframes(&[rotation(ROTATE_X, 360.0), rotation(ROTATE_Z, 0.0)]),
+            Some(vec![Kind::RotateX])
+        );
+        // Half a turn apart, which way around they go depends on the rounding of their angles.
+        assert_eq!(
+            kinds_of_keyframes(&[rotation(ROTATE_X, 180.0), rotation(ROTATE_Z, 90.0)]),
+            None
+        );
+        // A none value takes the functions of the list beside it.
+        assert_eq!(
+            kinds_of_keyframes(&[
+                value_list(vec![translate()]),
+                value_list(vec![rotate()]),
+                StyleValueData::Keyword { keyword: keyword::NONE },
+            ]),
+            None
+        );
     }
 
     #[test]

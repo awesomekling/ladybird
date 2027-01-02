@@ -71,9 +71,9 @@ fn transform_keyframe_matrices(animation: &VisualAnimation) -> impl Iterator<Ite
 }
 
 /// Whether every sample of a transform animation keeps what it transforms in the plane, so that its samples are 2D
-/// affine. A sample interpolates the values of each operation of two keyframes, so each operation has to stay in the
-/// plane at every keyframe, and a rotation out of the plane has to keep its angle, as one between two angles that stay
-/// in the plane can leave it.
+/// affine. A sample interpolates each operation of two keyframes, so each operation has to stay in the plane at every
+/// keyframe, and a rotation about an axis other than the one that leaves the plane in place has to stay the same, as one
+/// between two rotations that stay in the plane can leave it.
 pub fn transform_animation_stays_in_plane(animation: &VisualAnimation) -> bool {
     transform_operations_of_keyframes(animation)
         .is_some_and(|operations_of_keyframes| transform_operations_stay_in_plane(&operations_of_keyframes))
@@ -97,13 +97,22 @@ fn transform_operations_stay_in_plane(operations_of_keyframes: &[&[VisualAnimati
         .iter()
         .flat_map(|operations| operations.iter())
         .all(|operation| operation.to_matrix().is_2d_affine());
-    let each_rotation_out_of_plane_keeps_its_angle = operations_of_keyframes.windows(2).all(|pair| {
-        pair[0]
-            .iter()
-            .zip(pair[1])
-            .all(|(from, to)| !matches!(from.kind, Kind::RotateX | Kind::RotateY) || from.values() == to.values())
+    let may_rotate_out_of_plane = |operation: &VisualAnimationTransformOperation| match operation.kind {
+        Kind::RotateX | Kind::RotateY => true,
+        Kind::Rotate3d => !rotates_about_z(operation),
+        _ => false,
+    };
+    let each_rotation_out_of_plane_stays_the_same = operations_of_keyframes.windows(2).all(|pair| {
+        pair[0].iter().zip(pair[1]).all(|(from, to)| {
+            !(may_rotate_out_of_plane(from) || may_rotate_out_of_plane(to)) || from.values() == to.values()
+        })
     });
-    each_operation_stays_in_plane && each_rotation_out_of_plane_keeps_its_angle
+    each_operation_stays_in_plane && each_rotation_out_of_plane_stays_the_same
+}
+
+// Whether a 3D rotation is about the z axis, in either direction.
+fn rotates_about_z(operation: &VisualAnimationTransformOperation) -> bool {
+    operation.values()[..2] == [0.0, 0.0]
 }
 
 /// Per spatial node of the tree, how many times at most the transforms from the node's space to the viewport scale
@@ -505,6 +514,25 @@ impl SweptOperation {
 
 type ValueRangesOfOperation = [ValueRange; MAXIMUM_TRANSFORM_OPERATION_VALUE_COUNT];
 
+// The values of two keyframes' operations that a sample interpolates numerically. Matrices in the plane interpolate
+// through the parts they are made of: the translations along x and y, the skew along x, and the scales along x and y.
+fn values_to_interpolate(
+    from: &VisualAnimationTransformOperation,
+    to: &VisualAnimationTransformOperation,
+) -> [[f32; MAXIMUM_TRANSFORM_OPERATION_VALUE_COUNT]; 2] {
+    let Some(parts) = from.parts_matrices_interpolate_through(to) else {
+        return [from, to].map(VisualAnimationTransformOperation::values_padded_with_zeros);
+    };
+    std::array::from_fn(|end| {
+        let mut values = [0.0; MAXIMUM_TRANSFORM_OPERATION_VALUE_COUNT];
+        let ([x, y], [scale_x, scale_y]) = (parts.translations[end], parts.scales[end]);
+        for (value, part) in values.iter_mut().zip([x, y, parts.skews[end], scale_x, scale_y]) {
+            *value = part as f32;
+        }
+        values
+    })
+}
+
 // The lowest and highest value each value of each operation takes at a sample. A sample takes the keyframes around the
 // progress the easing of the animation gives, where progress before the first keyframe goes on from the first two and
 // progress past the last one from the last two, and takes each value as far from the first of the two towards the
@@ -522,7 +550,8 @@ fn value_ranges_of_operations(
     }
     let mut value_ranges: Vec<ValueRangesOfOperation> = operations_of_keyframes[0]
         .iter()
-        .map(|operation| operation.values_padded_with_zeros().map(ValueRange::of))
+        .zip(*operations_of_keyframes.get(1)?)
+        .map(|(from, to)| values_to_interpolate(from, to)[0].map(ValueRange::of))
         .collect();
     let (lowest_progress, highest_progress) = animation.easing.output_range_over(0.0, 1.0);
     let last_interval = animation.keyframes.len().checked_sub(2)?;
@@ -553,11 +582,8 @@ fn value_ranges_of_operations(
             if from.kind != to.kind {
                 return None;
             }
-            for ((value_range, from), to) in value_ranges_of_operation
-                .iter_mut()
-                .zip(from.values_padded_with_zeros())
-                .zip(to.values_padded_with_zeros())
-            {
+            let [from_values, to_values] = values_to_interpolate(from, to);
+            for ((value_range, from), to) in value_ranges_of_operation.iter_mut().zip(from_values).zip(to_values) {
                 for progress in [0.0, 1.0, lowest_eased_progress, highest_eased_progress] {
                     *value_range = value_range.widened_to(interpolate_f32(from, to, progress));
                 }
@@ -575,37 +601,54 @@ fn swept_operations_of(animation: &VisualAnimation) -> Option<Vec<SweptOperation
         return None;
     }
     let (unmoved, unscaled) = (ValueRange::of(0.0), ValueRange::of(1.0));
-    value_ranges_of_operations(animation, &operations_of_keyframes)?
+    let mut swept_operations = Vec::new();
+    for (value_ranges, operation) in value_ranges_of_operations(animation, &operations_of_keyframes)?
         .into_iter()
         .zip(*operations_of_keyframes.first()?)
-        .map(|([first, second, _], operation)| {
-            let takes_one_value = operation.values().len() == 1;
-            Some(match operation.kind {
-                Kind::Translate | Kind::Translate3d => SweptOperation::Translate { x: first, y: second },
-                Kind::TranslateX => SweptOperation::Translate { x: first, y: unmoved },
-                Kind::TranslateY => SweptOperation::Translate { x: unmoved, y: first },
-                Kind::Scale if takes_one_value => SweptOperation::Scale { x: first, y: first },
-                Kind::Scale | Kind::Scale3d => SweptOperation::Scale { x: first, y: second },
-                Kind::ScaleX => SweptOperation::Scale { x: first, y: unscaled },
-                Kind::ScaleY => SweptOperation::Scale { x: unscaled, y: first },
-                Kind::Rotate | Kind::RotateZ => SweptOperation::Rotate,
-                Kind::Skew => SweptOperation::Skew {
-                    tangent_of_x_angle: first.tangents()?,
-                    tangent_of_y_angle: second.tangents()?,
-                },
-                Kind::SkewX => SweptOperation::Skew {
-                    tangent_of_x_angle: first.tangents()?,
-                    tangent_of_y_angle: unmoved,
-                },
-                Kind::SkewY => SweptOperation::Skew {
-                    tangent_of_x_angle: unmoved,
-                    tangent_of_y_angle: first.tangents()?,
-                },
-                // An animation that stays in the plane keeps these at the values that leave every point in place.
-                Kind::TranslateZ | Kind::ScaleZ | Kind::RotateX | Kind::RotateY => SweptOperation::KeepsPointsInPlace,
-            })
-        })
-        .collect()
+    {
+        let [first, second, third, fourth, fifth, ..] = value_ranges;
+        let takes_one_value = operation.values().len() == 1;
+        let swept_operation = match operation.kind {
+            Kind::Matrix | Kind::Matrix3d => {
+                swept_operations.extend([
+                    SweptOperation::Translate { x: first, y: second },
+                    SweptOperation::Rotate,
+                    SweptOperation::Skew {
+                        tangent_of_x_angle: third,
+                        tangent_of_y_angle: unmoved,
+                    },
+                ]);
+                SweptOperation::Scale { x: fourth, y: fifth }
+            }
+            Kind::Rotate3d if rotates_about_z(operation) => SweptOperation::Rotate,
+            Kind::Translate | Kind::Translate3d => SweptOperation::Translate { x: first, y: second },
+            Kind::TranslateX => SweptOperation::Translate { x: first, y: unmoved },
+            Kind::TranslateY => SweptOperation::Translate { x: unmoved, y: first },
+            Kind::Scale if takes_one_value => SweptOperation::Scale { x: first, y: first },
+            Kind::Scale | Kind::Scale3d => SweptOperation::Scale { x: first, y: second },
+            Kind::ScaleX => SweptOperation::Scale { x: first, y: unscaled },
+            Kind::ScaleY => SweptOperation::Scale { x: unscaled, y: first },
+            Kind::Rotate | Kind::RotateZ => SweptOperation::Rotate,
+            Kind::Skew => SweptOperation::Skew {
+                tangent_of_x_angle: first.tangents()?,
+                tangent_of_y_angle: second.tangents()?,
+            },
+            Kind::SkewX => SweptOperation::Skew {
+                tangent_of_x_angle: first.tangents()?,
+                tangent_of_y_angle: unmoved,
+            },
+            Kind::SkewY => SweptOperation::Skew {
+                tangent_of_x_angle: unmoved,
+                tangent_of_y_angle: first.tangents()?,
+            },
+            // An animation that stays in the plane keeps these at the values that leave every point in place.
+            Kind::TranslateZ | Kind::ScaleZ | Kind::RotateX | Kind::RotateY | Kind::Rotate3d => {
+                SweptOperation::KeepsPointsInPlace
+            }
+        };
+        swept_operations.push(swept_operation);
+    }
+    Some(swept_operations)
 }
 
 /// Where content can show, as the lowest and highest coordinate on each axis. A sweep that takes content very far from
