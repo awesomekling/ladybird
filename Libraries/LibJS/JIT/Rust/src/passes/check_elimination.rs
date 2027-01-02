@@ -12,7 +12,7 @@
 //! prototype chains are valid, which values passed which value checks, and
 //! what named properties, bindings, element counts, elements and entries of
 //! maps hold. Loop headers start optimistically with what holds on entry and
-//! are revisited until the facts along the back edges stop changing.
+//! are revisited until every back edge preserves what was assumed.
 //!
 //! Branches on the kind of a value tell their targets what it is, and
 //! become jumps where what is known decides them. So do branches on values
@@ -283,20 +283,21 @@ pub fn run(graph: &mut Graph, work: &Zone, steps: &mut [Zone; 2]) {
     }
 }
 
-/// The rounds of visits of the blocks, until the facts stop changing, with what lasts from one visit to the next
-/// apart from the facts themselves: the slots of the facts in the `Store`, which can move to another zone between
-/// two visits.
+/// The rounds of visits of the blocks, until every back edge preserves what was assumed at its target, with what
+/// lasts from one visit to the next apart from the facts themselves: the slots of the facts in the `Store`, which can
+/// move to another zone between two visits.
 struct Round<'a, 'g, 'w> {
     graph: &'a mut Graph<'g>,
     decisions: &'a mut Decisions<'w>,
     /// Edges out of each block. A successor takes the facts of a forward edge on its visit,
     /// except those leaving the prefix, which it needs again each round.
-    /// The facts along a backward edge stay until its source can compare them with this round's.
+    /// The target of a backward edge takes its facts from the previous round.
+    /// In their place it leaves the facts this round's visit to the source has to preserve.
     edges: ZoneVec<'w, EdgeSlots<'w>>,
     /// The slots of the store that are free.
     free: ZoneVec<'w, u32>,
-    /// The first block to skip once a backward edge brings different facts
-    /// into the next round. The block count means we have to visit them all.
+    /// The first block to skip once a backward edge fails to preserve
+    /// the facts at its target. The block count means we have to visit them all.
     restart_at: Option<usize>,
     prefix: Option<Prefix<'w>>,
     /// The block to visit next in this round.
@@ -317,8 +318,8 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
         }
     }
 
-    /// Visits blocks until the facts stop changing, and returns true, or until `store` holds more than `limit` bytes
-    /// before a visit, and returns false. It goes on where it stopped when it is called again.
+    /// Returns true once all backward edges preserve the facts at their targets. If the store
+    /// grows past `limit` bytes before a visit, returns false and resumes there on the next call.
     fn run(&mut self, store: &mut Store, limit: usize) -> bool {
         loop {
             if self.next == self.restart_at.unwrap_or(self.graph.blocks.len()) {
@@ -395,27 +396,25 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
         );
         store.incoming = incoming;
         let Some(facts) = facts else {
-            // If this block became unreachable, its old backward edges disappear too.
-            if self.restart_at.is_none() && !self.edges[block].is_empty() {
-                self.note_change(block);
-            }
             self.clear_edges(store, block);
             return;
         };
         let mut outgoing = store.outgoing.take();
         visit_block(self.graph, block_id, facts, self.decisions, &mut outgoing);
-        // If the backward edges bring the same facts, every block would see the
-        // same inputs again. We only revisit blocks outside the prefix, so the
-        // forward edges from our last visit have all been taken by now.
         if self.restart_at.is_none() {
-            let previous = self.edges[block]
-                .iter()
-                .map(|(target, slot)| (*target, store.get(*slot)));
-            let current = outgoing
-                .iter()
-                .filter(|(target, _)| target.index() <= block)
-                .map(|(target, facts)| (*target, facts));
-            if !previous.eq(current) {
+            // We only rely on the facts we used at the target. For
+            // example, a check in a loop can add facts on a back edge
+            // without changing what holds on entry to the loop.
+            let mut backward = outgoing.iter_mut().filter(|(target, _)| target.index() <= block);
+            let preserved = backward.all(|(target, edge)| {
+                let Some(&(_, slot)) = self.edges[block].iter().find(|(to, _)| to == target) else {
+                    return false;
+                };
+                let expected = store.get_mut(slot).share();
+                let merged = Facts::merge(store.zone, [expected, edge.share()].into_iter());
+                *store.get(slot) == merged
+            });
+            if !preserved {
                 self.note_change(block);
             }
         }
@@ -438,11 +437,10 @@ impl<'a, 'g, 'w> Round<'a, 'g, 'w> {
 /// A phi of a block that no back edge leads to is of a kind one of its
 /// inputs is, where it comes from.
 ///
-/// Takes the facts of forward edges, except those from blocks before
-/// the first one to revisit. These stay for the next round, as do
-/// backward edges, whose sources check their facts. `incoming` is a list
-/// for the facts along the edges into the block, which is empty and stays
-/// empty.
+/// Takes the facts of incoming edges, except those from blocks before
+/// the first one to revisit. These stay for the next round. On backward
+/// edges it leaves the facts at entry for their sources to check.
+/// `incoming` is a scratch list, empty on entry and on return.
 fn facts_at_entry<'f>(
     graph: &Graph,
     block: BlockId,
@@ -475,9 +473,8 @@ fn facts_at_entry<'f>(
     let mut has_back_edge = false;
     for predecessor in predecessors {
         let edges = &mut edges[predecessor.index()];
-        let backward = predecessor.index() >= block.index();
-        if backward || predecessor.index() < first_revisited {
-            has_back_edge |= backward;
+        has_back_edge |= predecessor.index() >= block.index();
+        if predecessor.index() < first_revisited {
             // Each predecessor occurs once per edge. Read all its edges to this block together.
             if graph.successors(*predecessor).len() > 1 && incoming.iter().any(|(from, _)| from == predecessor) {
                 continue;
@@ -503,11 +500,21 @@ fn facts_at_entry<'f>(
     // With facts from every predecessor, we have one set per input, in the order of the inputs.
     let knows_phi_inputs = !has_back_edge && !phis.is_empty() && incoming.len() == predecessors.len();
     if !knows_phi_inputs {
-        return match incoming.len() {
-            0 => None,
-            1 => incoming.pop().map(|(_, facts)| facts),
-            _ => Some(Facts::merge(zone, incoming.drain_all().map(|(_, facts)| facts))),
+        let mut facts = match incoming.len() {
+            0 | 1 => incoming.pop()?.1,
+            _ => Facts::merge(zone, incoming.drain_all().map(|(_, facts)| facts)),
         };
+        // Leave the facts we rely on for each source of a backward edge
+        // to check when we get to it. Its edge into this block has been
+        // consumed above, so it can keep the facts in the same list.
+        if has_back_edge {
+            for from in predecessors {
+                if from.index() >= block.index() {
+                    edges[from.index()].push((block, store.put(facts.share(), free)));
+                }
+            }
+        }
+        return Some(facts);
     }
     debug_assert!(incoming.iter().map(|(from, _)| from).eq(predecessors.iter()));
     let mut facts = Facts::merge(zone, incoming.iter_mut().map(|(_, facts)| facts.share()));

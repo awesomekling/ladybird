@@ -23,3 +23,28 @@ jit.compile(total);
 // CHECK: LoadNamed +1 ([[CHECKED]],
 // CHECK-NOT: CheckShape
 // CHECK: loop:
+
+// The value of object.x reaches the loop unchanged on one back edge.
+// A store on another one prevents reusing the initial load in the loop.
+function sumAndUpdate(object, count) {
+    let sum = object.x;
+    while (count > 0) {
+        sum += object.x;
+        --count;
+        if (count & 1) continue;
+        object.x = count;
+    }
+    return sum;
+}
+
+jit.prepare(sumAndUpdate);
+for (let i = 0; i < 10; ++i) sumAndUpdate({ x: i }, i);
+jit.compile(sumAndUpdate);
+
+// CHECK-FUNCTION: sumAndUpdate
+// CHECK-PASS: check elimination
+// CHECK: LoadNamed
+// CHECK: loop:
+// CHECK: LoadNamed
+
+if (sumAndUpdate({ x: 7 }, 6) !== 33) throw new Error("Reused the initial value through a store");
