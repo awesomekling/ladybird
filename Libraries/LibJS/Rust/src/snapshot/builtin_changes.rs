@@ -19,14 +19,17 @@ use super::object::{
 use super::{RealmLoader, RealmWriter, expect};
 use crate::console::SavedConsole;
 use crate::gc::defer_gc::Deferred;
+use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::runtime::array::Array;
 use crate::runtime::console_object::ConsoleObject;
 use crate::runtime::property_key::PropertyKey;
+use crate::runtime::realm::Realm;
 use crate::runtime::regexp_constructor::RegExpConstructor;
 use crate::runtime::regexp_legacy_static_properties::SavedLegacyStaticProperties;
 use crate::runtime::value::same_value;
+use crate::runtime::weak_map::WeakMap;
 
 impl<'a> Builtins<'a> {
     /// The built-in objects that scripts changed.
@@ -147,6 +150,9 @@ enum Slots {
     Console(SavedConsole),
     #[snapshot("%RegExp%")]
     RegExp(SavedLegacyStaticProperties),
+    /// The strings that the getter of the stack has returned for objects that are no errors, such as a DOMException.
+    #[snapshot("%Error.prototype%")]
+    ErrorPrototype(Gc<WeakMap>),
 }
 
 impl Slots {
@@ -154,6 +160,11 @@ impl Slots {
     fn of(object: Gc<Object>) -> Option<Self> {
         if let Some(console) = object.downcast::<ConsoleObject>() {
             return console.console().saved().map(Self::Console);
+        }
+        let realm = object.shape().realm();
+        let stack_strings = realm.storage.stack_strings_of_objects_with_shared_error_data.get();
+        if stack_strings.is_some() && is_error_prototype(object, realm) {
+            return stack_strings.map(Self::ErrorPrototype);
         }
         let constructor = object.downcast::<RegExpConstructor>()?;
         constructor.legacy_static_properties().saved().map(Self::RegExp)
@@ -170,8 +181,21 @@ impl Slots {
                 let constructor = object.downcast::<RegExpConstructor>().ok_or_else(other_object)?;
                 constructor.legacy_static_properties().load(saved)
             }
+            Self::ErrorPrototype(saved) => {
+                let realm = object.shape().realm();
+                if !is_error_prototype(object, realm) {
+                    return Err(other_object());
+                }
+                let stack_strings = &realm.storage.stack_strings_of_objects_with_shared_error_data;
+                stack_strings.set(Some(saved));
+                Ok(())
+            }
         }
     }
+}
+
+fn is_error_prototype(object: Gc<Object>, realm: Gc<Realm>) -> bool {
+    object == realm.intrinsics().error_prototype(Vm::of_this_thread())
 }
 
 pub static BUILTIN: Kind = Kind {

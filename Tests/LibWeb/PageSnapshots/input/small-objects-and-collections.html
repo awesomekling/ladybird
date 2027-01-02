@@ -49,13 +49,17 @@
                 }
             })();
             const { message, stack } = thrown,
-                aborted = AbortSignal.abort();
+                aborted = AbortSignal.abort(),
+                changed = new DOMException("message"),
+                stackBeforeChange = changed.stack;
+            Object.defineProperty(changed, "message", { value: "of script" });
             const rectangle = new DOMRect(1, 2.5, -3, Infinity),
                 readOnly = DOMRectReadOnly.fromRect({ width: 7 }),
                 rectangles = first.getClientRects(),
                 { height } = rectangles[0];
             const decoder = new TextDecoder("utf-8", { ignoreBOM: false, fatal: true }),
                 inStream = new TextDecoder("windows-1251"),
+                keepsMark = new TextDecoder("utf-8", { ignoreBOM: true }),
                 encoder = new TextEncoder(),
                 parser = new DOMParser(),
                 serializer = new XMLSerializer();
@@ -106,6 +110,7 @@
                     thrown.message === message && thrown.stack === stack,
                     aborted.reason.name,
                     aborted.reason instanceof DOMException,
+                    changed.stack === stackBeforeChange,
                 ];
                 rectangle.x++;
                 result["rectangles"] = [
@@ -120,6 +125,7 @@
                     decoder.fatal,
                     inStream.encoding,
                     inStream.decode(new Uint8Array([0xe4])),
+                    keepsMark.decode(encoder.encode("\ufeffд")).length,
                 ];
                 const parsed = parser.parseFromString("<a><b/></a>", "text/xml");
                 result["parser and serializer"] = serializer.serializeToString(parsed);
