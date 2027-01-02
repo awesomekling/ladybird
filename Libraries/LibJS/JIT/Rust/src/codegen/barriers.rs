@@ -55,7 +55,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             InputValue::Register(value) => value,
         };
         let input = self.graph.node(node).inputs[index];
-        if matches!(self.graph.node(input).op, Op::BoxInt32 | Op::BoxBool | Op::BoxFloat64) {
+        if matches!(
+            self.graph.node(input).op,
+            Op::BoxInt32 | Op::BoxUint32 | Op::BoxBool | Op::BoxFloat64
+        ) {
             self.masm
                 .store64(&StoreAddress::with_barrier(*slot, TakesBarrier), value);
         } else {

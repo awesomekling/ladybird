@@ -51,3 +51,37 @@ if (compare(1, -1) !== 1 || compare(-1, 1) !== 2) throw new Error("wrong compari
 // CHECK: Int32{{Below|LessThan}}
 // CHECK-NOT: ToFloat64
 // CHECK: frame states:
+
+// A uint32 used as a tagged number needs a double only if the
+// unsigned value does not fit in an int32.
+function readWord(data, index) {
+    return data[index];
+}
+function unsignedBits(value) {
+    return value >>> 0;
+}
+const entries = new Uint32Array([0, 0x7fffffff, 0x80000000, 0xffffffff]);
+jit.prepare(readWord);
+jit.prepare(unsignedBits);
+for (let i = 0; i < 32; ++i) {
+    readWord(entries, i & 3);
+    unsignedBits(entries[i & 3] | 0);
+}
+jit.compile(readWord);
+jit.compile(unsignedBits);
+
+// CHECK-FUNCTION: readWord
+// CHECK-PASS: frame initialization
+// CHECK: LoadElementAt TypedArray(Int32)
+// CHECK-NOT: Uint32ToFloat64
+// CHECK: BoxUint32
+
+// CHECK-FUNCTION: unsignedBits
+// CHECK-PASS: frame initialization
+// CHECK-NOT: Uint32ToFloat64
+// CHECK: BoxUint32
+
+for (let i = 0; i < entries.length; ++i) {
+    if (readWord(entries, i) !== entries[i] || unsignedBits(entries[i] | 0) !== entries[i])
+        throw new Error("Wrong boxed uint32");
+}

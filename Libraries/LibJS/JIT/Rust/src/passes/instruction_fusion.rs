@@ -26,6 +26,9 @@
 //! A branch on the result of a bitwise AND can test the bits directly,
 //! without computing the masked value into a register.
 //!
+//! Boxing a uint32 need not convert it to a double and check if
+//! that double is an int32. Its sign bit tells which tag to use.
+//!
 //! Also use the counts to move a typeof needed only at an exit to that
 //! exit. This keeps its input live instead of the name it would produce.
 
@@ -125,6 +128,17 @@ fn fuse_typed_array_bounds(graph: &mut Graph, length: NodeId, check: NodeId) -> 
     true
 }
 
+fn fuse_box_uint32(graph: &mut Graph, conversion: NodeId, boxing: NodeId) -> bool {
+    if graph.node(boxing).op != Op::BoxFloat64 || graph.node(boxing).inputs[0] != conversion {
+        return false;
+    }
+    let integer = graph.node(conversion).inputs[0];
+    let node = &mut graph.nodes[boxing.index()];
+    node.op = Op::BoxUint32;
+    node.inputs[0] = integer;
+    true
+}
+
 fn fuse_int32_branch(graph: &mut Graph, input: NodeId, branch: NodeId) -> bool {
     let control = graph.node(branch);
     let Op::Branch {
@@ -190,6 +204,7 @@ pub fn run(graph: &mut Graph, work: &Zone) {
             let next = block.body.get(position + 1).copied();
             let fuse = match graph.node(input).op {
                 Op::Uint32Min => fuse_bounds,
+                Op::Uint32ToFloat64 => fuse_box_uint32,
                 Op::LoadTypedArrayLength => fuse_typed_array_bounds,
                 Op::LoadElementAt {
                     kind: ElementsKind::TypedArray(_),

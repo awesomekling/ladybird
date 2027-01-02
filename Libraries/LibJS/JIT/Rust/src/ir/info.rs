@@ -400,7 +400,7 @@ impl Op<'_> {
             Op::CallForwardingArguments { .. } => OpInfo::pure(I::NONE).with_properties(P::RUNS_ANYTHING),
             Op::CheckInt32 => OpInfo::pure(I::TAGGED).exiting(ExitKind::NotInt32),
             Op::CheckNumber => OpInfo::pure(I::TAGGED).exiting(ExitKind::BadType),
-            Op::BoxInt32 => OpInfo::pure(I::INT32).never_empty(),
+            Op::BoxInt32 | Op::BoxUint32 => OpInfo::pure(I::INT32).never_empty(),
             Op::BoxBool => OpInfo::pure(I::BOOL).never_empty(),
             Op::Int32Binary { op } => {
                 let info = OpInfo::pure(I::INT32_2);

@@ -435,7 +435,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
             ..plain
         },
         Op::CheckInt32 | Op::CheckNumber | Op::BoxBool => plain,
-        Op::BoxInt32 => LoweringInfo {
+        Op::BoxInt32 | Op::BoxUint32 => LoweringInfo {
             in_place: InPlace::FirstInput,
             ..plain
         },

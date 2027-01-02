@@ -164,6 +164,7 @@ names every op.
 | LoadSlot | Reads a frame slot: at an entry, right after a node that writes it, or at a merge of loads of it. |
 | StoreSlot | Writes input 0 to a frame slot: a written constant, an argument the legacy `arguments` shows, or a slot the next call reading the frame or `Suspend` reads. The verifier enforces this. |
 | BoxInt32, BoxBool | The tagged value of an unboxed input. |
+| BoxUint32 | The tagged number of the bits of an int32 as an unsigned integer, a double only if the sign bit is set. |
 | CheckInt32 | Input 0 as an int32; exits unless it is one. |
 | CheckFloat64Int32 | The float64 input 0 as an int32; exits unless it is one (-0 is none). What an int32 check of a boxed double becomes once checks of doubles no longer go. |
 | CheckNumber | Input 0 as a float64; exits unless it is a number. |
@@ -589,7 +590,7 @@ unreachable. Each one keeps the graph valid (`passes/verify.rs`), and IR tests i
 | Refinement removal | Every use of a refined value becomes a use of the value itself; `Refine` nodes go away and checks lose their values; value numbering then merges what differed only in refinements (section 3.2), and dead code elimination removes what only the merged checks' frame states kept alive. |
 | Frame initialization | Moves `InitializeFrame` to the first node that observes the frame's slots on each path, and puts `PublishFrame` before nodes that only need the frame visible (allocations, calls in inlined callees) where it may not be yet. |
 | Frame state cleanup | Drops the frame states no node uses. |
-| Instruction fusion | A branch on the result of a bitwise AND tests the bits directly if it is the only use. A branch that compares an adjacent integer typed array element with a constant compares it in memory if nothing else uses the load. A check of an index against the smaller of two bounds, which nothing else uses, compares the index with each of them, which takes one comparison less than finding the smaller one. An adjacent ordinary element load can do both checks itself if nothing else needs the length and capacity. A check against a typed array length compares with it in memory if nothing else uses the load. |
+| Instruction fusion | Boxing the result of `Uint32ToFloat64` becomes `BoxUint32` if nothing else uses the double. A branch on the result of a bitwise AND tests the bits directly if it is the only use. A branch that compares an adjacent integer typed array element with a constant compares it in memory if nothing else uses the load. A check of an index against the smaller of two bounds, which nothing else uses, compares the index with each of them, which takes one comparison less than finding the smaller one. An adjacent ordinary element load can do both checks itself if nothing else needs the length and capacity. A check against a typed array length compares with it in memory if nothing else uses the load. |
 | Switch formation | A chain of blocks that only compare the same int32 with different constants, as the tests of a `switch` do, becomes an `Int32Switch`. |
 | Cold block layout | Moves the cold blocks after all others. |
 
