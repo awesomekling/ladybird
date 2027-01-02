@@ -11,6 +11,7 @@
 //! The navigables and pages the focus algorithms reach and the focus events they fire are C++, and reached through hooks.
 
 use crate::dom::entry_node::EntryNode;
+use crate::dom::scroll_hooks::ScrollBehavior;
 use core::cell::Cell;
 use core::cell::OnceCell;
 use core::ptr::NonNull;
@@ -2851,7 +2852,14 @@ pub(crate) fn run_focusing_steps(
         } else {
             (ScrollIntoViewAlignment::Nearest, ScrollIntoViewMode::Always)
         };
-        scroll_element_into_view(main_thread, focused_area, alignment, alignment, scroll_mode);
+        scroll_element_into_view(
+            main_thread,
+            focused_area,
+            ScrollBehavior::Auto,
+            alignment,
+            alignment,
+            scroll_mode,
+        );
     });
 }
 
@@ -3318,34 +3326,6 @@ pub(crate) fn focus(
         Some(element),
         None,
         FocusTrigger::Script,
-        scroll_into_view,
-        focus_visible,
-    );
-}
-
-/// Runs the focusing steps for `new_focus_target`, or for `fallback_target` where it gives no focusable area.
-/// https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps
-///
-/// # Safety
-///
-/// The nodes must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_run_focusing_steps(
-    new_focus_target: Option<&NodeCell>,
-    fallback_target: Option<&NodeCell>,
-    focus_trigger: FocusTrigger,
-    scroll_into_view: ScrollIntoViewOnFocus,
-    focus_visible: RequestedFocusVisibility,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { may_run_script() };
-    let new_focus_target = new_focus_target.map(|node| NodeRef::from_cell(node, &main_thread));
-    let fallback_target = fallback_target.map(|node| NodeRef::from_cell(node, &main_thread));
-    run_focusing_steps(
-        &mut main_thread,
-        new_focus_target,
-        fallback_target,
-        focus_trigger,
         scroll_into_view,
         focus_visible,
     );

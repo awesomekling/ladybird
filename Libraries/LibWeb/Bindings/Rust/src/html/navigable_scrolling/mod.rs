@@ -88,9 +88,7 @@ impl From<crate::css::css::ScrollBehavior> for ScrollBehavior {
 
 /// The scrolls that libweb_rust asks for.
 pub(crate) const HOOKS: ScrollHooks = ScrollHooks {
-    scroll_into_view: ScriptHook::new(|target, block, inline, scroll_mode| {
-        scroll_into_view::scroll_into_view(target, ScrollBehavior::Auto, block, inline, scroll_mode);
-    }),
+    scroll_into_view: ScriptHook::new(scroll_into_view::scroll_into_view),
     scroll_caret_into_view: ScriptHook::new(scroll_into_view::scroll_caret_into_view),
     store_viewport_scroll_offset: ScriptHook::new(|document, id, offset, request| {
         if let Some(scrolling) = scrolling_of_document(document) {

@@ -1491,11 +1491,6 @@ Optional<URL::Origin> PageClient::page_did_request_blob_url_entry_origin(Utf16St
     return response->take_origin();
 }
 
-void PageClient::page_did_show_validation_message(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint position, Utf16String message)
-{
-    client().async_did_show_validation_message(m_id, local_root_id, page().css_to_device_point(position).to_type<int>(), move(message));
-}
-
 void PageClient::page_did_change_background_color(Gfx::Color color)
 {
     // NB: Every recording of a display list reports the color, also those of an animation that never changes it.

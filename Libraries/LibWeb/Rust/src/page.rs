@@ -11,6 +11,7 @@ use libgfx_rust::Color;
 use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
 use crate::bindings_hooks::bindings_hooks;
+use crate::css::css_pixels::CssPixelPoint;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
 use crate::html::focus::FocusTrigger;
@@ -69,6 +70,11 @@ pub enum Notice {
     /// The pointer is over an element with the advisory information.
     AdvisoryInformation(Utf16String),
     NoAdvisoryInformation,
+    /// What is wrong with a form control, to show at the position, which is in the visual viewport of the local root.
+    ValidationMessage {
+        position: CssPixelPoint,
+        message: Utf16String,
+    },
     /// Whether the page indicates the text that the text directives of the top-level document found.
     /// https://wicg.github.io/scroll-to-text-fragment/#urls-in-ua-features
     TextFragmentIndicationVisibility(bool),

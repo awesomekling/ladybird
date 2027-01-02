@@ -41,10 +41,11 @@ pub enum CompositorScrollRequest {
 //     Only a ScriptHook can run script, or update style or layout.
 #[expect(clippy::type_complexity, reason = "the types name the arguments")]
 pub struct ScrollHooks {
-    /// Scrolls the target into view as scrollIntoView() does with the behavior "auto".
+    /// Scrolls the target into view as scrollIntoView() does with the behavior.
     pub scroll_into_view: ScriptHook<
         fn(
             target: ScrollIntoViewTarget<'_>,
+            ScrollBehavior,
             block: ScrollIntoViewAlignment,
             inline: ScrollIntoViewAlignment,
             ScrollIntoViewMode,

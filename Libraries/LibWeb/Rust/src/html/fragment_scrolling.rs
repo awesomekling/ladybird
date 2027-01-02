@@ -13,6 +13,7 @@
 
 //! https://html.spec.whatwg.org/multipage/browsing-the-web.html#scrolling-to-a-fragment
 
+use crate::dom::scroll_hooks::ScrollBehavior;
 use crate::page::{Notice, tell_user_interface};
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ptr::NonNull;
@@ -656,6 +657,7 @@ fn viewport_scroll_offset(document: NodeRef) -> Option<CssPixelPoint> {
 fn scroll_range_into_view(main_thread: &mut MayRunScript<'_>, range: &RangeCell) {
     (scroll_hooks::hooks().scroll_into_view.get(main_thread))(
         ScrollIntoViewTarget::Range(range),
+        ScrollBehavior::Auto,
         ScrollIntoViewAlignment::Center,
         ScrollIntoViewAlignment::Nearest,
         ScrollIntoViewMode::Always,
@@ -677,6 +679,7 @@ fn scroll_element_fragment_into_view(main_thread: &mut MayRunScript<'_>, element
     scroll_element_into_view(
         main_thread,
         element,
+        ScrollBehavior::Auto,
         block.unwrap_or(ScrollIntoViewAlignment::Start),
         inline.unwrap_or(ScrollIntoViewAlignment::Nearest),
         ScrollIntoViewMode::Always,

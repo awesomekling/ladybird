@@ -18,7 +18,7 @@
                 "DOM::ShadowRoot": ["shell", "inlines"]
             }],
             "DOM::Element": {
-                "HTML::HTMLElement": ["shell", "inlines", {
+                "HTML::HTMLElement": ["shell", {
                     "HTML::HTMLAnchorElement": "shell",
                     "HTML::HTMLAreaElement": "shell",
                     "HTML::HTMLBRElement": "shell",

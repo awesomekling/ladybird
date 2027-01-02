@@ -73,7 +73,6 @@ set(SOURCES
     HTML/FormControlInfrastructure.cpp
     HTML/HistoryExecutor.cpp
     HTML/HTMLCanvasElement.cpp
-    HTML/HTMLElement.cpp
     HTML/HTMLIFrameElement.cpp
     HTML/HTMLImageElement.cpp
     HTML/HTMLInputElement.cpp

@@ -32,6 +32,7 @@ use crate::dom::layout_invalidation::set_needs_repaint_and_hit_test;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::rare_extras::{ensure_rare_extras, rare_extras};
+use crate::dom::scroll_hooks::ScrollBehavior;
 use crate::editing::exec_command::is_mutable;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
@@ -249,6 +250,7 @@ fn show_focus_ring(main_thread: &mut MayRunScript<'_>, element: NodeRef) {
     scroll_element_into_view(
         main_thread,
         element,
+        ScrollBehavior::Auto,
         ScrollIntoViewAlignment::Nearest,
         ScrollIntoViewAlignment::Nearest,
         ScrollIntoViewMode::Always,

@@ -17,6 +17,7 @@ use crate::css::state_invalidation::invalidate_after_validity_change;
 use crate::dom::dispatch::{CHANGE, EVENT_INIT_BUBBLES, EVENT_INIT_COMPOSED, INPUT, fire_an_event};
 use crate::dom::layout_invalidation::{LayoutTreeUpdateReason, set_needs_layout_tree_update};
 use crate::dom::pre_insert::append;
+use crate::dom::scroll_hooks::ScrollBehavior;
 use crate::dom::shadow_root::create_user_agent_shadow_root;
 use crate::dom::shadow_root::needs_user_agent_shadow_root;
 use crate::dom::shadow_root::remove_shadow_root;
@@ -960,6 +961,7 @@ fn choose_list_box_row(main_thread: &mut MayRunScript<'_>, select: NodeRef, inde
         scroll_element_into_view(
             main_thread,
             chosen,
+            ScrollBehavior::Auto,
             ScrollIntoViewAlignment::Nearest,
             ScrollIntoViewAlignment::Nearest,
             ScrollIntoViewMode::Always,

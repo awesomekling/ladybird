@@ -121,7 +121,6 @@ pub struct ElementStepHooks {
         context: *mut c_void,
         on_part: unsafe extern "C" fn(context: *mut c_void, sample: usize, kind: DateTimePartKind, value: usize),
     ),
-    pub show_validation_message: ScriptHook<extern "C" fn(control: RawNodeRef) -> bool>,
     pub plan_form_navigation:
         unsafe extern "C" fn(form: RawNodeRef, navigation: &FormNavigation, submitter: RawNodeRef) -> u64,
     pub remove_task: extern "C" fn(task_id: u64),
@@ -267,15 +266,6 @@ pub(crate) fn format_date_time_parts(
         );
     }
     parts
-}
-
-/// Reports the problems with the constraints of `control` to the user, and answers whether it did.
-#[inline]
-pub(crate) fn show_validation_message(main_thread: &mut MayRunScript<'_>, control: NodeRef) -> bool {
-    (hooks(main_thread)
-        .element_steps
-        .show_validation_message
-        .get(main_thread))(control)
 }
 
 /// The request content-types of a POST resource, as HTML::POSTResource::RequestContentType numbers them.

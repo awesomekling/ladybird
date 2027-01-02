@@ -342,11 +342,6 @@ public:
         document.policy_container()->csp_list.enforce_policy(policy);
     }
 
-    static bool show_validation_message(Node* control)
-    {
-        return HTML::show_validation_message(as<HTML::HTMLElement>(*control));
-    }
-
     static u64 plan_form_navigation(Node* form, RustFFI::FormNavigation const* navigation, Node* submitter)
     {
         return HTML::plan_form_navigation(as<HTML::HTMLFormElement>(*form), *navigation, as<HTML::HTMLElement>(*submitter));
@@ -399,7 +394,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .set_referrer_policy = RustDOMHooks::set_referrer_policy,
         .enforce_meta_content_security_policy = RustDOMHooks::enforce_meta_content_security_policy,
         .format_date_time_parts = HTML::format_date_time_parts,
-        .show_validation_message = RustDOMHooks::show_validation_message,
         .plan_form_navigation = RustDOMHooks::plan_form_navigation,
         .remove_task = RustDOMHooks::remove_task,
         .main_thread_task_generation = [] { return HTML::main_thread_event_loop().task_generation(); },
