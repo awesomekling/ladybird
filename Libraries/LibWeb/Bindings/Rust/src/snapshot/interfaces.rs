@@ -25,6 +25,7 @@ use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::interface::{
     Interface, InterfaceCell, Ref, Wrapped, fill_object_without_value, wrap_object_without_value,
 };
+use crate::content_security_policy::security_policy_violation_event::SecurityPolicyViolationEvent;
 use crate::css::media_query_list::MediaQueryList;
 use crate::css::media_query_list_event::MediaQueryListEvent;
 use crate::dom::abort_controller::AbortController;
@@ -105,6 +106,7 @@ static INTERFACES: &[SavedInterface] = &[
     event::<PopStateEvent>(),
     event::<ProgressEvent>(),
     event::<PromiseRejectionEvent>(),
+    event::<SecurityPolicyViolationEvent>(),
     event::<SubmitEvent>(),
     event::<ToggleEvent>(),
     event::<UIEvent>(),

@@ -1,4 +1,6 @@
 afterLoad, violations while loading the page: ["style-src-elem, enforce","style-src-elem, report"]
+afterLoad, event of a violation: ["SecurityPolicyViolationEvent","inline","style"]
+afterLoad, the event is as it was: true
 afterLoad, color: "rgb(0, 0, 0)"
 afterLoad, backgroundColor: "rgb(4, 5, 6)"
 afterLoad, handler of an attribute: ["clicked"]

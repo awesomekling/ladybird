@@ -9,6 +9,7 @@
 
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
+use libsnapshot_rust::Snapshot;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::UsvString;
@@ -18,10 +19,12 @@ use crate::dom::event::inherits_event;
 use crate::dom::event::{Event, EventInit};
 
 // https://w3c.github.io/webappsec-csp/#enumdef-securitypolicyviolationeventdisposition
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Snapshot)]
 #[repr(u8)]
 pub(crate) enum SecurityPolicyViolationEventDisposition {
+    #[snapshot("enforce")]
     Enforce,
+    #[snapshot("report")]
     Report,
 }
 
@@ -42,27 +45,42 @@ pub(crate) struct SecurityPolicyViolationEventInit {
     pub(crate) column_number: u32,
 }
 
+#[derive(Snapshot)]
 struct SecurityPolicyViolationEventAttributes {
+    #[snapshot("documentURI")]
     document_uri: UsvString,
+    #[snapshot("referrer")]
     referrer: UsvString,
+    #[snapshot("blockedURI")]
     blocked_uri: UsvString,
+    #[snapshot("violatedDirective")]
     violated_directive: Utf16String,
+    #[snapshot("effectiveDirective")]
     effective_directive: Utf16String,
+    #[snapshot("originalPolicy")]
     original_policy: Utf16String,
+    #[snapshot("sourceFile")]
     source_file: UsvString,
+    #[snapshot("sample")]
     sample: Utf16String,
+    #[snapshot("disposition")]
     disposition: SecurityPolicyViolationEventDisposition,
+    #[snapshot("statusCode")]
     status_code: u16,
+    #[snapshot("lineNumber")]
     line_number: u32,
+    #[snapshot("columnNumber")]
     column_number: u32,
 }
 
 // https://w3c.github.io/webappsec-csp/#securitypolicyviolationevent
-#[derive(Trace)]
+#[derive(Snapshot, Trace)]
 #[repr(C)]
 pub(crate) struct SecurityPolicyViolationEvent {
+    #[snapshot("Event")]
     event: Event,
     #[gc(untraced)]
+    #[snapshot("SecurityPolicyViolationEvent")]
     attributes: SecurityPolicyViolationEventAttributes,
 }
 

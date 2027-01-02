@@ -8,9 +8,15 @@
 <script>
     const clicks = [];
     const violations = [];
-    addEventListener("securitypolicyviolation", ({ effectiveDirective, disposition }) => {
-        violations.push(`${effectiveDirective}, ${disposition}`);
+    const held = {};
+    addEventListener("securitypolicyviolation", event => {
+        violations.push(`${event.effectiveDirective}, ${event.disposition}`);
+        held.event ??= event;
     });
+    const attributesOfHeldEvent = () => {
+        const names = Object.keys(SecurityPolicyViolationEvent.prototype);
+        return JSON.stringify(names.map(name => [name, held.event[name]]));
+    };
     const state = () => {
         const paragraph = document.querySelector("p");
         const { color, backgroundColor } = getComputedStyle(paragraph);
@@ -18,8 +24,17 @@
         return { color, backgroundColor, "handler of an attribute": clicks.splice(0), origin };
     };
 
+    function beforeSave() {
+        held.attributes = attributesOfHeldEvent();
+    }
     function afterLoad() {
-        return { "violations while loading the page": violations.splice(0), ...state() };
+        const { event, attributes } = held;
+        return {
+            "violations while loading the page": violations.splice(0),
+            "event of a violation": [event.constructor.name, event.blockedURI, event.target.localName],
+            "the event is as it was": attributesOfHeldEvent() === attributes,
+            ...state(),
+        };
     }
     function later() {
         const violationsSince = violations.splice(0);
