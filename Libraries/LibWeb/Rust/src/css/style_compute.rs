@@ -2038,19 +2038,11 @@ impl DriveZoom {
         inherited: bool,
         font_metrics_are_parents: bool,
     ) -> FfiLengthResolutionContext {
-        let scaled = |metrics: FfiFontMetrics, factor: f64| FfiFontMetrics {
-            font_size: metrics.font_size * factor,
-            x_height: metrics.x_height * factor,
-            cap_height: metrics.cap_height * factor,
-            zero_advance: metrics.zero_advance * factor,
-            line_height: metrics.line_height * factor,
-            ideographic_advance: metrics.ideographic_advance * factor,
-        };
         let mut context = *context;
         // NB: The lengths of SVG content are not zoomed, but its root font metrics, which are those of the document
         //     element, are zoomed by that element's effective zoom, and must be unzoomed to match the content's own.
         if !self.applies_to_lengths {
-            context.root_font_metrics = scaled(context.root_font_metrics, 1.0 / self.root_effective_zoom);
+            context.root_font_metrics = context.root_font_metrics.scaled(1.0 / self.root_effective_zoom);
             return context;
         }
         let own_zoom = self.own_zoom();
@@ -2058,14 +2050,14 @@ impl DriveZoom {
         if self.is_outermost_svg {
             // NB: An outermost <svg> element keeps its font metrics unzoomed for its content, so its own lengths
             //     take its effective zoom on them as well.
-            context.font_metrics = scaled(context.font_metrics, self.effective_zoom());
+            context.font_metrics = context.font_metrics.scaled(self.effective_zoom());
         } else if font_metrics_are_parents && own_zoom != 1.0 {
-            context.font_metrics = scaled(context.font_metrics, own_zoom);
+            context.font_metrics = context.font_metrics.scaled(own_zoom);
         }
         // NB: The root font metrics are those of the document element, zoomed by its effective zoom.
         let root_zoom = self.effective_zoom() / self.root_effective_zoom;
         if root_zoom != 1.0 {
-            context.root_font_metrics = scaled(context.root_font_metrics, root_zoom);
+            context.root_font_metrics = context.root_font_metrics.scaled(root_zoom);
         }
         context
     }

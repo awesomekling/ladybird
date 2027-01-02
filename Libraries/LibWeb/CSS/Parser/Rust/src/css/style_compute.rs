@@ -34,6 +34,18 @@ pub struct FfiFontMetrics {
 }
 
 impl FfiFontMetrics {
+    /// The metrics of the font at `factor` times its size.
+    pub fn scaled(self, factor: f64) -> Self {
+        Self {
+            font_size: self.font_size * factor,
+            x_height: self.x_height * factor,
+            cap_height: self.cap_height * factor,
+            zero_advance: self.zero_advance * factor,
+            line_height: self.line_height * factor,
+            ideographic_advance: self.ideographic_advance * factor,
+        }
+    }
+
     /// The metrics of a font whose x-height, cap height and advance of zero these are, beside the size and the line
     /// height that a style gives it.
     /// NB: Lengths resolve against fixed-point metrics, so an `ex` is not the font's floating-point x-height.
@@ -119,6 +131,22 @@ impl Default for FfiLengthResolutionContext {
 }
 
 impl FfiLengthResolutionContext {
+    /// The context for the lengths of an element with the effective zoom `effective_zoom`, whose own font metrics have
+    /// that zoom already, while those of the root have `root_effective_zoom`, or none where that is 0.
+    /// https://drafts.csswg.org/css-viewport/#effective-zoom
+    pub fn for_zoomed_element(self, effective_zoom: f64, root_effective_zoom: f64) -> Self {
+        let root_zoom = if root_effective_zoom > 0.0 {
+            effective_zoom / root_effective_zoom
+        } else {
+            effective_zoom
+        };
+        Self {
+            zoom: effective_zoom,
+            root_font_metrics: self.root_font_metrics.scaled(root_zoom),
+            ..self
+        }
+    }
+
     /// The context of a viewport size, and of the metrics of a font and of the root element's font, each with whether
     /// they depend on the viewport. No container resolves container-relative lengths in it.
     pub fn new(

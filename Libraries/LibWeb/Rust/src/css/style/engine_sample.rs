@@ -87,6 +87,37 @@ impl RetainedState {
         Some((length, color_scheme))
     }
 
+    /// The same for the values of keyframes, whose lengths take the effective zoom of the element, or none where it is
+    /// not known how that applies to them.
+    /// https://drafts.csswg.org/css-viewport/#effective-zoom
+    pub(crate) fn held_keyframe_length_resolution_context_and_color_scheme(
+        &self,
+        node: StyleNodeID,
+        pseudo_kind: Option<u8>,
+        viewport: FfiViewportSize,
+    ) -> Option<(FfiLengthResolutionContext, u8)> {
+        let (length, color_scheme) =
+            self.held_length_resolution_context_and_color_scheme(node, pseudo_kind, viewport)?;
+        let record = match pseudo_kind {
+            Some(kind) => self.held_pseudo_record(node, kind),
+            None => self.held_record(node),
+        }?;
+        let zoom = f64::from(
+            super::StyleRecordView::of_host_record(record)
+                .longhands()
+                .effective_zoom(),
+        );
+        let root_zoom = self.root_effective_zoom();
+        if zoom == 1.0 && root_zoom == 1.0 {
+            return Some((length, color_scheme));
+        }
+        // NB: The content of an outermost <svg> element is zoomed as a whole, and not by its lengths.
+        if self.projection.adjustment_facts(node) & element_adjustment_fact::IS_SVG_ELEMENT != 0 {
+            return None;
+        }
+        Some((length.for_zoomed_element(zoom, root_zoom), color_scheme))
+    }
+
     /// What a `rem` resolves against: the font of the record the host holds for the document element as it is now,
     /// which the document's fonts only describe as of the last transaction.
     pub(super) fn root_font(&self) -> RootFontInputs {

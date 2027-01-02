@@ -16,7 +16,7 @@ use super::effect::{AnimationEffectCell, AnimationEffectId, CompositorAnimationS
 use super::ffi::element_tree_order;
 use super::host_effects::AnimationRoots;
 use super::host_timing::{FfiAnimationKind, FfiAnimationTimingState, FfiCompositorAnchorKind};
-use super::keyframes::{KeyframeSet, KeyframeValue};
+use super::keyframes::{KeyframeOrigin, KeyframeSet, KeyframeValue};
 use super::rendering_trace::note_rendering_trace_event;
 use super::throttling::{
     can_skip_per_frame_animation_tick, can_skip_per_frame_style_update, is_held_in_skipped_contents,
@@ -179,6 +179,8 @@ pub(super) struct CompositorWakeupOutcome {
 struct KeyframeValuesOfTarget<'p, 'a> {
     pass: &'p Pass<'a>,
     target: AbstractElement,
+    /// Whether the keyframes declare computed values, as those of a CSS transition do. Their lengths are zoomed.
+    declares_computed_values: bool,
 }
 
 impl ResolveKeyframeValues for KeyframeValuesOfTarget<'_, '_> {
@@ -257,7 +259,12 @@ impl ResolveKeyframeValues for KeyframeValuesOfTarget<'_, '_> {
             element,
             pseudo_element,
         );
-        let (length, color_scheme) = facts.length_resolution_context_and_color_scheme();
+        // NB: An opacity has no lengths to zoom.
+        let (length, color_scheme) = if self.declares_computed_values || property_id == property_id::OPACITY {
+            facts.length_resolution_context_and_color_scheme()
+        } else {
+            facts.keyframe_length_resolution_context_and_color_scheme()?
+        };
         let document = element.document();
         let base_url = document.document_object().borrow_base_url();
         match absolutize_with_element_facts(
@@ -785,7 +792,18 @@ impl Pass<'_> {
             targeted_transform_properties: facts.targeted_transform_properties(),
             targets_only_transform: facts.properties() == [property_id::TRANSFORM] && !facts.has_custom_properties(),
         };
-        Some(run(&request, &KeyframeValuesOfTarget { pass: self, target }))
+        let declares_computed_values = facts
+            .keyframes
+            .as_ref()
+            .is_some_and(|keyframes| keyframes.origin() == KeyframeOrigin::Transition);
+        Some(run(
+            &request,
+            &KeyframeValuesOfTarget {
+                pass: self,
+                target,
+                declares_computed_values,
+            },
+        ))
     }
 
     /// Builds the compositor animation of `kind` for the effect, which it keeps pending, where the compositor can run

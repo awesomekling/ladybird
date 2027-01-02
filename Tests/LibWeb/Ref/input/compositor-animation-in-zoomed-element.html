@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/compositor-animation-in-zoomed-element-ref.html">
+<style>
+    :root { zoom: 1.25; font-size: 16px; }
+    body { margin: 0; }
+    .zoomed { zoom: 2; }
+    .zoomed > div { width: 20px; height: 20px; background: green; animation: 1000s steps(1) infinite; }
+    @keyframes px { from { transform: translate(20px, 10px); } to { transform: none; } }
+    @keyframes rem { from { transform: translateX(2rem); } to { transform: none; } }
+    @keyframes em { from { transform: translateX(2em); } to { transform: none; } }
+    @keyframes matrix { from { transform: matrix(1, 0, 0, 1, 20, 10); } to { transform: none; } }
+    .zoomed > .transition { animation: none; transform: translate(20px, 10px); }
+    .zoomed > .transition.started { transition: transform 1000s steps(1); transform: none; }
+</style>
+<div class="zoomed">
+    <div style="animation-name: px"></div>
+    <div style="animation-name: rem"></div>
+    <div style="animation-name: em"></div>
+    <div style="animation-name: matrix"></div>
+    <div class="transition"></div>
+</div>
+<script>
+    const transition = document.querySelector(".transition");
+    getComputedStyle(transition).transform;
+    transition.classList.add("started");
+</script>

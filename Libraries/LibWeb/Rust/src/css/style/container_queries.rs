@@ -594,20 +594,8 @@ impl RetainedState {
             //     them in CSS pixels, as if neither were zoomed.
             let zoom = f64::from(view.longhands().effective_zoom());
             if self.projection.adjustment_facts(candidate) & bridge::element_adjustment_fact::IS_SVG_ELEMENT == 0 {
-                length.zoom = zoom;
                 // NB: The root font metrics are zoomed by the zoom of the record they come from.
-                let root_zoom = if root_metrics_zoom > 0.0 {
-                    zoom / root_metrics_zoom
-                } else {
-                    zoom
-                };
-                let root = &mut length.root_font_metrics;
-                root.font_size *= root_zoom;
-                root.x_height *= root_zoom;
-                root.cap_height *= root_zoom;
-                root.zero_advance *= root_zoom;
-                root.line_height *= root_zoom;
-                root.ideographic_advance *= root_zoom;
+                length = length.for_zoomed_element(zoom, root_metrics_zoom);
             }
             // A container-relative length in the query resolves against the container's own query
             // container, the nearest above it eligible for the axis, or the viewport.

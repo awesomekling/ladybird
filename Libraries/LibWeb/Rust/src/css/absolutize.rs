@@ -2309,6 +2309,17 @@ impl<'a> ElementFacts<'a> {
         .expect("an element that a value is computed for holds a style")
     }
 
+    /// The same for the values of keyframes, which the effective zoom of the element applies to, or none where the
+    /// main thread has to compute them.
+    pub(crate) fn keyframe_length_resolution_context_and_color_scheme(
+        &mut self,
+    ) -> Option<(FfiLengthResolutionContext, u8)> {
+        let viewport = self.viewport_size().unwrap_or_default();
+        self.with_engine(|engine, node| {
+            engine.held_keyframe_length_resolution_context_and_color_scheme(node?, self.pseudo_kind, viewport)
+        })
+    }
+
     fn fill_container_bases(&self, length: &mut FfiLengthResolutionContext) {
         *length = length.with_viewport_as_container();
         if let Some(bases) =
