@@ -197,15 +197,6 @@ pub(crate) extern "C" fn web_page_pointers_element_id_at(pointers: &LentPointers
         .unwrap_or_default()
 }
 
-/// See [`Pointers::dictionary_lookup_range_at`].
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn web_page_pointers_dictionary_lookup_range_at(
-    pointers: &LentPointers,
-    position: FfiCssPixelPoint,
-) -> Option<NonNull<c_void>> {
-    pointers.dictionary_lookup_range_at(Vm::of_this_thread(), position.into())
-}
-
 /// Writes what `menu` is about to `target`, see [`ContextMenu::find_target`]. Answers whether there is anything.
 ///
 /// # Safety

@@ -720,47 +720,6 @@ EventResult Page::handle_mousecancel()
     return handle_mousecancel(local_traversable());
 }
 
-Optional<WebView::DictionaryLookup> Page::dictionary_lookup(Optional<DevicePixelPoint> position)
-{
-    auto navigable = hosted_focused_navigable();
-    auto document = navigable ? navigable->active_document() : nullptr;
-    if (!document)
-        return {};
-
-    GC::Ptr<DOM::Range> range;
-    if (position.has_value()) {
-        range = navigable->local_root()->event_handler().dictionary_lookup_range_at(device_to_css_point(*position));
-        if (!range)
-            return {};
-    }
-
-    DOM::Node* shown_in = nullptr;
-    auto shown = DOM::RustFFI::rust_html_dictionary_text(document.ptr(), range.ptr(), &shown_in);
-    if (!shown.text)
-        return {};
-
-    WebView::DictionaryLookup lookup;
-    lookup.text = Utf16String::adopt_raw(shown.text).to_utf8();
-    if (auto const& font = shown.font; font.family) {
-        // The word is drawn over the page as the user sees it, which the local root's visual viewport may magnify.
-        auto scale = client().zoom_level();
-        if (auto local_root_document = navigable->local_root()->active_document())
-            scale *= local_root_document->visual_viewport_scale();
-        lookup.style = WebView::DictionaryLookupTextStyle {
-            .font_family = Utf16String::adopt_raw(font.family).to_utf8(),
-            .ui_point_size = font.pixel_size * static_cast<float>(scale),
-            .optical_size = isnan(font.optical_size) ? Optional<float> {} : font.optical_size,
-            .weight = font.weight,
-            .slope = font.slope,
-        };
-        if (auto shown_navigable = shown_in->document().navigable(); shown_navigable && shown.has_baseline_origin) {
-            CSSPixelPoint baseline_origin { CSSPixels::nearest_value_for(shown.baseline_x), CSSPixels::nearest_value_for(shown.baseline_y) };
-            lookup.baseline_origin = css_to_device_point(shown_navigable->to_page_position(baseline_origin)).to_type<int>();
-        }
-    }
-    return lookup;
-}
-
 UniqueNodeID Page::node_id_at_position(DevicePixelPoint position)
 {
     if (!has_local_traversable())

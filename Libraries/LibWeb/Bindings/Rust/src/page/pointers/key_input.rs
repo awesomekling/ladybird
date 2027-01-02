@@ -11,8 +11,10 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 use libweb_rust::dom::bindings::ScriptHook;
 
+use libcompositing_rust::css_pixels::CssPixelPoint;
 use libcompositing_rust::ipc_types::Web_UIEvents_KeyCode as KeyCode;
 use libjs_rust::api::Vm;
+use libweb_rust::dom::bindings::RangeCell;
 use libweb_rust::dom::node::NodeCell;
 use libweb_rust::html::key_input::{
     self, EventHandlerRef, EventResult, KeyStroke, TextEditingCommand, UserKeyPressOrPaste,
@@ -27,6 +29,7 @@ use super::mouse_input::MouseInput;
 use super::{PRIMARY_BUTTON, Pointers, dom_node, is_connected, node_document, pointers_of_page};
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
+use crate::dom::document::CppDocument;
 use crate::html::navigable_scrolling::for_pointers as scrolls;
 
 fn event_handler_of(pointers: &LentPointers) -> EventHandlerRef {
@@ -41,6 +44,16 @@ fn pointers_of(handler: &EventHandlerRef) -> &LentPointers {
 
 fn cell_of(node: DomNode) -> NonNull<NodeCell> {
     NonNull::from(node.cell())
+}
+
+/// The range of the words at `position` in the visual viewport of the active document of a navigable.
+pub(crate) fn dictionary_lookup_range_at(
+    vm: &Vm,
+    document: &CppDocument,
+    position: CssPixelPoint,
+) -> Option<NonNull<RangeCell>> {
+    let handler = key_input::event_handler_of_document(on_main_thread(vm), document.cell());
+    pointers_of(&handler).dictionary_lookup_range_at(vm, position)
 }
 
 pub(crate) const HOOKS: PointersHooks = PointersHooks {

@@ -880,7 +880,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/html/microsyntaxes.rs"),
             manifest_dir.join("src/html/text_directive.rs"),
             manifest_dir.join("src/html/context_menu.rs"),
-            manifest_dir.join("src/html/dictionary_lookup.rs"),
             manifest_dir.join("src/html/custom_element_reactions.rs"),
             manifest_dir.join("src/html/custom_element_registry.rs"),
             manifest_dir.join("src/html/color_well.rs"),

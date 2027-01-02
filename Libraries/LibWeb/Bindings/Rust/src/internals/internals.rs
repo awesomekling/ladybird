@@ -116,6 +116,7 @@ use crate::media_capture::track_audio::AudioFrames;
 use crate::media_session::active_media_session::{self, FfiMediaSessionState};
 use crate::media_session::media_session::{MediaSessionAction, MediaSessionActionDetails};
 use crate::notifications_api::notification::Notification;
+use crate::page::dictionary_lookup::text_to_look_up;
 use crate::page::editing_commands;
 use crate::page::find_in_page::{self, SearchDirection};
 use crate::page::geolocation::EmulatedPositionData;
@@ -428,7 +429,6 @@ unsafe extern "C" {
     fn web_internals_freeze_page(window: *mut c_void);
     fn web_internals_resume_page(window: *mut c_void);
     safe fn web_internals_task_queue_length() -> u64;
-    fn web_internals_dictionary_lookup_at(window: *mut c_void, x: f64, y: f64) -> usize;
     safe fn web_internals_gc();
     safe fn web_internals_gc_young();
     safe fn web_internals_disconnect_image_decoder();
@@ -4315,12 +4315,12 @@ impl Internals {
 
     pub(crate) fn dictionary_lookup_at(
         &self,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         x: f64,
         y: f64,
     ) -> WebIdlResult<Option<Utf16String>> {
-        // SAFETY: The window is live, and the callee gives up the string, if any.
-        Ok(unsafe { nullable_string(web_internals_dictionary_lookup_at(self.window.as_ptr(), x, y)) })
+        let position = CssPixelPoint::new(CssPixels::nearest_value_for(x), CssPixels::nearest_value_for(y));
+        Ok(text_to_look_up(page(cx), Some(position)).map(|shown| shown.text))
     }
 
     pub(crate) fn add_spelling_error_for_testing(

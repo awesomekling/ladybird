@@ -57,6 +57,7 @@ fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
         "Libraries/LibWebCommon/NotificationsAPI/NotificationData",
         "Libraries/LibWebCommon/WebAuthentication/AuthenticatorMessages",
         "Libraries/LibWebCommon/WebView/Attribute",
+        "Libraries/LibWebCommon/WebView/DictionaryLookup",
         "Libraries/LibWebCommon/WebView/Geolocation",
         "Services/WebContent/WebContentClient",
         "Services/WebContent/WebContentServer",

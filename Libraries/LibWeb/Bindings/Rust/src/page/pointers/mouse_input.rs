@@ -13,7 +13,7 @@ use ak::fly_string_raw;
 use libcompositing_rust::css_pixels::{CssPixelPoint, CssPixels, FfiCssPixelPoint, FfiCssPixelRect};
 use libcompositing_rust::node_slot_id::NodeSlotId;
 use libjs_rust::api::Vm;
-use libweb_rust::dom::bindings as dom_bindings;
+use libweb_rust::dom::bindings::{self as dom_bindings, RangeCell};
 use libweb_rust::dom::node::NodeCell;
 use libweb_rust::html::cursor::StandardCursor;
 use libweb_rust::html::key_input::EventResult;
@@ -1184,7 +1184,7 @@ impl Pointers {
     }
 
     /// The range of the words that a dictionary lookup finds at `position` in the visual viewport.
-    pub(super) fn dictionary_lookup_range_at(&self, vm: &Vm, position: CssPixelPoint) -> Option<NonNull<c_void>> {
+    pub(super) fn dictionary_lookup_range_at(&self, vm: &Vm, position: CssPixelPoint) -> Option<NonNull<RangeCell>> {
         let cx = on_main_thread(vm);
         let document = self.active_document.get()?;
         if !pointer_input::update_layout(cx, document.cell()) {
@@ -1210,7 +1210,6 @@ impl Pointers {
         };
         self.take_selection_step(vm, document, MouseSelectionStep::DictionaryLookup, &input)
             .lookup_range
-            .map(NonNull::cast)
     }
 }
 

@@ -221,6 +221,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
     include!(concat!(env!("OUT_DIR"), "/AuthenticatorMessages.rs"));
     include!(concat!(env!("OUT_DIR"), "/Attribute.rs"));
+    include!(concat!(env!("OUT_DIR"), "/DictionaryLookup.rs"));
     include!(concat!(env!("OUT_DIR"), "/Geolocation.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebContentServer.rs"));
@@ -253,7 +254,10 @@ mod ipc_types {
         MakeCredentialResult as Web_WebAuthentication_MakeCredentialResult,
     };
     use libcompositing_rust::ipc_types::Gfx_ShareableBitmap;
-    use libgfx_rust::{Color as Gfx_Color, IntRect as Web_DevicePixelRect, IntSize as Gfx_IntSize};
+    use libgfx_rust::{
+        Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Web_DevicePixelRect,
+        IntSize as Gfx_IntSize,
+    };
     use libhttp_rust::ipc_types::{HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie};
     use libipc_rust::url::Url as URL_URL;
     use libipc_rust::wire::Utf8String as Web_HTML_EnvironmentId;
