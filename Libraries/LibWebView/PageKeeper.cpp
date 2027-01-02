@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/LexicalPath.h>
 #include <AK/Random.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/File.h>
 #include <LibCore/Promise.h>
-#include <LibCore/StandardPaths.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebView/Application.h>
@@ -127,9 +127,15 @@ struct WriterAndReader {
     NonnullOwnPtr<Core::File> reader;
 };
 
+static constexpr u64 disk_space_to_leave_free = 1 * GiB;
+
+// NB: The directory for temporary files is often in memory, which a tab is unloaded to free.
 static ErrorOr<WriterAndReader> create_file_without_a_name()
 {
-    auto [writer, path] = TRY(Core::File::create_temporary(Core::StandardPaths::tempfile_directory(), "ladybird-page-"sv, {}, Core::File::OpenMode::Write));
+    auto const& directory = Application::profile().paths().cache;
+    if (TRY(FileSystem::compute_disk_space(LexicalPath { directory })).free_bytes < disk_space_to_leave_free)
+        return Error::from_string_literal("the disk is nearly full");
+    auto [writer, path] = TRY(Core::File::create_temporary(directory, "ladybird-page-"sv, {}, Core::File::OpenMode::Write));
     auto reader = Core::File::open(path, Core::File::OpenMode::Read);
     TRY(FileSystem::remove(path, FileSystem::RecursionMode::Disallowed));
     return WriterAndReader { move(writer), TRY(move(reader)) };
