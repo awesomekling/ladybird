@@ -8,10 +8,12 @@
 
 use ak::Utf16String;
 use libgfx_rust::Color;
+use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
 use crate::bindings_hooks::bindings_hooks;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
+use crate::html::focus::FocusTrigger;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use crate::stage::ScriptHook;
@@ -77,6 +79,21 @@ pub enum Notice {
     ReleasesServiceWorkerJobs,
     /// Whether the controls of the player in the Picture-in-Picture window show.
     PictureInPicturePlayerControlsVisibility(bool),
+    /// Another process, which hosts the navigable, runs the focusing steps for it.
+    RequestsFocusingSteps {
+        navigable_id: CrossProcessId,
+        focus_trigger: FocusTrigger,
+    },
+    /// Another process, which hosts the navigable, carries on sequential focus navigation into it.
+    RequestsSequentialFocusNavigationInto {
+        navigable_id: CrossProcessId,
+        forward: bool,
+    },
+    /// Another process, which holds the container of the navigable, carries on sequential focus navigation from there.
+    RequestsSequentialFocusNavigationOutOf {
+        navigable_id: CrossProcessId,
+        forward: bool,
+    },
     /// A video takes or releases a screen wake lock, which the page counts.
     HoldsScreenWakeLock(bool),
 }

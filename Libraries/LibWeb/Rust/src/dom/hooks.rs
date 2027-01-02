@@ -124,7 +124,6 @@ pub struct ElementStepHooks {
     pub show_validation_message: ScriptHook<extern "C" fn(control: RawNodeRef) -> bool>,
     pub plan_form_navigation:
         unsafe extern "C" fn(form: RawNodeRef, navigation: &FormNavigation, submitter: RawNodeRef) -> u64,
-    pub focus_action: ScriptHook<extern "C" fn(node: RawNodeRef, action: FocusAction, value: u8)>,
     pub remove_task: extern "C" fn(task_id: u64),
     pub main_thread_task_generation: extern "C" fn() -> u64,
     pub select_step: extern "C" fn(select: RawNodeRef, step: SelectStep) -> bool,
@@ -382,29 +381,6 @@ pub(crate) fn resolved_keyword(main_thread: &mut MayRunScript<'_>, element: Node
         StyleValueData::Keyword { keyword } => Some(keyword),
         _ => None,
     }
-}
-
-/// A step that C++ takes for the focus algorithms in Rust that changes state or fires events, see [`focus_action`].
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FocusAction {
-    /// Asks the process that hosts the content navigable of the node, a navigable container, to run the focusing
-    /// steps for it. The value is the FocusTrigger of the focus.
-    RequestFocusingStepsForRemoteNavigable,
-    /// Asks the process that hosts the content navigable of the node, a navigable container, to carry on sequential
-    /// focus navigation into that navigable. The value is 1 to move forward, and 0 to move backward.
-    RequestSequentialFocusNavigationInRemoteNavigable,
-    /// Asks the process that holds the container of the node navigable of the node, a document, to carry on sequential
-    /// focus navigation from that container. The value is 1 to move forward, and 0 to move backward.
-    RequestSequentialFocusNavigationInRemoteParent,
-}
-
-/// Takes `action` for `node`, given `value`, as the action describes them.
-///
-/// Can run script, allocate and change the tree where the action fires an event, commits changes or scrolls.
-#[inline]
-pub(crate) fn focus_action(main_thread: &mut MayRunScript<'_>, node: NodeRef, action: FocusAction, value: u8) {
-    (hooks(main_thread).element_steps.focus_action.get(main_thread))(node, action, value);
 }
 
 /// A step that C++ takes for a media element, see [`media_step`].

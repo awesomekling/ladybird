@@ -41,9 +41,7 @@
 #include <LibWeb/HTML/HTMLSlotElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
-#include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/HTML/Navigation.h>
-#include <LibWeb/HTML/RemoteNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/Window.h>
@@ -354,33 +352,6 @@ public:
         return HTML::plan_form_navigation(as<HTML::HTMLFormElement>(*form), *navigation, as<HTML::HTMLElement>(*submitter));
     }
 
-    static void focus_action(Node* node, RustFFI::FocusAction action, u8 value)
-    {
-        static_assert(to_underlying(HTML::FocusTrigger::Click) == to_underlying(RustFFI::FocusTrigger::Click));
-        static_assert(to_underlying(HTML::FocusTrigger::Key) == to_underlying(RustFFI::FocusTrigger::Key));
-        static_assert(to_underlying(HTML::FocusTrigger::Script) == to_underlying(RustFFI::FocusTrigger::Script));
-        static_assert(to_underlying(HTML::FocusTrigger::Other) == to_underlying(RustFFI::FocusTrigger::Other));
-
-        switch (action) {
-        case RustFFI::FocusAction::RequestFocusingStepsForRemoteNavigable: {
-            auto& container = as<HTML::NavigableContainer>(*node);
-            container.document().page().client().request_focusing_steps_for_remote_navigable(as<HTML::RemoteNavigable>(*HTML::content_navigable(container)), static_cast<HTML::FocusTrigger>(value));
-            return;
-        }
-        case RustFFI::FocusAction::RequestSequentialFocusNavigationInRemoteNavigable: {
-            auto& container = as<HTML::NavigableContainer>(*node);
-            container.document().page().client().request_sequential_focus_navigation_in_remote_navigable(as<HTML::RemoteNavigable>(*HTML::content_navigable(container)), value != 0);
-            return;
-        }
-        case RustFFI::FocusAction::RequestSequentialFocusNavigationInRemoteParent: {
-            auto& document = as<Document>(*node);
-            document.page().client().request_sequential_focus_navigation_in_remote_parent(as<HTML::LocalNavigable>(*document.navigable()), value != 0);
-            return;
-        }
-        }
-        VERIFY_NOT_REACHED();
-    }
-
     static bool select_step(Node* select, RustFFI::SelectStep step)
     {
         auto is_searching_in_select = type_ahead_search().select == select->unique_id();
@@ -430,7 +401,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
         .format_date_time_parts = HTML::format_date_time_parts,
         .show_validation_message = RustDOMHooks::show_validation_message,
         .plan_form_navigation = RustDOMHooks::plan_form_navigation,
-        .focus_action = RustDOMHooks::focus_action,
         .remove_task = RustDOMHooks::remove_task,
         .main_thread_task_generation = [] { return HTML::main_thread_event_loop().task_generation(); },
         .select_step = RustDOMHooks::select_step,
