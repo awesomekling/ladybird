@@ -311,6 +311,21 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
+    /// `BoxUint32`: only the upper half of the unsigned range needs a double.
+    pub(super) fn emit_box_uint32(&mut self, node: NodeId) {
+        let (input, output) = (self.input(node, 0), self.output(node));
+        let (small, done) = (self.masm.new_label(), self.masm.new_label());
+        self.masm.branch32_imm(Condition::GreaterThanOrEqual, input, 0, small);
+        // All Repr::Int32 inputs have zeroes in the high 32 bits.
+        let number = Self::lowering_fpr(0);
+        self.masm.convert_int64_to_double(number, input);
+        self.masm.move_double_to_gpr(output, number);
+        self.masm.jump(done);
+        self.masm.bind(small);
+        self.emit_box_int32(output, input);
+        self.masm.bind(done);
+    }
+
     /// `Uint32ToFloat64`: the double of the bits of an int32, as an unsigned
     /// integer.
     pub(in crate::codegen) fn emit_uint32_to_float64(&mut self, node: NodeId) {

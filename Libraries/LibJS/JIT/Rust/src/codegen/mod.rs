@@ -2186,6 +2186,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 self.emit_box_int32(output, input);
             }
+            Op::BoxUint32 => self.emit_box_uint32(node_id),
             Op::BoxBool => {
                 let (output, input) = (self.output(node_id), self.input(node_id, 0));
                 self.emit_box_bool(output, input);

@@ -858,6 +858,8 @@ define_ops! {
         CheckNumber,
         /// The tagged value of the `Repr::Int32` input 0.
         BoxInt32,
+        /// The tagged value of the bits of input 0 as an unsigned integer.
+        BoxUint32,
         /// The tagged boolean of the `Repr::Bool` input 0.
         BoxBool,
         /// `input 0 op input 1` of two `Repr::Int32` inputs, as a `Repr::Int32`.
