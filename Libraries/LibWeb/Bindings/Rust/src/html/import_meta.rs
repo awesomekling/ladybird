@@ -14,10 +14,12 @@ use libjs_rust::api::{
     ErrorKind, Gc, MarkedVec, Module, NativeClosure, NativeFunction, Object, PropertyKey, SourceTextModule,
     ThrowCompletionOr, Trace, Utf16View, Value, Vm,
 };
+use libsnapshot_rust::Snapshot;
 
 use crate::bindings::cpp_cell::CppCell;
 use crate::html::fetching::{base_url_of_script, resolve_a_module_specifier};
 use crate::html::scripts::javascript_state_of;
+use crate::snapshot::scripts::ReferenceToScript;
 
 // https://html.spec.whatwg.org/multipage/webappapis.html#hostgetimportmetaproperties
 pub(crate) fn host_get_import_meta_properties(
@@ -65,8 +67,9 @@ pub(crate) fn host_get_import_meta_properties(
 }
 
 /// The resolve function of the import.meta of the module record of the module script.
-#[derive(Trace)]
-struct ResolveModuleSpecifier {
+#[derive(Trace, Snapshot)]
+pub(crate) struct ResolveModuleSpecifier {
+    #[snapshot("module script", with = ReferenceToScript)]
     module_script: CppCell,
 }
 

@@ -31,7 +31,7 @@
 //!   such an object is not saved before that.
 //! - What a built-in object keeps besides its properties has to be in `builtin_changes::Slots`. Nothing tells when it is
 //!   missing there, and the page loses it.
-//! - A native function that captures something needs a line in `kinds_of_closures!`.
+//! - A native function that captures something needs a line in `kinds_of_closures!`, or in those of the embedder.
 //! - If a new instruction leaves a cell of the engine in a register, `paused_code::contents_before_each` has to know it.
 //!   One that takes such a cell from a register without a look has to be in `paused_code::register_with_engine_cell`, or
 //!   a damaged file can make it take something else for that.
@@ -56,7 +56,7 @@ mod writer;
 pub use crate::runtime::error_data::SavedErrorData;
 pub use embedder::{Embedder, EmbedderWithPage, HiddenObjects, HostDefined, KindsInHostDefined};
 pub use fields::{PropertyValue, read_name, write_name};
-pub use kinds::{KindWithHead, header};
+pub use kinds::{KindOfClosures, KindWithHead, header};
 pub use libsnapshot_rust::Refusal;
 pub use loader::{RealmLoader, load_realm, load_realm_with, next_cell};
 pub use writer::{RealmWriter, collect_garbage_before_writing, write_realm, write_realm_with};

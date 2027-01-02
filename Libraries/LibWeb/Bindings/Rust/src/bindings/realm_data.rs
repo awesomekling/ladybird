@@ -37,6 +37,7 @@ use crate::request_idle_callback::idle_callbacks::WindowIdleCallbacksRef;
 use crate::service_worker::service_worker::ServiceWorker;
 use crate::service_worker::service_worker_container::{ClientMessageQueue, PendingRequestRef, ServiceWorkerContainer};
 use crate::service_worker::service_worker_registration::ServiceWorkerRegistration;
+use crate::snapshot::modules::SavedModules;
 use crate::snapshot::window::SavedWindow;
 use crate::web_assembly::tag::Tag;
 use crate::web_extensions::user_scripts::Membrane;
@@ -164,11 +165,11 @@ pub(crate) struct RealmData {
     //       impact the specifier in its referrer's scope cannot be defined after its initial resolution. For now, only
     //       Window global objects have their module set data structures modified from the initial empty one.
     #[gc(untraced)]
-    #[snapshot(refused = "a module script")]
+    #[snapshot(in_part = SavedModules::resolved_module_set)]
     pub(crate) resolved_module_set: RefCell<Vec<SpecifierResolution>>,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-settings-object-module-map
     // NB: The realm that a Window has in a wrapper world other than the main one has a module map of its own.
-    #[snapshot(refused = "a module script")]
+    #[snapshot(in_part = SavedModules::module_map)]
     pub(crate) module_map: GcRefCell<ModuleMap>,
     /// The paths that the move() and remove() calls of FileSystemHandle objects that have yet to run hold.
     #[gc(untraced)]

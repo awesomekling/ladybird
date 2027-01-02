@@ -5,6 +5,7 @@ a worker: keeps the page from being saved
 a meter that has lost its range: keeps the page from being saved
 an svg element that is the document element: keeps the page from being saved
 the function "get isTrusted", which script has changed: keeps the page from being saved
+a module that is being evaluated: keeps the page from being saved
 a media element: keeps the page from being saved
 files that the user has chosen: keeps the page from being saved
 a PerformanceObserver: keeps the page from being saved
@@ -32,4 +33,7 @@ a listener for orientationchange events: keeps the page from being saved
 a listener for storage events: keeps the page from being saved
 input of the user that the page did not handle yet: keeps the page from being saved
 a search in the page: keeps the page from being saved
+a module that is being fetched: keeps the page from being saved
+the object by which scripts know a CSSStyleSheet: keeps the page from being saved
+a cell of WebAssembly: keeps the page from being saved
 a refresh of the page that is still to come: keeps the page from being saved

@@ -20,6 +20,7 @@ use libjs_rust::api::{
     DefaultGlobalBindings, EmbedderCell, EmbedderClass, EmbedderValue, ExecutionContext, Gc, GcRefCell, Must, Object,
     OwnedExecutionContext, Realm, ScriptOrModule, SharedArrayBufferBinding, Trace, Vm, wrappable_of,
 };
+use libsnapshot_rust::Snapshot;
 use liburl_rust::{FfiOrigin, RustUrl, Url};
 use libweb_rust::html::environments::EnvironmentSettingsObjectCore;
 
@@ -384,14 +385,18 @@ pub(crate) fn entry_settings_object(vm: &Vm) -> CppEnvironmentSettingsObject {
 }
 
 /// https://html.spec.whatwg.org/multipage/webappapis.html#specifier-resolution-record
+#[derive(Clone, Snapshot)]
 pub(crate) struct SpecifierResolution {
     /// https://html.spec.whatwg.org/multipage/webappapis.html#specifier-resolution-record-serialized-base-url
+    #[snapshot("serialized base URL")]
     pub(crate) serialized_base_url: Utf16String,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#specifier-resolution-record-specifier
+    #[snapshot("specifier")]
     pub(crate) specifier: Utf16String,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#specifier-resolution-record-as-url
     // NOTE: Implementations can replace specifier as a URL with a boolean that indicates that the specifier is either
     //       bare or URL-like that is special.
+    #[snapshot("specifier is bare or URL-like that is special")]
     pub(crate) specifier_is_bare_or_url_like_that_is_special: bool,
 }
 

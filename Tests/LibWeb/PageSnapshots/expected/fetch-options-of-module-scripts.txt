@@ -1,0 +1,5 @@
+afterLoad: ["default","origin-only","no-referrer-by-header","with-credentials"]
+later, with-credentials: {"referrer":"/with-credentials.js","canImportFromAnotherOrigin":false}
+later, default: {"referrer":"/default.js","canImportFromAnotherOrigin":true}
+later, origin-only: {"referrer":"/","canImportFromAnotherOrigin":true}
+later, no-referrer-by-header: {"referrer":"undefined","canImportFromAnotherOrigin":true}

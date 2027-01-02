@@ -13,7 +13,7 @@ use core::ptr::NonNull;
 
 use libsnapshot_rust::{Kind, Loader, Refusal, Rule, SnapshotField, Wire, Writer};
 
-use super::kinds::{KindWithHead, header};
+use super::kinds::{KindOfClosures, KindWithHead, header};
 use super::{RealmLoader, RealmWriter, expect};
 use crate::gc::foreign::ForeignCellSlot;
 use crate::gc::visitor::{EdgeStores, Trace, Visitor};
@@ -22,6 +22,7 @@ use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::object::Object;
 use crate::layout::realm::Realm;
 use crate::runtime::job_callback::JobCallback;
+use crate::runtime::module::Module;
 use crate::script::Script;
 
 pub struct Embedder {
@@ -29,6 +30,7 @@ pub struct Embedder {
     pub kinds_with_heads: &'static [KindWithHead],
     /// Finds any other kind by its name.
     pub find_kind_without_heads: fn(&str) -> Option<&'static Kind>,
+    pub kinds_of_closures: &'static [KindOfClosures],
     pub kinds_in_host_defined: KindsInHostDefined,
     pub hidden_objects: HiddenObjects,
     /// Whether the cell is one that the embedder allocates without a class of this library.
@@ -45,6 +47,7 @@ pub struct Embedder {
 /// The kinds of cells that the embedder has in the [[HostDefined]] of a record.
 pub struct KindsInHostDefined {
     pub script: &'static Kind,
+    pub module: &'static Kind,
     pub job_callback: &'static Kind,
 }
 
@@ -101,6 +104,12 @@ pub trait RecordWithHostDefined {
 impl RecordWithHostDefined for Script {
     fn kind_in_host_defined(kinds: &KindsInHostDefined) -> &'static Kind {
         kinds.script
+    }
+}
+
+impl RecordWithHostDefined for Module {
+    fn kind_in_host_defined(kinds: &KindsInHostDefined) -> &'static Kind {
+        kinds.module
     }
 }
 

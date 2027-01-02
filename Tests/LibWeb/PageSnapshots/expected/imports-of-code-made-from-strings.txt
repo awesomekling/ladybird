@@ -1,0 +1,3 @@
+afterLoad, first: "counter-module.js?handler"
+later, imported: ["counter-module.js?async-function","counter-module.js?eval","counter-module.js?function","counter-module.js?function-of-a-timer","counter-module.js?handler","counter-module.js?handler","counter-module.js?indirect-eval","counter-module.js?job-of-a-string","counter-module.js?listener-of-a-string","counter-module.js?string-of-a-timer"]
+later, runs: ["counter-module.js?async-function","counter-module.js?eval","counter-module.js?expected","counter-module.js?function","counter-module.js?function-of-a-timer","counter-module.js?handler","counter-module.js?indirect-eval","counter-module.js?job-of-a-string","counter-module.js?listener-of-a-string","counter-module.js?string-of-a-timer"]

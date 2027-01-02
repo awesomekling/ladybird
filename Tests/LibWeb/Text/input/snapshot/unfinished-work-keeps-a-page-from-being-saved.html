@@ -48,6 +48,21 @@
             Object.defineProperty(get, "name", { value: "of script" });
             return () => Object.defineProperty(get, "name", { value: "get isTrusted" });
         },
+        "a module that is being evaluated": async () => {
+            const { promise, resolve } = Promise.withResolvers();
+            const isEvaluating = new Promise(isEvaluating => {
+                window.evaluateForLong = () => {
+                    isEvaluating();
+                    return promise;
+                };
+            });
+            const module = import("data:text/javascript,await evaluateForLong()");
+            await isEvaluating;
+            return async () => {
+                resolve();
+                await module;
+            };
+        },
         "a media element": () => {
             let audio = new Audio();
             return () => (audio = null);
@@ -205,6 +220,15 @@
         "a search in the page": () => {
             internals.findInPage("text");
         },
+        "a module that is being fetched": async () => {
+            import(await server.createEcho("GET", "/slow-module", { status: 200, headers: {}, delay_ms: 60000 }));
+        },
+        "the object by which scripts know a CSSStyleSheet": async () => {
+            await import("data:text/css,", { with: { type: "css" } });
+        },
+        "a cell of WebAssembly": async () => {
+            await import("data:application/wasm;base64,AGFzbQEAAAA=");
+        },
         "a refresh of the page that is still to come": () => {
             document.head.append(
                 Object.assign(document.createElement("meta"), { httpEquiv: "refresh", content: "10000" })
@@ -254,7 +278,7 @@
             end();
         }
         for (const [name, start] of Object.entries(neverEnds)) {
-            start();
+            await start();
             await printWhetherPageCannotBeSavedFor(name);
         }
     });

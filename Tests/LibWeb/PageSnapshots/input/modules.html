@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Modules</title>
+    </head>
+    <body>
+        <script type="module">
+            import Counter, { count, increase } from "../data/counter-module.js";
+            import * as counter from "../data/counter-module.js";
+            import * as first from "../data/first-of-a-cycle.js";
+            import { readFirst, changeSecond } from "../data/second-of-a-cycle.js";
+            import { state, readState } from "../data/module-that-waited.js";
+            export let own = 1;
+
+            const namespace = await import("../data/counter-module.js");
+            const ofThisModule = import.meta;
+            const inEval = text => eval(text);
+            const names = { counter: "../data/counter-module.js", cycle: "../data/first-of-a-cycle.js" };
+            const later = {};
+
+            window.beforeSave = () => {
+                increase();
+                first.changeFirst();
+                changeSecond();
+                Counter.expando = "of a class";
+                ofThisModule.expando = "of import.meta";
+            };
+            const describe = () => ({
+                "live bindings": [count, increase(), count, counter.count, inEval("count"), ++own],
+                "default export": [Counter === counter.default, counter.default.expando],
+                "one namespace object": [namespace === counter, first.second.readFirst === readFirst],
+                "exports of a namespace": Object.keys(counter),
+                "namespace objects are special": [
+                    Reflect.set(counter, "count", 1),
+                    counter[Symbol.toStringTag],
+                    Object.isExtensible(counter),
+                ],
+                cycle: [first.changeFirst(), readFirst(), changeSecond(), first.readSecond()],
+                "after top-level await": [state, readState()],
+                "import.meta": [
+                    import.meta === ofThisModule,
+                    import.meta.expando,
+                    import.meta.url === location.href,
+                    import.meta.resolve(names.counter) === new URL(names.counter, location).href,
+                ],
+            });
+            window.afterLoad = () => {
+                import(names.counter).then(module => (later.isSameCounter = module === counter));
+                import(names.cycle).then(module => (later.isSameCycle = module === first));
+                return describe();
+            };
+            window.isReadyFor = step => step !== "later" || ("isSameCounter" in later && "isSameCycle" in later);
+            window.later = () => ({
+                ...later,
+                runs,
+                fetches: performance.getEntriesByName(counter.default && import.meta.resolve(names.counter)).length,
+            });
+        </script>
+    </body>
+</html>

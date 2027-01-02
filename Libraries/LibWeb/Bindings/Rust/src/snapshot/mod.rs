@@ -22,6 +22,7 @@
 //! - `session_history` has what script sees of the session history.
 //! - `images` has the decoded images, and the requests that got them.
 //! - `scripts` has the scripts whose code runs on, and `job_callbacks` what LibWeb keeps with the callbacks of jobs.
+//! - `modules` has the module map.
 //! - `leftovers` finds what is alive, but that nothing in the file leads to.
 //! - `callbacks` has the functions that scripts have given to the page to call them.
 //!
@@ -47,6 +48,7 @@ mod interfaces;
 pub(crate) mod job_callbacks;
 mod leftovers;
 mod listeners;
+pub(crate) mod modules;
 mod nodes;
 mod objects_of_window;
 pub(crate) mod observers;
@@ -68,7 +70,7 @@ use std::collections::HashSet;
 use libcompositing_rust::css_pixels::FfiCssPixelSize;
 use libgc_api::capi;
 use libjs_rust::api::snapshot::{
-    self, Embedder, EmbedderWithPage, KindsInHostDefined, RealmLoader, RealmWriter, header,
+    self, Embedder, EmbedderWithPage, KindOfClosures, KindsInHostDefined, RealmLoader, RealmWriter, header,
 };
 use libjs_rust::api::{CellHeader, DeferGc, Gc, Object, Realm, Vm, block_class_pointer_at};
 use libsnapshot_rust::{AnyCell, Field, Kind, Loader, Refusal, Rule, SnapshotField, Writer};
@@ -78,6 +80,7 @@ use crate::bindings::intrinsics::let_properties_lead_to_interface_prototype_obje
 use crate::bindings::world_realms::{forget_realm_of_world, has_realms_of_other_worlds, realm_of_world_for_window};
 use crate::bindings::wrapper_world::world_to_compare_with_main_world;
 use crate::dom::document::CppDocument;
+use crate::html::import_meta::ResolveModuleSpecifier;
 use crate::html::microtask_queue::{number_of_microtasks, while_script_is_forbidden};
 use interfaces::ObjectsOfInterfaces;
 use wrappers::{NumberedCells, ReferenceToWrapper};
@@ -226,6 +229,7 @@ static EMBEDDER: Embedder = Embedder {
         event_targets::EVENT_TARGET_WITH_HEAD,
         wrappers::WRAPPER_WITH_HEAD,
         scripts::CLASSIC_SCRIPT_WITH_HEAD,
+        scripts::MODULE_SCRIPT_WITH_HEAD,
     ],
     find_kind_without_heads: |name| {
         let kinds = [
@@ -236,8 +240,10 @@ static EMBEDDER: Embedder = Embedder {
         let kind = kinds.into_iter().find(|kind| kind.name == name);
         kind.or_else(|| interfaces::find_kind(name))
     },
+    kinds_of_closures: &[KindOfClosures::of::<ResolveModuleSpecifier>("ResolveModuleSpecifier")],
     kinds_in_host_defined: KindsInHostDefined {
         script: scripts::CLASSIC_SCRIPT_WITH_HEAD.kind,
+        module: scripts::MODULE_SCRIPT_WITH_HEAD.kind,
         job_callback: &job_callbacks::JOB_CALLBACK_HOST_DEFINED,
     },
     hidden_objects: objects_of_window::HIDDEN_OBJECTS,
@@ -261,7 +267,7 @@ fn rule_of(writer: &RealmWriter<'_>, cell: Gc<CellHeader>) -> Rule {
     if cell == window::cell_of(page.realm) {
         return Rule::Written(&window::WINDOW);
     }
-    if scripts::is_classic_script(cell) {
+    if scripts::is_script(cell) {
         return scripts::rule_of(page, cell);
     }
     if event_targets::is_event_target(cell) {
@@ -513,7 +519,8 @@ fn load_page(vm: &Vm, document: &CppDocument, file: &[u8]) -> Result<(), Refusal
         };
         with_temporary_execution_context(realm, || {
             while_script_is_forbidden(|| {
-                // SAFETY: The embedder is that of this page, which lives for the call, and no module of a page is saved.
+                // NB: The record of the window has the module map.
+                // SAFETY: The embedder is that of this page, which lives for the call.
                 unsafe { snapshot::load_realm_with(vm, realm, file, &|_| {}, Some(embedder)) }
             })
         })

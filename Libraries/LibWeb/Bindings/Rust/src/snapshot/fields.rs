@@ -11,12 +11,15 @@ use core::ptr::NonNull;
 use libjs_rust::api::snapshot::header;
 use libjs_rust::api::{ForeignCellSlot, Gc, GcRefCell, Object};
 use libsnapshot_rust::{Loader, Refusal, Snapshot, SnapshotField, StandsFor, Wire, Writer};
+use liburl_rust::{BasicParseOptions, Url, basic_parse};
 use libweb_rust::dom::node_ref::NodeRef;
 use libweb_rust::dom::page_snapshot::is_in_shadow_tree_of_user_agent;
 use libweb_rust::dom::page_snapshot::reference_to_node::ReferenceToNode;
 
 use super::{PageLoader, nodes};
-use crate::bindings::conversions::{CppInterface, window_proxy_cell, window_proxy_from_object, window_proxy_object};
+use crate::bindings::conversions::{
+    CppInterface, UsvString, window_proxy_cell, window_proxy_from_object, window_proxy_object,
+};
 use crate::bindings::cpp_cell::{CppCell, WeakCppCell};
 
 /// An element, in place of its cell.
@@ -107,6 +110,18 @@ impl StandsFor<WeakCppCell> for Option<CppCell> {
     fn into_field(self, loader: &mut Loader<'_>) -> Result<WeakCppCell, Refusal> {
         let vm = PageLoader::of(loader).vm;
         Ok(self.map_or_else(WeakCppCell::of_nothing, |cell| WeakCppCell::new(vm, &cell)))
+    }
+}
+
+/// The serialization of a URL.
+impl StandsFor<Url> for UsvString {
+    fn of(url: &Url, _: &mut Writer<'_>) -> Self {
+        Self::from_ascii(url.as_str().as_bytes())
+    }
+
+    fn into_field(self, _: &mut Loader<'_>) -> Result<Url, Refusal> {
+        basic_parse(self.units(), BasicParseOptions::new())
+            .ok_or_else(|| Refusal::damaged("the serialization of a URL is none"))
     }
 }
 

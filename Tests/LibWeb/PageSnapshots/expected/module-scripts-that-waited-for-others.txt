@@ -1,0 +1,4 @@
+afterLoad, errors: ["of a module that waited"]
+later, runs: ["after loading: waited","another one: waited","as the page is frozen: waited","in the markup: waited"]
+later, errors: ["of a module that waited"]
+later, states: ["waited","waited"]

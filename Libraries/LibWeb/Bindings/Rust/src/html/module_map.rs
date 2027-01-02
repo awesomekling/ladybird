@@ -9,24 +9,29 @@ use std::collections::HashMap;
 
 use ak::Utf16String;
 use libjs_rust::api::{Gc, Realm, Root, Trace, Vm};
+use libsnapshot_rust::Snapshot;
 use liburl_rust::Url;
 
+use crate::bindings::conversions::UsvString;
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::realm_data::realm_data;
 use crate::html::fetching::OnFetchScriptComplete;
+use crate::snapshot::scripts::ReferenceToScript;
 
-#[derive(Clone, PartialEq, Eq, Hash, Trace)]
+#[derive(Clone, PartialEq, Eq, Hash, Trace, Snapshot)]
 pub(crate) struct ModuleLocationTuple {
     #[gc(untraced)]
+    #[snapshot("URL", with = UsvString)]
     pub(crate) url: Url,
     #[gc(untraced)]
+    #[snapshot("module type")]
     pub(crate) module_type: Utf16String,
 }
 
-#[derive(Trace)]
+#[derive(Clone, Trace, Snapshot)]
 pub(crate) enum ModuleMapEntry {
-    ModuleScript(CppCell),
-    Callbacks(Vec<OnFetchScriptComplete>),
+    ModuleScript(#[snapshot(with = ReferenceToScript)] CppCell),
+    Callbacks(#[snapshot(waits_for = "a module that is being fetched")] Vec<OnFetchScriptComplete>),
 }
 
 /// https://html.spec.whatwg.org/multipage/webappapis.html#module-map

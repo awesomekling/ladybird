@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>JSON and text modules</title>
+    </head>
+    <body>
+        <script type="module">
+            import settings from "../data/settings.json" with { type: "json" };
+            import * as namespace from "../data/settings.json" with { type: "json" };
+            import text from "../data/settings.json" with { type: "text" };
+
+            const json = { with: { type: "json" } };
+            const broken = "data:application/json,{";
+            const error = await import(broken, json).catch(error => error);
+            let imported;
+            const importAll = async () => {
+                const ofJson = await import("../data/settings.json", json);
+                const ofText = await import("../data/settings.json", { with: { type: "text" } });
+                const errorOfLater = await import(broken, json).catch(error => error);
+                imported = [
+                    ofJson === namespace,
+                    ofJson.default === settings,
+                    ofText.default === text,
+                    errorOfLater === error,
+                ];
+            };
+            window.beforeSave = () => {
+                settings.list.push(settings);
+            };
+            window.afterLoad = () => {
+                importAll();
+                return {
+                    "JSON module": [
+                        settings.list.length,
+                        settings.list[2] === settings,
+                        settings === namespace.default,
+                    ],
+                    "text module": text,
+                    exports: Object.keys(namespace),
+                    "syntax error": error.name,
+                };
+            };
+            window.isReadyFor = step => step !== "later" || imported !== undefined;
+            window.later = () => ({
+                imported,
+                fetches: performance.getEntriesByName(import.meta.resolve("../data/settings.json")).length,
+            });
+        </script>
+    </body>
+</html>

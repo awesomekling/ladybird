@@ -8,7 +8,7 @@
 
 use libsnapshot_rust::{Refusal, Snapshot};
 
-use super::scripts::ReferenceToClassicScript;
+use super::scripts::ReferenceToScript;
 use super::window::window_of;
 use super::{PageLoader, PageWriter, Stage};
 use crate::bindings::world::StoredValue;
@@ -36,7 +36,7 @@ pub(crate) struct SavedTimer {
     #[snapshot("repeat")]
     pub(crate) repeat: bool,
     #[snapshot("initiating script")]
-    pub(crate) initiating_script: Option<ReferenceToClassicScript>,
+    pub(crate) initiating_script: Option<ReferenceToScript>,
     /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-nesting-level
     #[snapshot("timer nesting level")]
     pub(crate) nesting_level: u32,

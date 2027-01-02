@@ -136,7 +136,7 @@ impl<'a> RealmWriter<'a> {
         }
         match embedder.filter(|_| is_class_of_embedder(class_of(cell).id)) {
             Some(embedder) => (embedder.rule_of)(self, cell),
-            None => rule_of_cell(cell),
+            None => rule_of_cell(cell, self.embedder),
         }
     }
 }

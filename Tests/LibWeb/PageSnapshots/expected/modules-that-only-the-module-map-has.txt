@@ -1,0 +1,13 @@
+afterLoad, runs: ["counter-module.js?imported","counter-module.js?of-a-blob","throwing-module.js"]
+later, that ran: 2
+later, of a blob: 2
+later, that threw: ["Error","the same one"]
+later, with a syntax error: ["SyntaxError","the same one"]
+later, whose import threw: ["Error","the same one"]
+later, that cannot be linked: ["SyntaxError","another one"]
+later, that cannot be loaded: ["TypeError","another one"]
+later, runs and fetches of others: [[0,1],[0,1],[0,1],[0,1],[0,1]]
+evenLater, counts of others: [1,1,1,1,1]
+evenLater, runs and fetches of others: [[1,1],[1,1],[1,1],[1,1],[1,1]]
+evenLater, runs: ["imported","of-a-blob","throwing-module.js","after-throwing-module","before-a-failed-link","without-an-export","before-a-failed-load","preloaded"]
+evenLater, loads: 1

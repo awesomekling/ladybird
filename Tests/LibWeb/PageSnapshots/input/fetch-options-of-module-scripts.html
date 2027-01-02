@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Fetch options of module scripts</title>
+    </head>
+    <body>
+        <script>
+            // What a module imports is fetched with the options that the module was fetched with itself.
+            const folder = `/echo/page-snapshots-${crypto.randomUUID()}`;
+            const ofAnotherOrigin = new URL(`${folder}/of-another-origin.js`, location);
+            ofAnotherOrigin.hostname = `another.${ofAnotherOrigin.hostname}`;
+            async function serve(name, body, headers = {}) {
+                await fetch("/echo", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        method: "GET",
+                        path: `${folder}/${name}`,
+                        status: 200,
+                        headers: { "Content-Type": "text/javascript", ...headers },
+                        body,
+                        reflect_headers_in_body: body.includes("$HEADERS"),
+                    }),
+                });
+            }
+            const loadersOfModules = {};
+            async function addModuleScript(name, attributes, headers) {
+                await serve(
+                    `${name}.js`,
+                    `loadersOfModules["${name}"] = specifier => import(specifier);`,
+                    headers
+                );
+                const script = document.createElement("script");
+                script.type = "module";
+                script.src = `${folder}/${name}.js`;
+                for (const [attribute, value] of Object.entries(attributes)) script.setAttribute(attribute, value);
+                await new Promise(resolve => {
+                    script.onload = resolve;
+                    document.body.append(script);
+                });
+                await serve(`imported-by-${name}.js`, "export default $HEADERS;");
+            }
+            async function beforeSave() {
+                await addModuleScript("default", {});
+                await addModuleScript("origin-only", { referrerpolicy: "origin" });
+                await addModuleScript("no-referrer-by-header", {}, { "Referrer-Policy": "no-referrer" });
+                await addModuleScript("with-credentials", { crossorigin: "use-credentials" });
+                await serve("of-another-origin.js", "export default 1;", { "Access-Control-Allow-Origin": "*" });
+            }
+            const described = {};
+            async function importFromModule(name, load) {
+                const { default: headers } = await load(`./imported-by-${name}.js`);
+                const referrer = Object.entries(headers).find(([header]) => header.toLowerCase() === "referer");
+                // NB: The server allows any origin to have this module, which is not enough for a fetch with credentials.
+                const canImportFromAnotherOrigin = await load(ofAnotherOrigin.href).then(
+                    () => true,
+                    () => false
+                );
+                described[name] = {
+                    referrer: String(referrer?.[1]).replace(location.origin, "").replace(folder, ""),
+                    canImportFromAnotherOrigin,
+                };
+            }
+            function isReadyFor(step) {
+                return step !== "later" || Object.keys(described).length === 4;
+            }
+            async function importOneAfterTheOther() {
+                // NB: A module that could be fetched once is in the module map, so the one that can't comes first.
+                for (const name of ["with-credentials", "default", "origin-only", "no-referrer-by-header"])
+                    await importFromModule(name, loadersOfModules[name]);
+            }
+            function afterLoad() {
+                importOneAfterTheOther();
+                return Object.keys(loadersOfModules);
+            }
+            function later() {
+                return described;
+            }
+        </script>
+    </body>
+</html>

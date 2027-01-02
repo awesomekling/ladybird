@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Modules that only the module map has</title>
+        <link id="preload" rel="modulepreload" href="../data/counter-module.js?preloaded" onload="++loads" />
+    </head>
+    <body>
+        <script>
+            // Whoever imports a module once more gets the one that there is, in the state that it is in.
+            var loads = 0;
+            var runs = [];
+            const errors = {};
+            const finished = {};
+            const blobAddress = URL.createObjectURL(
+                new Blob([`export { increase } from "${new URL("../data/counter-module.js?of-a-blob", location)}"`], {
+                    type: "text/javascript",
+                })
+            );
+            const modules = {
+                "that ran": "../data/counter-module.js?imported",
+                "of a blob": blobAddress,
+                "that threw": "../data/throwing-module.js",
+                "with a syntax error": "data:text/javascript,let let",
+                "whose import threw": "../data/module-after-throwing-module.js",
+                "that cannot be linked": "../data/module-that-imports-what-is-missing.js",
+                "that cannot be loaded": "../data/module-that-imports-no-module.js",
+            };
+            // These did not run, as what imports them with something else could not run either.
+            const modulesThatDidNotRun = [
+                "../data/counter-module.js?after-throwing-module",
+                "../data/counter-module.js?before-a-failed-link",
+                "../data/counter-module.js?without-an-export",
+                "../data/counter-module.js?before-a-failed-load",
+                preload.href,
+            ];
+            const fetchesOf = address => performance.getEntriesByName(new URL(address, document.baseURI)).length;
+            const runsOf = address => runs.filter(run => address.endsWith(run)).length;
+            async function importAll(step) {
+                const results = {};
+                for (const [name, address] of Object.entries(modules)) {
+                    try {
+                        results[name] = (await import(address)).increase();
+                    } catch (error) {
+                        results[name] = [error.name, error === errors[name] ? "the same one" : "another one"];
+                        errors[name] = error;
+                    }
+                }
+                finished[step] = results;
+            }
+            async function beforeSave() {
+                await importAll("save");
+            }
+            function isReadyFor(step) {
+                if (step === "beforeSave") return loads === 1;
+                if (step === "later") return "later" in finished;
+                return step !== "evenLater" || "evenLater" in finished;
+            }
+            function rightBeforeSave() {
+                URL.revokeObjectURL(blobAddress);
+            }
+            function afterLoad() {
+                importAll("later");
+                return { runs: runs.slice() };
+            }
+            function later() {
+                const describe = address => [runsOf(address), fetchesOf(address)];
+                const before = modulesThatDidNotRun.map(describe);
+                const importOthers = async () => {
+                    const counts = [];
+                    for (const address of modulesThatDidNotRun) counts.push((await import(address)).increase());
+                    finished.evenLater = counts;
+                };
+                importOthers();
+                return { ...finished.later, "runs and fetches of others": before };
+            }
+            function evenLater() {
+                return {
+                    "counts of others": finished.evenLater,
+                    "runs and fetches of others": modulesThatDidNotRun.map(address => [
+                        runsOf(address),
+                        fetchesOf(address),
+                    ]),
+                    runs: runs.map(address => address.replace(/^.*\?/, "")),
+                    loads,
+                };
+            }
+        </script>
+    </body>
+</html>

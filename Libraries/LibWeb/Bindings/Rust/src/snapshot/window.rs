@@ -15,6 +15,7 @@ use libweb_rust::html::environments::refuse_what_files_lack_of_settings_object;
 use libweb_rust::html::window::WindowPrefix;
 
 use super::listeners::SavedListeners;
+use super::modules::SavedModules;
 use super::objects_of_window::event_targets;
 use super::performance_timeline::SavedPerformanceTimeline;
 use super::session_history::SavedSessionHistory;
@@ -80,6 +81,8 @@ pub(crate) struct SavedWindow {
     pub(crate) trusted_types: Option<Ref<TrustedTypePolicyFactory>>,
     #[snapshot("session history")]
     pub(crate) session_history: SavedSessionHistory,
+    #[snapshot("modules")]
+    modules: SavedModules,
     #[snapshot("user activation")]
     pub(crate) user_activation: SavedUserActivation,
     #[snapshot("close watcher manager")]
@@ -131,6 +134,7 @@ impl SavedCell for SavedWindow {
                 .map_or(StoredValue::NULL, |types| Value::from_object(types).into()),
             trusted_types: objects.and_then(|objects| objects.trusted_types.get()),
             session_history: SavedSessionHistory::of(page),
+            modules: SavedModules::of(page),
             user_activation: window.state().saved_user_activation(),
             close_watcher_manager: window.state().close_watcher_manager().saved(),
         }
@@ -167,6 +171,7 @@ impl SavedCell for SavedWindow {
                 .set(self.trusted_types);
         }
         self.session_history.restore(page);
+        self.modules.restore(page);
         window.state().restore_user_activation(self.user_activation);
         let state = window.state();
         state.close_watcher_manager().restore(self.close_watcher_manager)?;

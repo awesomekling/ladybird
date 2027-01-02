@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Module scripts that waited for other modules</title>
+    </head>
+    <body>
+        <script>
+            // Nothing but the modules that they waited for could lead to these scripts once they ran.
+            var runs = [];
+            const errors = [];
+            window.addEventListener("error", event => errors.push(String(event.error)));
+            function addModuleScript(text) {
+                const script = document.createElement("script");
+                script.type = "module";
+                script.textContent = text;
+                document.body.append(script);
+            }
+            // NB: A frozen page runs no timers, so this one waits for a job.
+            const moduleThatWaitsForJob = "data:text/javascript,export const state = await 'waited'";
+            document.addEventListener("freeze", () => {
+                addModuleScript(`
+                    import { state } from "${moduleThatWaitsForJob}";
+                    runs.push("as the page is frozen: " + state);
+                `);
+            });
+        </script>
+        <script type="module">
+            import { state } from "../data/module-that-waited.js";
+            runs.push(`in the markup: ${state}`);
+        </script>
+        <script type="module">
+            import { state } from "../data/module-that-waited.js";
+            runs.push(`another one: ${await state}`);
+        </script>
+        <script type="module">
+            import "data:text/javascript,await 0; throw 'of a module that waited'";
+            runs.push("after a module that threw");
+        </script>
+        <script>
+            let states;
+            function isReadyFor(step) {
+                if (step === "save") return runs.length === 2 && errors.length === 1;
+                return step !== "later" || (states !== undefined && runs.length === 4);
+            }
+            function afterLoad() {
+                addModuleScript(`
+                    import { state } from "../data/module-that-waited.js?after-loading";
+                    runs.push("after loading: " + state);
+                `);
+                const addresses = ["../data/module-that-waited.js", moduleThatWaitsForJob];
+                Promise.all(addresses.map(address => import(address))).then(modules => {
+                    states = modules.map(({ state }) => state);
+                });
+                return { errors };
+            }
+            function later() {
+                return { runs: runs.sort(), errors, states };
+            }
+        </script>
+    </body>
+</html>

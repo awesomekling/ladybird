@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The classic scripts that functions of the page came with, see
-//! https://html.spec.whatwg.org/multipage/webappapis.html#classic-script. None of them runs again.
+//! The classic scripts and module scripts of the page, see
+//! https://html.spec.whatwg.org/multipage/webappapis.html#concept-script. None of them runs again, but a later import()
+//! can be the first to run a module that was only preloaded.
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
@@ -13,8 +14,10 @@ use core::ptr::NonNull;
 use ak::Utf16String;
 use libjs_rust::api::snapshot::{KindWithHead, header, next_cell};
 use libjs_rust::api::{CellHeader, Gc, ScriptOrModule};
-use libsnapshot_rust::{AnyCell, Kind, Loader, Refusal, Rule, Snapshot, SnapshotField, SnapshotInParts, Wire, Writer};
-use liburl_rust::{BasicParseOptions, basic_parse};
+use libsnapshot_rust::{
+    AnyCell, Kind, Loader, Refusal, Rule, Snapshot, SnapshotField, SnapshotInParts, StandsFor, Wire, Writer,
+};
+use liburl_rust::{BasicParseOptions, Url, basic_parse};
 
 use super::{PageLoader, PageWriter, SavedCell, is_cpp_cell, kind_of, name_of_cell, write_reference};
 use crate::bindings::cpp_cell::CppCell;
@@ -24,15 +27,20 @@ use crate::fetch::request::{ReferrerPolicy, RequestCredentials, RequestPriority}
 use crate::html::exception_reporting::{script_filename, script_has_muted_errors};
 use crate::html::fetching::{base_url_of_script, settings_object_of_script};
 use crate::html::script_fetch_options::ScriptFetchOptions;
-use crate::html::scripts::{allocate_a_classic_script, javascript_state_of};
+use crate::html::scripts::{allocate_a_classic_script, allocate_a_module_script, javascript_state_of};
 
-static CLASSIC_SCRIPT: Kind = kind_of::<SavedClassicScript>();
+static CLASSIC_SCRIPT: Kind = kind_of::<SavedScript>();
+static MODULE_SCRIPT: Kind = Kind {
+    name: "ModuleScript",
+    make: |loader| next_cell(loader, &MODULE_SCRIPT),
+    ..kind_of::<SavedScript>()
+};
 
 /// NB: These are what C++ has of a script, which it gets as it is made.
 pub(super) const CLASSIC_SCRIPT_WITH_HEAD: KindWithHead = KindWithHead {
     kind: &CLASSIC_SCRIPT,
     write_head: |cell, _, output| {
-        let script = SavedClassicScript::cell_from(cell.as_non_null().cast());
+        let script = SavedScript::cell_from(cell.as_non_null().cast());
         let base_url = base_url_of_script(script).expect("a classic script has a base URL");
         output.name(base_url.as_str());
         output.text(script_filename(script).as_units());
@@ -40,8 +48,7 @@ pub(super) const CLASSIC_SCRIPT_WITH_HEAD: KindWithHead = KindWithHead {
     },
     make: |loader, input| {
         let page = PageLoader::of_realm_loader(loader);
-        let base_url = basic_parse(input.name()?, BasicParseOptions::new())
-            .ok_or_else(|| Refusal::damaged("the base URL of a script is none"))?;
+        let base_url = base_url_from(input.name()?)?;
         let (filename, muted_errors) = (input.text()?, input.boolean()?);
         let settings = page.document.relevant_settings_object();
         let script = allocate_a_classic_script(&settings, &base_url, &filename, muted_errors);
@@ -49,19 +56,58 @@ pub(super) const CLASSIC_SCRIPT_WITH_HEAD: KindWithHead = KindWithHead {
     },
 };
 
-pub(super) fn is_classic_script(cell: Gc<CellHeader>) -> bool {
-    is_cpp_cell(cell) && name_of_cell(cell) == "ClassicScript"
+pub(super) const MODULE_SCRIPT_WITH_HEAD: KindWithHead = KindWithHead {
+    kind: &MODULE_SCRIPT,
+    write_head: |cell, _, output| {
+        let script = SavedScript::cell_from(cell.as_non_null().cast());
+        let base_url = base_url_of_script(script);
+        output.boolean(base_url.is_some());
+        if let Some(base_url) = base_url {
+            output.name(base_url.as_str());
+        }
+        output.text(script_filename(script).as_units());
+    },
+    make: |loader, input| {
+        let page = PageLoader::of_realm_loader(loader);
+        let base_url = match input.boolean()? {
+            true => Some(base_url_from(input.name()?)?),
+            false => None,
+        };
+        let settings = page.document.relevant_settings_object();
+        let script = allocate_a_module_script(&settings, base_url.as_ref(), &input.text()?);
+        Ok(header(script.non_null().cast()))
+    },
+};
+
+fn base_url_from(serialization: &str) -> Result<Url, Refusal> {
+    basic_parse(serialization, BasicParseOptions::new())
+        .ok_or_else(|| Refusal::damaged("the base URL of a script is none"))
+}
+
+/// The kind of the script, or none for any other cell.
+fn kind_of_script(cell: Gc<CellHeader>) -> Option<&'static Kind> {
+    if !is_cpp_cell(cell) {
+        return None;
+    }
+    let name = name_of_cell(cell);
+    [&CLASSIC_SCRIPT, &MODULE_SCRIPT]
+        .into_iter()
+        .find(|kind| kind.name == name)
+}
+
+pub(super) fn is_script(cell: Gc<CellHeader>) -> bool {
+    kind_of_script(cell).is_some()
 }
 
 pub(super) fn rule_of(page: &PageWriter<'_>, script: Gc<CellHeader>) -> Rule {
     match settings_object_of_script(script.as_non_null().cast()).realm() == page.realm {
-        true => Rule::Written(&CLASSIC_SCRIPT),
+        true => Rule::Written(kind_of_script(script).expect("the cell is a script")),
         false => Rule::Refused("a script of another window"),
     }
 }
 
 #[derive(Snapshot)]
-pub(crate) struct SavedClassicScript {
+pub(crate) struct SavedScript {
     #[snapshot("record")]
     pub(crate) record: ScriptOrModule,
     #[snapshot("parse error")]
@@ -122,7 +168,7 @@ impl SavedScriptFetchOptions {
     }
 }
 
-impl SavedCell for SavedClassicScript {
+impl SavedCell for SavedScript {
     const NAME: &'static str = "ClassicScript";
     type Cell = NonNull<c_void>;
 
@@ -143,18 +189,33 @@ impl SavedCell for SavedClassicScript {
     }
 
     fn restore(self, script: Self::Cell, page: &PageLoader<'_>) -> Result<(), Refusal> {
-        if matches!(self.record, ScriptOrModule::Module(_)) {
-            return Err(Refusal::damaged("the record of a classic script is that of a module"));
+        let kind_with_record = match self.record {
+            ScriptOrModule::Empty => None,
+            ScriptOrModule::Script(_) => Some(&CLASSIC_SCRIPT),
+            ScriptOrModule::Module(_) => Some(&MODULE_SCRIPT),
+        };
+        if kind_with_record.is_some_and(|kind| Some(kind) != kind_of_script(header(script.cast()))) {
+            return Err(Refusal::damaged("a script has the record of another kind of script"));
         }
         self.restore(page.vm, script);
         Ok(())
     }
 }
 
-/// The script that started something, such as a timer.
-pub(crate) struct ReferenceToClassicScript(pub(crate) CppCell);
+/// A script, in place of its cell.
+pub(crate) struct ReferenceToScript(pub(crate) CppCell);
 
-impl SnapshotField for ReferenceToClassicScript {
+impl StandsFor<CppCell> for ReferenceToScript {
+    fn of(script: &CppCell, _: &mut Writer<'_>) -> Self {
+        Self(script.clone())
+    }
+
+    fn into_field(self, _: &mut Loader<'_>) -> Result<CppCell, Refusal> {
+        Ok(self.0)
+    }
+}
+
+impl SnapshotField for ReferenceToScript {
     fn wire() -> Wire {
         Wire::Reference
     }
@@ -165,7 +226,7 @@ impl SnapshotField for ReferenceToClassicScript {
 
     fn read(loader: &mut Loader<'_>) -> Result<Self, Refusal> {
         let (script, _) = loader.read_reference()?;
-        if !is_classic_script(header(script)) {
+        if !is_script(header(script)) {
             return Err(Refusal::damaged("a reference to a script leads to something else"));
         }
         // SAFETY: The script is a live cell of C++.

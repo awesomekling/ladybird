@@ -103,6 +103,7 @@ const PARTS_OF_OTHERS: &[&str] = &[
     "DOMEventListener",
     "Function",
     "HTMLScriptJavaScriptState",
+    "ModuleScript",
     "PendingSteps",
     "RustEventTarget",
     "Timer",

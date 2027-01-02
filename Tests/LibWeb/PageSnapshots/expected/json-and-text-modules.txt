@@ -1,0 +1,6 @@
+afterLoad, JSON module: [3,true,true]
+afterLoad, text module: "{ \"list\": [1, 2] }\n"
+afterLoad, exports: ["default"]
+afterLoad, syntax error: "SyntaxError"
+later, imported: [true,true,true,true]
+later, fetches: 2

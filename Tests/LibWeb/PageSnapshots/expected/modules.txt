@@ -1,0 +1,12 @@
+afterLoad, live bindings: [1,2,2,2,2,2]
+afterLoad, default export: [true,"of a class"]
+afterLoad, one namespace object: [true,true]
+afterLoad, exports of a namespace: ["address","count","default","increase"]
+afterLoad, namespace objects are special: [false,"Module",false]
+afterLoad, cycle: ["first!!","first!!","second!!","second!!"]
+afterLoad, after top-level await: ["waited","waited"]
+afterLoad, import.meta: [true,"of import.meta",true,true]
+later, isSameCounter: true
+later, isSameCycle: true
+later, runs: ["counter-module.js"]
+later, fetches: 1

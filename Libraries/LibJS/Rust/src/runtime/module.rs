@@ -41,7 +41,7 @@ use crate::runtime::promise::{Promise, PromiseState};
 use crate::runtime::promise_capability::PromiseCapability;
 use crate::runtime::source_text_module::{SOURCE_TEXT_MODULE_METHODS, SourceTextModule};
 use crate::runtime::synthetic_module::SYNTHETIC_MODULE_METHODS;
-use crate::snapshot::{RealmLoader, expect};
+use crate::snapshot::{HostDefined, RealmLoader, expect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolvedBindingType {
@@ -244,7 +244,7 @@ pub struct Module {
     #[snapshot("[[Namespace]]")]
     namespace: RecordedCell<Option<Gc<Object>>>, // [[Namespace]]
     #[snapshot("[[HostDefined]]")]
-    host_defined: ForeignCellSlot, // [[HostDefined]]
+    host_defined: HostDefined<Self>, // [[HostDefined]]
 
     // Needed for potential lookups of modules.
     #[snapshot("filename")]
@@ -261,7 +261,7 @@ impl Module {
             realm,
             environment: RecordedCell::new(None),
             namespace: RecordedCell::new(None),
-            host_defined,
+            host_defined: HostDefined::new(host_defined),
             filename,
         }
     }

@@ -49,7 +49,7 @@ use crate::html::window_environment_settings_object::time_origin;
 use crate::html::window_or_worker_global_scope::TimerHandler;
 use crate::page::media_elements::document_is_playing_audio;
 use crate::platform::timer::CppTimer;
-use crate::snapshot::scripts::ReferenceToClassicScript;
+use crate::snapshot::scripts::ReferenceToScript;
 use crate::snapshot::timers::{SavedTimeoutSteps, SavedTimer, SavedTimers};
 use crate::trusted_types::trusted_type_policy::{
     SCRIPT_SINK_GROUP, TrustedType, TrustedTypeName, TrustedTypeOrString, get_trusted_type_compliant_string,
@@ -1293,7 +1293,7 @@ impl Timer {
             arguments: task.arguments.map(|arguments| arguments.values.to_vec()),
             timeout: task.timeout,
             repeat: task.repeat,
-            initiating_script: task.initiating_script.clone().map(ReferenceToClassicScript),
+            initiating_script: task.initiating_script.clone().map(ReferenceToScript),
             nesting_level: *nesting_level,
             milliseconds_left: self.deadline.get() - now,
         })
@@ -1381,7 +1381,7 @@ impl GlobalTimers {
                 world_realm: None,
                 repeat: timer.repeat,
                 id: timer.id,
-                initiating_script: timer.initiating_script.map(|ReferenceToClassicScript(script)| script),
+                initiating_script: timer.initiating_script.map(|ReferenceToScript(script)| script),
             });
             let deadline = now + timer.milliseconds_left;
             let restored = Timer::create(

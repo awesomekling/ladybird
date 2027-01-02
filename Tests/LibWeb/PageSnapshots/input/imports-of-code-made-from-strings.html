@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Imports of code made from strings</title>
+    </head>
+    <body>
+        <button id="button" onclick="importByHandler('../data/counter-module.js?handler')">Import</button>
+        <script>
+            // A relative specifier is resolved against the script or the module that the code was made in, which is in
+            // another folder than the page.
+            const imported = [];
+            const pushAddress = ({ address }) => imported.push(address);
+            const importByHandler = specifier => import(specifier).then(pushAddress);
+            const ofFunction = new Function("specifier", "return import(specifier)");
+            const ofIndirectEval = (0, eval)("specifier => import(specifier)");
+            let jobs;
+            async function beforeSave() {
+                jobs = await import("../data/module-with-jobs.js");
+                const { x, y, width, height } = button.getBoundingClientRect();
+                internals.click(x + width / 2, y + height / 2);
+            }
+            function isReadyFor(step) {
+                if (step === "save") return imported.length === 1 && window.functionOfTimer !== undefined;
+                return step !== "later" || imported.length === 10;
+            }
+            function rightBeforeSave() {
+                jobs.startTimer();
+            }
+            function afterLoad() {
+                jobs.open();
+                jobs.inEval();
+                document.dispatchEvent(new Event("listener"));
+                functionOfTimer();
+                ofFunction("../data/counter-module.js?function").then(pushAddress);
+                ofIndirectEval("../data/counter-module.js?indirect-eval").then(pushAddress);
+                button.click();
+                return { first: imported[0] };
+            }
+            function later() {
+                return { imported: imported.sort(), runs: runs.slice().sort() };
+            }
+        </script>
+    </body>
+</html>

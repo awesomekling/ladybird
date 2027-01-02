@@ -50,7 +50,7 @@ use crate::html::environments::is_scripting_disabled;
 use crate::html::script_compilation::ScriptCompilation;
 use crate::html::script_fetch_options::ScriptFetchOptions;
 use crate::html::script_registry::{ScriptSources, register_javascript_source as register_javascript_source_with};
-use crate::snapshot::scripts::{SavedClassicScript, SavedScriptFetchOptions};
+use crate::snapshot::scripts::{SavedScript, SavedScriptFetchOptions};
 
 unsafe extern "C" {
     /// A new HTML::ClassicScript with the settings object, the base URL, the filename, which the caller lends, and the
@@ -96,20 +96,20 @@ unsafe extern "C" {
 #[derive(Trace, SnapshotInParts)]
 pub(crate) struct ScriptJavaScriptState {
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-script-record
-    #[snapshot(in_part = SavedClassicScript::record)]
+    #[snapshot(in_part = SavedScript::record)]
     record: RecordedCell<ScriptOrModule>,
 
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-script-parse-error
-    #[snapshot(in_part = SavedClassicScript::parse_error)]
+    #[snapshot(in_part = SavedScript::parse_error)]
     parse_error: RecordedCell<Value>,
 
     /// The line and column of the parse error, if it is a syntax error of the script's source.
     /// NB: A parse error is created before the script runs, so it has no source location of its own.
-    #[snapshot(in_part = SavedClassicScript::parse_error_position)]
+    #[snapshot(in_part = SavedScript::parse_error_position)]
     parse_error_position: Cell<Option<(u32, u32)>>,
 
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-script-error-to-rethrow
-    #[snapshot(in_part = SavedClassicScript::error_to_rethrow)]
+    #[snapshot(in_part = SavedScript::error_to_rethrow)]
     error_to_rethrow: RecordedCell<Value>,
 
     /// The realm of the wrapper world other than the main one that a classic script is of, whose settings object is
@@ -301,7 +301,7 @@ pub(crate) fn allocate_a_classic_script(
     }
 }
 
-impl SavedClassicScript {
+impl SavedScript {
     pub(crate) fn of(script: NonNull<c_void>) -> Self {
         let state = javascript_state_of(script);
         Self {
@@ -325,6 +325,23 @@ impl SavedClassicScript {
             fetch_options: self.fetch_options.to_options(),
         };
         give_javascript_state(vm, script, state);
+    }
+}
+
+/// A new HTML::ModuleScript, which has no JavaScript state yet.
+pub(crate) fn allocate_a_module_script(
+    settings: &CppEnvironmentSettingsObject,
+    base_url: Option<&Url>,
+    filename: &Utf16String,
+) -> CppCell {
+    let base_url = base_url.map(RustUrl::from_url);
+    // SAFETY: The settings object is live, and the other arguments outlive the call, which returns a live script.
+    unsafe {
+        CppCell::from_raw(web_html_allocate_a_module_script(
+            settings.as_ptr(),
+            base_url.as_ref().map_or(core::ptr::null(), core::ptr::from_ref),
+            filename.raw_identity(),
+        ))
     }
 }
 
@@ -375,15 +392,7 @@ impl NewScript {
         options: ScriptFetchOptions,
         world_realm: Option<Gc<Realm>>,
     ) -> Self {
-        let base_url = base_url.map(RustUrl::from_url);
-        // SAFETY: The settings object is live, and the other arguments outlive the call, which returns a live script.
-        let script = unsafe {
-            CppCell::from_raw(web_html_allocate_a_module_script(
-                settings.as_ptr(),
-                base_url.as_ref().map_or(core::ptr::null(), core::ptr::from_ref),
-                filename.raw_identity(),
-            ))
-        };
+        let script = allocate_a_module_script(settings, base_url, &filename);
         create_javascript_state(vm, &script, options, world_realm);
         Self {
             script,

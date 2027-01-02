@@ -9,7 +9,7 @@
 use core::any::TypeId;
 
 use libsnapshot_rust::stream::{ByteReader, ByteWriter};
-use libsnapshot_rust::{AnyCell, Kind, Loader, Refusal, Rule, Snapshot, Writer};
+use libsnapshot_rust::{AnyCell, Kind, Loader, Refusal, Rule, Snapshot, SnapshotField, Writer};
 
 use super::embedder::EmbedderWithPage;
 use super::frames::KEYS_OF_FOR_IN_LOOP;
@@ -72,7 +72,7 @@ use crate::runtime::map::Map;
 use crate::runtime::map_iterator::MapIterator;
 use crate::runtime::module::Module;
 use crate::runtime::module_namespace_object::ModuleNamespaceObject;
-use crate::runtime::native_function::{NativeFunction, kind_of_closures};
+use crate::runtime::native_function::{NativeClosure, NativeFunction, kind_of_closures};
 use crate::runtime::number_object::NumberObject;
 use crate::runtime::object_environment::ObjectEnvironment;
 use crate::runtime::promise::Promise;
@@ -192,17 +192,23 @@ fn make_proxy(loader: &mut Loader<'_>) -> Result<AnyCell, Refusal> {
 }
 
 /// A kind of native functions that captured something. They all have the same class.
-struct KindOfClosures {
+pub struct KindOfClosures {
     type_of_steps: fn() -> TypeId,
     kind: Kind,
 }
 
+impl KindOfClosures {
+    pub const fn of<S: NativeClosure + SnapshotField>(name: &'static str) -> Self {
+        Self {
+            type_of_steps: TypeId::of::<S>,
+            kind: kind_of_closures::<S>(name),
+        }
+    }
+}
+
 macro_rules! kinds_of_closures {
     ($($steps:ident),* $(,)?) => {
-        static KINDS_OF_CLOSURES: &[KindOfClosures] = &[$(KindOfClosures {
-            type_of_steps: TypeId::of::<$steps>,
-            kind: kind_of_closures::<$steps>(stringify!($steps)),
-        }),*];
+        static KINDS_OF_CLOSURES: &[KindOfClosures] = &[$(KindOfClosures::of::<$steps>(stringify!($steps))),*];
     };
 }
 
@@ -223,10 +229,15 @@ kinds_of_closures! {
     UnwrapDisposed,
 }
 
+fn kinds_of_closures(embedder: Option<EmbedderWithPage>) -> impl core::iter::Iterator<Item = &'static KindOfClosures> {
+    let of_embedder = embedder.map_or(&[][..], |embedder| embedder.embedder.kinds_of_closures);
+    KINDS_OF_CLOSURES.iter().chain(of_embedder)
+}
+
 /// What becomes of a cell that is not a built-in object.
-pub fn rule_of_cell(cell: Gc<CellHeader>) -> Rule {
+pub fn rule_of_cell(cell: Gc<CellHeader>, embedder: Option<EmbedderWithPage>) -> Rule {
     let kind = match class_of(cell).id {
-        ClassId::CapturingNativeFunction => kind_of_closure(cell),
+        ClassId::CapturingNativeFunction => kind_of_closure(cell, embedder),
         class => kind_of_class(class),
     };
     Rule::Written(kind.unwrap_or(&UNKNOWN))
@@ -240,10 +251,10 @@ pub fn is_class_of_embedder(class: ClassId) -> bool {
     )
 }
 
-fn kind_of_closure(cell: Gc<CellHeader>) -> Option<&'static Kind> {
+fn kind_of_closure(cell: Gc<CellHeader>, embedder: Option<EmbedderWithPage>) -> Option<&'static Kind> {
     let function = cell.downcast::<Object>()?;
     let steps = NativeFunction::type_of_steps(&function)?;
-    let mut kinds = KINDS_OF_CLOSURES.iter();
+    let mut kinds = kinds_of_closures(embedder);
     Some(&kinds.find(|kind| (kind.type_of_steps)() == steps)?.kind)
 }
 
@@ -388,7 +399,7 @@ kinds! {
 pub fn find_kind(name: &str, embedder: Option<EmbedderWithPage>) -> Option<&'static Kind> {
     let with_heads = kinds_with_heads(embedder).map(|kind| kind.kind);
     let without_heads = CLASSES_WITHOUT_HEADS.iter().filter_map(|&class| kind_of_class(class));
-    let of_closures = KINDS_OF_CLOSURES.iter().map(|kind| &kind.kind);
+    let of_closures = kinds_of_closures(embedder).map(|kind| &kind.kind);
     let mut kinds = with_heads.chain(without_heads).chain(of_closures);
     kinds
         .find(|kind| kind.name == name)

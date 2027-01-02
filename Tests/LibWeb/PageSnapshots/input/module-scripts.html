@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Script elements with modules</title>
+    </head>
+    <body>
+        <script>
+            var runs = [];
+            var loads = 0;
+        </script>
+        <script id="inline" type="module">
+            // Nothing leads to these any more, so they don't matter for the page.
+            const address = new URL(location);
+            const controller = new AbortController();
+            runs.push("inline");
+        </script>
+        <script id="external" type="module" src="../data/counter-module.js?of-an-element" onload="++loads"></script>
+        <script id="missing" type="module" src="../data/there-is-no-such-module.js" onerror="++loads"></script>
+        <script id="fallback" nomodule>
+            runs.push("nomodule");
+        </script>
+        <script id="notYet" type="text/plain">
+            runs.push(typeof this);
+        </script>
+        <script>
+            // A module script runs once, also if it is put somewhere else after loading. One that did not run yet still can.
+            let isOtherImported = false;
+            function isReadyFor(step) {
+                return step !== "later" || (runs.includes("undefined") && isOtherImported);
+            }
+            function afterLoad() {
+                const before = runs.slice();
+                document.body.append(inline, external, missing, fallback);
+                notYet.type = "module";
+                document.body.append(notYet);
+                import("../data/counter-module.js?of-an-element").then(
+                    ({ increase }) => (isOtherImported = increase() === 1)
+                );
+                return before;
+            }
+            function later() {
+                return { runs, loads };
+            }
+        </script>
+    </body>
+</html>

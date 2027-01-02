@@ -1,0 +1,3 @@
+afterLoad: ["inline","counter-module.js?of-an-element"]
+later, runs: ["inline","counter-module.js?of-an-element","undefined"]
+later, loads: 2
