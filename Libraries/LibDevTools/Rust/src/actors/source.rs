@@ -41,6 +41,11 @@ impl SourceActor {
         })
     }
 
+    /// The tab, or the page with frames of it, that the script is in.
+    pub fn tab(&self) -> &InspectedTab {
+        &self.tab
+    }
+
     pub fn source(&self) -> &SourceDescription {
         &self.source
     }
@@ -57,6 +62,11 @@ impl SourceActor {
             .is_some_and(|watcher| watcher.is_source_fully_blackboxed(url));
         let inner_window_id = self.tab.inner_window_id();
         let id = self.source.id;
+        // NB: Each process counts its documents and scripts from the same number.
+        let resource_id = match self.tab.frame_page() {
+            Some(page) => format!("source-page{page}-{}-{}", id.document_id, id.script_id),
+            None => format!("source-{inner_window_id}-{}-{}", id.document_id, id.script_id),
+        };
         json!({
             "actor": self.context.name(),
             "extensionName": null,
@@ -71,7 +81,7 @@ impl SourceActor {
             "sourceLength": self.source.source_length,
             "browsingContextID": self.tab.id(),
             "innerWindowId": inner_window_id,
-            "resourceId": format!("source-{inner_window_id}-{}-{}", id.document_id, id.script_id),
+            "resourceId": resource_id,
         })
         .into_object()
     }
@@ -92,7 +102,8 @@ impl SourceActor {
         }
         match operation {
             DebuggerBlackboxingOperation::Blackbox => {
-                let is_paused = watcher.is_some_and(|watcher| watcher.is_paused_in_source(self.source.id));
+                let is_paused =
+                    watcher.is_some_and(|watcher| watcher.is_paused_in_source(self.tab.frame_page(), self.source.id));
                 reply.send(json!({ "pausedInSource": is_paused }));
             }
             DebuggerBlackboxingOperation::Unblackbox => reply.done(),

@@ -122,7 +122,8 @@ class SourceFile {
         // before.
         if (script.isInlineSource) this.scripts.push(script);
         else {
-            this.scripts = [script];
+            // A frame that runs in another process has the same script for itself.
+            this.scripts = [...this.scripts.filter(({ target }) => target !== script.target), script];
             this.#content = null;
         }
         this.#stops = null;
@@ -147,7 +148,7 @@ class SourceFile {
         if (!this.isScript) this.#content = null;
     }
 
-    /** The source as `{ text, contentType }`. */
+    /** The source as `{ text, contentType }`. The target is that of the tab, which has the style sheets. */
     content(target) {
         this.#content ??= this.#load(target).catch(error => {
             this.#content = null;
@@ -167,7 +168,7 @@ class SourceFile {
             return { text: source ?? "", contentType: "text/css" };
         }
         const script = this.scripts.at(-1);
-        const { source, contentType } = await target.requestActor(script.actor, "source");
+        const { source, contentType } = await script.target.requestActor(script.actor, "source");
         // While the document loads there is only the text of the script, whose lines still are those of the document.
         if (script.isInlineSource && contentType === "text/javascript") {
             this.#content = null;
@@ -177,21 +178,25 @@ class SourceFile {
     }
 
     /** The places where the debugger can stop: `{ lines, at }`, with the columns and the script of each line. */
-    stops(target) {
-        this.#stops ??= this.#loadStops(target).catch(error => {
+    stops() {
+        this.#stops ??= this.#loadStops().catch(error => {
             this.#stops = null;
             throw error;
         });
         return this.#stops;
     }
 
-    async #loadStops(target) {
+    async #loadStops() {
         const at = new Map();
         await Promise.all(
             this.scripts.map(async script => {
-                const { positions } = await target.requestActor(script.actor, "getBreakpointPositionsCompressed", {
-                    query: {},
-                });
+                const { positions } = await script.target.requestActor(
+                    script.actor,
+                    "getBreakpointPositionsCompressed",
+                    {
+                        query: {},
+                    }
+                );
                 for (const [line, columns] of Object.entries(positions ?? {})) {
                     if (!at.has(Number(line))) at.set(Number(line), { columns, script });
                 }
@@ -206,13 +211,15 @@ class SourceFiles {
     #files = new Map();
     #byActor = new Map();
     #task;
+    #session;
     #stops = [];
 
     constructor(session, { onChange, onEdit }) {
+        this.#session = session;
         this.#task = new FrameTask(onChange);
         this.#stops.push(
             session.onResource("source", {
-                available: scripts => this.add(scripts),
+                available: scripts => this.#addResources(scripts),
                 removed: scripts => this.#remove(scripts, "actor", (file, actor) => file.removeScript(actor)),
             }),
             session.onResource(
@@ -239,6 +246,10 @@ class SourceFiles {
         return [...this.#files.values()];
     }
 
+    #addResources(scripts) {
+        for (const script of scripts) this.add([script], this.#session.targetOf(script));
+    }
+
     /** The file with an address, or with the script or style sheet that the server names so. */
     find({ url = null, sourceId = null }) {
         const withoutHash = url?.split("#")[0];
@@ -256,14 +267,15 @@ class SourceFiles {
         return file;
     }
 
-    /** Takes scripts from the server. */
-    add(scripts) {
+    /** Takes scripts from the server, and the target that has them. */
+    add(scripts, target) {
         for (const script of scripts) {
             if (!script.actor || this.#byActor.has(script.actor)) continue;
             const url = typeof script.url === "string" ? script.url : "";
             // Code without an address, as what the console ran, shows only when the script pauses there.
             const isNamed = url !== "" && !/^\(.*\)$/.test(url);
             const file = this.#file(isNamed ? url : script.actor, isNamed ? url : "");
+            script.target = target;
             file.addScript(script);
             file.isHidden = !isNamed;
             this.#byActor.set(script.actor, file);
@@ -716,7 +728,10 @@ class SourceView {
     reload() {
         if (!this.#file) return;
         this.#shown = null;
+        // The script can be paused in it.
+        const mark = this.#mark;
         this.open(this.#file, { keepPlace: true });
+        this.#mark = mark;
     }
 
     /** Shows nothing, with words about why. */
@@ -879,7 +894,7 @@ class SourceView {
     async #loadStops(file, serial) {
         let stops;
         try {
-            stops = await file.stops(this.#options.target());
+            stops = await file.stops();
         } catch (error) {
             if (!isGone(error)) reportError(error);
             return;
@@ -1248,6 +1263,7 @@ class DebuggerSide {
     #stopListening;
     #watchSerial = 0;
     #watchActors = [];
+    #watchTarget = null;
     // The values of the watches, and what was opened in them.
     #watchProperties = new WeakSet();
     #closedSections = new Set();
@@ -1322,10 +1338,16 @@ class DebuggerSide {
     }
 
     /** Takes a pause from the debugger. */
-    onPaused({ why, frame }) {
+    onPaused(pause) {
+        const { why, frame } = pause;
         const serial = ++this.#pauseSerial;
         const wasPaused = this.#pause !== null;
-        this.#pause = { frames: [{ kind: "frame", name: frame.displayName, frame }], selected: null, serial };
+        this.#pause = {
+            target: this.#session.targetOf(pause),
+            frames: [{ kind: "frame", name: frame.displayName, frame }],
+            selected: null,
+            serial,
+        };
         this.#showDetails(why ?? {});
         if (!wasPaused) this.#showSections();
         this.#pause.framesLoaded = this.#loadFrames(serial);
@@ -1387,7 +1409,7 @@ class DebuggerSide {
 
     /** The value of a name in the selected frame, and of names after it, without running getters. */
     async valueOf([name, ...members]) {
-        const { target } = this.#session;
+        const target = this.#session.evaluationTarget;
         const { hasException, result } = await this.#session.evaluate(name, { silent: true });
         if (hasException) return null;
         const values = [result];
@@ -1416,12 +1438,13 @@ class DebuggerSide {
 
     // The server lets go of the objects of a pause by itself, but not of those of the watches.
     async #loadProperties(item) {
-        const { target } = this.#session;
+        const isOfWatch = this.#watchProperties.has(item);
+        const target = isOfWatch ? this.#watchTarget : (this.#pause?.target ?? this.#session.target);
         const properties = await loadProperties(target, item);
-        if (!this.#watchProperties.has(item)) return properties;
+        if (!isOfWatch) return properties;
         const actors = actorsOfProperties(properties);
         target.hold(actors);
-        this.#watchActors.push(...actors);
+        if (target === this.#watchTarget) this.#watchActors.push(...actors);
         for (const each of properties) this.#watchProperties.add(each);
         return properties;
     }
@@ -1432,7 +1455,7 @@ class DebuggerSide {
         const start = frames.length === 1 ? 0 : frames.length;
         let reply;
         try {
-            reply = await this.#session.target.request("thread", "frames", { start, count: FRAMES_AT_ONCE });
+            reply = await this.#pause.target.request("thread", "frames", { start, count: FRAMES_AT_ONCE });
         } catch {
             return;
         }
@@ -1471,11 +1494,11 @@ class DebuggerSide {
         if (!pause || pause.selected === item) return;
         const isNew = pause.selected === null;
         pause.selected = item;
-        this.#session.frameActor = item.frame.actor;
+        this.#session.pausedFrame = { target: pause.target, actor: item.frame.actor };
         if (isNew) this.#showFrames();
         else this.tree.refresh();
         const { actor, line, column } = item.frame.where ?? {};
-        this.#options.onFrame({ sourceId: actor, line, column });
+        this.#options.onFrame({ target: pause.target, sourceId: actor, line, column });
         this.#loadScopes(item, pause);
         this.#evaluateWatches();
     }
@@ -1483,7 +1506,7 @@ class DebuggerSide {
     async #loadScopes({ frame }, pause) {
         let environment;
         try {
-            environment = await this.#session.target.requestActor(frame.actor, "getEnvironment");
+            environment = await pause.target.requestActor(frame.actor, "getEnvironment");
         } catch (error) {
             if (isGone(error)) return;
             environment = null;
@@ -1531,10 +1554,10 @@ class DebuggerSide {
         // Until then, they are those of the site before.
         await this.#session.siteSettings.ready;
         if (serial !== this.#watchSerial) return;
-        const { target, frameActor } = this.#session;
+        const target = this.#session.evaluationTarget;
         const section = this.#sections.watches;
         if (this.#watches.length === 0) {
-            target?.release(this.#watchActors);
+            this.#watchTarget?.release(this.#watchActors);
             this.#watchActors = [];
             return this.#setItems(section, [{ kind: "hint", label: "Nothing to watch" }]);
         }
@@ -1543,7 +1566,7 @@ class DebuggerSide {
             this.#watches.map(async expression => {
                 const item = { kind: "watch", name: expression };
                 try {
-                    const reply = await this.#session.evaluate(expression, { silent: true, frameActor });
+                    const reply = await this.#session.evaluate(expression, { silent: true });
                     if (reply.hasException) item.error = errorText(reply);
                     else item.value = reply.result;
                 } catch {
@@ -1555,7 +1578,8 @@ class DebuggerSide {
         const actors = gripActors(items.map(({ value }) => value));
         target.hold(actors);
         if (serial !== this.#watchSerial) return target.release(actors);
-        target.release(this.#watchActors);
+        this.#watchTarget?.release(this.#watchActors);
+        this.#watchTarget = target;
         this.#watchActors = actors;
         this.#watchProperties = new WeakSet(items);
         await this.#setItems(section, items);
@@ -1740,7 +1764,7 @@ class DebuggerSide {
         if (item?.kind === "frame" && this.#pause?.frames.includes(item)) {
             if (item !== this.#pause.selected) return this.#selectFrame(item);
             const { actor, line, column } = item.frame.where ?? {};
-            this.#options.onFrame({ sourceId: actor, line, column });
+            this.#options.onFrame({ target: this.#pause.target, sourceId: actor, line, column });
         } else if (item?.kind === "breakpoint") this.#options.onBreakpoint(item);
         else if (item?.kind === "more") this.#loadFrames(this.#pauseSerial);
     }
@@ -2063,13 +2087,13 @@ class SourcesPanel {
         this.#open(file, { line: wanted.line, column: wanted.column, mark: wanted.mark ?? "current" });
     }
 
-    async #showFrame({ sourceId, line, column }) {
+    async #showFrame({ target, sourceId, line, column }) {
         if (!sourceId) return;
         if (!this.files.find({ sourceId })) {
             // The script can pause before the server tells of its source.
             try {
-                const { sources } = await this.#session.target.request("thread", "sources");
-                this.files.add(sources ?? []);
+                const { sources } = await target.request("thread", "sources");
+                this.files.add(sources ?? [], target);
             } catch {
                 return;
             }

@@ -125,6 +125,7 @@ set(TEST_SOURCES
     TestNotificationFreedesktopArguments.cpp
     TestNowPlayingInfo.cpp
     TestOmnibox.cpp
+    TestPausedPages.cpp
     TestPictureInPictureWindow.cpp
     TestPlatformFeatures.cpp
     TestProfile.cpp

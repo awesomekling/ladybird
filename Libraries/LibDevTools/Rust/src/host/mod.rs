@@ -64,8 +64,10 @@ pub trait Host {
     /// page, and there is nothing if the developer tools of the tab may not use it.
     fn target_process(&self, view: ViewId, frame_page: Option<PageId>) -> Option<TargetProcess>;
 
-    /// Carries out the call at once. An error is a message for the user.
-    fn call(&self, call: HostCall, view: ViewId, arguments: &str) -> Result<String, String>;
+    /// Carries out the call at once. An error is a message for the user. Only what `HostCall::can_go_to_frame_page()`
+    /// allows comes with a page.
+    fn call(&self, call: HostCall, view: ViewId, frame_page: Option<PageId>, arguments: &str)
+    -> Result<String, String>;
 
     /// Starts something that takes time. Its answer goes to `Server::complete()` once, now or later. Only what
     /// `HostRequest::can_ask_frame_page()` allows comes with a page.
@@ -174,6 +176,11 @@ impl HostCall {
                 | Self::ClearGridHighlight
         )
     }
+
+    /// Whether the call can be for a page that only has frames of the tab. The others are for the tab as a whole.
+    pub(crate) fn can_go_to_frame_page(self) -> bool {
+        matches!(self, Self::InterruptDebugger | Self::ResumeDebugger)
+    }
 }
 
 /// What the host answers later. Arguments are an object with the given members. `?` marks what may be missing or null.
@@ -250,9 +257,10 @@ pub enum HostRequest {
     TakeCompositorLayerPicture,
 
     // --- Debugger
-    /// `{ location, options }`: a `DebuggerBreakpointLocation` and `DebuggerBreakpointOptions`.
+    /// `{ location, options }`: a `DebuggerBreakpointLocation` and `DebuggerBreakpointOptions`. The ID of the source is
+    /// that of the page that is asked, and all other pages of the tab get the breakpoint by the name of the source.
     SetDebuggerBreakpoint,
-    /// `{ location }`.
+    /// `{ location }`, as above.
     RemoveDebuggerBreakpoint,
     /// `{ frameId }` -> array of `DebuggerEnvironment`.
     RetrieveDebuggerEnvironments,
@@ -273,9 +281,21 @@ pub enum HostRequest {
 }
 
 impl HostRequest {
-    /// Whether a page that only has frames of the tab can be asked. It answers for the objects that they logged.
+    /// Whether a page that only has frames of the tab can be asked. It answers for their scripts, and for the objects
+    /// that it told of.
     pub(crate) fn can_ask_frame_page(self) -> bool {
-        matches!(self, Self::AnswerRequest | Self::RetrieveDebuggerObjectProperties)
+        matches!(
+            self,
+            Self::AnswerRequest
+                | Self::RetrieveSources
+                | Self::RetrieveSource
+                | Self::SetDebuggerBreakpoint
+                | Self::RemoveDebuggerBreakpoint
+                | Self::RetrieveDebuggerEnvironments
+                | Self::EvaluateJavaScriptInDebuggerFrame
+                | Self::RetrieveDebuggerObjectProperties
+                | Self::RetrieveDebuggerSourcePositions
+        )
     }
 }
 
@@ -303,9 +323,10 @@ pub enum HostTopic {
     CompositorLayers,
     /// The ID of the node that the user asked to inspect.
     InspectElementRequests,
-    /// `SourceDescription`.
+    /// `SourceEvent`. Those of the pages in `FramePages` come only while there is a subscriber of that.
     Sources,
-    /// `DebuggerEvent`. The debugger is attached for as long as this lasts.
+    /// `DebuggerEvent`. The debugger is attached for as long as this lasts, to the pages in `FramePages` as well while
+    /// there is a subscriber of that.
     Debugger,
     /// `ConsoleOutput`. Output of the pages in `FramePages` comes only while there is a subscriber of that.
     ConsoleMessages,
@@ -403,7 +424,7 @@ impl Browser {
             Scope::AllTabs => 0,
             Scope::OneTab(view) => view,
         };
-        read_answer(&session.call_host(call, view, arguments)?)
+        read_answer(&session.call_host(call, view, None, arguments)?)
     }
 }
 
@@ -438,8 +459,8 @@ impl InspectedTab {
         }
     }
 
-    /// The same tab, for a target that stands for a page with frames of it. The page can be asked about the objects
-    /// that the frames logged, and everything else is refused.
+    /// The same tab, for a target that stands for a page with frames of it. The page can be asked about the scripts
+    /// of the frames and the objects that it told of, and everything else is refused.
     pub(crate) fn for_frame_page(&self, frame_page: PageId) -> Self {
         Self {
             session: self.session.clone(),
@@ -457,16 +478,15 @@ impl InspectedTab {
         self.state.frame_page.is_some()
     }
 
+    pub fn frame_page(&self) -> Option<PageId> {
+        self.state.frame_page
+    }
+
     /// Whether the session may hear of the tab, or of the page with frames of it, now.
     pub fn is_reachable(&self) -> bool {
         self.session
             .upgrade()
             .is_some_and(|session| session.can_reach(self.id(), self.state.frame_page))
-    }
-
-    /// The session, for what goes to the page that the tab shows.
-    fn session_for_shown_page(&self) -> Option<Rc<Session>> {
-        self.session.upgrade().filter(|_| !self.is_for_frame_page())
     }
 
     pub fn id(&self) -> ViewId {
@@ -515,14 +535,14 @@ impl InspectedTab {
     }
 
     fn call<T: DeserializeOwned>(&self, call: HostCall, arguments: &Value) -> Result<T, String> {
-        let session = self.session_for_shown_page().ok_or(TAB_NOT_AVAILABLE)?;
-        read_answer(&session.call_host(call, self.id(), arguments)?)
+        let session = self.session.upgrade().ok_or(TAB_NOT_AVAILABLE)?;
+        read_answer(&session.call_host(call, self.id(), self.state.frame_page, arguments)?)
     }
 
     /// A call that has nothing to say, whether it worked or not.
     fn tell(&self, call: HostCall, arguments: &Value) {
-        if let Some(session) = self.session_for_shown_page() {
-            let _ = session.call_host(call, self.id(), arguments);
+        if let Some(session) = self.session.upgrade() {
+            let _ = session.call_host(call, self.id(), self.state.frame_page, arguments);
         }
     }
 
@@ -581,7 +601,8 @@ impl InspectedTab {
         arguments: &Value,
         on_event: impl Fn(T, &[u8]) + 'static,
     ) -> Subscription {
-        let Some(session) = self.session_for_shown_page() else {
+        // NB: There is one subscription for the tab, whose events name the page that they are of.
+        let Some(session) = self.session.upgrade().filter(|_| !self.is_for_frame_page()) else {
             return Subscription::default();
         };
         let on_event = move |event: &str, bytes: &[u8]| {

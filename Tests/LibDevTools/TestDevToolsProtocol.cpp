@@ -1204,7 +1204,7 @@ public:
         });
     }
 
-    virtual void retrieve_sources(DevTools::ViewID, OnSourcesReceived callback) const override
+    virtual void retrieve_sources(DevTools::ViewID, Optional<Web::PageId>, OnSourcesReceived callback) const override
     {
         ++retrieve_sources_call_count;
         if (fail_retrieve_sources) {
@@ -1214,7 +1214,7 @@ public:
         callback(Vector<Web::HTML::ScriptRegistryDescription> { fixture_source });
     }
 
-    virtual void retrieve_source(DevTools::ViewID, Web::HTML::ScriptRegistryIdentifier source_id, OnSourceReceived callback) const override
+    virtual void retrieve_source(DevTools::ViewID, Optional<Web::PageId>, Web::HTML::ScriptRegistryIdentifier source_id, OnSourceReceived callback) const override
     {
         ++retrieve_source_call_count;
         if (source_id == fixture_live_source.id) {
@@ -1270,12 +1270,12 @@ public:
         on_debugger_resumed = nullptr;
     }
 
-    virtual void interrupt_debugger(DevTools::ViewID) const override
+    virtual void interrupt_debugger(DevTools::ViewID, Optional<Web::PageId>) const override
     {
         ++interrupt_debugger_call_count;
     }
 
-    virtual void resume_debugger(DevTools::ViewID, WebView::DebuggerResumeMode mode) const override
+    virtual void resume_debugger(DevTools::ViewID, Optional<Web::PageId>, WebView::DebuggerResumeMode mode) const override
     {
         ++resume_debugger_call_count;
         debugger_resume_mode = mode;
@@ -1289,7 +1289,7 @@ public:
         last_debugger_blackboxing_operation = operation;
     }
 
-    virtual void set_debugger_breakpoint(DevTools::ViewID, WebView::DebuggerBreakpointLocation location, WebView::DebuggerBreakpointOptions options, OnDebuggerBreakpointOperationComplete on_complete) const override
+    virtual void set_debugger_breakpoint(DevTools::ViewID, Optional<Web::PageId>, WebView::DebuggerBreakpointLocation location, WebView::DebuggerBreakpointOptions options, OnDebuggerBreakpointOperationComplete on_complete) const override
     {
         ++set_debugger_breakpoint_call_count;
         last_debugger_breakpoint_location = move(location);
@@ -1305,7 +1305,7 @@ public:
         on_complete({});
     }
 
-    virtual void remove_debugger_breakpoint(DevTools::ViewID, WebView::DebuggerBreakpointLocation location, OnDebuggerBreakpointOperationComplete on_complete) const override
+    virtual void remove_debugger_breakpoint(DevTools::ViewID, Optional<Web::PageId>, WebView::DebuggerBreakpointLocation location, OnDebuggerBreakpointOperationComplete on_complete) const override
     {
         ++remove_debugger_breakpoint_call_count;
         last_debugger_breakpoint_location = move(location);
@@ -1316,7 +1316,7 @@ public:
         on_complete({});
     }
 
-    virtual void retrieve_debugger_source_positions(DevTools::ViewID, Web::HTML::ScriptRegistryIdentifier source_id, OnDebuggerSourcePositionsReceived on_complete) const override
+    virtual void retrieve_debugger_source_positions(DevTools::ViewID, Optional<Web::PageId>, Web::HTML::ScriptRegistryIdentifier source_id, OnDebuggerSourcePositionsReceived on_complete) const override
     {
         ++retrieve_debugger_source_positions_call_count;
         last_debugger_source_id = source_id;
@@ -1328,7 +1328,7 @@ public:
         });
     }
 
-    virtual void retrieve_debugger_environments(DevTools::ViewID, u64 frame_id, OnDebuggerEnvironmentsReceived on_complete) const override
+    virtual void retrieve_debugger_environments(DevTools::ViewID, Optional<Web::PageId>, u64 frame_id, OnDebuggerEnvironmentsReceived on_complete) const override
     {
         ++retrieve_debugger_environments_call_count;
         if (defer_environment) {
@@ -1368,7 +1368,7 @@ public:
         return environments;
     }
 
-    virtual void evaluate_javascript_in_debugger_frame(DevTools::ViewID, u64 frame_id, String const& source_text, OnDebuggerEvaluationComplete on_complete) const override
+    virtual void evaluate_javascript_in_debugger_frame(DevTools::ViewID, Optional<Web::PageId>, u64 frame_id, String const& source_text, OnDebuggerEvaluationComplete on_complete) const override
     {
         ++evaluate_javascript_in_debugger_frame_call_count;
         if (defer_evaluation) {
@@ -3013,7 +3013,7 @@ TEST_CASE(source_resources)
     EXPECT_EQ(session->delegate.listen_for_sources_call_count, 1u);
     VERIFY(session->delegate.on_source_available);
 
-    session->delegate.on_source_available(session->delegate.fixture_live_source);
+    session->delegate.on_source_available(session->delegate.fixture_live_source, {});
     auto live_source_resource = read_resource(client, "source"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(live_source_resource.get_string("url"sv).value(), "https://example.test/live.js"sv);
     EXPECT_EQ(live_source_resource.get_integer<u64>("browsingContextID"sv).value(), 1u);
@@ -3194,7 +3194,7 @@ static WebView::DebuggerPause make_debugger_pause(TestSession& session, u64 id)
 
 static String pause_debugger(TestSession& session)
 {
-    session.delegate.on_debugger_paused(make_debugger_pause(session, 1));
+    session.delegate.on_debugger_paused(make_debugger_pause(session, 1), {});
     auto paused = read_resource(*session.client, "thread-state"sv);
     return actor_from(paused.get_object("frame"sv).value(), "actor"sv);
 }
@@ -3239,7 +3239,7 @@ TEST_CASE(debugger_answers_requests_when_the_pause_ends)
             (void)client.request(thread, "resume"sv);
             break;
         case EndPause::NextPause:
-            session->delegate.on_debugger_paused(make_debugger_pause(*session, 2));
+            session->delegate.on_debugger_paused(make_debugger_pause(*session, 2), {});
             break;
         case EndPause::Navigation:
             session->delegate.emit_navigation();
@@ -3295,7 +3295,7 @@ TEST_CASE(debugger_answers_property_requests_after_resume)
     request.set("type"sv, "enumProperties"sv);
     client.send(move(request));
     spin_until(session->loop, [&] { return !!session->delegate.pending_properties; });
-    session->delegate.on_debugger_resumed();
+    session->delegate.on_debugger_resumed({});
     spin_until(session->loop, [&] { return !has_actor(*session, object); });
     auto messages = client.take_messages_from(object);
     EXPECT_EQ(messages.size(), 1u);
@@ -3341,7 +3341,7 @@ TEST_CASE(debugger_evaluation_finishes_when_the_frame_or_target_goes_away)
             session->delegate.pending_evaluation("Request canceled"_string);
             EXPECT(client.take_messages_from(console).is_empty());
         } else {
-            session->delegate.on_debugger_paused(make_debugger_pause(*session, 2));
+            session->delegate.on_debugger_paused(make_debugger_pause(*session, 2), {});
             session->delegate.pending_evaluation(WebView::DebuggerEvaluationResult {});
             expect_evaluation_error(client, console, result_id);
         }
@@ -3436,8 +3436,8 @@ TEST_CASE(debugger_target_switch_rechecks_the_pause_after_resume)
     (void)pause_debugger(*session);
     session->delegate.emit_navigation_finish();
     (void)client.request("root"sv, "listTabs"sv);
-    session->delegate.on_debugger_resumed();
-    session->delegate.on_debugger_paused(make_debugger_pause(*session, 2));
+    session->delegate.on_debugger_resumed({});
+    session->delegate.on_debugger_paused(make_debugger_pause(*session, 2), {});
     (void)client.request("root"sv, "listTabs"sv);
     EXPECT_EQ(session->delegate.attach_debugger_call_count, 1u);
     if (session->delegate.attach_debugger_call_count != 1)
@@ -3468,8 +3468,8 @@ TEST_CASE(debugger_ignores_notifications_from_the_previous_target)
     auto replacement = read_packet_with_type(client, "target-available-form"sv);
     auto new_thread = actor_from(replacement.get_object("target"sv).value(), "threadActor"sv);
     auto frame = pause_debugger(*session);
-    previous_resume();
-    previous_pause(make_debugger_pause(*session, 2));
+    previous_resume({});
+    previous_pause(make_debugger_pause(*session, 2), {});
     (void)client.request("root"sv, "listTabs"sv);
     EXPECT(has_actor(*session, frame));
     auto response = client.request(new_thread, "frames"sv);
@@ -3558,7 +3558,7 @@ TEST_CASE(debugger_pause_and_resume)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(pause));
+    session->delegate.on_debugger_paused(move(pause), {});
 
     auto paused = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(paused.get_string("state"sv).value(), "paused"sv);
@@ -3720,7 +3720,7 @@ TEST_CASE(debugger_pause_and_resume)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(exception_pause));
+    session->delegate.on_debugger_paused(move(exception_pause), {});
 
     paused = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(paused.get_object("why"sv)->get_string("type"sv).value(), "exception"sv);
@@ -3759,7 +3759,7 @@ TEST_CASE(debugger_pause_and_resume)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(navigation_pause));
+    session->delegate.on_debugger_paused(move(navigation_pause), {});
     paused = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(paused.get_string("state"sv).value(), "paused"sv);
 
@@ -3828,7 +3828,7 @@ TEST_CASE(debugger_thread_state_protocol)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(pause));
+    session->delegate.on_debugger_paused(move(pause), {});
 
     auto paused = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     auto why = paused.get_object("why"sv).release_value();
@@ -3894,7 +3894,7 @@ TEST_CASE(debugger_thread_state_protocol)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(populated_pause));
+    session->delegate.on_debugger_paused(move(populated_pause), {});
     (void)read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
 
     WebView::DebuggerPause empty_pause {
@@ -3903,7 +3903,7 @@ TEST_CASE(debugger_thread_state_protocol)
         .exception = {},
         .frames = {},
     };
-    session->delegate.on_debugger_paused(move(empty_pause));
+    session->delegate.on_debugger_paused(move(empty_pause), {});
     auto empty_pause_resumed = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(empty_pause_resumed.get_string("state"sv).value(), "resumed"sv);
     EXPECT_EQ(session->delegate.debugger_resume_mode, WebView::DebuggerResumeMode::Continue);
@@ -3921,11 +3921,11 @@ TEST_CASE(debugger_thread_state_protocol)
         .this_value = {},
         .arguments = {},
     });
-    session->delegate.on_debugger_paused(move(overlay_pause));
+    session->delegate.on_debugger_paused(move(overlay_pause), {});
     (void)read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
 
     VERIFY(session->delegate.on_debugger_resumed);
-    session->delegate.on_debugger_resumed();
+    session->delegate.on_debugger_resumed({});
     auto overlay_resumed = read_resource(client, "thread-state"sv, "resources-available-array"sv, target_actor);
     EXPECT_EQ(overlay_resumed.get_string("state"sv).value(), "resumed"sv);
 }

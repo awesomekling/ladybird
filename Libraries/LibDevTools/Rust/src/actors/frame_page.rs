@@ -5,39 +5,60 @@
  */
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
 use serde_json::json;
 
+use super::console::ConsoleActor;
 use super::frame::console_resource;
 use super::thread::ThreadActor;
-use super::watcher::resources_available;
+use super::watcher::{WatcherActor, resources_available};
 use crate::actor::{Actor, ActorContext};
 use crate::host::InspectedTab;
 use crate::host::console::{ConsoleOutput, Frame};
+use crate::host::debugger::DebuggerResumeMode;
+use crate::host::sources::{SourceDescription, SourceIdentifier};
 use crate::json::Object;
 use crate::reply::{IntoObject, Request};
 
 /// The frames of the tab that run together in another process, which the client knows as one target. It tells of their
-/// console output, and nothing else so far.
+/// console output and their scripts, and of the pauses in those. Only the target of the tab navigates and resets.
 pub struct FramePageActor {
     context: Rc<ActorContext>,
     tab: InspectedTab,
-    /// Keeps the objects that the frames logged.
     thread: Weak<ThreadActor>,
+    /// The names of the actors for the parts of the page, as the target has them.
+    actor_names: Object,
     frames: RefCell<Vec<Frame>>,
+    /// The scripts that the client knows. One can come by itself and also be in the list that the page is asked for.
+    sent_sources: RefCell<HashSet<SourceIdentifier>>,
 }
 
 impl FramePageActor {
     /// `tab` is that of `InspectedTab::for_frame_page()`.
-    pub fn register(parent: &Rc<ActorContext>, tab: InspectedTab, frames: Vec<Frame>) -> Rc<Self> {
-        let thread = ThreadActor::register(parent, &tab, Weak::new());
+    pub fn register(
+        parent: &Rc<ActorContext>,
+        tab: InspectedTab,
+        watcher: Weak<WatcherActor>,
+        frames: Vec<Frame>,
+    ) -> Rc<Self> {
+        let thread = ThreadActor::register(parent, &tab, watcher);
+        let console = ConsoleActor::register(parent, &tab, Rc::downgrade(&thread));
+        let actor_names = json!({
+            "consoleActor": console.context().name(),
+            "threadActor": thread.context().name(),
+        })
+        .into_object();
         let actor = parent.register_child("framePage", |context| Self {
             context,
             tab,
             thread: Rc::downgrade(&thread),
+            actor_names,
             frames: RefCell::new(frames),
+            sent_sources: RefCell::default(),
         });
+        actor.context.adopt(console.context());
         actor.context.adopt(thread.context());
         actor
     }
@@ -49,14 +70,63 @@ impl FramePageActor {
     /// The form of the target.
     pub fn serialize_target(&self) -> Object {
         let frames = self.frames.borrow();
-        json!({
+        let mut target = json!({
             "actor": self.context.name(),
             "targetType": "frame",
             "title": "",
             "url": frames.first().map_or("", |frame| &frame.url),
             "isTopLevelTarget": false,
         })
-        .into_object()
+        .into_object();
+        target.extend(self.actor_names.clone());
+        target
+    }
+
+    /// The thread, as long as the session may use the page.
+    pub fn reachable_thread(&self) -> Option<Rc<ThreadActor>> {
+        self.thread.upgrade().filter(|_| self.tab.is_reachable())
+    }
+
+    /// Lets the page go on if it is paused.
+    pub fn resume(&self) {
+        if let Some(thread) = self.thread.upgrade() {
+            thread.resume(DebuggerResumeMode::Continue);
+        }
+    }
+
+    /// Tells the client that the debugger paused or resumed.
+    pub fn send_thread_state(&self, resource: Object) {
+        self.context
+            .emit(resources_available("thread-state", vec![resource.into()]));
+    }
+
+    /// Tells the client of all scripts that the page has and the client does not know.
+    pub fn send_sources(self: &Rc<Self>) {
+        let target = Rc::downgrade(self);
+        self.tab.retrieve_sources(move |sources| {
+            if let (Some(target), Ok(sources)) = (target.upgrade(), sources) {
+                target.send_new_sources(&sources);
+            }
+        });
+    }
+
+    /// Tells the client of a script that the page got.
+    pub fn send_source(&self, source: &SourceDescription) {
+        self.send_new_sources(std::slice::from_ref(source));
+    }
+
+    fn send_new_sources(&self, sources: &[SourceDescription]) {
+        let Some(thread) = self.reachable_thread() else {
+            return;
+        };
+        let sources: Vec<_> = sources
+            .iter()
+            .filter(|source| self.sent_sources.borrow_mut().insert(source.id))
+            .map(|source| thread.serialize_source(source).into())
+            .collect();
+        if !sources.is_empty() {
+            self.context.emit(resources_available("source", sources));
+        }
     }
 
     pub fn on_console_message(&self, output: ConsoleOutput) {
@@ -103,7 +173,9 @@ mod tests {
     struct Fixture {
         bench: TestBench,
         client: TestClient,
+        watcher: String,
         target: String,
+        subscription_count_at_start: usize,
     }
 
     impl Fixture {
@@ -116,7 +188,78 @@ mod tests {
             client.send(&json!({ "to": watcher, "type": "watchTargets", "targetType": "frame" }));
             let target = client.take_packets()[1]["target"]["actor"].as_str().unwrap().to_owned();
             bench.host.take_calls();
-            Self { bench, client, target }
+            let subscription_count_at_start = bench.host.subscription_count();
+            Self {
+                bench,
+                client,
+                watcher,
+                target,
+                subscription_count_at_start,
+            }
+        }
+
+        fn watch(&self, resource_type: &str) {
+            self.client
+                .send(&json!({ "to": self.watcher, "type": "watchResources", "resourceTypes": [resource_type] }));
+            self.client.take_packets();
+        }
+
+        fn list_actor(&self, kind: &str, member: &str) -> String {
+            let reply = self.client.request(json!({ "to": self.watcher, "type": kind }));
+            let form = &reply[member];
+            form["actor"].as_str().or(form.as_str()).unwrap().to_owned()
+        }
+
+        #[track_caller]
+        fn thread(&self, page: PageId) -> Rc<ThreadActor> {
+            let threads = self.client.context().actors::<ThreadActor>();
+            threads
+                .into_iter()
+                .find(|thread| thread.tab().frame_page() == Some(page))
+                .expect("the page has a target")
+        }
+
+        fn console(&self, page: PageId) -> String {
+            let targets = self.client.context().actors::<FramePageActor>();
+            let target = targets.iter().find(|target| target.tab.frame_page() == Some(page));
+            let form = target.expect("the page has a target").serialize_target();
+            form["consoleActor"].as_str().unwrap().to_owned()
+        }
+
+        /// What the client hears of, once the page paused.
+        fn pause(&self, page: Option<PageId>) -> Vec<Value> {
+            let location = json!({ "source": source("a"), "line": 4, "column": 2 });
+            let frame = json!({
+                "id": 1,
+                "displayName": "run",
+                "location": location,
+                "thisValue": { "type": "undefined" },
+                "arguments": [],
+            });
+            let pause = json!({
+                "reason": "breakpoint",
+                "reasonMessage": null,
+                "exception": null,
+                "frames": [frame],
+            });
+            let event = json!({ "type": "paused", "pause": pause, "framePage": page });
+            self.bench.event(HostTopic::Debugger, &event, &[]);
+            self.client.take_packets()
+        }
+
+        /// The pages with frames that were told to go on.
+        fn resumed_pages(&self) -> Vec<PageId> {
+            let calls = self.bench.host.take_calls_to_frame_pages().into_iter();
+            calls
+                .filter(|(call, ..)| *call == HostCall::ResumeDebugger)
+                .map(|(_, page, _)| page)
+                .collect()
+        }
+
+        /// How often the page that the tab shows was told to go on.
+        fn resume_count(&self) -> usize {
+            let calls = self.bench.host.take_calls().into_iter();
+            calls.filter(|(call, ..)| *call == HostCall::ResumeDebugger).count()
         }
 
         /// What the client hears of, once the tab has these pages with a frame each.
@@ -190,6 +333,8 @@ mod tests {
                 "title": "",
                 "url": "https://frame7.example/",
                 "isTopLevelTarget": false,
+                "consoleActor": form["consoleActor"],
+                "threadActor": form["threadActor"],
             })
         );
         let first = form["actor"].as_str().unwrap();
@@ -371,29 +516,270 @@ mod tests {
         let fixture = Fixture::new();
         let frame_target = fixture.add_page(7);
         fixture.bench.host.take_requests();
-        let threads = fixture.client.context().actors::<ThreadActor>();
-        let thread = threads.iter().find(|thread| thread.tab().is_for_frame_page()).unwrap();
-        for (actor, kind) in [
-            (thread.context().name(), "attach"),
-            (thread.context().name(), "interrupt"),
-            (thread.context().name(), "sources"),
-            (&*frame_target, "reload"),
-            (&*frame_target, "setSavedState"),
-        ] {
-            let reply = fixture
-                .client
-                .request(json!({ "to": actor, "type": kind, "when": "onNext" }));
+        for kind in ["reload", "setSavedState", "navigateTo", "listFrames"] {
+            let reply = fixture.client.request(json!({ "to": *frame_target, "type": kind }));
             assert_eq!(reply["error"], "unrecognizedPacketType");
         }
-        assert_eq!(fixture.bench.host.take_calls(), Vec::<(HostCall, u64, Value)>::new());
-        assert_eq!(fixture.bench.host.take_requests(), []);
-
+        let thread = fixture.thread(7);
         let tab = thread.tab();
-        tab.interrupt_debugger();
-        tab.retrieve_sources(|sources| assert!(sources.is_err()));
+        tab.start_sending_console_output(true, true);
+        tab.evaluate_javascript("1", |result| assert!(result.is_err()));
+        let _subscription = tab.attach_debugger(|_| {});
         assert_eq!(fixture.bench.host.take_calls(), Vec::<(HostCall, u64, Value)>::new());
+        assert_eq!(fixture.bench.host.take_calls_to_frame_pages(), []);
         assert_eq!(fixture.bench.host.take_requests(), []);
         assert_eq!(fixture.bench.host.take_requests_to_frame_pages(), []);
-        assert!(!fixture.bench.host.is_subscribed(HostTopic::Debugger));
+        assert_eq!(
+            fixture.bench.host.subscription_count(),
+            fixture.subscription_count_at_start
+        );
+    }
+
+    fn source(name: &str) -> Value {
+        json!({
+            "id": { "documentId": 1, "scriptId": 2 },
+            "displayUrl": format!("https://example.com/{name}.js"),
+            "introductionType": "scriptElement",
+            "contentType": "text/javascript",
+            "isInlineSource": false,
+            "sourceStartLine": 1,
+            "sourceStartColumn": 0,
+            "sourceLength": 3,
+        })
+    }
+
+    fn resources_from<'a>(packets: &'a [Value], target: &str, kind: &str) -> Vec<&'a Value> {
+        packets
+            .iter()
+            .filter(|packet| packet["from"] == *target && packet["array"][0][0] == kind)
+            .flat_map(|packet| packet["array"][0][1].as_array().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn scripts_belong_to_their_page() {
+        let fixture = Fixture::new();
+        let first_frame = fixture.add_page(7);
+        fixture.watch("source");
+        fixture
+            .bench
+            .complete(HostRequest::RetrieveSources, Ok(json!([source("page")])));
+        fixture
+            .bench
+            .complete(HostRequest::RetrieveSources, Ok(json!([source("first")])));
+        let packets = fixture.client.take_packets();
+        let [of_page] = resources_from(&packets, &fixture.target, "source")[..] else {
+            panic!("not one source of the page: {packets:?}");
+        };
+        let [of_first] = resources_from(&packets, &first_frame, "source")[..] else {
+            panic!("not one source of the frame: {packets:?}");
+        };
+
+        // A frame that comes later. Its script comes by itself as well as in the answer.
+        let packets = fixture.set_pages(&[7, 8]);
+        let [("target-available-form", second_frame)] = kinds_and_actors(&packets)[..] else {
+            panic!("not one new target: {packets:?}");
+        };
+        let event = json!({ "source": source("second"), "framePage": 8 });
+        fixture.bench.event(HostTopic::Sources, &event, &[]);
+        fixture
+            .bench
+            .complete(HostRequest::RetrieveSources, Ok(json!([source("second")])));
+        let packets = fixture.client.take_packets();
+        let [of_second] = resources_from(&packets, second_frame, "source")[..] else {
+            panic!("not one source of the other frame: {packets:?}");
+        };
+        // Each process counts its scripts from the same number.
+        assert_ne!(of_page["resourceId"], of_first["resourceId"]);
+        assert_ne!(of_first["resourceId"], of_second["resourceId"]);
+
+        fixture.bench.host.take_requests();
+        fixture.bench.host.take_requests_to_frame_pages();
+        fixture
+            .client
+            .send(&json!({ "to": of_second["actor"], "type": "source" }));
+        fixture
+            .client
+            .send(&json!({ "to": of_first["actor"], "type": "getBreakpointPositionsCompressed", "query": {} }));
+        let requests = fixture.bench.host.take_requests_to_frame_pages();
+        let kinds: Vec<_> = requests.iter().map(|(kind, page, _)| (*kind, *page)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (HostRequest::RetrieveSource, 8),
+                (HostRequest::RetrieveDebuggerSourcePositions, 7)
+            ]
+        );
+        assert_eq!(fixture.bench.host.take_requests(), []);
+
+        // There is no target for this one, and the page does not get it instead.
+        let event = json!({ "source": source("other"), "framePage": 9 });
+        fixture.bench.event(HostTopic::Sources, &event, &[]);
+        assert_eq!(fixture.client.take_packets(), Vec::<Value>::new());
+    }
+
+    #[test]
+    fn a_breakpoint_with_the_id_of_a_script_goes_to_its_page() {
+        let fixture = Fixture::new();
+        for request in [
+            HostRequest::SetDebuggerBreakpoint,
+            HostRequest::RemoveDebuggerBreakpoint,
+        ] {
+            fixture.bench.host.set_answer(request, Ok(Value::Null));
+        }
+        fixture.set_pages(&[7, 8]);
+        let source = serde_json::from_value(source("a")).unwrap();
+        let in_first = fixture.thread(7).serialize_source(&source)["actor"].clone();
+        let in_second = fixture.thread(8).serialize_source(&source)["actor"].clone();
+        let list = fixture.list_actor("getBreakpointListActor", "breakpointList");
+        fixture.bench.host.take_requests();
+        let send = |kind: &str, location: Value| {
+            let reply = fixture
+                .client
+                .request(json!({ "to": list, "type": kind, "location": location }));
+            assert_eq!(reply, json!({ "from": list }));
+            let host = &fixture.bench.host;
+            let to_tab = host.take_requests().into_iter().map(|(_, _, data)| (0, data));
+            let to_frames = host.take_requests_to_frame_pages().into_iter();
+            to_tab
+                .chain(to_frames.map(|(_, page, data)| (page, data)))
+                .map(|(page, mut data)| (page, data["location"]["sourceId"].take()))
+                .collect::<Vec<_>>()
+        };
+        let id = json!({ "documentId": 1, "scriptId": 2 });
+        let set = send("setBreakpoint", json!({ "sourceId": in_first, "line": 4 }));
+        assert_eq!(set, [(7, id.clone())]);
+        // The same ID in another page is another script, and its name is what they share.
+        let set = send("setBreakpoint", json!({ "sourceId": in_second, "line": 4 }));
+        assert_eq!(set, [(8, id)]);
+
+        // The page that knew the ID is gone, and the others have the breakpoint by name.
+        fixture.bench.host.frame_pages.borrow_mut().clear();
+        let by_name = json!({ "sourceUrl": "https://example.com/a.js", "line": 4 });
+        assert_eq!(send("removeBreakpoint", by_name), [(0, Value::Null)]);
+    }
+
+    #[test]
+    fn pages_pause_by_themselves() {
+        let fixture = Fixture::new();
+        fixture.watch("thread-state");
+        let frame_target = fixture.add_page(7);
+        let of_page = fixture.pause(None);
+        let of_frame = fixture.pause(Some(7));
+        let [page_state] = resources_from(&of_page, &fixture.target, "thread-state")[..] else {
+            panic!("not one pause: {of_page:?}");
+        };
+        let [frame_state] = resources_from(&of_frame, &frame_target, "thread-state")[..] else {
+            panic!("not one pause: {of_frame:?}");
+        };
+        assert_eq!(frame_state["state"], "paused");
+        assert_ne!(page_state["frame"]["actor"], frame_state["frame"]["actor"]);
+        fixture.bench.host.take_requests_to_frame_pages();
+        fixture.bench.host.take_requests();
+
+        // The scopes of the paused function, and code that runs in it
+        fixture
+            .client
+            .send(&json!({ "to": frame_state["frame"]["actor"], "type": "getEnvironment" }));
+        fixture.client.send(&json!({
+            "to": fixture.console(7),
+            "type": "evaluateJSAsync",
+            "text": "a",
+            "frameActor": frame_state["frame"]["actor"],
+        }));
+        let requests = fixture.bench.host.take_requests_to_frame_pages();
+        let kinds: Vec<_> = requests.iter().map(|(kind, page, _)| (*kind, *page)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (HostRequest::RetrieveDebuggerEnvironments, 7),
+                (HostRequest::EvaluateJavaScriptInDebuggerFrame, 7)
+            ]
+        );
+        assert_eq!(fixture.bench.host.take_requests(), []);
+        fixture.client.take_packets();
+
+        // A command goes to the page whose thread it is for.
+        fixture.client.send(&json!({
+            "to": fixture.thread(7).context().name(),
+            "type": "resume",
+            "resumeLimit": { "type": "next" },
+        }));
+        assert_eq!(
+            fixture.bench.host.take_calls_to_frame_pages(),
+            [(HostCall::ResumeDebugger, 7, json!({ "mode": "stepOver" }))]
+        );
+        assert_eq!(fixture.resume_count(), 0);
+        fixture.client.take_packets();
+        assert!(!fixture.thread(7).is_paused());
+
+        // The page goes on by itself.
+        fixture.pause(Some(7));
+        let resumed = json!({ "type": "resumed", "framePage": null });
+        fixture.bench.event(HostTopic::Debugger, &resumed, &[]);
+        let packets = fixture.client.take_packets();
+        assert_eq!(
+            resources_from(&packets, &fixture.target, "thread-state")[0]["state"],
+            "resumed"
+        );
+        assert!(fixture.thread(7).is_paused());
+    }
+
+    #[test]
+    fn no_page_stays_paused_that_the_client_does_not_know() {
+        let fixture = Fixture::new();
+        fixture.watch("thread-state");
+        // It has no target.
+        assert_eq!(fixture.pause(Some(8)), Vec::<Value>::new());
+        assert_eq!(fixture.resumed_pages(), [8]);
+
+        // Its target ends.
+        fixture.add_page(7);
+        fixture.pause(Some(7));
+        assert!(fixture.thread(7).is_paused());
+        fixture.set_pages(&[]);
+        assert_eq!(fixture.resumed_pages(), [7]);
+
+        // The tab leaves for another page.
+        fixture.set_pages(&[7, 8]);
+        fixture.pause(Some(7));
+        fixture.pause(Some(8));
+        fixture.pause(None);
+        let navigation = json!({ "type": "started", "url": "https://example.com/2" });
+        fixture.bench.event(HostTopic::NavigationEvents, &navigation, &[]);
+        let mut resumed = fixture.resumed_pages();
+        resumed.sort_unstable();
+        assert_eq!(resumed, [7, 8]);
+        assert_eq!(fixture.resume_count(), 1);
+    }
+
+    #[test]
+    fn a_paused_page_is_checked_each_time() {
+        let fixture = Fixture::new();
+        fixture.watch("thread-state");
+        fixture.add_page(7);
+        fixture.pause(Some(7));
+        let thread = fixture.thread(7);
+        fixture.bench.host.frame_pages.borrow_mut().clear();
+        fixture.bench.host.take_requests();
+        fixture.bench.host.take_requests_to_frame_pages();
+        fixture
+            .client
+            .request(json!({ "to": thread.context().name(), "type": "sources" }));
+        fixture
+            .client
+            .request(json!({ "to": thread.context().name(), "type": "interrupt", "when": "onNext" }));
+        fixture
+            .client
+            .send(&json!({ "to": thread.context().name(), "type": "resume" }));
+        fixture.client.take_packets();
+        assert_eq!(fixture.bench.host.take_requests_to_frame_pages(), []);
+        assert_eq!(fixture.bench.host.take_requests(), []);
+        assert_eq!(fixture.bench.host.take_calls_to_frame_pages(), []);
+        assert_eq!(fixture.resume_count(), 0);
+        fixture.client.take_packets();
+        // An event
+        assert_eq!(fixture.pause(Some(7)), Vec::<Value>::new());
+        assert_eq!(fixture.resume_count(), 0);
     }
 }

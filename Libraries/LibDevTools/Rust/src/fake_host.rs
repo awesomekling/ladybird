@@ -46,6 +46,7 @@ pub(crate) struct FakeHost {
     request_answers: RefCell<HashMap<HostRequest, Answer>>,
     page: RefCell<Option<Page>>,
     calls: RefCell<Vec<(HostCall, ViewId, Value)>>,
+    calls_to_frame_pages: RefCell<Vec<(HostCall, PageId, Value)>>,
     requests: RefCell<Vec<(HostRequest, ViewId, Value)>>,
     requests_to_frame_pages: RefCell<Vec<(HostRequest, PageId, Value)>>,
     pending_requests: RefCell<VecDeque<(HostRequest, WaitId)>>,
@@ -103,6 +104,11 @@ impl FakeHost {
         self.calls.take()
     }
 
+    /// Those that go to a page with frames of a tab are here, and not in `take_calls()`.
+    pub fn take_calls_to_frame_pages(&self) -> Vec<(HostCall, PageId, Value)> {
+        self.calls_to_frame_pages.take()
+    }
+
     pub fn take_requests(&self) -> Vec<(HostRequest, ViewId, Value)> {
         self.requests.take()
     }
@@ -146,7 +152,13 @@ impl Host for FakeHost {
             })
     }
 
-    fn call(&self, call: HostCall, view: ViewId, arguments: &str) -> Result<String, String> {
+    fn call(
+        &self,
+        call: HostCall,
+        view: ViewId,
+        frame_page: Option<PageId>,
+        arguments: &str,
+    ) -> Result<String, String> {
         match call {
             HostCall::TabList => return Ok(json!(*self.tabs.borrow()).to_string()),
             HostCall::DeviceDescription => {
@@ -163,7 +175,10 @@ impl Host for FakeHost {
             _ => {}
         }
         let arguments = serde_json::from_str(arguments).unwrap();
-        self.calls.borrow_mut().push((call, view, arguments));
+        match frame_page {
+            Some(page) => self.calls_to_frame_pages.borrow_mut().push((call, page, arguments)),
+            None => self.calls.borrow_mut().push((call, view, arguments)),
+        }
         let result = self.call_results.borrow().get(&call).cloned();
         result.map_or(Ok(String::new()), |result| result.map(|result| result.to_string()))
     }

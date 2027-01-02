@@ -296,6 +296,8 @@ ViewImplementation::~ViewImplementation()
 {
     leave_browser();
 
+    // NB: The pauses end with the pages below, but the UI that would show so is gone by now.
+    m_paused_pages = {};
     if (m_top_level_traversable) {
         m_top_level_traversable->discard_pending_host();
         if (page().is_open())
@@ -2332,15 +2334,15 @@ void ViewImplementation::enqueue_input_event(Web::InputEvent event)
             m_swallows_escape_key_up = false;
     }
 
-    if (m_debugger_paused) {
+    if (auto paused_page = m_paused_pages.first(); paused_page.has_value()) {
         if (mouse_event) {
             auto activated_action = handle_ui_overlay_mouse_event(m_debugger_overlay_pointer_state, *mouse_event, [](Gfx::IntSize viewport_size, double device_pixel_ratio) {
                 return Compositing::paused_debugger_overlay_geometry(viewport_size, device_pixel_ratio).buttons();
             });
             if (activated_action.has_value()) {
-                resume_debugger(*activated_action == Compositing::PausedDebuggerOverlayAction::StepOver
-                        ? DebuggerResumeMode::StepOver
-                        : DebuggerResumeMode::Continue);
+                if (auto page = WebContentPage::page_with_id(paused_page->id)) {
+                    resume_paused_page(*page, *activated_action == Compositing::PausedDebuggerOverlayAction::StepOver ? DebuggerResumeMode::StepOver : DebuggerResumeMode::Continue);
+                }
             }
         }
         return;
@@ -3702,14 +3704,24 @@ void ViewImplementation::inspect_indexed_databases(Web::IndexedDB::InspectionReq
     }));
 }
 
-void ViewImplementation::retrieve_devtools_sources(DevTools::DevToolsDelegate::OnSourcesReceived on_complete)
+void ViewImplementation::retrieve_devtools_sources(Optional<Web::PageId> frame_page, DevTools::DevToolsDelegate::OnSourcesReceived on_complete)
 {
-    page().async_list_devtools_sources(m_page_requests.track(IPC::settling(move(on_complete))));
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    page->async_list_devtools_sources(m_page_requests.track(IPC::settling(move(on_complete))));
 }
 
-void ViewImplementation::request_devtools_source(Web::HTML::ScriptRegistryIdentifier const& source_id, DevTools::DevToolsDelegate::OnSourceReceived on_complete)
+void ViewImplementation::request_devtools_source(Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier const& source_id, DevTools::DevToolsDelegate::OnSourceReceived on_complete)
 {
-    page().async_request_devtools_source(source_id, m_page_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Optional<Web::HTML::ScriptRegistryContent>> reply) {
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    page->async_request_devtools_source(source_id, m_page_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Optional<Web::HTML::ScriptRegistryContent>> reply) {
         if (reply.is_error() || !reply.value().has_value())
             on_complete(Error::from_string_literal("Unable to locate source"));
         else
@@ -3722,13 +3734,27 @@ void ViewImplementation::attach_debugger(DevTools::DevToolsDelegate::OnDebuggerP
     on_debugger_paused = move(on_paused);
     on_debugger_resumed = move(on_resumed);
     m_debugger_is_attached = true;
-    page().async_attach_debugger();
+    send_debugger_state_to_page(page());
+    // NB: The client may be for a privileged page, which it tells of the breakpoints by itself.
+    if (m_pages_with_debugger.set(page().id()) == AK::HashSetResult::InsertedNewEntry)
+        page().async_attach_debugger();
+    if (m_on_frame_pages_for_devtools)
+        for_each_frame_page_for_devtools([&](WebContentPage& page) { send_debugger_state_to_page(page); });
 }
 
 static bool page_is_privileged(WebContentPage const& page)
 {
     auto const& key = page.client().isolation_key();
     return key.has_value() && key->is_privileged();
+}
+
+// The same source has another ID in another page, where only its name can find it.
+static Optional<DebuggerBreakpointLocation> breakpoint_location_for_other_page(DebuggerBreakpointLocation location)
+{
+    if (location.filename.is_empty())
+        return {};
+    location.source_id = {};
+    return location;
 }
 
 void ViewImplementation::send_debugger_state_to_page(WebContentPage& page)
@@ -3738,6 +3764,9 @@ void ViewImplementation::send_debugger_state_to_page(WebContentPage& page)
     // NB: The tools of a website may not follow the tab to such a page, and breakpoints can have code to run in it. A
     //     client that may follow attaches the debugger again once the tab displays the page.
     if (page_is_privileged(page))
+        return;
+    // NB: The page goes on with what it has when it takes another frame, or comes to display the tab.
+    if (m_pages_with_debugger.set(page.id()) != AK::HashSetResult::InsertedNewEntry)
         return;
 
     page.async_attach_debugger();
@@ -3753,19 +3782,15 @@ void ViewImplementation::send_debugger_state_to_page(WebContentPage& page)
             page.async_update_debugger_blackboxing(url, state.unblackboxed_ranges, DebuggerBlackboxingOperation::Unblackbox);
     }
     for (auto const& breakpoint : m_debugger_breakpoints) {
-        // NB: The same source has another ID in another page, where only its name can find it.
-        if (breakpoint.location.filename.is_empty())
-            continue;
-        auto location = breakpoint.location;
-        location.source_id = {};
-        page.async_set_debugger_breakpoint(move(location), breakpoint.options, m_debugger_requests.track([](IPC::ReplyOr<bool>) { }));
+        if (auto location = breakpoint_location_for_other_page(breakpoint.location); location.has_value())
+            page.async_set_debugger_breakpoint(location.release_value(), breakpoint.options, m_debugger_requests.track([](IPC::ReplyOr<bool>) { }));
     }
 }
 
 void ViewImplementation::configure_debugger(DebuggerConfiguration configuration)
 {
     m_debugger_configuration = configuration;
-    page().async_configure_debugger(configuration);
+    for_each_page_with_debugger([&](WebContentPage& page) { page.async_configure_debugger(configuration); });
 }
 
 void ViewImplementation::detach_debugger()
@@ -3785,16 +3810,104 @@ void ViewImplementation::detach_debugger()
             page->async_detach_debugger();
         return IterationDecision::Continue;
     });
+    m_pages_with_debugger.clear();
+    m_paused_pages.clear();
+    paused_pages_did_change();
 }
 
-void ViewImplementation::interrupt_debugger()
+// The page goes on if it is paused, and does not pause again.
+void ViewImplementation::stop_debugging_page(WebContentPage& page)
 {
-    page().async_interrupt_debugger();
+    if (!m_pages_with_debugger.remove(page.id()))
+        return;
+    page.async_detach_debugger();
+    end_debugger_pause(page.id());
 }
 
-void ViewImplementation::resume_debugger(DebuggerResumeMode mode)
+void ViewImplementation::page_will_close(Badge<WebContentPage>, WebContentPage& page)
 {
-    page().async_resume_debugger(mode);
+    stop_debugging_page(page);
+}
+
+// NB: The tab waits for the page here, which is another one than the page that removes or navigates a frame.
+OwnPtr<ViewImplementation::PauseGuard> ViewImplementation::page_will_unload_document(Badge<CanonicalTraversable>, WebContentPage& page)
+{
+    if (!m_paused_pages.start_waiting_for(page.id()))
+        return {};
+    if (m_paused_pages.contains(page.id()))
+        resume_paused_page(page, DebuggerResumeMode::Continue);
+    return make<PauseGuard>(*this, page.id());
+}
+
+ViewImplementation::PauseGuard::PauseGuard(ViewImplementation& view, Web::PageId page_id)
+    : m_view(view.make_weak_ptr())
+    , m_page_id(page_id)
+{
+}
+
+ViewImplementation::PauseGuard::~PauseGuard()
+{
+    if (m_view)
+        m_view->m_paused_pages.stop_waiting_for(m_page_id);
+}
+
+// The page that displays the tab comes first, which has a debugger for as long as anyone asks for one.
+void ViewImplementation::for_each_page_with_debugger(Function<void(WebContentPage&)> const& callback) const
+{
+    auto display_page = traversable().display_page();
+    if (display_page)
+        callback(*display_page);
+    for (auto page_id : m_pages_with_debugger) {
+        if (display_page && display_page->id() == page_id)
+            continue;
+        if (auto page = page_for_devtools(page_id))
+            callback(*page);
+    }
+}
+
+void ViewImplementation::interrupt_debugger(Optional<Web::PageId> frame_page)
+{
+    if (auto page = page_for_devtools(frame_page))
+        page->async_interrupt_debugger();
+}
+
+void ViewImplementation::resume_debugger(Optional<Web::PageId> frame_page, DebuggerResumeMode mode)
+{
+    if (auto page = page_for_devtools(frame_page))
+        resume_paused_page(*page, mode);
+}
+
+void ViewImplementation::resume_paused_page(WebContentPage& page, DebuggerResumeMode mode)
+{
+    m_paused_pages.will_resume(page.id(), mode);
+    page.async_resume_debugger(mode);
+}
+
+void ViewImplementation::resume_all_paused_pages()
+{
+    for (auto const& paused_page : m_paused_pages.all()) {
+        if (auto page = WebContentPage::page_with_id(paused_page.id))
+            page->async_resume_debugger(DebuggerResumeMode::Continue);
+    }
+}
+
+// Lets all pages go on, and does not wait until they do.
+void ViewImplementation::end_all_debugger_pauses()
+{
+    resume_all_paused_pages();
+    while (!m_paused_pages.is_empty())
+        end_debugger_pause(m_paused_pages.first()->id);
+}
+
+// Forgets the pause of a page that went on, or that is to go on.
+void ViewImplementation::end_debugger_pause(Web::PageId page_id)
+{
+    auto paused_page = m_paused_pages.remove(page_id);
+    if (!paused_page.has_value())
+        return;
+    paused_pages_did_change();
+    if (on_debugger_resumed)
+        on_debugger_resumed(paused_page->frame_page);
 }
 
 void ViewImplementation::cancel_page_requests()
@@ -3814,33 +3927,35 @@ void ViewImplementation::cancel_page_requests()
 
 void ViewImplementation::leave_paused_page()
 {
-    if (!m_debugger_paused)
+    if (m_paused_pages.is_empty())
         return;
     m_is_leaving_paused_page = true;
-    resume_debugger(DebuggerResumeMode::Continue);
+    resume_all_paused_pages();
 }
 
-void ViewImplementation::did_pause_debugger(Badge<WebContentPage>, DebuggerPause pause)
+void ViewImplementation::did_pause_debugger(Badge<WebContentPage>, WebContentPage& page, DebuggerPause pause)
 {
-    if (m_is_leaving_paused_page) {
-        resume_debugger(DebuggerResumeMode::Continue);
-        return;
+    auto stays_paused = false;
+    if (!m_is_leaving_paused_page && m_pages_with_debugger.contains(page.id()) && m_paused_pages.may_stay_paused(page.id())) {
+        tell_devtools_of(page, [&](auto frame_page) {
+            stays_paused = true;
+            m_paused_pages.add({ page.id(), frame_page });
+            paused_pages_did_change();
+            // A step ends in a pause too, and the user may watch its effect in the page.
+            if (pause.reason != DebuggerPauseReason::ResumeLimit)
+                ApplicationWebUI::bring_devtools_to_front(m_view_id);
+            if (on_debugger_paused)
+                on_debugger_paused(move(pause), frame_page);
+        });
     }
-    set_debugger_paused(true);
-    // A step ends in a pause too, and the user may watch its effect in the page.
-    if (pause.reason != DebuggerPauseReason::ResumeLimit)
-        ApplicationWebUI::bring_devtools_to_front(m_view_id);
-    if (on_debugger_paused)
-        on_debugger_paused(move(pause));
+    // NB: Nobody would let this page go on.
+    if (!stays_paused)
+        page.async_resume_debugger(DebuggerResumeMode::Continue);
 }
 
-void ViewImplementation::did_resume_debugger(Badge<WebContentPage>)
+void ViewImplementation::did_resume_debugger(Badge<WebContentPage>, WebContentPage& page)
 {
-    // NB: Nobody has heard of the pauses that the page is not to make any more.
-    auto was_unheard_of = m_is_leaving_paused_page && !m_debugger_paused;
-    set_debugger_paused(false);
-    if (on_debugger_resumed && !was_unheard_of)
-        on_debugger_resumed();
+    end_debugger_pause(page.id());
 }
 
 void ViewImplementation::did_request_cursor_change(Badge<WebContentPage>, Gfx::Cursor cursor)
@@ -3920,13 +4035,9 @@ void ViewImplementation::apply_tooltip()
     }
 }
 
-void ViewImplementation::set_debugger_paused(bool paused)
+void ViewImplementation::paused_pages_did_change()
 {
-    if (m_debugger_paused == paused)
-        return;
-
-    m_debugger_paused = paused;
-    if (!paused) {
+    if (m_paused_pages.is_empty()) {
         m_debugger_overlay_pointer_state.reset();
         apply_cursor();
         apply_tooltip();
@@ -4042,7 +4153,7 @@ ViewImplementation::UIOverlayPosition ViewImplementation::ui_overlay_position(We
 void ViewImplementation::update_ui_overlays()
 {
     Compositing::UIOverlays overlays;
-    if (m_debugger_paused) {
+    if (!m_paused_pages.is_empty()) {
         overlays.paused_debugger = Compositing::PausedDebuggerOverlayState {
             .font_family = Application::the().ui_font_family(),
             .hovered_action = m_debugger_overlay_pointer_state.hovered_action(),
@@ -4306,36 +4417,74 @@ void ViewImplementation::update_debugger_blackboxing(Utf16String url, Vector<Deb
     state.update(ranges, operation);
     if (state.is_empty())
         m_debugger_blackboxing.remove(url);
-    page().async_update_debugger_blackboxing(move(url), move(ranges), operation);
+    for_each_page_with_debugger([&](WebContentPage& page) { page.async_update_debugger_blackboxing(url, ranges, operation); });
 }
 
-void ViewImplementation::set_debugger_breakpoint(DebuggerBreakpointLocation location, DebuggerBreakpointOptions options, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete on_complete)
+void ViewImplementation::forget_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation const& location)
 {
-    page().async_set_debugger_breakpoint(location, options, m_debugger_requests.track([this, location, options, on_complete = move(on_complete)](IPC::ReplyOr<bool> reply) mutable {
+    m_debugger_breakpoints.remove_all_matching([&](auto const& breakpoint) {
+        // NB: Each process counts its sources from the same number.
+        if (breakpoint.frame_page != frame_page) {
+            auto location_by_name = breakpoint_location_for_other_page(location);
+            return location_by_name.has_value() && breakpoint.location.represents_same_breakpoint_as(*location_by_name);
+        }
+        return breakpoint.location.represents_same_breakpoint_as(location);
+    });
+}
+
+void ViewImplementation::set_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation location, DebuggerBreakpointOptions options, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete on_complete)
+{
+    auto owner = page_for_devtools(frame_page);
+    if (!owner) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    if (auto location_for_others = breakpoint_location_for_other_page(location); location_for_others.has_value()) {
+        for_each_page_with_debugger([&](WebContentPage& page) {
+            if (&page != owner)
+                page.async_set_debugger_breakpoint(*location_for_others, options, m_debugger_requests.track([](IPC::ReplyOr<bool>) { }));
+        });
+    }
+    // NB: A page that the tab gets before the owner answers needs the breakpoint as well.
+    forget_debugger_breakpoint(frame_page, location);
+    m_debugger_breakpoints.append({ frame_page, location, options });
+    owner->async_set_debugger_breakpoint(location, move(options), m_debugger_requests.track([this, frame_page, location, on_complete = move(on_complete)](IPC::ReplyOr<bool> reply) {
         // NB: If the page went away meanwhile, the next one still gets a breakpoint that it can find the source of.
         auto is_for_next_page = reply.is_error() && m_debugger_is_attached && !location.filename.is_empty();
-        if (reply.is_error() && !is_for_next_page) {
+        if (is_for_next_page || (!reply.is_error() && reply.value())) {
+            on_complete({});
+            return;
+        }
+        forget_debugger_breakpoint(frame_page, location);
+        remove_debugger_breakpoint_from_other_pages(page_for_devtools(frame_page), location);
+        if (reply.is_error())
             on_complete(IPC::error_from_reply_error(reply.error()));
-            return;
-        }
-        if (!reply.is_error() && !reply.value()) {
+        else
             on_complete(Error::from_string_literal("Debugger breakpoint operation failed"));
-            return;
-        }
-        m_debugger_breakpoints.remove_all_matching([&](auto const& breakpoint) {
-            return breakpoint.location.represents_same_breakpoint_as(location);
-        });
-        m_debugger_breakpoints.append({ move(location), move(options) });
-        on_complete({});
     }));
 }
 
-void ViewImplementation::remove_debugger_breakpoint(DebuggerBreakpointLocation location, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete on_complete)
+void ViewImplementation::remove_debugger_breakpoint_from_other_pages(RefPtr<WebContentPage> const& owner, DebuggerBreakpointLocation const& location)
 {
-    m_debugger_breakpoints.remove_all_matching([&](auto const& breakpoint) {
-        return breakpoint.location.represents_same_breakpoint_as(location);
+    auto location_for_others = breakpoint_location_for_other_page(location);
+    if (!location_for_others.has_value())
+        return;
+    for_each_page_with_debugger([&](WebContentPage& page) {
+        if (&page != owner)
+            page.async_remove_debugger_breakpoint(*location_for_others, m_debugger_requests.track([](IPC::ReplyOr<bool>) { }));
     });
-    page().async_remove_debugger_breakpoint(move(location), m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<bool> reply) {
+}
+
+void ViewImplementation::remove_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation location, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete on_complete)
+{
+    forget_debugger_breakpoint(frame_page, location);
+    auto owner = page_for_devtools(frame_page);
+    remove_debugger_breakpoint_from_other_pages(owner, location);
+    if (!owner) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    owner->async_remove_debugger_breakpoint(move(location), m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<bool> reply) {
         if (reply.is_error())
             on_complete(IPC::error_from_reply_error(reply.error()));
         else if (!reply.value())
@@ -4345,9 +4494,14 @@ void ViewImplementation::remove_debugger_breakpoint(DebuggerBreakpointLocation l
     }));
 }
 
-void ViewImplementation::retrieve_debugger_environments(u64 frame_id, DevTools::DevToolsDelegate::OnDebuggerEnvironmentsReceived on_complete)
+void ViewImplementation::retrieve_debugger_environments(Optional<Web::PageId> frame_page, u64 frame_id, DevTools::DevToolsDelegate::OnDebuggerEnvironmentsReceived on_complete)
 {
-    page().async_get_debugger_environments(frame_id, m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::GetDebuggerEnvironmentsResponse> reply) {
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    page->async_get_debugger_environments(frame_id, m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::GetDebuggerEnvironmentsResponse> reply) {
         if (reply.is_error())
             on_complete(IPC::error_from_reply_error(reply.error()));
         else if (reply.value().error().has_value())
@@ -4357,9 +4511,14 @@ void ViewImplementation::retrieve_debugger_environments(u64 frame_id, DevTools::
     }));
 }
 
-void ViewImplementation::evaluate_javascript_in_debugger_frame(u64 frame_id, String const& source_text, DevTools::DevToolsDelegate::OnDebuggerEvaluationComplete on_complete)
+void ViewImplementation::evaluate_javascript_in_debugger_frame(Optional<Web::PageId> frame_page, u64 frame_id, String const& source_text, DevTools::DevToolsDelegate::OnDebuggerEvaluationComplete on_complete)
 {
-    page().async_evaluate_javascript_in_debugger_frame(frame_id, Utf16String::from_utf8(source_text), m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::EvaluateJavascriptInDebuggerFrameResponse> reply) {
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete("The frame is not available"_string);
+        return;
+    }
+    page->async_evaluate_javascript_in_debugger_frame(frame_id, Utf16String::from_utf8(source_text), m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::EvaluateJavascriptInDebuggerFrameResponse> reply) {
         if (reply.is_error())
             on_complete("WebContent process was replaced"_string);
         else if (reply.value().error().has_value())
@@ -4386,9 +4545,14 @@ void ViewImplementation::retrieve_debugger_object_properties(Optional<Web::PageI
     }));
 }
 
-void ViewImplementation::retrieve_debugger_source_positions(Web::HTML::ScriptRegistryIdentifier source_id, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived on_complete)
+void ViewImplementation::retrieve_debugger_source_positions(Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier source_id, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived on_complete)
 {
-    page().async_get_debugger_source_positions(source_id, m_debugger_requests.track(IPC::settling(move(on_complete))));
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    page->async_get_debugger_source_positions(source_id, m_debugger_requests.track(IPC::settling(move(on_complete))));
 }
 
 void ViewImplementation::complete_js_console_input(String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted on_complete)
@@ -4493,7 +4657,10 @@ void ViewImplementation::listen_for_frame_pages(DevTools::DevToolsDelegate::OnFr
 void ViewImplementation::stop_listening_for_frame_pages()
 {
     m_on_frame_pages_for_devtools = nullptr;
-    for_each_frame_page_for_devtools([](WebContentPage& page) { page.async_set_has_devtools_client(false); });
+    for_each_frame_page_for_devtools([&](WebContentPage& page) {
+        page.async_set_has_devtools_client(false);
+        stop_debugging_page(page);
+    });
 }
 
 // NB: A page can remove or navigate many frames at once, which DevTools hears of together.
@@ -4544,13 +4711,17 @@ void ViewImplementation::did_choose_page_to_host_frame(Badge<CanonicalNavigable>
         send_devtools_state_to_page(page);
 }
 
-void ViewImplementation::did_output_console_message_in_frame(Badge<WebContentPage>, WebContentPage& page, ConsoleOutput output)
+void ViewImplementation::tell_devtools_of(WebContentPage& page, Function<void(Optional<Web::PageId> frame_page)> const& callback)
 {
+    if (page.displays_tab()) {
+        callback({});
+        return;
+    }
     if (!m_on_frame_pages_for_devtools || !page_for_devtools(page.id()))
         return;
+    // NB: DevTools has to know the page first.
     send_frame_pages_to_devtools();
-    if (on_console_message)
-        on_console_message(move(output), page.id());
+    callback(page.id());
 }
 
 // A client that took the console's messages or errors takes those of this page too.
@@ -4559,6 +4730,7 @@ void ViewImplementation::send_devtools_state_to_page(WebContentPage& page)
     page.async_set_has_devtools_client(m_devtools_connected);
     if (m_devtools_takes_console_messages || m_devtools_takes_console_errors)
         page.async_start_sending_console_output(m_devtools_takes_console_messages, m_devtools_takes_console_errors);
+    send_debugger_state_to_page(page);
 }
 
 void ViewImplementation::did_connect_devtools_client()
@@ -5391,6 +5563,7 @@ void ViewImplementation::did_release_page(Badge<CanonicalTraversable>, WebConten
     // NB: The page can go on, representing the tab to the process of another one.
     if (m_on_frame_pages_for_devtools)
         page.async_set_has_devtools_client(false);
+    stop_debugging_page(page);
 
     update_audibility();
     for (auto device : CAPTURE_DEVICES)
@@ -5561,7 +5734,7 @@ void ViewImplementation::handle_resize()
     if (!m_scales_frames_to_fit)
         Application::the().update_compositor_viewport(page().compositor_context_id(), viewport_size().to_type<int>(), m_device_pixel_ratio, Compositing::WindowResizingInProgress::Yes);
 
-    if (m_debugger_paused) {
+    if (!m_paused_pages.is_empty()) {
         m_debugger_overlay_pointer_state.reset();
         update_ui_overlays();
         apply_cursor();
@@ -6096,17 +6269,11 @@ void ViewImplementation::prepare_page_for_tab(WebContentPage& page)
 
 void ViewImplementation::did_choose_page_to_display_document(Badge<CanonicalNavigable>, WebContentPage& page)
 {
-    // NB: The page that displays the tab already has it. Setting the breakpoints again would only double them, as they
-    //     go by the names of their sources here.
-    if (traversable().display_page() != &page)
-        send_debugger_state_to_page(page);
+    send_debugger_state_to_page(page);
 }
 
 void ViewImplementation::did_change_display_page(Badge<CanonicalNavigable>, RefPtr<WebContentPage> previous_page)
 {
-    // NB: The configuration may have changed since the page was chosen to display the document.
-    if (m_debugger_is_attached && m_debugger_configuration.has_value() && !page_is_privileged(page()))
-        page().async_configure_debugger(*m_debugger_configuration);
     display_page_changed(move(previous_page));
 }
 
@@ -6150,12 +6317,8 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
     layers_options.hovered_layer_id.clear();
     layers_options.layer_names.clear();
 
-    // NB: There is no previous page after a crash, which ends a pause too.
-    if (m_debugger_paused) {
-        set_debugger_paused(false);
-        if (on_debugger_resumed)
-            on_debugger_resumed();
-    }
+    // NB: What is paused is part of the outgoing document, or knows its page by another name from now on.
+    end_all_debugger_pauses();
 
     auto& page = this->page();
     if (previous_page) {
@@ -6169,9 +6332,11 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
         m_backing_stores->keep_front_as_backup();
         if (previous_page->is_open()) {
             Application::the().update_compositor_context_visibility(previous_page->compositor_context_id(), Web::HTML::VisibilityState::Hidden);
-            previous_page->async_set_has_devtools_client(false);
-            if (m_debugger_is_attached)
-                previous_page->async_detach_debugger();
+            // NB: The page can have a frame of the next document.
+            if (!m_on_frame_pages_for_devtools || !page_for_devtools(previous_page->id())) {
+                previous_page->async_set_has_devtools_client(false);
+                stop_debugging_page(*previous_page);
+            }
             if (on_dom_changes_received)
                 previous_page->async_set_listen_for_dom_changes(false);
         }
@@ -7313,7 +7478,6 @@ bool ViewImplementation::create_page_for_lost_document()
         return false;
     }
     traversable().set_page_standing_in_for_lost_document({}, page.release_value());
-    send_debugger_state_to_page(this->page());
     display_page_changed({});
     return true;
 }
@@ -8501,10 +8665,7 @@ void ViewImplementation::remove_navigation_listener(u64 listener_id)
 
 void ViewImplementation::request_close()
 {
-    if (m_debugger_paused) {
-        resume_debugger(DebuggerResumeMode::Continue);
-        set_debugger_paused(false);
-    }
+    end_all_debugger_pauses();
     end_discard_that_holds_page_still();
 
     if (needs_beforeunload_check()) {
@@ -8512,6 +8673,8 @@ void ViewImplementation::request_close()
         m_was_asked_to_close = true;
         did_change_activity();
     } else {
+        // NB: A page must not pause any more once nobody can let it go on.
+        detach_debugger();
         // The frontend may destroy the view immediately after this for pages that cannot prompt during beforeunload.
         // Keep owning the WebContent close until the page reports that its top-level traversable has been closed.
         page().set_detached_close_pending(true);
@@ -8526,6 +8689,7 @@ void ViewImplementation::request_close()
 
 void ViewImplementation::force_close()
 {
+    detach_debugger();
     end_extension_discard();
     end_discard_that_holds_page_still();
     m_was_asked_to_close = true;
@@ -8535,10 +8699,7 @@ void ViewImplementation::force_close()
 
 void ViewImplementation::request_close_preflight(Function<void(bool)> on_complete)
 {
-    if (m_debugger_paused) {
-        resume_debugger(DebuggerResumeMode::Continue);
-        set_debugger_paused(false);
-    }
+    end_all_debugger_pauses();
     end_discard_that_holds_page_still();
 
     auto request_id = m_next_close_preflight_request_id++;
@@ -8554,12 +8715,8 @@ void ViewImplementation::request_close_preflight(Function<void(bool)> on_complet
 
 Function<void()> ViewImplementation::prepare_for_close_without_prompting()
 {
-    if (m_debugger_paused) {
-        resume_debugger(DebuggerResumeMode::Continue);
-        set_debugger_paused(false);
-    }
+    detach_debugger();
     end_discard_that_holds_page_still();
-
     did_change_activity();
     page().set_detached_close_pending(true);
     return [weak_this = make_weak_ptr()] {
@@ -8572,12 +8729,8 @@ void ViewImplementation::prepare_for_immediate_close()
 {
     VERIFY(!needs_beforeunload_check());
 
-    if (m_debugger_paused) {
-        resume_debugger(DebuggerResumeMode::Continue);
-        set_debugger_paused(false);
-    }
+    detach_debugger();
     end_discard_that_holds_page_still();
-
     page().set_detached_close_pending(true);
 }
 

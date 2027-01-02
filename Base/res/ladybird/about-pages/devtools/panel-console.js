@@ -858,9 +858,9 @@ class ConsolePanel {
         return shortened(nameOfFrame(url), this.#labelLimit);
     }
 
-    /** The place that a row can show in Sources, which has nothing of a frame that runs in another process. */
+    /** The place that a row can show in Sources. */
     #sourceOf(row) {
-        if (!row || row.entry.frameUrl !== null) return null;
+        if (!row) return null;
         return row.kind === "frame" ? placeOf(row.frame) : row.entry.place;
     }
 
@@ -1057,7 +1057,6 @@ class ConsolePanel {
             canOpen ? "" : "leaf",
             canOpen && isOpen ? "open" : "",
             entry.isGroup ? "group" : "",
-            isFromFrame ? "in-frame" : "",
             !isDetail && this.#selected === entry ? "chosen" : "",
         ].join(" ");
     }

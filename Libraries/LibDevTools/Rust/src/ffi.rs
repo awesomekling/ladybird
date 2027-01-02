@@ -45,6 +45,7 @@ pub struct DevToolsHost {
         context: *mut c_void,
         call: HostCall,
         view: ViewId,
+        frame_page: PageId,
         arguments: Span<'_, u8>,
         result: *mut c_void,
         on_result: OnText,
@@ -85,7 +86,13 @@ impl Host for CppHost {
         })
     }
 
-    fn call(&self, call: HostCall, view: ViewId, arguments: &str) -> Result<String, String> {
+    fn call(
+        &self,
+        call: HostCall,
+        view: ViewId,
+        frame_page: Option<PageId>,
+        arguments: &str,
+    ) -> Result<String, String> {
         unsafe extern "C" fn on_result(result: *mut c_void, text: Span<'_, u8>) {
             // SAFETY: This is the String below, which outlives the call.
             let result = unsafe { &mut *result.cast::<String>() };
@@ -98,6 +105,7 @@ impl Host for CppHost {
                 self.0.context,
                 call,
                 view,
+                frame_page.unwrap_or(0),
                 Span::new(arguments.as_bytes()),
                 (&raw mut result).cast(),
                 on_result,
@@ -361,13 +369,14 @@ mod tests {
         context: *mut c_void,
         call: HostCall,
         view: ViewId,
+        frame_page: PageId,
         arguments: Span<'_, u8>,
         result: *mut c_void,
         on_result: OnText,
     ) -> bool {
         // SAFETY: The context and the result are those that the host was given.
         unsafe {
-            log(context, format!("{call:?} {view} {}", text(arguments)));
+            log(context, format!("{call:?} {view} {frame_page} {}", text(arguments)));
             match call {
                 HostCall::TabList => on_result(result, Span::new(b"[]")),
                 HostCall::SetCookie => on_result(result, Span::new(b"No")),
@@ -440,9 +449,10 @@ mod tests {
         assert_eq!(host.target_process(1, Some(2)), Some(target));
         assert_eq!(host.target_process(1, Some(3)), None);
         assert_eq!(host.target_process(2, None), None);
-        assert_eq!(host.call(HostCall::TabList, 0, "{}"), Ok("[]".to_owned()));
-        assert_eq!(host.call(HostCall::SetCookie, 1, "{}"), Err("No".to_owned()));
-        assert_eq!(host.call(HostCall::ReloadTab, 1, "{}"), Ok(String::new()));
+        assert_eq!(host.call(HostCall::TabList, 0, None, "{}"), Ok("[]".to_owned()));
+        assert_eq!(host.call(HostCall::SetCookie, 1, None, "{}"), Err("No".to_owned()));
+        assert_eq!(host.call(HostCall::ReloadTab, 1, None, "{}"), Ok(String::new()));
+        assert_eq!(host.call(HostCall::ResumeDebugger, 1, Some(2), "{}"), Ok(String::new()));
         host.request(HostRequest::InspectAccessibilityTree, 1, None, 7, "{}");
         host.request(HostRequest::AnswerRequest, 1, Some(2), 7, "{}");
         host.subscribe(HostTopic::Sources, 1, 8, "{}");
@@ -450,9 +460,10 @@ mod tests {
         assert_eq!(
             log.take(),
             [
-                "TabList 0 {}",
-                "SetCookie 1 {}",
-                "ReloadTab 1 {}",
+                "TabList 0 0 {}",
+                "SetCookie 1 0 {}",
+                "ReloadTab 1 0 {}",
+                "ResumeDebugger 1 2 {}",
                 "InspectAccessibilityTree 1 0 7 {}",
                 "AnswerRequest 1 2 7 {}",
                 "Sources 1 8 {}",

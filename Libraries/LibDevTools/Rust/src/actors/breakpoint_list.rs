@@ -24,8 +24,34 @@ pub struct BreakpointListActor {
 }
 
 struct Breakpoint {
-    location: DebuggerBreakpointLocation,
+    place: Place,
     options: DebuggerBreakpointOptions,
+}
+
+#[derive(Clone)]
+struct Place {
+    /// What the ID of the source is of: the tab, or a page with frames of it.
+    tab: InspectedTab,
+    location: DebuggerBreakpointLocation,
+}
+
+impl Place {
+    fn represents_same_breakpoint_as(&self, other: &Self) -> bool {
+        if self.tab.frame_page() == other.tab.frame_page() {
+            return self.location.represents_same_breakpoint_as(&other.location);
+        }
+        // NB: Each process counts its sources from the same number.
+        self.location
+            .represents_same_breakpoint_as(&by_name(other.location.clone()))
+    }
+}
+
+/// The location in a page that has the same source under another ID.
+fn by_name(location: DebuggerBreakpointLocation) -> DebuggerBreakpointLocation {
+    DebuggerBreakpointLocation {
+        source_id: None,
+        ..location
+    }
 }
 
 impl BreakpointListActor {
@@ -39,36 +65,36 @@ impl BreakpointListActor {
 
     /// Sets the breakpoints in a page that the tab navigated to.
     pub fn reapply_breakpoints(self: &Rc<Self>) {
-        let locations: Vec<_> = self
-            .breakpoints
-            .borrow()
-            .iter()
-            .map(|breakpoint| breakpoint.location.clone())
-            .collect();
-        for location in locations {
+        let places: Vec<_> = self.breakpoints.borrow().iter().map(|it| it.place.clone()).collect();
+        for place in places {
             let actor = self.clone();
-            self.tab
-                .remove_debugger_breakpoint(&location.clone(), move |_| actor.reapply_breakpoint(&location));
+            let tab = place.tab.clone();
+            tab.remove_debugger_breakpoint(&place.location.clone(), move |_| actor.reapply_breakpoint(&place));
         }
     }
 
     /// Sets the breakpoint again once the page forgot about it, unless the client removed it in the meantime.
-    fn reapply_breakpoint(&self, location: &DebuggerBreakpointLocation) {
+    fn reapply_breakpoint(&self, place: &Place) {
         let (location, options) = {
             let mut breakpoints = self.breakpoints.borrow_mut();
-            let breakpoint = breakpoints.iter_mut().find(|it| it.location == *location);
+            let breakpoint = breakpoints
+                .iter_mut()
+                .find(|it| it.place.tab.frame_page() == place.tab.frame_page() && it.place.location == place.location);
             let Some(breakpoint) = breakpoint else {
                 return;
             };
             // The same source has another ID in the new page.
-            breakpoint.location.source_id = None;
-            (breakpoint.location.clone(), breakpoint.options.clone())
+            breakpoint.place = Place {
+                tab: self.tab.clone(),
+                location: by_name(place.location.clone()),
+            };
+            (breakpoint.place.location.clone(), breakpoint.options.clone())
         };
         self.tab.set_debugger_breakpoint(&location, &options, |_| {});
     }
 
-    /// The location that the request is about, or the error to reply with.
-    fn requested_location(&self, data: &Object) -> Result<DebuggerBreakpointLocation, Object> {
+    /// The place that the request is about, or the error to reply with.
+    fn requested_place(&self, data: &Object) -> Result<Place, Object> {
         let location = data
             .object("location")
             .ok_or_else(|| missing_parameter_packet("location"))?;
@@ -82,54 +108,69 @@ impl BreakpointListActor {
 
         let source_actor = location.string("sourceId");
         let source = source_actor.and_then(|name| self.context.actor::<SourceActor>(name));
-        let (source_id, filename) = match (source, location.string("sourceUrl"), source_actor) {
-            (Some(source), _, _) => (Some(source.source().id), source.source().display_url.clone()),
-            (None, Some(url), _) => (None, url.to_owned()),
+        let (tab, source_id, filename) = match (source, location.string("sourceUrl"), source_actor) {
+            (Some(source), _, _) => {
+                let description = source.source();
+                (
+                    source.tab().clone(),
+                    Some(description.id),
+                    description.display_url.clone(),
+                )
+            }
+            (None, Some(url), _) => (self.tab.clone(), None, url.to_owned()),
             (None, None, Some(source_actor)) => return Err(unknown_actor_packet(source_actor)),
             (None, None, None) => return Err(missing_parameter_packet("location.sourceUrl")),
         };
-        Ok(DebuggerBreakpointLocation {
+        let location = DebuggerBreakpointLocation {
             source_id,
             filename,
             line,
             column,
-        })
+        };
+        Ok(Place { tab, location })
     }
 
-    fn set_breakpoint(self: Rc<Self>, location: DebuggerBreakpointLocation, data: &Object, reply: Reply) {
+    fn set_breakpoint(self: Rc<Self>, place: Place, data: &Object, reply: Reply) {
         let options = data.object("options").map(parse_options).unwrap_or_default();
-        let tab = self.tab.clone();
-        tab.set_debugger_breakpoint(&location.clone(), &options.clone(), move |result| {
+        let tab = place.tab.clone();
+        tab.set_debugger_breakpoint(&place.location.clone(), &options.clone(), move |result| {
             if let Err(message) = result {
                 fail(reply, &message);
                 return;
             }
-            self.remember(location, options);
+            self.remember(place, options);
             reply.done();
         });
     }
 
-    fn remember(&self, location: DebuggerBreakpointLocation, options: DebuggerBreakpointOptions) {
+    fn remember(&self, place: Place, options: DebuggerBreakpointOptions) {
         let mut breakpoints = self.breakpoints.borrow_mut();
         match breakpoints
             .iter_mut()
-            .find(|it| it.location.represents_same_breakpoint_as(&location))
+            .find(|it| it.place.represents_same_breakpoint_as(&place))
         {
             Some(breakpoint) => breakpoint.options = options,
-            None => breakpoints.push(Breakpoint { location, options }),
+            None => breakpoints.push(Breakpoint { place, options }),
         }
     }
 
-    fn remove_breakpoint(self: Rc<Self>, location: DebuggerBreakpointLocation, reply: Reply) {
+    fn remove_breakpoint(self: Rc<Self>, place: Place, reply: Reply) {
         // The page may know the breakpoint by the ID of its source, which the client need not give.
-        let location = self
+        let mut place = self
             .breakpoints
             .borrow()
             .iter()
-            .find(|it| it.location.represents_same_breakpoint_as(&location))
-            .map_or(location, |breakpoint| breakpoint.location.clone());
-        let tab = self.tab.clone();
-        tab.remove_debugger_breakpoint(&location.clone(), move |result| {
+            .find(|it| it.place.represents_same_breakpoint_as(&place))
+            .map_or(place, |breakpoint| breakpoint.place.clone());
+        if !place.tab.is_reachable() {
+            // The frame has gone, and the other pages know the breakpoint by the name of the source.
+            place = Place {
+                tab: self.tab.clone(),
+                location: by_name(place.location),
+            };
+        }
+        let tab = place.tab.clone();
+        tab.remove_debugger_breakpoint(&place.location.clone(), move |result| {
             if let Err(message) = result {
                 fail(reply, &message);
                 return;
@@ -137,7 +178,7 @@ impl BreakpointListActor {
             let mut breakpoints = self.breakpoints.borrow_mut();
             if let Some(index) = breakpoints
                 .iter()
-                .position(|it| it.location.represents_same_breakpoint_as(&location))
+                .position(|it| it.place.represents_same_breakpoint_as(&place))
             {
                 breakpoints.remove(index);
             }
@@ -167,12 +208,12 @@ impl Actor for BreakpointListActor {
     fn handle(self: Rc<Self>, request: Request) {
         let Request { kind, data, reply } = request;
         match kind.as_str() {
-            "setBreakpoint" => match self.requested_location(&data) {
-                Ok(location) => self.set_breakpoint(location, &data, reply),
+            "setBreakpoint" => match self.requested_place(&data) {
+                Ok(place) => self.set_breakpoint(place, &data, reply),
                 Err(packet) => reply.send(packet),
             },
-            "removeBreakpoint" => match self.requested_location(&data) {
-                Ok(location) => self.remove_breakpoint(location, reply),
+            "removeBreakpoint" => match self.requested_place(&data) {
+                Ok(place) => self.remove_breakpoint(place, reply),
                 Err(packet) => reply.send(packet),
             },
             // FIXME: Implement XHR and event breakpoints.

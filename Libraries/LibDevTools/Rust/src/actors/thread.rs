@@ -329,7 +329,7 @@ impl ThreadActor {
 
     fn send_state(&self, state: Value) {
         if let Some(watcher) = self.watcher.upgrade() {
-            watcher.send_thread_state_available_message(state.into_object());
+            watcher.send_thread_state_available_message(self.tab.frame_page(), state.into_object());
         }
     }
 
@@ -432,11 +432,6 @@ impl Actor for ThreadActor {
 
     fn handle(self: Rc<Self>, request: Request) {
         let Request { kind, data, reply } = request;
-        // FIXME: Let the client debug the frames of the tab that run in another process.
-        if self.tab.is_for_frame_page() {
-            reply.unrecognized(&kind);
-            return;
-        }
         match kind.as_str() {
             "attach" => {
                 if let Some(watcher) = self.watcher.upgrade() {

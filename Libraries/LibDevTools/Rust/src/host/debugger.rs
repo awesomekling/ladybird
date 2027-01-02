@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::sources::{SourceDescription, SourceIdentifier};
-use super::{HostCall, HostRequest, HostTopic, InspectedTab, Subscription};
+use super::{HostCall, HostRequest, HostTopic, InspectedTab, PageId, Subscription};
 
 /// A value of the page, as `{ "type": "number", "value": 1 }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -219,12 +219,21 @@ pub struct DebuggerPause {
     pub frames: Vec<DebuggerFrame>,
 }
 
-/// As `{ "type": "paused", "pause": { .. } }` or `{ "type": "resumed" }`.
+/// As `{ "type": "paused", "pause": { .. }, "framePage": .. }` or `{ "type": "resumed", "framePage": .. }`. Several pages
+/// of a tab can be paused at once.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DebuggerEvent {
-    Paused { pause: DebuggerPause },
-    Resumed,
+    Paused {
+        pause: DebuggerPause,
+        /// The page that it is of, if that is not the one that the tab shows.
+        #[serde(default)]
+        frame_page: Option<PageId>,
+    },
+    Resumed {
+        #[serde(default)]
+        frame_page: Option<PageId>,
+    },
 }
 
 impl InspectedTab {
@@ -417,6 +426,9 @@ mod tests {
             json!(DebuggerValue::BigInt("12".to_owned())),
             json!({ "type": "bigInt", "value": "12" })
         );
-        assert_eq!(json!(DebuggerEvent::Resumed), json!({ "type": "resumed" }));
+        assert_eq!(
+            json!(DebuggerEvent::Resumed { frame_page: Some(7) }),
+            json!({ "type": "resumed", "framePage": 7 })
+        );
     }
 }

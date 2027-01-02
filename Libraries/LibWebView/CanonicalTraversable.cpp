@@ -1997,11 +1997,14 @@ void CanonicalTraversable::run_document_unload_task(RefPtr<WebContentPage> endpo
     RefPtr<ResponsivenessWatch> watch;
     if (closing)
         watch = ResponsivenessWatch::create(*endpoint, [finish] { finish(); });
+    OwnPtr<ViewImplementation::PauseGuard> pause_guard;
+    if (auto view = this->view(); view.has_value())
+        pause_guard = view->page_will_unload_document({}, *endpoint);
 
     auto child_navigable_destruction = reason == UnloadReason::ChildNavigableDestruction && stop_hosting_after_unload == Web::HTML::StopHostingAfterUnload::Yes
         ? Web::HTML::ChildNavigableDestruction::Yes
         : Web::HTML::ChildNavigableDestruction::No;
-    endpoint->async_run_descendant_unload_task(navigable_id, child_navigable_destruction, stop_hosting_after_unload, endpoint->history_requests().track([finish, watch = move(watch)](IPC::ReplyOr<void>) {
+    endpoint->async_run_descendant_unload_task(navigable_id, child_navigable_destruction, stop_hosting_after_unload, endpoint->history_requests().track([finish, watch = move(watch), pause_guard = move(pause_guard)](IPC::ReplyOr<void>) {
         finish();
     }));
 }
@@ -3630,6 +3633,9 @@ void CanonicalTraversable::dispatch_next_beforeunload_group(Web::HTML::CrossProc
         }
         if (check->value.is_for_close())
             watch_page_for_close(check_id, check->value);
+        OwnPtr<ViewImplementation::PauseGuard> pause_guard;
+        if (auto view = this->view(); view.has_value())
+            pause_guard = view->page_will_unload_document({}, *group.endpoint);
         Optional<Web::HTML::SessionHistoryEntryDescriptor> target_entry;
         if (group.user_involvement_for_navigate_event.has_value()) {
             target_entry = m_session_history.entry_descriptor(*check->value.target_entry);
@@ -3645,7 +3651,7 @@ void CanonicalTraversable::dispatch_next_beforeunload_group(Web::HTML::CrossProc
             m_paused_traversals.set(check_id, PausedTraversal { check_id, group.endpoint.ptr(), check->value.target_step, user_involvement, *group.user_involvement_for_navigate_event == Web::HTML::UserNavigationInvolvement::BrowserUI });
         }
         group.endpoint->async_run_beforeunload_check(check_id, group.document_ids, navigation_id, target_entry, group.user_involvement_for_navigate_event, check->value.unload_prompt_shown,
-            group.endpoint->history_requests().track([weak_this = make_weak_ptr<CanonicalTraversable>(), check_id, next_group = check->value.next_group](IPC::ReplyOr<Messages::WebContentServer::RunBeforeunloadCheckResponse> reply) {
+            group.endpoint->history_requests().track([weak_this = make_weak_ptr<CanonicalTraversable>(), check_id, next_group = check->value.next_group, pause_guard = move(pause_guard)](IPC::ReplyOr<Messages::WebContentServer::RunBeforeunloadCheckResponse> reply) {
                 if (!weak_this)
                     return;
                 auto check = weak_this->m_pending_beforeunload_checks.find(check_id);

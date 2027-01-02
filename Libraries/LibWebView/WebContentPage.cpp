@@ -757,8 +757,10 @@ static void forget_extension_message_receivers_of(WebContentPage&);
 void WebContentPage::close(WebContentProcessLost process_lost)
 {
     // NB: A page whose process is gone, or that is discarded, cannot tell that its lock ended.
-    if (auto* view = view_if_exists())
+    if (auto* view = view_if_exists()) {
         view->release_pointer_lock({}, *this, false);
+        view->page_will_close({}, *this);
+    }
     if (m_traversable) {
         if (auto view = m_traversable->view(); view.has_value())
             Application::the().media_session_coordinator().remove({ view->view_id(), m_id, view->is_private() == IsPrivate::Yes });
@@ -1276,35 +1278,38 @@ void WebContentPage::did_accessibility_focus_change(i64 focused_node_id)
 
 void WebContentPage::did_add_devtools_source(Web::HTML::ScriptRegistryDescription source)
 {
-    if (displays_tab()) {
-        if (view().on_devtools_source_available)
-            view().on_devtools_source_available(move(source));
-    }
+    auto* view = view_if_exists();
+    if (!view)
+        return;
+    view->tell_devtools_of(*this, [&](auto frame_page) {
+        if (view->on_devtools_source_available)
+            view->on_devtools_source_available(move(source), frame_page);
+    });
 }
 
 void WebContentPage::did_pause_debugger(DebuggerPause pause)
 {
-    // NB: DevTools inspects the page that displays the tab, and no other, so nobody would let this one go on.
-    if (displays_tab())
-        view().did_pause_debugger({}, move(pause));
+    if (auto* view = view_if_exists())
+        view->did_pause_debugger({}, *this, move(pause));
     else
         async_resume_debugger(DebuggerResumeMode::Continue);
 }
 
 void WebContentPage::did_resume_debugger()
 {
-    if (displays_tab())
-        view().did_resume_debugger({});
+    if (auto* view = view_if_exists())
+        view->did_resume_debugger({}, *this);
 }
 
 void WebContentPage::did_output_js_console_message(ConsoleOutput console_output)
 {
-    if (displays_tab()) {
-        if (view().on_console_message)
-            view().on_console_message(move(console_output), {});
-    } else {
-        view().did_output_console_message_in_frame({}, *this, move(console_output));
-    }
+    auto* view = view_if_exists();
+    if (!view)
+        return;
+    view->tell_devtools_of(*this, [&](auto frame_page) {
+        if (view->on_console_message)
+            view->on_console_message(move(console_output), frame_page);
+    });
 }
 
 void WebContentPage::did_block_resource(URL::URL url, String kind)

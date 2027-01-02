@@ -6067,7 +6067,7 @@ void Application::retrieve_style_sheet_source(u64 view_id, Web::CSS::StyleSheetI
     view->request_style_sheet_source(style_sheet, move(on_style_sheet_source));
 }
 
-void Application::retrieve_sources(u64 view_id, OnSourcesReceived on_complete) const
+void Application::retrieve_sources(u64 view_id, Optional<Web::PageId> frame_page, OnSourcesReceived on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
@@ -6075,10 +6075,10 @@ void Application::retrieve_sources(u64 view_id, OnSourcesReceived on_complete) c
         return;
     }
 
-    view->retrieve_devtools_sources(move(on_complete));
+    view->retrieve_devtools_sources(frame_page, move(on_complete));
 }
 
-void Application::retrieve_source(u64 view_id, Web::HTML::ScriptRegistryIdentifier source_id, OnSourceReceived on_complete) const
+void Application::retrieve_source(u64 view_id, Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier source_id, OnSourceReceived on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
@@ -6086,7 +6086,7 @@ void Application::retrieve_source(u64 view_id, Web::HTML::ScriptRegistryIdentifi
         return;
     }
 
-    view->request_devtools_source(source_id, move(on_complete));
+    view->request_devtools_source(frame_page, source_id, move(on_complete));
 }
 
 void Application::listen_for_sources(u64 view_id, OnSourceAvailable on_source_available) const
@@ -6095,9 +6095,7 @@ void Application::listen_for_sources(u64 view_id, OnSourceAvailable on_source_av
     if (!view.has_value())
         return;
 
-    view->on_devtools_source_available = [on_source_available = move(on_source_available)](Web::HTML::ScriptRegistryDescription source) {
-        on_source_available(move(source));
-    };
+    view->on_devtools_source_available = move(on_source_available);
 }
 
 void Application::stop_listening_for_sources(u64 view_id) const
@@ -6133,20 +6131,20 @@ void Application::detach_debugger(u64 view_id) const
     view->detach_debugger();
 }
 
-void Application::interrupt_debugger(u64 view_id) const
+void Application::interrupt_debugger(u64 view_id, Optional<Web::PageId> frame_page) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value())
         return;
-    view->interrupt_debugger();
+    view->interrupt_debugger(frame_page);
 }
 
-void Application::resume_debugger(u64 view_id, DebuggerResumeMode mode) const
+void Application::resume_debugger(u64 view_id, Optional<Web::PageId> frame_page, DebuggerResumeMode mode) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value())
         return;
-    view->resume_debugger(mode);
+    view->resume_debugger(frame_page, mode);
 }
 
 void Application::update_debugger_blackboxing(u64 view_id, Utf16String url, Vector<DebuggerBlackboxRange> ranges, DebuggerBlackboxingOperation operation) const
@@ -6157,24 +6155,24 @@ void Application::update_debugger_blackboxing(u64 view_id, Utf16String url, Vect
     view->update_debugger_blackboxing(move(url), move(ranges), operation);
 }
 
-void Application::retrieve_debugger_environments(u64 view_id, u64 frame_id, OnDebuggerEnvironmentsReceived on_complete) const
+void Application::retrieve_debugger_environments(u64 view_id, Optional<Web::PageId> frame_page, u64 frame_id, OnDebuggerEnvironmentsReceived on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete(Error::from_string_literal("Unable to locate tab"));
         return;
     }
-    view->retrieve_debugger_environments(frame_id, move(on_complete));
+    view->retrieve_debugger_environments(frame_page, frame_id, move(on_complete));
 }
 
-void Application::evaluate_javascript_in_debugger_frame(u64 view_id, u64 frame_id, String const& source_text, OnDebuggerEvaluationComplete on_complete) const
+void Application::evaluate_javascript_in_debugger_frame(u64 view_id, Optional<Web::PageId> frame_page, u64 frame_id, String const& source_text, OnDebuggerEvaluationComplete on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete("Unable to locate tab"_string);
         return;
     }
-    view->evaluate_javascript_in_debugger_frame(frame_id, source_text, move(on_complete));
+    view->evaluate_javascript_in_debugger_frame(frame_page, frame_id, source_text, move(on_complete));
 }
 
 void Application::retrieve_debugger_object_properties(u64 view_id, Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope scope, OnDebuggerObjectPropertiesReceived on_complete) const
@@ -6187,34 +6185,34 @@ void Application::retrieve_debugger_object_properties(u64 view_id, Optional<Web:
     view->retrieve_debugger_object_properties(frame_page, object_id, scope, move(on_complete));
 }
 
-void Application::set_debugger_breakpoint(u64 view_id, DebuggerBreakpointLocation location, DebuggerBreakpointOptions options, OnDebuggerBreakpointOperationComplete on_complete) const
+void Application::set_debugger_breakpoint(u64 view_id, Optional<Web::PageId> frame_page, DebuggerBreakpointLocation location, DebuggerBreakpointOptions options, OnDebuggerBreakpointOperationComplete on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete(Error::from_string_literal("Unable to locate tab"));
         return;
     }
-    view->set_debugger_breakpoint(move(location), move(options), move(on_complete));
+    view->set_debugger_breakpoint(frame_page, move(location), move(options), move(on_complete));
 }
 
-void Application::remove_debugger_breakpoint(u64 view_id, DebuggerBreakpointLocation location, OnDebuggerBreakpointOperationComplete on_complete) const
+void Application::remove_debugger_breakpoint(u64 view_id, Optional<Web::PageId> frame_page, DebuggerBreakpointLocation location, OnDebuggerBreakpointOperationComplete on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete(Error::from_string_literal("Unable to locate tab"));
         return;
     }
-    view->remove_debugger_breakpoint(move(location), move(on_complete));
+    view->remove_debugger_breakpoint(frame_page, move(location), move(on_complete));
 }
 
-void Application::retrieve_debugger_source_positions(u64 view_id, Web::HTML::ScriptRegistryIdentifier source_id, OnDebuggerSourcePositionsReceived on_complete) const
+void Application::retrieve_debugger_source_positions(u64 view_id, Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier source_id, OnDebuggerSourcePositionsReceived on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete(Error::from_string_literal("Unable to locate tab"));
         return;
     }
-    view->retrieve_debugger_source_positions(source_id, move(on_complete));
+    view->retrieve_debugger_source_positions(frame_page, source_id, move(on_complete));
 }
 
 void Application::complete_console_input(u64 view_id, String const& input, OnConsoleInputCompleted on_complete) const

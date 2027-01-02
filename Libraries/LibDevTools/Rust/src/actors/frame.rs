@@ -370,6 +370,9 @@ impl FrameActor {
         if let Some(thread) = self.thread.upgrade() {
             thread.resume(DebuggerResumeMode::Continue);
         }
+        if let Some(watcher) = self.watcher.upgrade() {
+            watcher.resume_frame_pages();
+        }
         if let Some(inspector) = self.inspector.upgrade() {
             inspector.on_navigation_started();
         }

@@ -253,14 +253,14 @@ public:
 
     using OnSourcesReceived = Function<void(ErrorOr<Vector<Web::HTML::ScriptRegistryDescription>>)>;
     using OnSourceReceived = Function<void(ErrorOr<Web::HTML::ScriptRegistryContent>)>;
-    using OnSourceAvailable = Function<void(Web::HTML::ScriptRegistryDescription)>;
-    virtual void retrieve_sources(ViewID, OnSourcesReceived) const { }
-    virtual void retrieve_source(ViewID, Web::HTML::ScriptRegistryIdentifier, OnSourceReceived) const { }
+    using OnSourceAvailable = Function<void(Web::HTML::ScriptRegistryDescription, Optional<Web::PageId> frame_page)>;
+    virtual void retrieve_sources(ViewID, Optional<Web::PageId>, OnSourcesReceived) const { }
+    virtual void retrieve_source(ViewID, Optional<Web::PageId>, Web::HTML::ScriptRegistryIdentifier, OnSourceReceived) const { }
     virtual void listen_for_sources(ViewID, OnSourceAvailable) const { }
     virtual void stop_listening_for_sources(ViewID) const { }
 
-    using OnDebuggerPaused = Function<void(WebView::DebuggerPause)>;
-    using OnDebuggerResumed = Function<void()>;
+    using OnDebuggerPaused = Function<void(WebView::DebuggerPause, Optional<Web::PageId> frame_page)>;
+    using OnDebuggerResumed = Function<void(Optional<Web::PageId> frame_page)>;
     using OnDebuggerBreakpointOperationComplete = Function<void(ErrorOr<void>)>;
     using OnDebuggerEnvironmentsReceived = Function<void(ErrorOr<Vector<WebView::DebuggerEnvironment>>)>;
     using OnDebuggerEvaluationComplete = Function<void(ErrorOr<WebView::DebuggerEvaluationResult, String>)>;
@@ -269,15 +269,15 @@ public:
     virtual void attach_debugger(ViewID, OnDebuggerPaused, OnDebuggerResumed) const { }
     virtual void configure_debugger(ViewID, WebView::DebuggerConfiguration) const { }
     virtual void detach_debugger(ViewID) const { }
-    virtual void interrupt_debugger(ViewID) const { }
-    virtual void resume_debugger(ViewID, WebView::DebuggerResumeMode) const { }
+    virtual void interrupt_debugger(ViewID, Optional<Web::PageId>) const { }
+    virtual void resume_debugger(ViewID, Optional<Web::PageId>, WebView::DebuggerResumeMode) const { }
     virtual void update_debugger_blackboxing(ViewID, Utf16String, Vector<WebView::DebuggerBlackboxRange>, WebView::DebuggerBlackboxingOperation) const { }
-    virtual void set_debugger_breakpoint(ViewID, WebView::DebuggerBreakpointLocation, WebView::DebuggerBreakpointOptions, OnDebuggerBreakpointOperationComplete) const { }
-    virtual void remove_debugger_breakpoint(ViewID, WebView::DebuggerBreakpointLocation, OnDebuggerBreakpointOperationComplete) const { }
-    virtual void retrieve_debugger_environments(ViewID, u64, OnDebuggerEnvironmentsReceived) const { }
-    virtual void evaluate_javascript_in_debugger_frame(ViewID, u64, String const&, OnDebuggerEvaluationComplete) const { }
+    virtual void set_debugger_breakpoint(ViewID, Optional<Web::PageId>, WebView::DebuggerBreakpointLocation, WebView::DebuggerBreakpointOptions, OnDebuggerBreakpointOperationComplete) const { }
+    virtual void remove_debugger_breakpoint(ViewID, Optional<Web::PageId>, WebView::DebuggerBreakpointLocation, OnDebuggerBreakpointOperationComplete) const { }
+    virtual void retrieve_debugger_environments(ViewID, Optional<Web::PageId>, u64, OnDebuggerEnvironmentsReceived) const { }
+    virtual void evaluate_javascript_in_debugger_frame(ViewID, Optional<Web::PageId>, u64, String const&, OnDebuggerEvaluationComplete) const { }
     virtual void retrieve_debugger_object_properties(ViewID, Optional<Web::PageId>, u64, WebView::DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const { }
-    virtual void retrieve_debugger_source_positions(ViewID, Web::HTML::ScriptRegistryIdentifier, OnDebuggerSourcePositionsReceived) const { }
+    virtual void retrieve_debugger_source_positions(ViewID, Optional<Web::PageId>, Web::HTML::ScriptRegistryIdentifier, OnDebuggerSourcePositionsReceived) const { }
 
     using OnScriptEvaluationComplete = Function<void(ErrorOr<WebView::DebuggerValue>)>;
     virtual void evaluate_javascript(ViewID, String const&, OnScriptEvaluationComplete) const { }

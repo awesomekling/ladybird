@@ -413,7 +413,7 @@ TEST_CASE(staying_on_a_paused_page_keeps_its_breakpoints)
             ++prompts;
             on_complete(false);
         };
-        tab->attach_debugger([&](auto) { ++pauses; }, [] { });
+        tab->attach_debugger([&](auto, auto) { ++pauses; }, [](auto) { });
 
         auto url = server.url("127.0.0.1"sv, "/"sv);
         tab->load_from_browser_ui(url);
@@ -443,7 +443,7 @@ TEST_CASE(a_crash_ends_the_pause_of_a_page)
     auto tab = Test::create_view();
     size_t pauses = 0;
     size_t resumes = 0;
-    tab->attach_debugger([&](auto) { ++pauses; }, [&] { ++resumes; });
+    tab->attach_debugger([&](auto, auto) { ++pauses; }, [&](auto) { ++resumes; });
 
     auto url = server.url("127.0.0.1"sv, "/"sv);
     tab->load_from_browser_ui(url);
@@ -511,14 +511,14 @@ TEST_CASE(breakpoints_of_a_website_do_not_follow_the_tab_to_a_page_of_the_browse
 
     size_t pauses = 0;
     tab->attach_debugger(
-        [&](auto) {
+        [&](auto, auto) {
             ++pauses;
-            tab->resume_debugger(WebView::DebuggerResumeMode::Continue);
+            tab->resume_debugger({}, WebView::DebuggerResumeMode::Continue);
         },
-        [] { });
+        [](auto) { });
     auto set_breakpoint = [&](Utf16String filename, u32 line) {
         Optional<bool> was_set;
-        tab->set_debugger_breakpoint({ .source_id = {}, .filename = move(filename), .line = line, .column = {} }, {}, [&](auto result) { was_set = !result.is_error(); });
+        tab->set_debugger_breakpoint({}, { .source_id = {}, .filename = move(filename), .line = line, .column = {} }, {}, [&](auto result) { was_set = !result.is_error(); });
         EXPECT(Test::spin_until([&] { return was_set.has_value(); }));
         EXPECT(*was_set);
     };
@@ -537,11 +537,11 @@ TEST_CASE(breakpoints_of_a_website_do_not_follow_the_tab_to_a_page_of_the_browse
     // A client that inspects that page sets them there itself.
     set_breakpoint(script_of_settings, 9);
     tab->attach_debugger(
-        [&](auto) {
+        [&](auto, auto) {
             ++pauses;
-            tab->resume_debugger(WebView::DebuggerResumeMode::Continue);
+            tab->resume_debugger({}, WebView::DebuggerResumeMode::Continue);
         },
-        [] { });
+        [](auto) { });
     tab->reload();
     EXPECT(Test::spin_until([&] { return pauses == 1; }));
 

@@ -428,14 +428,22 @@ impl Session {
         self.host_for_page(view, frame_page).is_some()
     }
 
-    pub(crate) fn call_host(&self, call: HostCall, view: ViewId, arguments: &Value) -> Result<String, String> {
-        let host = if call.only_takes_back() && self.scope().includes(view) {
+    pub(crate) fn call_host(
+        &self,
+        call: HostCall,
+        view: ViewId,
+        frame_page: Option<PageId>,
+        arguments: &Value,
+    ) -> Result<String, String> {
+        let host = if frame_page.is_some() && !call.can_go_to_frame_page() {
+            None
+        } else if call.only_takes_back() && self.scope().includes(view) {
             self.host.borrow().clone()
         } else {
-            self.host_for(view)
+            self.host_for_page(view, frame_page)
         };
         match host {
-            Some(host) => host.call(call, view, &arguments.to_string()),
+            Some(host) => host.call(call, view, frame_page, &arguments.to_string()),
             None => Err(TAB_NOT_AVAILABLE.to_owned()),
         }
     }

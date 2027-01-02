@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{HostRequest, HostTopic, InspectedTab, NodeId, Subscription};
+use super::{HostRequest, HostTopic, InspectedTab, NodeId, PageId, Subscription};
 
 /// `Web::HTML::ScriptRegistryIdentifier`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -35,6 +35,15 @@ pub struct SourceDescription {
     pub source_length: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceEvent {
+    pub source: SourceDescription,
+    /// The page that it is in, if that is not the one that the tab shows.
+    #[serde(default)]
+    pub frame_page: Option<PageId>,
+}
+
 /// `Web::HTML::ScriptRegistryContent`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,8 +65,8 @@ impl InspectedTab {
         self.request(HostRequest::RetrieveSource, &json!(source), on_answer);
     }
 
-    /// Tells of each source that the page gets from now on.
-    pub fn listen_for_sources(&self, on_source: impl Fn(SourceDescription) + 'static) -> Subscription {
+    /// Tells of each source that the pages of the tab get from now on.
+    pub fn listen_for_sources(&self, on_source: impl Fn(SourceEvent) + 'static) -> Subscription {
         self.subscribe(HostTopic::Sources, &json!({}), on_source)
     }
 }

@@ -2063,7 +2063,8 @@ GC::Ptr<Web::DOM::Document> PageClient::document_for_devtools_request(StringView
     if (auto document = page().local_top_level_document())
         return document;
 
-    // NB: A page that only has frames of the tab answers for the objects that they logged, and not for their DOM.
+    // NB: A page that only has frames of the tab answers for the objects that they logged or that a pause in them gave
+    //     out, and not for their DOM.
     auto json = JsonValue::from_string(request);
     if (json.is_error() || !json.value().is_object())
         return {};
@@ -2071,7 +2072,13 @@ GC::Ptr<Web::DOM::Document> PageClient::document_for_devtools_request(StringView
     auto object_id = object.get_u64("objectId"sv);
     if (object.get_string("type"sv) != "objectEntries"sv || !object_id.has_value())
         return {};
-    return document_with_console_object(*object_id);
+    if (object.get_string("scope"sv) != "pause"sv)
+        return document_with_console_object(*object_id);
+
+    // NB: The debugger has the objects of a pause, so any document of the page will do.
+    GC::Ptr<Web::DOM::Document> any_document;
+    for_each_document_with_devtools_console([&](Web::DOM::Document& document) { any_document = document; });
+    return any_document;
 }
 
 ErrorOr<WebView::DebuggerObjectProperties> PageClient::console_object_properties(u64 object_id)

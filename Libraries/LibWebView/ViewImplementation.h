@@ -91,6 +91,7 @@
 #include <LibWebView/PageBackingStores.h>
 #include <LibWebView/PageCoverHold.h>
 #include <LibWebView/PasskeyPrompts.h>
+#include <LibWebView/PausedPages.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/SessionHistory.h>
 #include <LibWebView/Settings.h>
@@ -629,22 +630,27 @@ public:
     void inspect_grid_layouts(Web::UniqueNodeID root_node_id, DevTools::DevToolsDelegate::OnGridLayoutsReceived);
     void inspect_current_grid(Web::UniqueNodeID node_id, DevTools::DevToolsDelegate::OnCurrentGridReceived);
     void inspect_current_flexbox(Web::UniqueNodeID node_id, bool only_look_at_parents, DevTools::DevToolsDelegate::OnCurrentFlexboxReceived);
-    void retrieve_devtools_sources(DevTools::DevToolsDelegate::OnSourcesReceived);
-    void request_devtools_source(Web::HTML::ScriptRegistryIdentifier const&, DevTools::DevToolsDelegate::OnSourceReceived);
+    void retrieve_devtools_sources(Optional<Web::PageId> frame_page, DevTools::DevToolsDelegate::OnSourcesReceived);
+    void request_devtools_source(Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier const&, DevTools::DevToolsDelegate::OnSourceReceived);
     void attach_debugger(DevTools::DevToolsDelegate::OnDebuggerPaused, DevTools::DevToolsDelegate::OnDebuggerResumed);
     void configure_debugger(DebuggerConfiguration);
     void detach_debugger();
-    void interrupt_debugger();
-    void resume_debugger(DebuggerResumeMode);
-    void did_pause_debugger(Badge<WebContentPage>, DebuggerPause);
-    void did_resume_debugger(Badge<WebContentPage>);
+    void interrupt_debugger(Optional<Web::PageId> frame_page);
+    void resume_debugger(Optional<Web::PageId> frame_page, DebuggerResumeMode);
+    void did_pause_debugger(Badge<WebContentPage>, WebContentPage&, DebuggerPause);
+    void did_resume_debugger(Badge<WebContentPage>, WebContentPage&);
+    void page_will_close(Badge<WebContentPage>, WebContentPage&);
+    // A page that is paused goes on, and does not pause again until the guard is gone. It is null for any other page.
+    class PauseGuard;
+    [[nodiscard]] OwnPtr<PauseGuard> page_will_unload_document(Badge<CanonicalTraversable>, WebContentPage&);
     void update_debugger_blackboxing(Utf16String, Vector<DebuggerBlackboxRange>, DebuggerBlackboxingOperation);
-    void set_debugger_breakpoint(DebuggerBreakpointLocation, DebuggerBreakpointOptions, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete);
-    void remove_debugger_breakpoint(DebuggerBreakpointLocation, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete);
-    void retrieve_debugger_environments(u64 frame_id, DevTools::DevToolsDelegate::OnDebuggerEnvironmentsReceived);
-    void evaluate_javascript_in_debugger_frame(u64 frame_id, String const&, DevTools::DevToolsDelegate::OnDebuggerEvaluationComplete);
+    // The source ID of a location is that of the given page. The other pages only go by the name of the source.
+    void set_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation, DebuggerBreakpointOptions, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete);
+    void remove_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete);
+    void retrieve_debugger_environments(Optional<Web::PageId> frame_page, u64 frame_id, DevTools::DevToolsDelegate::OnDebuggerEnvironmentsReceived);
+    void evaluate_javascript_in_debugger_frame(Optional<Web::PageId> frame_page, u64 frame_id, String const&, DevTools::DevToolsDelegate::OnDebuggerEvaluationComplete);
     void retrieve_debugger_object_properties(Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived);
-    void retrieve_debugger_source_positions(Web::HTML::ScriptRegistryIdentifier, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived);
+    void retrieve_debugger_source_positions(Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived);
     void resolve_dom_node_url(Optional<Web::UniqueNodeID> node_id, String const& url, DevTools::DevToolsDelegate::OnResolvedURLReceived);
     void complete_js_console_input(String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted);
     void clear_inspected_dom_node();
@@ -665,7 +671,9 @@ public:
     // A frame of the tab went away, or shows another document or URL.
     void frames_did_change();
     void did_choose_page_to_host_frame(Badge<CanonicalNavigable>, WebContentPage&);
-    void did_output_console_message_in_frame(Badge<WebContentPage>, WebContentPage&, ConsoleOutput);
+    // Gives the callback the name that DevTools knows the page by, which is empty for the page that displays the tab.
+    // Does nothing if DevTools may not hear of the page.
+    void tell_devtools_of(WebContentPage&, Function<void(Optional<Web::PageId> frame_page)> const&);
 
     void did_connect_devtools_client();
     void did_disconnect_devtools_client();
@@ -936,7 +944,7 @@ public:
     Function<void(u64 base_sequence, u64 sequence, EncodedAccessibilityTreeDelta)> on_accessibility_tree_changed;
     Function<void(i64)> on_accessibility_focus_changed;
     Function<void(String)> on_dom_changes_received;
-    Function<void(Web::HTML::ScriptRegistryDescription)> on_devtools_source_available;
+    DevTools::DevToolsDelegate::OnSourceAvailable on_devtools_source_available;
     DevTools::DevToolsDelegate::OnDebuggerPaused on_debugger_paused;
     DevTools::DevToolsDelegate::OnDebuggerResumed on_debugger_resumed;
     Function<void(ConsoleOutput, Optional<Web::PageId> frame_page)> on_console_message;
@@ -1178,7 +1186,13 @@ protected:
     void cancel_page_requests();
     void end_requests_after_window_close();
     void send_debugger_state_to_page(WebContentPage&);
-    void set_debugger_paused(bool);
+    void stop_debugging_page(WebContentPage&);
+    void for_each_page_with_debugger(Function<void(WebContentPage&)> const&) const;
+    void resume_paused_page(WebContentPage&, DebuggerResumeMode);
+    void resume_all_paused_pages();
+    void end_all_debugger_pauses();
+    void end_debugger_pause(Web::PageId);
+    void paused_pages_did_change();
     bool handle_picture_in_picture_controls_mouse_event(Web::MouseEvent const&);
     void set_picture_in_picture_controls_shown(bool);
     bool picture_in_picture_controls_are_shown() const { return m_picture_in_picture_controls_shown || m_picture_in_picture_player_controls_shown; }
@@ -1452,15 +1466,22 @@ protected:
     Optional<Web::HTML::CrossProcessId> m_history_input_document_id;
     size_t m_history_input_step_index { 0 };
     bool m_debugger_is_attached { false };
+    // The pages that have the state below. Only these can be paused: send_debugger_state_to_page() adds a page, and
+    // stop_debugging_page() lets one go, which ends its pause too.
+    HashTable<Web::PageId> m_pages_with_debugger;
+    PausedPages m_paused_pages;
     // What the next page of the tab needs to know before its first script, for as long as the debugger is attached.
     struct DebuggerBreakpoint {
+        // The page that the ID of the source is from, unless that is the page that displays the tab.
+        Optional<Web::PageId> frame_page;
         DebuggerBreakpointLocation location;
         DebuggerBreakpointOptions options;
     };
     Optional<DebuggerConfiguration> m_debugger_configuration;
     Vector<DebuggerBreakpoint> m_debugger_breakpoints;
     HashMap<Utf16String, DebuggerBlackboxState> m_debugger_blackboxing;
-    bool m_debugger_paused { false };
+    void forget_debugger_breakpoint(Optional<Web::PageId> frame_page, DebuggerBreakpointLocation const&);
+    void remove_debugger_breakpoint_from_other_pages(RefPtr<WebContentPage> const& owner, DebuggerBreakpointLocation const&);
     // The page was paused when the tab was asked to leave it. It must run to do so, and not pause again until then.
     bool m_is_leaving_paused_page { false };
     void leave_paused_page();
@@ -1834,6 +1855,20 @@ protected:
     bool m_history_save_failed { false };
     bool m_discard_waits_for_page_to_be_saved { false };
     RefPtr<Core::Timer> m_discard_timer;
+};
+
+class WEBVIEW_API ViewImplementation::PauseGuard {
+    AK_MAKE_NONCOPYABLE(PauseGuard);
+    AK_MAKE_NONMOVABLE(PauseGuard);
+    AK_ALLOC_WITH_KMALLOC;
+
+public:
+    PauseGuard(ViewImplementation&, Web::PageId);
+    ~PauseGuard();
+
+private:
+    WeakPtr<ViewImplementation> m_view;
+    Web::PageId m_page_id;
 };
 
 }

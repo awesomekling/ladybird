@@ -614,8 +614,8 @@ DevToolsHost::DevToolsHost(DevToolsDelegate& delegate)
             *process_id = target->process_id;
             *is_privileged = target->is_privileged;
             return true; },
-        .call = [](void* context, FFI::HostCall call, FFI::ViewId view, ReadonlyBytes arguments, void* result, FFI::OnText on_result) {
-            auto value = static_cast<DevToolsHost*>(context)->call(call, view, Arguments { arguments });
+        .call = [](void* context, FFI::HostCall call, FFI::ViewId view, FFI::PageId frame_page, ReadonlyBytes arguments, void* result, FFI::OnText on_result) {
+            auto value = static_cast<DevToolsHost*>(context)->call(call, view, frame_page_from_ffi(frame_page), Arguments { arguments });
             auto text = value.is_error() ? MUST(String::formatted("{}", value.error())) : value.value().serialized();
             on_result(result, text.bytes());
             return !value.is_error(); },
@@ -654,8 +654,11 @@ static JsonValue device_description()
         "arch"sv, StringView { CPU_STRING, __builtin_strlen(CPU_STRING) });
 }
 
-ErrorOr<JsonValue> DevToolsHost::call(FFI::HostCall call, FFI::ViewId view, Arguments const& arguments)
+ErrorOr<JsonValue> DevToolsHost::call(FFI::HostCall call, FFI::ViewId view, Optional<Web::PageId> frame_page, Arguments const& arguments)
 {
+    // NB: The server sends these alone to the pages of frames. The others are for the tab as a whole.
+    VERIFY(!frame_page.has_value() || first_is_one_of(call, FFI::HostCall::InterruptDebugger, FFI::HostCall::ResumeDebugger));
+
     auto node_id = [&] { return arguments.get<Web::UniqueNodeID>("nodeId"sv); };
     auto endpoint = [&] { return arguments.get<Web::StorageAPI::StorageEndpointType>("endpoint"sv); };
 
@@ -737,10 +740,10 @@ ErrorOr<JsonValue> DevToolsHost::call(FFI::HostCall call, FFI::ViewId view, Argu
         m_delegate.configure_debugger(view, arguments.as<DebuggerConfiguration>());
         break;
     case FFI::HostCall::InterruptDebugger:
-        m_delegate.interrupt_debugger(view);
+        m_delegate.interrupt_debugger(view, frame_page);
         break;
     case FFI::HostCall::ResumeDebugger:
-        m_delegate.resume_debugger(view, arguments.get<DebuggerResumeMode>("mode"sv));
+        m_delegate.resume_debugger(view, frame_page, arguments.get<DebuggerResumeMode>("mode"sv));
         break;
     case FFI::HostCall::UpdateDebuggerBlackboxing:
         m_delegate.update_debugger_blackboxing(view, arguments.get<Utf16String>("url"sv),
@@ -758,7 +761,17 @@ ErrorOr<JsonValue> DevToolsHost::call(FFI::HostCall call, FFI::ViewId view, Argu
 void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<Web::PageId> frame_page, FFI::WaitId wait, Arguments const& arguments)
 {
     // NB: The server asks the pages of frames for these alone. The others would go to the page that the tab shows.
-    VERIFY(!frame_page.has_value() || first_is_one_of(request, FFI::HostRequest::AnswerRequest, FFI::HostRequest::RetrieveDebuggerObjectProperties));
+    VERIFY(!frame_page.has_value()
+        || first_is_one_of(request,
+            FFI::HostRequest::AnswerRequest,
+            FFI::HostRequest::RetrieveSources,
+            FFI::HostRequest::RetrieveSource,
+            FFI::HostRequest::SetDebuggerBreakpoint,
+            FFI::HostRequest::RemoveDebuggerBreakpoint,
+            FFI::HostRequest::RetrieveDebuggerEnvironments,
+            FFI::HostRequest::EvaluateJavaScriptInDebuggerFrame,
+            FFI::HostRequest::RetrieveDebuggerObjectProperties,
+            FFI::HostRequest::RetrieveDebuggerSourcePositions));
 
     Answer answer { *this, wait };
     auto node_id = [&] { return arguments.get<Web::UniqueNodeID>("nodeId"sv); };
@@ -860,10 +873,10 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<
         m_delegate.retrieve_style_sheet_source(view, arguments.as<Web::CSS::StyleSheetIdentifier>(), move(answer));
         break;
     case FFI::HostRequest::RetrieveSources:
-        m_delegate.retrieve_sources(view, move(answer));
+        m_delegate.retrieve_sources(view, frame_page, move(answer));
         break;
     case FFI::HostRequest::RetrieveSource:
-        m_delegate.retrieve_source(view, arguments.as<Web::HTML::ScriptRegistryIdentifier>(), move(answer));
+        m_delegate.retrieve_source(view, frame_page, arguments.as<Web::HTML::ScriptRegistryIdentifier>(), move(answer));
         break;
 
     case FFI::HostRequest::TakeCompositorLayerPicture:
@@ -871,23 +884,23 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<
         break;
 
     case FFI::HostRequest::SetDebuggerBreakpoint:
-        m_delegate.set_debugger_breakpoint(view, arguments.get<DebuggerBreakpointLocation>("location"sv),
+        m_delegate.set_debugger_breakpoint(view, frame_page, arguments.get<DebuggerBreakpointLocation>("location"sv),
             arguments.get<DebuggerBreakpointOptions>("options"sv), move(answer));
         break;
     case FFI::HostRequest::RemoveDebuggerBreakpoint:
-        m_delegate.remove_debugger_breakpoint(view, arguments.get<DebuggerBreakpointLocation>("location"sv), move(answer));
+        m_delegate.remove_debugger_breakpoint(view, frame_page, arguments.get<DebuggerBreakpointLocation>("location"sv), move(answer));
         break;
     case FFI::HostRequest::RetrieveDebuggerEnvironments:
-        m_delegate.retrieve_debugger_environments(view, arguments.get<u64>("frameId"sv), move(answer));
+        m_delegate.retrieve_debugger_environments(view, frame_page, arguments.get<u64>("frameId"sv), move(answer));
         break;
     case FFI::HostRequest::EvaluateJavaScriptInDebuggerFrame:
-        m_delegate.evaluate_javascript_in_debugger_frame(view, arguments.get<u64>("frameId"sv), arguments.get<String>("source"sv), move(answer));
+        m_delegate.evaluate_javascript_in_debugger_frame(view, frame_page, arguments.get<u64>("frameId"sv), arguments.get<String>("source"sv), move(answer));
         break;
     case FFI::HostRequest::RetrieveDebuggerObjectProperties:
         m_delegate.retrieve_debugger_object_properties(view, frame_page, arguments.get<u64>("objectId"sv), arguments.get<DebuggerObjectScope>("scope"sv), move(answer));
         break;
     case FFI::HostRequest::RetrieveDebuggerSourcePositions:
-        m_delegate.retrieve_debugger_source_positions(view, arguments.as<Web::HTML::ScriptRegistryIdentifier>(), move(answer));
+        m_delegate.retrieve_debugger_source_positions(view, frame_page, arguments.as<Web::HTML::ScriptRegistryIdentifier>(), move(answer));
         break;
 
     case FFI::HostRequest::EvaluateJavaScript:
@@ -958,13 +971,15 @@ void DevToolsHost::subscribe(FFI::HostTopic topic, FFI::ViewId view, FFI::Subscr
         m_delegate.listen_for_inspect_element_requests(view, move(send));
         break;
     case FFI::HostTopic::Sources:
-        m_delegate.listen_for_sources(view, move(send));
+        m_delegate.listen_for_sources(view, [send](Web::HTML::ScriptRegistryDescription source, Optional<Web::PageId> frame_page) {
+            send(ToJSON::object("source"sv, source, "framePage"sv, frame_page));
+        });
         break;
     case FFI::HostTopic::Debugger:
         m_delegate.attach_debugger(
             view,
-            [send](DebuggerPause pause) { send(ToJSON::object("type"sv, "paused"sv, "pause"sv, pause)); },
-            [send] { send(ToJSON::object("type"sv, "resumed"sv)); });
+            [send](DebuggerPause pause, Optional<Web::PageId> frame_page) { send(ToJSON::object("type"sv, "paused"sv, "pause"sv, pause, "framePage"sv, frame_page)); },
+            [send](Optional<Web::PageId> frame_page) { send(ToJSON::object("type"sv, "resumed"sv, "framePage"sv, frame_page)); });
         break;
     case FFI::HostTopic::ConsoleMessages:
         m_delegate.listen_for_console_messages(view, [send](ConsoleOutput output, Optional<Web::PageId> frame_page) {

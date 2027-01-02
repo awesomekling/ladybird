@@ -192,11 +192,14 @@ export class Debugger {
     #settings;
     #notify;
     #listeners = new Set();
+    // The state of each target that is paused, in the order that they paused in. The page and the frames in other
+    // processes pause by themselves.
+    #pauses = [];
     #clearTimer = 0;
     #isInterrupting = false;
     #isSkipping = false;
 
-    /** The state of the server while the script is paused, as `{ why, frame }`, or null. */
+    /** The first pause, which is the one to show, as the `{ why, frame }` of the server, or null. */
     pause = null;
 
     constructor(session, { settings, notify }) {
@@ -204,7 +207,10 @@ export class Debugger {
         this.#settings = settings;
         this.#notify = notify;
         session.onResource("thread-state", { available: states => this.#onState(states.at(-1)) });
-        session.onTarget((target, previous) => previous && this.#reset());
+        session.onTarget(() => {
+            this.#isInterrupting = false;
+            this.#tell("changed");
+        });
         session.signal.addEventListener("abort", () => clearTimeout(this.#clearTimer));
         if (this.exceptions !== "none") this.#applyExceptions();
         this.breakpoints = new Breakpoints(session, {
@@ -215,7 +221,7 @@ export class Debugger {
 
     /**
      * Listens with an object of functions, all of them optional:
-     * - `paused(pause)`, for each pause, and at once if there is one
+     * - `paused(pause)`, for each pause as it comes to show, and at once if there is one
      * - `resuming()` when the script goes on. It may pause again right away, as after a step.
      * - `resumed()` when it did not
      * - `changed()` when a button may have to look different
@@ -239,12 +245,14 @@ export class Debugger {
     /** "resume", which also pauses, "step-over", "step-into" or "step-out". */
     async command(name) {
         const { target } = this.#session;
-        if (!target) return;
         try {
             if (this.pause) {
                 const type = RESUME_LIMITS[name];
-                await target.request("thread", "resume", type ? { resumeLimit: { type } } : {});
-            } else if (name === "resume" && !this.#isInterrupting) {
+                await this.#session
+                    .targetOf(this.pause)
+                    .request("thread", "resume", type ? { resumeLimit: { type } } : {});
+            } else if (target && name === "resume" && !this.#isInterrupting) {
+                // FIXME: Pause the frames that run in another process as well.
                 this.#isInterrupting = true;
                 this.#tell("changed");
                 await target.request("thread", "interrupt", { when: "onNext" });
@@ -306,32 +314,45 @@ export class Debugger {
     }
 
     #onState(state) {
-        clearTimeout(this.#clearTimer);
-        this.#isInterrupting = false;
-        if (state?.state === "paused" && state.frame) {
-            this.pause = state;
-            // What the user runs sees the variables of the place where the script is.
-            this.#session.frameActor = state.frame.actor;
-            this.#tell("paused", state);
-        } else if (this.pause) {
+        if (!state) return;
+        const target = this.#session.targetOf(state);
+        if (target === this.#session.target) this.#isInterrupting = false;
+        const index = this.#pauses.findIndex(pause => this.#session.targetOf(pause) === target);
+        const isShown = index >= 0 && this.#pauses[index] === this.pause;
+        if (state.state === "paused" && state.frame) {
+            // After a step the pause keeps its place.
+            if (index >= 0) this.#pauses[index] = state;
+            else {
+                this.#pauses.push(state);
+                // The page can go away while it is paused.
+                target.signal.addEventListener("abort", () => this.#dropPauseOf(target), { once: true });
+            }
+            if (isShown || !this.pause) this.#show(state);
+        } else if (isShown) {
             this.#tell("resuming");
-            this.#clearTimer = setTimeout(() => this.#clearPause(), RESUME_DELAY);
-        }
+            clearTimeout(this.#clearTimer);
+            this.#clearTimer = setTimeout(() => this.#dropPauseOf(target), RESUME_DELAY);
+        } else if (index >= 0) this.#pauses.splice(index, 1);
         this.#tell("changed");
     }
 
-    // The page went away, and the pause with it.
-    #reset() {
+    #show(pause) {
         clearTimeout(this.#clearTimer);
-        this.#isInterrupting = false;
-        this.#clearPause();
+        this.pause = pause;
+        // What the user runs sees the variables of the place where the script is.
+        this.#session.pausedFrame = { target: this.#session.targetOf(pause), actor: pause.frame.actor };
+        this.#tell("paused", pause);
     }
 
-    #clearPause() {
-        if (this.pause) {
-            this.pause = null;
-            this.#tell("resumed");
-        }
+    #dropPauseOf(target) {
+        const index = this.#pauses.findIndex(pause => this.#session.targetOf(pause) === target);
+        if (index < 0) return;
+        const [dropped] = this.#pauses.splice(index, 1);
+        if (dropped !== this.pause) return;
+        clearTimeout(this.#clearTimer);
+        this.pause = null;
+        if (this.#pauses.length) this.#show(this.#pauses[0]);
+        else this.#tell("resumed");
         this.#tell("changed");
     }
 

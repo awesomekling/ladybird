@@ -30,8 +30,8 @@ use super::thread::ThreadActor;
 use super::thread_configuration::ThreadConfigurationActor;
 use crate::actor::{Actor, ActorContext, ActorSlot, weak_callback};
 use crate::host::console::{ConsoleOutput, FramePage};
-use crate::host::debugger::{DebuggerBlackboxRange, DebuggerBlackboxingOperation, DebuggerEvent};
-use crate::host::sources::SourceIdentifier;
+use crate::host::debugger::{DebuggerBlackboxRange, DebuggerBlackboxingOperation, DebuggerEvent, DebuggerResumeMode};
+use crate::host::sources::{SourceEvent, SourceIdentifier};
 use crate::host::storage::StorageEndpoint;
 use crate::host::{InspectedTab, PageId, Subscription};
 use crate::json::Object;
@@ -202,12 +202,13 @@ impl WatcherActor {
     }
 
     /// Ends the targets of the pages that are not there any more, and makes those of the new ones.
-    fn update_frame_page_targets(&self, pages: Vec<FramePage>) {
+    fn update_frame_page_targets(self: &Rc<Self>, pages: Vec<FramePage>) {
         // NB: A navigation of the tab ends the targets here, before `switch_frame_target()` ends the one of the tab.
         let mut targets = self.frame_page_targets.take();
         targets.retain(|page, target| {
             let is_current = pages.iter().any(|current| current.page == *page);
             if !is_current && let Some(target) = target.upgrade() {
+                target.resume();
                 self.context.emit(json!({
                     "type": "target-destroyed-form",
                     "target": target.serialize_target(),
@@ -225,20 +226,38 @@ impl WatcherActor {
             if !tab.is_reachable() {
                 continue;
             }
-            let target = FramePageActor::register(&self.context, tab, frames);
+            let target = FramePageActor::register(&self.context, tab, Rc::downgrade(self), frames);
             targets.insert(page, Rc::downgrade(&target));
             self.context.emit(json!({
                 "type": "target-available-form",
                 "target": target.serialize_target(),
             }));
+            if self.is_watching(ResourceType::Source) {
+                target.send_sources();
+            }
         }
         self.frame_page_targets.replace(targets);
     }
 
+    fn frame_page_target(&self, page: PageId) -> Option<Rc<FramePageActor>> {
+        self.frame_page_targets.borrow().get(&page).and_then(Weak::upgrade)
+    }
+
+    fn all_frame_page_targets(&self) -> Vec<Rc<FramePageActor>> {
+        let targets = self.frame_page_targets.borrow();
+        targets.values().filter_map(Weak::upgrade).collect()
+    }
+
     pub fn on_console_message_in_frame_page(&self, page: PageId, output: ConsoleOutput) {
-        let target = self.frame_page_targets.borrow().get(&page).and_then(Weak::upgrade);
-        if let Some(target) = target {
+        if let Some(target) = self.frame_page_target(page) {
             target.on_console_message(output);
+        }
+    }
+
+    /// Lets the frames that are paused go on, as the tab is about to leave their page.
+    pub fn resume_frame_pages(&self) {
+        for target in self.all_frame_page_targets() {
+            target.resume();
         }
     }
 
@@ -264,7 +283,7 @@ impl WatcherActor {
         self.thread.set(&actors.thread);
 
         if self.is_watching(ResourceType::ThreadState) {
-            self.attach_debugger(&actors.thread);
+            self.attach_debugger();
         }
         self.start_sending_console_output(
             self.is_watching(ResourceType::ConsoleMessage),
@@ -369,6 +388,9 @@ impl WatcherActor {
                     if let Some(target) = self.target.get() {
                         target.send_sources();
                     }
+                    for target in self.all_frame_page_targets() {
+                        target.send_sources();
+                    }
                 }
                 ResourceType::ConsoleMessage | ResourceType::ErrorMessage | ResourceType::ThreadState => {}
             }
@@ -397,8 +419,13 @@ impl WatcherActor {
     }
 
     fn start_watching_sources(self: &Rc<Self>) {
-        let sources = self.tab.listen_for_sources(weak_callback(self, |watcher, source| {
-            if let Some(target) = watcher.target.get() {
+        let sources = self.tab.listen_for_sources(weak_callback(self, |watcher, event| {
+            let SourceEvent { source, frame_page } = event;
+            if let Some(page) = frame_page {
+                if let Some(target) = watcher.frame_page_target(page) {
+                    target.send_source(&source);
+                }
+            } else if let Some(target) = watcher.target.get() {
                 target.send_source(&source);
             }
         }));
@@ -415,26 +442,47 @@ impl WatcherActor {
 
     pub fn start_watching_thread_state_resources(self: &Rc<Self>) {
         let is_new = self.watched_resources.borrow_mut().insert(ResourceType::ThreadState);
-        if is_new && let Some(thread) = self.thread.get() {
-            self.attach_debugger(&thread);
+        if is_new && self.target.get().is_some() {
+            self.attach_debugger();
         }
     }
 
-    fn attach_debugger(&self, thread: &Rc<ThreadActor>) {
+    fn attach_debugger(self: &Rc<Self>) {
         let debugger = self
             .tab
-            .attach_debugger(weak_callback(thread, |thread, event| match event {
-                DebuggerEvent::Paused { pause } => thread.did_pause(pause),
-                DebuggerEvent::Resumed => thread.did_resume(),
-            }));
+            .attach_debugger(weak_callback(self, |watcher, event| watcher.on_debugger_event(event)));
         // NB: The debugger stays attached when the thread of a new target takes the place of an old one, as the old
         //     subscription only ends after the new one took its place.
         drop(self.debugger.replace(debugger));
     }
 
-    /// Tells the client that the debugger paused or resumed.
-    pub fn send_thread_state_available_message(&self, resource: Object) {
-        if let Some(target) = self.target.get() {
+    fn on_debugger_event(&self, event: DebuggerEvent) {
+        let (DebuggerEvent::Paused { frame_page, .. } | DebuggerEvent::Resumed { frame_page }) = event;
+        let thread = match frame_page {
+            Some(page) => self
+                .frame_page_target(page)
+                .and_then(|target| target.reachable_thread()),
+            None => self.thread.get(),
+        };
+        match (event, thread) {
+            (DebuggerEvent::Paused { pause, .. }, Some(thread)) => thread.did_pause(pause),
+            (DebuggerEvent::Resumed { .. }, Some(thread)) => thread.did_resume(),
+            // The client does not know the page, and would leave it paused.
+            (DebuggerEvent::Paused { .. }, None) => {
+                let tab = frame_page.map_or_else(|| self.tab.clone(), |page| self.tab.for_frame_page(page));
+                tab.resume_debugger(DebuggerResumeMode::Continue);
+            }
+            (DebuggerEvent::Resumed { .. }, None) => {}
+        }
+    }
+
+    /// Tells the client that the debugger paused or resumed the page.
+    pub fn send_thread_state_available_message(&self, frame_page: Option<PageId>, resource: Object) {
+        if let Some(page) = frame_page {
+            if let Some(target) = self.frame_page_target(page) {
+                target.send_thread_state(resource);
+            }
+        } else if let Some(target) = self.target.get() {
             target.send_thread_state(resource);
         }
     }
@@ -465,10 +513,15 @@ impl WatcherActor {
             .is_some_and(|state| state.is_fully_blackboxed && state.unblackboxed_ranges.is_empty())
     }
 
-    pub fn is_paused_in_source(&self, source: SourceIdentifier) -> bool {
-        self.thread
-            .get()
-            .is_some_and(|thread| thread.is_paused_in_source(source))
+    /// The source is one of the given page.
+    pub fn is_paused_in_source(&self, frame_page: Option<PageId>, source: SourceIdentifier) -> bool {
+        let thread = match frame_page {
+            Some(page) => self
+                .frame_page_target(page)
+                .and_then(|target| target.reachable_thread()),
+            None => self.thread.get(),
+        };
+        thread.is_some_and(|thread| thread.is_paused_in_source(source))
     }
 }
 
@@ -940,7 +993,9 @@ mod tests {
             "sourceStartColumn": 0,
             "sourceLength": 3,
         });
-        fixture.bench.event(HostTopic::Sources, &source, &[]);
+        fixture
+            .bench
+            .event(HostTopic::Sources, &json!({ "source": source }), &[]);
         let packets = fixture.client.take_packets();
         assert_eq!(kinds(&packets), ["source"]);
         assert_eq!(packets[0]["array"][0][1].as_array().unwrap().len(), 1);

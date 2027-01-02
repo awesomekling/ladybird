@@ -46,7 +46,7 @@ private:
         u64 listener_id { 0 };
     };
 
-    ErrorOr<JsonValue> call(FFI::HostCall, FFI::ViewId, Arguments const&);
+    ErrorOr<JsonValue> call(FFI::HostCall, FFI::ViewId, Optional<Web::PageId> frame_page, Arguments const&);
     void request(FFI::HostRequest, FFI::ViewId, Optional<Web::PageId> frame_page, FFI::WaitId, Arguments const&);
     void subscribe(FFI::HostTopic, FFI::ViewId, FFI::SubscriptionId);
     void unsubscribe(FFI::SubscriptionId);
