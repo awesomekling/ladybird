@@ -330,7 +330,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     navigable_container_unfullscreen_complete(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id) =|
     request_fully_exit_fullscreen(Web::PageId page_id) =|
 
-    did_change_media_session_state(Web::PageId page_id, Optional<Web::MediaSession::MediaSessionState> state) =|
+    [RustSender] did_change_media_session_state(Web::PageId page_id, Optional<Web::MediaSession::MediaSessionState> state) =|
 
     did_change_screen_wake_lock_state(Web::PageId page_id, Web::ScreenWakeLockState wake_lock_state) =|
 

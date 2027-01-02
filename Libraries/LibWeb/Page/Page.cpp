@@ -51,7 +51,6 @@
 #include <LibWeb/HTML/WindowProxy.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/MediaCapture/MediaDevices.h>
-#include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/PageState.h>
 #include <LibWeb/Page/RenderingStats.h>
@@ -1767,11 +1766,6 @@ bool Page::fullscreen_container(HTML::NavigableContainer& container, HTML::Cross
 void Page::set_viewport_is_fullscreen(ViewportIsFullscreen is_fullscreen)
 {
     web_page_set_viewport_is_fullscreen(m_state, is_fullscreen == ViewportIsFullscreen::Yes);
-}
-
-Optional<MediaSession::MediaSessionState> PageClient::page_did_request_now_playing_state_for_testing()
-{
-    return {};
 }
 
 void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, Optional<HTML::NavigationStartRequest>)

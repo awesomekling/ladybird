@@ -234,6 +234,7 @@ mod ipc_types {
     use crate::html::visibility_state::VisibilityState as Web_HTML_VisibilityState;
     use crate::html::window::UserActivationConsumption as Web_HTML_UserActivationConsumption;
     use crate::internals::internals::SpellingMenuItem as Web_SpellingMenuActionForTesting;
+    use crate::media_session::active_media_session::ReportedState as Web_MediaSession_MediaSessionState;
     use crate::media_session::media_session::MediaSessionAction as Web_Bindings_MediaSessionAction;
     use crate::notifications_api::notification::NotificationDirection as Web_Bindings_NotificationDirection;
     use crate::page::media_context_menu::MediaContextMenuAction as Web_MediaContextMenuAction;

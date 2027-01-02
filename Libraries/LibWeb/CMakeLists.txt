@@ -162,7 +162,6 @@ set(SOURCES
     MediaCapture/TrackMedia.cpp
     MediaCapture/VideoPictureSource.cpp
     MediaCapture/VideoTrackEncoder.cpp
-    MediaSession/MediaSession.cpp
     MixedContent/SettingsObject.cpp
     Page/EventHandler.cpp
     Page/Page.cpp
