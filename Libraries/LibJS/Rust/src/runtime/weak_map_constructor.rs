@@ -8,7 +8,7 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
-use crate::runtime::abstract_operations::{call_function_object, ordinary_create_from_constructor_of};
+use crate::runtime::abstract_operations::{call_function_object, get_prototype_from_constructor};
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
@@ -36,32 +36,24 @@ impl WeakMapConstructor {
         );
     }
 
-    /// Steps 2 and 3 of `new WeakMap(iterable)` with NewTarget, in the realm of the constructor.
-    pub(crate) fn create_weak_map(
-        vm: &Vm,
-        realm: Gc<Realm>,
-        new_target: Gc<FunctionObject>,
-    ) -> ThrowCompletionOr<Gc<WeakMap>> {
-        // 2. Let map be ? OrdinaryCreateFromConstructor(NewTarget, "%WeakMap.prototype%", « [[WeakMapData]] »).
-        // 3. Set map.[[WeakMapData]] to a new empty List.
-        ordinary_create_from_constructor_of(
-            vm,
-            realm,
-            new_target,
-            Intrinsics::weak_map_prototype,
-            |defer_gc, prototype| WeakMap::new(defer_gc, vm, realm, prototype),
-        )
-    }
-
     // 24.3.1.1 WeakMap ( [ iterable ] ), https://tc39.es/ecma262/#sec-weakmap-iterable
-    fn construct(_: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
+    fn construct(function: &NativeFunction, vm: &Vm, new_target: Gc<FunctionObject>) -> ThrowCompletionOr<Gc<Object>> {
         // 1. If NewTarget is undefined, throw a TypeError exception.
         // NB: The call() of define_constructor! does this.
 
         let realm = vm.current_realm().expect("a constructor runs in a realm");
         let iterable = vm.argument(0);
 
-        let map = Self::create_weak_map(vm, realm, new_target)?;
+        // 2. Let map be ? OrdinaryCreateFromConstructor(NewTarget, "%WeakMap.prototype%", « [[WeakMapData]] »).
+        // 3. Set map.[[WeakMapData]] to a new empty List.
+        // OPTIMIZATION: The intrinsic constructor's "prototype" is a non-writable, non-configurable data property.
+        let map = if new_target == function.as_function_object_gc() {
+            WeakMap::create(vm, realm)
+        } else {
+            let prototype = get_prototype_from_constructor(vm, new_target, Intrinsics::weak_map_prototype)?;
+            let shape = Object::shape_for_new_object_with_prototype(vm, realm, Some(prototype));
+            WeakMap::create_with_shape(vm, shape)
+        };
 
         // 4. If iterable is either undefined or null, return map.
         if iterable.is_nullish() {
@@ -69,7 +61,7 @@ impl WeakMapConstructor {
         }
 
         // 5. Let adder be ? Get(map, "set").
-        let adder = map.get(vm, &NAMES.set)?;
+        let adder = map.get_with_keyed_cache(vm, &NAMES.set)?;
 
         // 6. If IsCallable(adder) is false, throw a TypeError exception.
         if !adder.is_function() {

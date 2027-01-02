@@ -262,6 +262,8 @@ define_intrinsics! {
     new_promise_shape: NullableMember<Shape>,
     new_map_shape: NullableMember<Shape>,
     new_set_shape: NullableMember<Shape>,
+    new_weak_map_shape: NullableMember<Shape>,
+    new_weak_set_shape: NullableMember<Shape>,
     raw_json_object_shape: NullableMember<Shape>,
     // NB: Two objects share a shape only if their own lookups answer for the same names. Property lookup caches apply
     //     what they found for one object to every object of its shape, so an object whose own lookup answers for a
@@ -1579,6 +1581,14 @@ impl Intrinsics {
 
     pub(super) fn new_set_shape(&self, vm: &Vm) -> Gc<Shape> {
         self.initial_shape(vm, &self.new_set_shape, Self::set_prototype)
+    }
+
+    pub(super) fn new_weak_map_shape(&self, vm: &Vm) -> Gc<Shape> {
+        self.initial_shape(vm, &self.new_weak_map_shape, Self::weak_map_prototype)
+    }
+
+    pub(super) fn new_weak_set_shape(&self, vm: &Vm) -> Gc<Shape> {
+        self.initial_shape(vm, &self.new_weak_set_shape, Self::weak_set_prototype)
     }
 
     /// The shape of a new typed array with `prototype`. Typed arrays of every kind answer for all canonical numeric

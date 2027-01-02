@@ -94,6 +94,8 @@ test("construction gets the new target's prototype before looking up the adder",
     for (const [Collection, adder] of [
         [Map, "set"],
         [Set, "add"],
+        [WeakMap, "set"],
+        [WeakSet, "add"],
     ]) {
         const log = [];
         const prototype = {
@@ -108,7 +110,8 @@ test("construction gets the new target's prototype before looking up the adder",
                 return prototype;
             },
         });
-        const copy = Reflect.construct(Collection, [new Collection()], newTarget);
+        const source = adder === "set" ? new Map() : new Set();
+        const copy = Reflect.construct(Collection, [source], newTarget);
         expect(Object.getPrototypeOf(copy)).toBe(prototype);
         expect(log).toEqual(["prototype", adder]);
     }

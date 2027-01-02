@@ -1138,13 +1138,11 @@ extern "C" fn new_string_object(vm: &Vm, constructor: u64, string_value: u64) ->
     ValueResult(Value::from_object(object).0)
 }
 
-/// The realm of the constructor `constructor` (a Map, Set, WeakMap or WeakSet constructor) with it as a function.
-fn constructor_and_realm(constructor: u64) -> (Gc<FunctionObject>, Gc<Realm>) {
-    let constructor = Value::from_bits(constructor).as_function();
-    (
-        constructor,
-        constructor.realm().expect("a builtin constructor has a realm"),
-    )
+fn collection_constructor_realm(constructor: u64) -> Gc<Realm> {
+    Value::from_bits(constructor)
+        .as_function()
+        .realm()
+        .expect("a builtin constructor has a realm")
 }
 
 // NB: The constructors run in their realm and are their own NewTarget. Their "prototype" property is a data property
@@ -1153,43 +1151,29 @@ fn constructor_and_realm(constructor: u64) -> (Gc<FunctionObject>, Gc<Realm>) {
 /// `new Map()` of the Map constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_map(vm: &Vm, constructor: u64) -> ValueResult {
-    let (_, realm) = constructor_and_realm(constructor);
+    let realm = collection_constructor_realm(constructor);
     ValueResult(Value::from_object(Map::create(vm, realm)).0)
 }
 
 /// `new Set()` of the Set constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_set(vm: &Vm, constructor: u64) -> ValueResult {
-    let (_, realm) = constructor_and_realm(constructor);
+    let realm = collection_constructor_realm(constructor);
     ValueResult(Value::from_object(Set::create(vm, realm)).0)
 }
 
 /// `new WeakMap()` of the WeakMap constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_weak_map(vm: &Vm, constructor: u64) -> ValueResult {
-    let (constructor, realm) = constructor_and_realm(constructor);
-    ValueResult(
-        Value::from_object(
-            WeakMapConstructor::create_weak_map(vm, realm, constructor)
-                .must()
-                .upcast::<Object>(),
-        )
-        .0,
-    )
+    let realm = collection_constructor_realm(constructor);
+    ValueResult(Value::from_object(WeakMap::create(vm, realm)).0)
 }
 
 /// `new WeakSet()` of the WeakSet constructor `constructor`.
 #[jit_abi]
 extern "C" fn new_weak_set(vm: &Vm, constructor: u64) -> ValueResult {
-    let (constructor, realm) = constructor_and_realm(constructor);
-    ValueResult(
-        Value::from_object(
-            WeakSetConstructor::create_weak_set(vm, realm, constructor)
-                .must()
-                .upcast::<Object>(),
-        )
-        .0,
-    )
+    let realm = collection_constructor_realm(constructor);
+    ValueResult(Value::from_object(WeakSet::create(vm, realm)).0)
 }
 
 /// `new Proxy(target, handler)` of an object target and handler, or the empty value.

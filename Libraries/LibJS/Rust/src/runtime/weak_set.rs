@@ -9,7 +9,6 @@ use libgc_api::Trace;
 use libsnapshot_rust::{Loader, Refusal, Snapshot, SnapshotField, Wire, Writer};
 
 use crate::gc::class::{ExternalMemorySize, Finalize, GcCell, define_cell};
-use crate::gc::defer_gc::DeferGc;
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::sweep::Sweep;
 use crate::gc::visitor::Visitor;
@@ -18,8 +17,9 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::object::Object;
 use crate::layout::value::Value;
-use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, ORDINARY_OBJECT_METHODS, ObjectMethods};
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, allocate_object};
 use crate::runtime::realm::Realm;
+use crate::runtime::shape::Shape;
 use crate::snapshot::{RealmLoader, expect, weak};
 
 /// The values of a WeakSet. This stores cell pointers instead of object pointers to aide with sweeping. The values are
@@ -65,16 +65,10 @@ pub struct WeakSet {
     values: GcRefCell<WeakSetValues>,
 }
 
-static WEAK_SET_METHODS: ObjectMethods = ObjectMethods {
-    initialize: WeakSet::initialize,
-    ..ORDINARY_OBJECT_METHODS
-};
-
 define_cell!(
     WeakSet,
     Object,
     extends: [Object],
-    methods: WEAK_SET_METHODS,
     finalize: finalize,
     external_memory_size: external_memory_size
 );
@@ -93,32 +87,24 @@ impl Finalize for WeakSet {
 
 impl WeakSet {
     fn register_loaded(&self, loader: &mut Loader<'_>) {
-        let RealmLoader { vm, realm, .. } = RealmLoader::of(loader);
-        WeakSet::initialize(self, vm, *realm);
+        self.register(RealmLoader::of(loader).vm);
     }
 
-    pub fn new(_: &DeferGc<'_>, vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> WeakSet {
-        WeakSet {
-            base: Object::new_with_prototype(
-                vm,
-                Self::CLASS,
-                realm,
-                Some(prototype),
-                MayInterfereWithIndexedPropertyAccess::No,
-            ),
+    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Self> {
+        Self::create_with_shape(vm, realm.intrinsics().new_weak_set_shape(vm))
+    }
+
+    pub(super) fn create_with_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Self> {
+        let set = allocate_object(vm, |_| Self {
+            base: Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No),
             values: GcRefCell::new(WeakSetValues::default()),
-        }
+        });
+        set.register(vm);
+        set
     }
 
-    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<WeakSet> {
-        realm.create_object(vm, |defer_gc| {
-            WeakSet::new(defer_gc, vm, realm, realm.intrinsics().weak_set_prototype(vm))
-        })
-    }
-
-    /// Registers the new WeakSet as a weak container.
-    fn initialize(object: &Object, vm: &Vm, _: Gc<Realm>) {
-        vm.register_weak_container(WeakContainer::new(object.as_gc(), WeakSet::remove_dead_cells));
+    fn register(&self, vm: &Vm) {
+        vm.register_weak_container(WeakContainer::new(self.as_gc(), Self::remove_dead_cells));
     }
 
     pub fn weak_set_has(&self, value: Gc<CellHeader>) -> bool {

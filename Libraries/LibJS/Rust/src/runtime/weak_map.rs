@@ -9,7 +9,6 @@ use libgc_api::Trace;
 use libsnapshot_rust::{Field, Loader, Refusal, Snapshot, SnapshotField, Wire, Writer};
 
 use crate::gc::class::{ExternalMemorySize, Finalize, GcCell, define_cell};
-use crate::gc::defer_gc::DeferGc;
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::sweep::Sweep;
 use crate::gc::visitor::Visitor;
@@ -18,8 +17,9 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::object::Object;
 use crate::layout::value::Value;
-use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, ORDINARY_OBJECT_METHODS, ObjectMethods};
+use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, allocate_object};
 use crate::runtime::realm::Realm;
+use crate::runtime::shape::Shape;
 use crate::snapshot::{RealmLoader, expect, weak};
 
 /// The entries of a WeakMap. This stores cell pointers instead of object pointers to aide with sweeping. The keys are
@@ -75,16 +75,10 @@ pub struct WeakMap {
     values: GcRefCell<WeakMapValues>,
 }
 
-static WEAK_MAP_METHODS: ObjectMethods = ObjectMethods {
-    initialize: WeakMap::initialize,
-    ..ORDINARY_OBJECT_METHODS
-};
-
 define_cell!(
     WeakMap,
     Object,
     extends: [Object],
-    methods: WEAK_MAP_METHODS,
     finalize: finalize,
     external_memory_size: external_memory_size
 );
@@ -103,32 +97,24 @@ impl Finalize for WeakMap {
 
 impl WeakMap {
     fn register_loaded(&self, loader: &mut Loader<'_>) {
-        let RealmLoader { vm, realm, .. } = RealmLoader::of(loader);
-        WeakMap::initialize(self, vm, *realm);
+        self.register(RealmLoader::of(loader).vm);
     }
 
-    pub fn new(_: &DeferGc<'_>, vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> WeakMap {
-        WeakMap {
-            base: Object::new_with_prototype(
-                vm,
-                Self::CLASS,
-                realm,
-                Some(prototype),
-                MayInterfereWithIndexedPropertyAccess::No,
-            ),
+    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<Self> {
+        Self::create_with_shape(vm, realm.intrinsics().new_weak_map_shape(vm))
+    }
+
+    pub(super) fn create_with_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Self> {
+        let map = allocate_object(vm, |_| Self {
+            base: Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No),
             values: GcRefCell::new(WeakMapValues::default()),
-        }
+        });
+        map.register(vm);
+        map
     }
 
-    pub fn create(vm: &Vm, realm: Gc<Realm>) -> Gc<WeakMap> {
-        realm.create_object(vm, |defer_gc| {
-            WeakMap::new(defer_gc, vm, realm, realm.intrinsics().weak_map_prototype(vm))
-        })
-    }
-
-    /// Registers the new WeakMap as a weak container.
-    fn initialize(object: &Object, vm: &Vm, _: Gc<Realm>) {
-        vm.register_weak_container(WeakContainer::new(object.as_gc(), WeakMap::remove_dead_cells));
+    fn register(&self, vm: &Vm) {
+        vm.register_weak_container(WeakContainer::new(self.as_gc(), Self::remove_dead_cells));
     }
 
     pub fn weak_map_get(&self, key: Gc<CellHeader>) -> Option<Value> {
