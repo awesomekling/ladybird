@@ -179,6 +179,10 @@ pub(super) unsafe fn refuse_elements_that_files_lack(element: NodeRef, writer: &
     if class == NodeClassId::HTMLMeterElement && has_fill_of_earlier_range(main_thread, element) {
         writer.refuse("a meter that has lost its range");
     }
+    // NB: Its width and height gave it a view box as they last changed, for the window and the fonts of that time.
+    if class == NodeClassId::SVGSVGElement && element.parent().is_some_and(NodeRef::is_document) {
+        writer.refuse("an svg element that is the document element");
+    }
     if let Some(svg_element) = element.svg_element_state() {
         svg_element.refuse_what_files_lack(writer);
     } else if core.class_state() != 0 {
