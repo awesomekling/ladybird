@@ -24,7 +24,6 @@ set(SOURCES
     DOM/DocumentLoading.cpp
     DOM/DocumentObserver.cpp
     DOM/Element.cpp
-    DOM/ElementFactory.cpp
     DOM/Event.cpp
     DOM/EventTarget.cpp
     DOM/Node.cpp

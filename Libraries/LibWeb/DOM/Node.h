@@ -80,13 +80,11 @@ public:
     bool is_html_area_element() const { return fast_is<HTML::HTMLAreaElement>(); }
     bool is_html_iframe_element() const { return fast_is<HTML::HTMLIFrameElement>(); }
 
-    void append_child(Node&);
 
     void remove(bool suppress_observers = false);
 
     Utf16String node_name() const;
 
-    void set_text_content(Utf16String const&);
 
     GC::Ptr<HTML::LocalNavigable> navigable() const;
 

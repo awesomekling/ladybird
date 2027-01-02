@@ -9,9 +9,6 @@
 
 //! Creating an element, https://dom.spec.whatwg.org/#concept-create-element.
 
-use crate::dom::entry_node::EntryNode;
-use core::ptr::NonNull;
-
 use super::attributes::{append_copies_of_attributes, release_qualified_name, synchronize_attribute};
 use super::element::CustomElementState;
 use super::element::set_custom_element_state;
@@ -33,7 +30,6 @@ use super::shadow_root::is_valid_custom_element_name;
 use super::strings::FlyStringField;
 use super::strings::units_contain_ascii;
 use crate::html::custom_element_reactions::enqueue_a_custom_element_upgrade_reaction;
-use crate::html::custom_element_registry::RawCustomElementRegistry;
 use crate::html::custom_element_registry::hooks;
 use crate::html::custom_element_registry::look_up_a_custom_element_definition;
 use crate::html::custom_element_registry::look_up_a_custom_element_registry;
@@ -505,40 +501,4 @@ pub fn element_like_with_local_name(
     );
     append_copies_of_attributes(&mut main_thread, core, new_element, 0);
     new_element
-}
-
-/// Creates an element given `document`, the local name, namespace and prefix of `name`, the is value whose raw word is
-/// `is`, 0 for null, `synchronous_custom_elements`, and `registry`, or "default" where `registry_is_default`, for
-/// DOM::create_element().
-///
-/// # Safety
-///
-/// `document` must be a live document, `name` live parts of a qualified name that live for the call, `is` 0 or the raw
-/// word of a live interned string, `registry` null or live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_dom_create_an_element(
-    document: EntryNode<'_>,
-    name: &QualifiedNameImpl,
-    is: usize,
-    synchronous_custom_elements: bool,
-    registry_is_default: bool,
-    registry: RawCustomElementRegistry,
-) -> NonNull<NodeCell> {
-    let (mut main_thread, document) = document.enter_to_run_script();
-    // SAFETY: Guaranteed by the caller.
-    let is = (is != 0).then(|| unsafe { ak::Utf16FlyString::from_raw_borrowed(is) });
-    let registry = match registry_is_default {
-        true => ElementRegistry::of_document(document),
-        // SAFETY: Guaranteed by the caller.
-        false => ElementRegistry::new(document, unsafe { registry.get() }),
-    };
-    let element = create_an_element(
-        &mut main_thread,
-        document,
-        name,
-        is.as_ref(),
-        synchronous_custom_elements,
-        registry,
-    );
-    NonNull::from(element.cell())
 }

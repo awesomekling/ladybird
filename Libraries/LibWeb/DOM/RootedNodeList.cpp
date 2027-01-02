@@ -4,25 +4,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibGC/RootVector.h>
 #include <LibGC/Rootable.h>
 #include <LibWeb/DOM/Node.h>
 #include <LibWeb/DOM/RootedNodeList.h>
+#include <LibWeb/DOM/RustFFI.h>
 
 namespace Web::DOM {
-
-// NB: The Rust definition of the core asserts the same layout.
-static_assert(sizeof(RustFFI::RootedNodeListCore) == 24 && alignof(RustFFI::RootedNodeListCore) == 8);
-
-RootedNodeList::~RootedNodeList()
-{
-    RustFFI::rust_dom_rooted_node_list_destroy(&m_core);
-}
-
-void RootedNodeList::gather_roots(HashMap<GC::Cell*, GC::HeapRoot>& roots) const
-{
-    for (size_t index = 0; index < m_core.length; ++index)
-        GC::Detail::gather_root(roots, m_core.nodes[index], GC::HeapRoot::Type::RootVector);
-}
 
 // The root of the lists of nodes that Rust code makes in frames of its own, which it keeps on a stack of its own.
 class RustRootedNodeLists final : public GC::RootVectorBase {

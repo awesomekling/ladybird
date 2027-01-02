@@ -11,11 +11,8 @@
 use super::insert::insert;
 use super::insert::with_nodes_to_insert;
 use super::node::Node;
-use super::node::NodeCell;
 use super::node_core::NodeType;
 use super::node_ref::NodeRef;
-use super::node_ref::RawNullableNodeRef;
-use crate::dom::entry_node::EntryNode;
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 
@@ -295,22 +292,6 @@ pub(super) fn is_character_data(node: Node<'_>) -> bool {
             | NodeType::PROCESSING_INSTRUCTION_NODE
             | NodeType::COMMENT_NODE
     )
-}
-
-/// Pre-inserts `node` into `parent` before `child`, for DOM::Node, and answers which DOMException to throw if it throws
-/// one.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_pre_insert(
-    parent: EntryNode<'_>,
-    node: &NodeCell,
-    child: RawNullableNodeRef,
-) -> PreInsertValidity {
-    let (mut main_thread, parent) = parent.enter_to_run_script();
-    let node = NodeRef::from_cell(node, &main_thread);
-    // NB: The validity checks run no script, so the nodes are the same before and after them.
-    with_nodes_to_insert(&mut main_thread, node, None, |main_thread, nodes| {
-        pre_insert(main_thread, node, parent, child.into(), nodes)
-    })
 }
 
 #[cfg(test)]

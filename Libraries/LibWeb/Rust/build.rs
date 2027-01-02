@@ -542,7 +542,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         "NodeObjectHooks".to_string(),
         "EventCore".to_string(),
         "UserInputEventType".to_string(),
-        "RootedNodeListCore".to_string(),
         "SlotCore".to_string(),
         "OptionCore".to_string(),
         "SelectCore".to_string(),

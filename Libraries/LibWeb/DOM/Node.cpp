@@ -23,11 +23,9 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/DocumentFragment.h>
 #include <LibWeb/DOM/Element.h>
-#include <LibWeb/DOM/ElementFactory.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/DOM/Node.h>
 #include <LibWeb/DOM/ParentNode.h>
-#include <LibWeb/DOM/RootedNodeList.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
@@ -144,29 +142,12 @@ Utf16String Node::node_name() const
     return Utf16String::adopt_raw(RustFFI::rust_dom_node_name(this));
 }
 
-// https://dom.spec.whatwg.org/#ref-for-dom-node-textcontent%E2%91%A0
-void Node::set_text_content(Utf16String const& content)
-{
-    // NB: libweb_rust runs the setter steps, see Rust/src/dom/node_interface.rs, with the nodes that replacing all
-    //     collects rooted by the list.
-    RootedNodeList nodes;
-    RustFFI::rust_dom_set_text_content(this, content.raw_identity(), &nodes.core());
-}
-
 // https://html.spec.whatwg.org/multipage/document-sequences.html#node-navigable
 GC::Ptr<HTML::LocalNavigable> Node::navigable() const
 {
     // To get the node navigable of a node node, return the navigable whose active document is node's node document,
     // or null if there is no such navigable.
     return document().navigable();
-}
-
-// https://dom.spec.whatwg.org/#concept-node-append
-void Node::append_child(Node& node)
-{
-    // To append a node node to a node parent: pre-insert node into parent before null.
-    // NB: See Rust/src/dom/pre_insert.rs for the algorithm.
-    VERIFY(RustFFI::rust_dom_pre_insert(this, &node, nullptr) == RustFFI::PreInsertValidity::Valid);
 }
 
 // https://dom.spec.whatwg.org/#concept-node-remove

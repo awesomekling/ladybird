@@ -163,21 +163,10 @@ impl CustomElementRegistryMember {
     }
 }
 
-/// An HTML::CustomElementRegistry that C++ passes or gets, or null.
+/// An HTML::CustomElementRegistry that C++ gets, or null.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct RawCustomElementRegistry(*mut c_void);
-
-impl RawCustomElementRegistry {
-    /// The registry, if it is not null.
-    ///
-    /// # Safety
-    ///
-    /// The registry must be null or live, and live for as long as what this returns is used.
-    pub(crate) unsafe fn get(self) -> Option<CustomElementRegistry> {
-        NonNull::new(self.0).map(CustomElementRegistry)
-    }
-}
 
 impl From<Option<CustomElementRegistry>> for RawCustomElementRegistry {
     fn from(registry: Option<CustomElementRegistry>) -> Self {
