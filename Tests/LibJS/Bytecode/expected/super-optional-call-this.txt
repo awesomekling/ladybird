@@ -53,7 +53,7 @@ block0:
 
 
 method$1facecab super-optional-call-this.js:6:9
-  Registers: 7
+  Registers: 6
   Blocks:    4
   Constants:
     [0] = Undefined
@@ -61,11 +61,11 @@ method$1facecab super-optional-call-this.js:6:9
 block0:
   [   0] Enter
   [   1] ResolveSuperBase dst:reg5
-  [   3] GetByIdWithThis dst:reg6, base:reg5, `method`, this_value:this
-  [   b] JumpNullish condition:reg6, true_target:block2, false_target:block1
+  [   3] GetByIdWithThis dst:reg5, base:reg5, `method`, this_value:this
+  [   b] JumpNullish condition:reg5, true_target:block2, false_target:block1
 
 block1:
-  [  15] Call call_feedback:0, dst:reg5, callee:reg6, this_value:this
+  [  15] Call call_feedback:0, dst:reg5, callee:reg5, this_value:this
   [  1c] Jump target:block3
 
 block2:

@@ -1,0 +1,53 @@
+$0049c6ea computed-call-registers.js:9:7
+  Registers: 9
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+    [1] = String("abs")
+    [2] = Int32(-42)
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] NewObject dst:reg6
+  [   8] InitObjectLiteralProperty object:reg6, `method`, src:String("abs"), shape_cache_index:0, property_offset:0, is_last:false
+  [  11] InitObjectLiteralProperty object:reg6, `argument`, src:Int32(-42), shape_cache_index:0, property_offset:1, is_last:true
+  [  1a] DynamicInitializeLexicalBinding `keys`, src:reg6
+  [  20] GetGlobal value_feedback:0, dst:reg6, `call`
+  [  28] GetGlobal value_feedback:1, dst:reg7, `Math`
+  [  30] GetGlobal value_feedback:2, dst:reg8, `keys`
+  [  38] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined, arguments:[reg7, reg8]
+  [  41] GetGlobal value_feedback:3, dst:reg6, `callOnTemporary`
+  [  49] NewObject dst:reg7
+  [  4d] GetGlobal value_feedback:4, dst:reg8, `Math`
+  [  55] InitObjectLiteralProperty object:reg7, `first`, src:reg8, shape_cache_index:1, property_offset:0, is_last:true
+  [  5e] GetGlobal value_feedback:5, dst:reg8, `keys`
+  [  66] Call call_feedback:1, dst:reg5, callee:reg6, this_value:Undefined, arguments:[reg7, reg8]
+  [  6f] End value:reg5
+
+
+call$597c8c09 computed-call-registers.js:2:5
+  Registers: 7
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] GetById dst:reg5, base:arg1, `method`
+  [   8] GetByValue keyed_feedback:0, dst:reg5, base:arg0, property:reg5
+  [  10] GetById dst:reg6, base:arg1, `argument`
+  [  17] Call call_feedback:0, dst:reg5, callee:reg5, this_value:arg0, arguments:[reg6]
+  [  1f] Return value:reg5
+
+
+callOnTemporary$d131de0e computed-call-registers.js:6:5
+  Registers: 8
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] GetById dst:reg5, base:arg0, `first`
+  [   8] GetById dst:reg6, base:arg1, `method`
+  [   f] GetByValue keyed_feedback:0, dst:reg6, base:reg5, property:reg6
+  [  17] GetById dst:reg7, base:arg1, `argument`
+  [  1e] Call call_feedback:0, dst:reg5, callee:reg6, this_value:reg5, arguments:[reg7]
+  [  26] Return value:reg5

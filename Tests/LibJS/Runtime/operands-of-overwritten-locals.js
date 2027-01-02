@@ -68,3 +68,20 @@ test("a short-circuit expression can overwrite an arrow function parameter", () 
     expect(run(1, true)).toEqual([1, 2, 2]);
     expect(run(1, false)).toEqual([1, false, 1]);
 });
+
+test("computed calls preserve the receiver while evaluating the key and arguments", () => {
+    function call(object, keys) {
+        return object[((object = null), keys.method)](keys.argument);
+    }
+    function callOnTemporary(objects, keys) {
+        return objects.first[keys.method]((objects.first = null), keys.argument);
+    }
+    const object = {
+        method(...args) {
+            return [this === object, ...args];
+        },
+    };
+    const keys = { method: "method", argument: 42 };
+    expect(call(object, keys)).toEqual([true, 42]);
+    expect(callOnTemporary({ first: object }, keys)).toEqual([true, null, 42]);
+});

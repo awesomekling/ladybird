@@ -1078,6 +1078,14 @@ impl Generator<'_> {
         stream.next_temporary = first_temporary.max(stream.first_temporary).max(stream.copies_end());
     }
 
+    fn release_temporaries_preserving(&mut self, first_temporary: u32, value: Operand) {
+        if value.is_register() && value.index() >= first_temporary {
+            self.release_temporaries_from(value.index() + 1);
+        } else {
+            self.release_temporaries_from(first_temporary);
+        }
+    }
+
     #[inline(always)]
     pub(super) fn next_temporary(&self) -> u32 {
         self.context.stream.next_temporary
@@ -1473,6 +1481,12 @@ impl Generator<'_> {
             first_temporary,
             copies_end,
         });
+    }
+
+    #[inline(always)]
+    fn push_existing_result(&mut self, first_temporary: u32, result: Operand) {
+        self.release_temporaries_preserving(first_temporary, result);
+        self.push_value(result, first_temporary);
     }
 
     /// Releases the operands' temporaries and uses the first available register for the result.
@@ -2031,13 +2045,14 @@ impl Generator<'_> {
 
     pub(super) fn callee_of_property(&mut self, property: Property) {
         let (reference, first_temporary) = self.pop_property(property);
-        let callee = self.temporary();
-        self.put_get_of_target(callee, reference);
         let this_value = match reference {
             Target::Property { base, .. } | Target::Private { base, .. } => base,
             Target::Super { .. } => Operand::register(Register::THIS_VALUE),
             Target::Local { .. } | Target::Name { .. } | Target::Invalid(_) => unreachable!("this is no property"),
         };
+        self.release_temporaries_preserving(first_temporary, this_value);
+        let callee = self.temporary();
+        self.put_get_of_target(callee, reference);
         self.push_callee(callee, this_value, first_temporary);
     }
 
@@ -3070,13 +3085,7 @@ impl Generator<'_> {
         let (target, first_temporary) = self.pop_target();
         self.assign_to_target(target, value);
         let result = target.writable_local().unwrap_or(value);
-        // NB: A value in a temporary stays where it is, and the registers above it stay taken with it.
-        if result.is_register() && result.index() >= first_temporary {
-            self.release_temporaries_from(result.index() + 1);
-        } else {
-            self.release_temporaries_from(first_temporary);
-        }
-        self.push_value(result, first_temporary);
+        self.push_existing_result(first_temporary, result);
     }
 
     pub(super) fn read_target_of_identifier(&mut self, ident: Identifier) {
@@ -3195,15 +3204,12 @@ impl Generator<'_> {
         let (target, first_temporary) = self.pop_target();
         if let Target::Local { .. } = target {
             self.store_to_target(target, value);
-            self.bind_label(end_label);
-            self.release_temporaries_from(first_temporary);
         } else {
             self.move_value_to(dst, value);
             self.store_to_target(target, dst);
-            self.bind_label(end_label);
-            self.release_temporaries_from(dst.index() + 1);
         }
-        self.push_value(dst, first_temporary);
+        self.bind_label(end_label);
+        self.push_existing_result(first_temporary, dst);
     }
 
     /// `target op= value`, for the target, the old value and the new one on top of the stack.
@@ -3211,18 +3217,17 @@ impl Generator<'_> {
         let (rhs, _) = self.pop_operand();
         let (lhs, _) = self.pop_operand();
         let (target, first_temporary) = self.pop_target();
-        if let Some(local) = target.writable_local() {
+        let result = if let Some(local) = target.writable_local() {
             self.before_write_to_local(local);
             emit_binary_op(self, operator, local, lhs, rhs);
-            self.release_temporaries_from(first_temporary);
-            self.push_value(local, first_temporary);
-            return;
-        }
-        let dst = self.temporary();
-        emit_binary_op(self, operator, dst, lhs, rhs);
-        self.store_to_target(target, dst);
-        self.release_temporaries_from(dst.index() + 1);
-        self.push_value(dst, first_temporary);
+            local
+        } else {
+            let dst = self.temporary();
+            emit_binary_op(self, operator, dst, lhs, rhs);
+            self.store_to_target(target, dst);
+            dst
+        };
+        self.push_existing_result(first_temporary, result);
     }
 
     /// `++` or `--` of the target on top of the stack, with its old value above it, and whether anything looks at the
