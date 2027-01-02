@@ -2118,7 +2118,7 @@ fn load_state(vm: &Vm, realm: Gc<Realm>, path: &str) -> Result<(), c_int> {
         report_runtime_error(&system_error_string("read", &error));
         1
     })?;
-    let add_module = |module: Gc<SourceTextModule>| vm.store_module_by_filename(module.upcast());
+    let add_module = |module| vm.store_module_by_filename(module);
     // SAFETY: The process ends if this refuses.
     unsafe { crate::snapshot::load_realm(vm, realm, &file, &add_module) }.map_err(|refusal| {
         eprintln!("Not loaded: {refusal}");

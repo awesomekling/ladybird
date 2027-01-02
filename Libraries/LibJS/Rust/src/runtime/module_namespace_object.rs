@@ -33,7 +33,7 @@ use crate::runtime::property_descriptor::PropertyDescriptor;
 use crate::runtime::property_key::PropertyKey;
 use crate::runtime::realm::Realm;
 use crate::runtime::value::same_value;
-use crate::snapshot::{RealmLoader, expect, read_name, write_name};
+use crate::snapshot::{expect, read_name, write_name};
 use crate::utf16::to_utf16_fly_string;
 
 /// The names of the exports, sorted, each with what it resolved to once it was read.
@@ -56,7 +56,7 @@ unsafe impl Trace for Exports {
 // 10.4.6 Module Namespace Exotic Objects, https://tc39.es/ecma262/#sec-module-namespace-exotic-objects
 #[repr(C)]
 #[derive(Trace, Snapshot)]
-#[snapshot(kind = "ModuleNamespace", after = ModuleNamespaceObject::finish_loading)]
+#[snapshot(kind = "ModuleNamespace")]
 pub struct ModuleNamespaceObject {
     base: Object,
     #[snapshot("[[Module]]")]
@@ -90,8 +90,11 @@ fn as_module_namespace_object(object: &Object) -> &ModuleNamespaceObject {
 }
 
 impl ModuleNamespaceObject {
-    fn finish_loading(&self, loader: &mut Loader<'_>) -> Result<(), Refusal> {
-        let vm = RealmLoader::of(loader).vm;
+    pub(crate) fn check_exports_of(&self, module: &Module, vm: &Vm) -> Result<(), Refusal> {
+        expect(
+            self.module == module.as_gc(),
+            "a module has the namespace object of another one",
+        )?;
         let mut names = self.exports.0.keys();
         expect(
             names.all(|name| self.module.resolve_export(vm, name).is_valid()),

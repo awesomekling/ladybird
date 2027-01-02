@@ -403,9 +403,12 @@ impl SourceTextModule {
         })
     }
 
-    /// Binds the imports of a loaded module to those of the other modules. Its environment has all that is bound to a
-    /// namespace object already.
+    /// Binds the imports of a loaded module to those of the other modules, as linking it did. Its environment has all that
+    /// is bound to a namespace object already.
     pub(crate) fn find_imports_again(&self, loader: &RealmLoader<'_>) -> Result<(), Refusal> {
+        if !self.is_linked() {
+            return Ok(());
+        }
         let RealmLoader { vm, defer_gc, .. } = loader;
         let layout = self.environment_shape.as_ref().map(|shape| &shape.storage);
         let environment = self.environment().filter(|environment| has_layout(environment, layout));

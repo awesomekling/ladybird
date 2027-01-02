@@ -3336,25 +3336,21 @@ impl Vm {
     }
 
     /// Has later imports of the file of `module` give this one, which no import loaded.
-    pub(crate) fn store_module_by_filename(&self, module: Gc<CyclicModule>) {
+    pub(crate) fn store_module_by_filename(&self, module: Gc<Module>) {
         let filename = module.filename().to_string();
         if !filename.is_empty() {
             let absolute_filename = resolve_module_filename(&lexical_path::absolute_path(".", &filename), "");
             if self.get_stored_module(&absolute_filename).is_none() {
-                self.store_module(
-                    ImportedModuleReferrer::CyclicModule(module),
-                    absolute_filename,
-                    module.upcast(),
-                );
+                self.store_module(ImportedModuleReferrer::Realm(module.realm()), absolute_filename, module);
             }
         }
     }
 
     pub fn link_and_eval_module(&self, module: Gc<CyclicModule>) -> ThrowCompletionOr<Gc<Promise>> {
         // Register the entry module before loading dependencies so self-imports resolve to this Module Record.
+        let module: Gc<Module> = module.upcast();
         self.store_module_by_filename(module);
 
-        let module: Gc<Module> = module.upcast();
         let promise_capability = module.load_requested_modules(self, ForeignCellSlot::empty());
 
         let promise = promise_of(promise_capability);

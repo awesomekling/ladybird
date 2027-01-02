@@ -51,7 +51,7 @@ use crate::layout::execution_context::ScriptOrModule;
 use crate::layout::realm::Realm;
 use crate::parser::ScriptData;
 use crate::runtime::array::Array;
-use crate::runtime::cyclic_module::CyclicModule;
+use crate::runtime::cyclic_module::{CyclicModule, ModuleStatus};
 use crate::runtime::declarative_environment::DeclarativeEnvironment;
 use crate::runtime::function_environment::FunctionEnvironment;
 use crate::runtime::global_environment::GlobalEnvironment;
@@ -392,14 +392,6 @@ impl<'a> LoadedCode<'a> {
         Ok(executable)
     }
 
-    pub fn modules(&self) -> impl Iterator<Item = Gc<SourceTextModule>> {
-        self.sources.iter().filter_map(|source| source.module.get().copied())
-    }
-
-    pub fn find_imports_again(&self, loader: &RealmLoader<'_>) -> Result<(), Refusal> {
-        self.modules().try_for_each(|module| module.find_imports_again(loader))
-    }
-
     /// Most of the code was only compiled to find functions in it.
     pub fn drop_executables(&self) {
         for function in self.functions_to_drop_code_of.borrow().iter() {
@@ -633,7 +625,7 @@ pub static SOURCE_TEXT_MODULE: Kind = Kind {
         let module: Gc<CyclicModule> = header(cell).downcast().expect("the kind is one of modules");
         // NB: Finding an import goes on through the modules that export it from others.
         expect(
-            module.has_loaded_every_requested_module(),
+            module.status() == ModuleStatus::New || module.has_loaded_every_requested_module(),
             "a module did not load all that it imports",
         )
     },

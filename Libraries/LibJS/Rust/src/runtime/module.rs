@@ -18,7 +18,7 @@ use std::collections::HashSet;
 
 use ak::Utf16FlyString;
 use libgc_api::Trace;
-use libsnapshot_rust::Snapshot;
+use libsnapshot_rust::{Loader, Refusal, Snapshot};
 
 use crate::embedding::host::host_module::HOST_MODULE_METHODS;
 use crate::gc::class::{Class, GcCell, define_cell};
@@ -32,15 +32,16 @@ use crate::layout::member::RecordedCell;
 use crate::layout::object::Object;
 use crate::layout::realm::Realm;
 use crate::runtime::completion::{Throw, ThrowCompletionOr};
-use crate::runtime::cyclic_module::{CyclicModule, continue_dynamic_import, continue_module_loading};
+use crate::runtime::cyclic_module::{CyclicModule, ModuleStatus, continue_dynamic_import, continue_module_loading};
 use crate::runtime::module_environment::ModuleEnvironment;
 use crate::runtime::module_loading::{ImportedModulePayload, ImportedModuleReferrer};
 use crate::runtime::module_namespace_object::ModuleNamespaceObject;
 use crate::runtime::module_request::{LoadedModules, ModuleRequest};
 use crate::runtime::promise::{Promise, PromiseState};
 use crate::runtime::promise_capability::PromiseCapability;
-use crate::runtime::source_text_module::SOURCE_TEXT_MODULE_METHODS;
+use crate::runtime::source_text_module::{SOURCE_TEXT_MODULE_METHODS, SourceTextModule};
 use crate::runtime::synthetic_module::SYNTHETIC_MODULE_METHODS;
+use crate::snapshot::{RealmLoader, expect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResolvedBindingType {
@@ -233,7 +234,7 @@ pub const MODULE_METHODS: ModuleMethods = ModuleMethods {
 // 16.2.1.4 Abstract Module Records, https://tc39.es/ecma262/#sec-abstract-module-records
 #[repr(C)]
 #[derive(Trace, Snapshot)]
-#[snapshot(kind = "Module")]
+#[snapshot(kind = "Module", after = Module::finish_loading)]
 pub struct Module {
     header: CellHeader,
     #[snapshot("[[Realm]]")]
@@ -262,6 +263,27 @@ impl Module {
             namespace: RecordedCell::new(None),
             host_defined,
             filename,
+        }
+    }
+
+    fn finish_loading(&self, loader: &mut Loader<'_>) {
+        RealmLoader::of(loader).modules.borrow_mut().push(self.as_gc());
+    }
+
+    /// Finds what a loaded module has from others, once all of them have their state.
+    pub(crate) fn finish_loading_with_others(&self, loader: &RealmLoader<'_>) -> Result<(), Refusal> {
+        let namespace = self.namespace.get();
+        if let Some(namespace) = namespace.and_then(|object| object.downcast::<ModuleNamespaceObject>()) {
+            let is_new = |module: &CyclicModule| module.status() == ModuleStatus::New;
+            expect(
+                !self.as_cyclic_module().is_some_and(is_new),
+                "a module that lacks its imports has a namespace object",
+            )?;
+            namespace.check_exports_of(self, loader.vm)?;
+        }
+        match self.downcast_ref::<SourceTextModule>() {
+            Some(module) => module.find_imports_again(loader),
+            None => Ok(()),
         }
     }
 

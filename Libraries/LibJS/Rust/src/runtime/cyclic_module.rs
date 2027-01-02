@@ -7,8 +7,7 @@
 use core::cell::Cell;
 
 use libgc_api::Trace;
-use libsnapshot_rust::Snapshot;
-use libsnapshot_rust::field::AtRest;
+use libsnapshot_rust::{Loader, Refusal, Snapshot, StandsFor, Writer};
 
 use crate::gc::class::{Class, define_cell};
 use crate::gc::defer_gc::DeferGc;
@@ -33,8 +32,9 @@ use crate::runtime::native_function::{NativeClosure, NativeFunction};
 use crate::runtime::promise::Promise;
 use crate::runtime::promise_capability::{PromiseCapability, new_promise_capability};
 use crate::runtime::value::same_value;
+use crate::snapshot::expect;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Trace)]
 pub enum ModuleStatus {
     New,
     Unlinked,
@@ -45,9 +45,36 @@ pub enum ModuleStatus {
     Evaluated,
 }
 
-impl AtRest for ModuleStatus {
-    fn is_at_rest(&self) -> bool {
-        *self == Self::Evaluated
+/// The status of a module that nothing is under way with.
+#[derive(Snapshot)]
+enum SavedModuleStatus {
+    New,
+    Unlinked,
+    Linked,
+    Evaluated,
+}
+
+impl StandsFor<Cell<ModuleStatus>> for SavedModuleStatus {
+    fn of(status: &Cell<ModuleStatus>, writer: &mut Writer<'_>) -> Self {
+        match status.get() {
+            ModuleStatus::New => Self::New,
+            ModuleStatus::Unlinked => Self::Unlinked,
+            ModuleStatus::Linked => Self::Linked,
+            ModuleStatus::Evaluated => Self::Evaluated,
+            ModuleStatus::Linking | ModuleStatus::Evaluating | ModuleStatus::EvaluatingAsync => {
+                writer.refuse_for_now("a module that is being evaluated");
+                Self::Evaluated
+            }
+        }
+    }
+
+    fn into_field(self, _: &mut Loader<'_>) -> Result<Cell<ModuleStatus>, Refusal> {
+        Ok(Cell::new(match self {
+            Self::New => ModuleStatus::New,
+            Self::Unlinked => ModuleStatus::Unlinked,
+            Self::Linked => ModuleStatus::Linked,
+            Self::Evaluated => ModuleStatus::Evaluated,
+        }))
     }
 }
 
@@ -57,13 +84,13 @@ impl AtRest for ModuleStatus {
 #[snapshot(kind = "CyclicModule")]
 pub struct CyclicModule {
     base: Module,
-    #[snapshot(waits_for = "a module that is not evaluated yet", init = Cell::new(ModuleStatus::Evaluated))]
+    #[snapshot("[[Status]]", with = SavedModuleStatus)]
     status: Cell<ModuleStatus>, // [[Status]]
     #[snapshot("[[EvaluationError]]")]
     evaluation_error: RecordedCell<Option<Value>>, // [[EvaluationError]]
-    #[snapshot(made_again = "only modules that are not evaluated yet need it")]
+    #[snapshot(made_again = "linking and evaluating start with a new one")]
     dfs_index: Cell<Option<u32>>, // [[DFSIndex]]
-    #[snapshot(made_again = "only modules that are not evaluated yet need it")]
+    #[snapshot(made_again = "linking and evaluating start with a new one")]
     dfs_ancestor_index: Cell<Option<u32>>, // [[DFSAncestorIndex]]
     #[snapshot(made_with_cell = "the source has them")]
     requested_modules: Vec<ModuleRequest>, // [[RequestedModules]]
@@ -73,13 +100,13 @@ pub struct CyclicModule {
     cycle_root: RecordedCell<Option<Gc<CyclicModule>>>, // [[CycleRoot]]
     #[snapshot(made_with_cell = "the source says it")]
     has_top_level_await: bool, // [[HasTLA]]
-    #[snapshot(made_again = "only modules that are not evaluated yet need it")]
+    #[snapshot(made_again = "only a module that is being evaluated has one")]
     async_evaluation_order: Cell<Option<u64>>, // [[AsyncEvaluationOrder]]
     #[snapshot("[[TopLevelCapability]]")]
     top_level_capability: RecordedCell<Option<Gc<PromiseCapability>>>, // [[TopLevelCapability]]
-    #[snapshot(made_again = "only modules that are not evaluated yet need it")]
+    #[snapshot(made_again = "only a module that is being evaluated needs them")]
     async_parent_modules: GcRefCell<Vec<Gc<CyclicModule>>>, // [[AsyncParentModules]]
-    #[snapshot(made_again = "only modules that are not evaluated yet need it")]
+    #[snapshot(made_again = "evaluating starts with a new one")]
     pending_async_dependencies: Cell<Option<u32>>, // [[PendingAsyncDependencies]]
 }
 
@@ -127,6 +154,22 @@ impl CyclicModule {
         let loaded_modules = self.loaded_modules.borrow();
         let mut requests = self.requested_modules.iter();
         requests.all(|request| loaded_modules.contains_key(request))
+    }
+
+    pub(crate) fn is_linked(&self) -> bool {
+        self.status() >= ModuleStatus::Linked
+    }
+
+    pub(crate) fn check_requested_modules(&self) -> Result<(), Refusal> {
+        let status_at_least = self.status().min(ModuleStatus::Linked);
+        let is_far_enough = |module: &Gc<Module>| match module.as_cyclic_module() {
+            Some(module) => module.status() >= status_at_least,
+            None => !self.is_linked() || module.environment().is_some(),
+        };
+        expect(
+            self.loaded_modules.borrow().values().all(is_far_enough),
+            "a module is linked before one that it imports",
+        )
     }
 
     /// A cyclic module of `realm`, for `class`, which extends CyclicModule.

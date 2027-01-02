@@ -1857,6 +1857,31 @@ class StateTests(unittest.TestCase):
             output="11 true",
         )
 
+    def test_modules_that_were_never_evaluated(self):
+        self.write_modules(
+            {
+                "throws.mjs": "import './first.mjs'; import './second.mjs';",
+                "first.mjs": "throw (globalThis.error = new Error());",
+                "second.mjs": "import { runs } from './counts.mjs'; runs();",
+                "counts.mjs": "globalThis.runs = (globalThis.runs ?? 0) + 1; export const runs = () => globalThis.runs;",
+                "cannot-be-linked.mjs": "import './counts-too.mjs'; import { missing } from './data-too.mjs';",
+                "counts-too.mjs": "export * from './counts.mjs';",
+                "data-too.mjs": "export const data = 1;",
+            }
+        )
+        self.save("for (const name of ['throws', 'cannot-be-linked']) import(`./${name}.mjs`).catch(() => {});")
+        self.go_on(
+            """
+            const names = ["throws", "cannot-be-linked", "second", "counts-too", "data-too"];
+            const again = names.map(name => import(`./${name}.mjs`));
+            Promise.allSettled(again).then(([first, second, ...others]) => {
+                print(first.reason === error, second.reason instanceof SyntaxError);
+                print(runs, others.map(({ value }) => Object.keys(value).join()).join(" ") === " runs data");
+            });
+            """,
+            output="true true\n1 true",
+        )
+
     def test_modules_that_cannot_be_saved(self):
         self.write_modules(
             {
@@ -1867,7 +1892,7 @@ class StateTests(unittest.TestCase):
         )
         for name, reason in (
             ("main.mjs", r"not supported: SyntheticModule \(at module .*data\.json\)"),
-            ("waits.mjs", r"a module that is not evaluated yet \(at module .*waits\.mjs → status\)"),
+            ("waits.mjs", r"a module that is being evaluated \(at module .*waits\.mjs → \[\[Status\]\]\)"),
         ):
             with self.subTest(name=name):
                 result = self.run_js("--save-state", self.file, "-c", f"import('./{name}');")
@@ -1884,6 +1909,77 @@ class StateTests(unittest.TestCase):
             attempt(() => inEval("count"), () => isSameMeta(), () => nested.readLate(), () => counter.readOwnOfMain());
             """,
             every=20,
+        )
+
+    def test_damage_in_modules_that_were_never_evaluated(self):
+        self.write_modules(
+            {
+                "main.mjs": "import './throws.mjs'; import { value } from './late.mjs'; export const read = () => value;",
+                "throws.mjs": "throw 1;",
+                "late.mjs": "export let value = 1;",
+                "cannot-be-linked.mjs": "import { missing } from './throws.mjs';",
+            }
+        )
+        self.check_damage_everywhere(
+            "for (const name of ['main', 'cannot-be-linked']) import(`./${name}.mjs`).catch(() => {});",
+            """
+            const importAll = () => [
+                import("./cannot-be-linked.mjs"),
+                import("./main.mjs"),
+                import("./late.mjs"),
+            ];
+            attempt(() => importAll().forEach(promise => promise.catch(() => {})));
+            """,
+            every=5,
+        )
+
+    def test_damage_in_the_status_of_modules(self):
+        self.write_modules(
+            {
+                "main.mjs": "import './throws.mjs'; import { value } from './late.mjs'; export const read = () => value;",
+                "throws.mjs": "throw 1;",
+                "late.mjs": "export let value = 1;",
+                "self.mjs": "import * as self from './self.mjs'; import { missing } from './self.mjs'; export let one = 1;",
+            }
+        )
+        content = self.save("for (const name of ['main', 'self']) import(`./${name}.mjs`).catch(() => {});")
+
+        # NB: Each small number could be the status of a module, and a module whose status is 0 has loaded no imports yet.
+        def load(place):
+            damaged = bytearray(content)
+            damaged[place] = 0
+            file = self.directory / str(place)
+            file.write_bytes(damaged)
+            return place, self.run_js("--load-state", file, "-c", "")
+
+        places = [place for place in range(content.index(b"[[Status]]"), len(content)) if content[place] in (1, 2, 3)]
+        reasons = set()
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for place, result in pool.map(load, places):
+                with self.subTest(place=place):
+                    self.assertGreaterEqual(result.returncode, 0, result.stderr)
+                reasons |= {line.split(" (at ")[0] for line in result.stderr.splitlines()}
+        for reason in (
+            "a module is linked before one that it imports",
+            "a module that lacks its imports has a namespace object",
+        ):
+            self.assertIn(f"Not loaded: the file is damaged: {reason}", reasons)
+
+    def test_damage_in_namespaces_of_modules_that_cannot_be_linked(self):
+        self.write_modules(
+            {
+                "self.mjs": "import * as self from './self.mjs'; import { missing } from './self.mjs'; export let one = 1;",
+                "other.mjs": "import * as self from './self.mjs'; import './not-there.mjs';",
+                "fine.mjs": "export const fine = 1;",
+            }
+        )
+        self.check_damage_everywhere(
+            """
+            for (const name of ["other", "self"]) import(`./${name}.mjs`).catch(() => {});
+            import("./fine.mjs").then(module => { globalThis.fine = module; });
+            """,
+            "attempt(() => import('./self.mjs').catch(() => {}));",
+            "a module has the namespace object of another one",
         )
 
     def test_damage_in_promises(self):

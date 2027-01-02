@@ -34,8 +34,8 @@ use crate::layout::realm::Realm;
 use crate::layout::shape::Shape;
 use crate::runtime::bound_function::BoundFunction;
 use crate::runtime::finalization_registry::FinalizationRegistry;
+use crate::runtime::module::Module;
 use crate::runtime::proxy_object::ProxyObject;
-use crate::runtime::source_text_module::SourceTextModule;
 
 type CellsToHandOut<'a> = Deferred<'a, IntoIter<Gc<CellHeader>>>;
 type ObjectsOfObjects<'a> = Deferred<'a, HashMap<Gc<Object>, Option<Gc<Object>>, RandomState>>;
@@ -62,6 +62,7 @@ pub struct RealmLoader<'a> {
     innermost_objects: RefCell<ObjectsOfObjects<'a>>,
     root_shapes: RefCell<RootShapes<'a>>,
     cells_with_external_memory: RefCell<Deferred<'a, Vec<Gc<CellHeader>>>>,
+    pub modules: RefCell<Deferred<'a, Vec<Gc<Module>>>>,
     /// The registries with targets that are gone. The host hears of them once nothing can refuse the file anymore.
     pub registries_to_clean_up: RefCell<Deferred<'a, Vec<Gc<FinalizationRegistry>>>>,
     pub pause_points: PausePoints<'a>,
@@ -104,6 +105,7 @@ impl<'a> RealmLoader<'a> {
             innermost_objects: RefCell::new(defer_gc.cover(HashMap::default())),
             root_shapes: RefCell::new(defer_gc.cover(HashMap::default())),
             cells_with_external_memory: RefCell::new(defer_gc.cover(Vec::new())),
+            modules: RefCell::new(defer_gc.cover(Vec::new())),
             registries_to_clean_up: RefCell::new(defer_gc.cover(Vec::new())),
             pause_points: PausePoints::new(defer_gc),
         };
@@ -302,7 +304,7 @@ pub unsafe fn load_realm(
     vm: &Vm,
     realm: Gc<Realm>,
     file: &[u8],
-    add_module: &dyn Fn(Gc<SourceTextModule>),
+    add_module: &dyn Fn(Gc<Module>),
 ) -> Result<(), Refusal> {
     // SAFETY: Guaranteed by the caller, and there is no embedder that has to know a page.
     unsafe { load_realm_with(vm, realm, file, add_module, None) }
@@ -317,7 +319,7 @@ pub unsafe fn load_realm_with(
     vm: &Vm,
     realm: Gc<Realm>,
     file: &[u8],
-    add_module: &dyn Fn(Gc<SourceTextModule>),
+    add_module: &dyn Fn(Gc<Module>),
     embedder: Option<EmbedderWithPage>,
 ) -> Result<(), Refusal> {
     let defer_gc = DeferGc::new(vm);
@@ -333,7 +335,7 @@ fn load_file<'a>(
     defer_gc: &'a DeferGc<'a>,
     realm: Gc<Realm>,
     file: &'a [u8],
-    add_module: &dyn Fn(Gc<SourceTextModule>),
+    add_module: &dyn Fn(Gc<Module>),
     embedder: Option<EmbedderWithPage>,
 ) -> Result<(), Refusal> {
     let mut file = ByteReader::new(file);
@@ -355,9 +357,15 @@ fn load_file<'a>(
         |environment| environment.outer.get(),
         "a class is around itself",
     )?;
-    context.code.find_imports_again(&context)?;
+    let modules = context.modules.borrow();
+    for module in modules.iter().filter_map(|module| module.as_cyclic_module()) {
+        module.check_requested_modules()?;
+    }
+    for module in modules.iter() {
+        module.finish_loading_with_others(&context)?;
+    }
     context.code.drop_executables();
-    context.code.modules().for_each(add_module);
+    modules.iter().copied().for_each(add_module);
     if let Some(embedder) = embedder {
         (embedder.embedder.finish_loading)(&context)?;
     }
