@@ -15,7 +15,6 @@ use libweb_rust::dom::inspector_overlays::{
     GridOverlayOptions, InspectorOverlay, InspectorOverlayKind, put_inspector_overlay, remove_inspector_overlays,
 };
 use libweb_rust::dom::node_class::NodeClassId;
-use libweb_rust::dom::node_directory::live_node_from_unique_id;
 use libweb_rust::parse_simple_color_ascii;
 use serde_json::{Value, json};
 
@@ -24,19 +23,16 @@ use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
 use crate::css::devtools_inspection::inspect_element;
 use crate::dom::document::CppDocument;
+use crate::dom::inspector_edits::node_with_id;
 use crate::dom::node::node_of;
 use crate::ipc_types::web_content_server::messages::InspectDomNode;
-
-fn node_with_id(id: i64) -> Option<DomNode> {
-    live_node_from_unique_id(on_main_thread(Vm::of_this_thread()), id).map(node_of)
-}
 
 /// Selects the element of the message in the inspector, and gives what the message asks about it, or null if it is no
 /// such element.
 pub(super) fn inspect_node(page: PageStateRef, message: &InspectDomNode) -> Value {
     let cx = on_main_thread(Vm::of_this_thread());
     let element =
-        node_with_id(message.node_id).filter(|node| dom_bindings::node_is_a(cx, node.cell(), NodeClassId::Element));
+        node_with_id(cx, message.node_id).filter(|node| dom_bindings::node_is_a(cx, node.cell(), NodeClassId::Element));
     page.inspected_node.replace(element);
     let options = &message.options.0;
     let rules = AppliedRulesOptions {
@@ -65,26 +61,27 @@ pub(crate) fn unloading_cleanup_steps(document: &CppDocument) {
 /// The grid containers at and below the node.
 pub(super) fn grid_layouts(node_id: i64) -> Value {
     let cx = on_main_thread(Vm::of_this_thread());
-    node_with_id(node_id).map_or(json!([]), |node| inspect_grid_layouts(cx, node.cell()))
+    node_with_id(cx, node_id).map_or(json!([]), |node| inspect_grid_layouts(cx, node.cell()))
 }
 
 /// The closest grid container from the node up.
 pub(super) fn current_grid(node_id: i64) -> Value {
     let cx = on_main_thread(Vm::of_this_thread());
-    node_with_id(node_id).map_or(Value::Null, |node| inspect_current_grid(cx, node.cell()))
+    node_with_id(cx, node_id).map_or(Value::Null, |node| inspect_current_grid(cx, node.cell()))
 }
 
 /// The closest flex container from the node up, or from its parent up.
 pub(super) fn current_flexbox(node_id: i64, only_look_at_parents: bool) -> Value {
     let cx = on_main_thread(Vm::of_this_thread());
-    node_with_id(node_id).map_or(Value::Null, |node| {
+    node_with_id(cx, node_id).map_or(Value::Null, |node| {
         inspect_current_flexbox(cx, node.cell(), only_look_at_parents)
     })
 }
 
 fn put_overlay(node_id: i64, overlay: InspectorOverlay) {
-    if let Some(node) = node_with_id(node_id) {
-        put_inspector_overlay(on_main_thread(Vm::of_this_thread()), node.cell(), overlay);
+    let cx = on_main_thread(Vm::of_this_thread());
+    if let Some(node) = node_with_id(cx, node_id) {
+        put_inspector_overlay(cx, node.cell(), overlay);
     }
 }
 

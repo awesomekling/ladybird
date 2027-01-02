@@ -328,7 +328,7 @@ use crate::html::navigable::{
     self as html_navigable, ActivateTab, LocalNavigableRef, NavigableRef, NavigateParams, OngoingNavigation,
     SecurityError, WindowType,
 };
-use crate::html::navigable_container::{content_navigable, node_navigable};
+use crate::html::navigable_container::{self, content_navigable, node_navigable};
 use crate::html::option;
 pub use crate::html::option::OptionMember;
 use crate::html::options_collection;
@@ -5710,6 +5710,37 @@ pub fn run_focusing_steps(
         html_focus::ScrollIntoViewOnFocus::Yes,
         html_focus::RequestedFocusVisibility::Unspecified,
     );
+}
+
+/// Runs the focusing steps for `document`, as the Browser asks for it.
+pub fn run_focusing_steps_with_trigger(cx: impl OnMainThread, document: &NodeCell, trigger: html_focus::FocusTrigger) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
+    html_focus::run_focusing_steps(
+        &mut main_thread,
+        Some(document),
+        None,
+        trigger,
+        html_focus::ScrollIntoViewOnFocus::Yes,
+        html_focus::RequestedFocusVisibility::Unspecified,
+    );
+}
+
+/// Moves the focus into the navigable of `document` from its container, which another process holds.
+pub fn navigate_focus_sequentially_into(cx: impl OnMainThread, document: &NodeCell, forward: bool) {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
+    html_focus::navigate_focus_sequentially_into(&mut main_thread, document, forward);
+}
+
+/// Moves the focus on from `container`, whose content navigable it left in another process.
+pub fn navigate_focus_sequentially_from_container(cx: impl OnMainThread, container: &NodeCell, forward: bool) {
+    let (mut main_thread, container) = may_run_script_and_node(cx, container);
+    html_focus::navigate_focus_sequentially_from_container(&mut main_thread, container, forward);
+}
+
+/// Runs the steps for `container` once its content navigable has completely finished loading in another process.
+pub fn content_navigable_completely_finished_loading(cx: impl OnMainThread, container: &NodeCell) {
+    let (mut main_thread, container) = main_thread_and_node(cx, container);
+    navigable_container::content_navigable_completely_finished_loading(&mut main_thread, container);
 }
 
 pub fn set_custom_element_registry_of_document(

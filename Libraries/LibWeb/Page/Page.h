@@ -187,7 +187,6 @@ public:
     void insert_remote_navigable(HTML::RemoteNavigableDescriptor);
     void remove_remote_navigable(HTML::CrossProcessId);
     void update_remote_navigable(HTML::CrossProcessId, HTML::ReplicatedNavigableState);
-    void content_navigable_completely_finished_loading(HTML::CrossProcessId);
 
     GC::Ref<HTML::LocalNavigable> begin_hosting(HTML::CrossProcessId, HTML::SessionHistoryEntryDescriptor const& current_history_entry);
     void set_browsing_context_group(u64 browsing_context_group_id);

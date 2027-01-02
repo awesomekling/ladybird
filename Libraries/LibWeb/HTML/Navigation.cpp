@@ -26,7 +26,6 @@ extern "C" {
 // Defined in Bindings/Rust/src/html/navigation.rs.
 void web_rust_navigation_for_each_entry(void* navigation, void* context, void (*callback)(void*, SessionHistoryEntry*));
 bool web_rust_navigation_has_entries_and_events_disabled(void* navigation);
-void web_rust_navigation_clear_ongoing_navigation(void* navigation);
 bool web_rust_navigation_fire_a_traverse_navigate_event(void* navigation, SessionHistoryEntry* destination_she, u8 user_involvement);
 void web_rust_navigation_initialize_the_navigation_api_entries_for_reconstructed_session_history(void* navigation, ReadonlySpan<SessionHistoryEntry*> new_shes, SessionHistoryEntry* initial_she);
 void web_rust_navigation_dispose_entries_before(void* navigation, SessionHistoryEntry* oldest_she);
@@ -62,11 +61,6 @@ void Navigation::for_each_entry(Function<void(SessionHistoryEntry&)> const& call
 bool Navigation::has_entries_and_events_disabled() const
 {
     return web_rust_navigation_has_entries_and_events_disabled(to_abi(this));
-}
-
-void Navigation::clear_ongoing_navigate_event_and_api_method_tracker()
-{
-    web_rust_navigation_clear_ongoing_navigation(to_abi(this));
 }
 
 bool Navigation::fire_a_traverse_navigate_event(SessionHistoryEntry& destination_she, UserNavigationInvolvement user_involvement)

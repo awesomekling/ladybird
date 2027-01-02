@@ -1124,6 +1124,11 @@ impl Navigation {
         self.abort_a_navigate_event(vm, event, error);
     }
 
+    pub(crate) fn clear_ongoing_navigation(&self) {
+        self.ongoing_navigate_event.set(None);
+        self.ongoing_api_method_tracker.set(None);
+    }
+
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#abort-a-navigateevent
     fn abort_a_navigate_event(&self, vm: &Vm, event: Ref<NavigateEvent>, reason: Value) {
         let realm = self.realm();
@@ -2260,14 +2265,6 @@ pub extern "C" fn web_rust_navigation_for_each_entry(
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_navigation_has_entries_and_events_disabled(navigation: &InterfaceCell) -> bool {
     navigation.object::<Navigation>().has_entries_and_events_disabled()
-}
-
-/// Sets the Navigation's ongoing navigate event and its ongoing API method tracker to null.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_navigation_clear_ongoing_navigation(navigation: &InterfaceCell) {
-    let navigation = navigation.object::<Navigation>();
-    navigation.ongoing_navigate_event.set(None);
-    navigation.ongoing_api_method_tracker.set(None);
 }
 
 #[unsafe(no_mangle)]

@@ -299,6 +299,33 @@ impl From<LocalNavigableRef> for CppNavigable {
 }
 
 impl CppNavigable {
+    /// Queues a task that ends the ongoing navigation of the navigation API, as the Browser asks for it.
+    // NB: The navigable must be local.
+    pub(crate) fn queue_navigation_api_state_clear_task(&self, vm: &Vm) {
+        // AD-HOC: The UI process can ask this while the navigable has no active document.
+        let Some(window) = self.active_window() else {
+            return;
+        };
+        let global = window.realm().global_object();
+        queue_a_global_task(
+            vm,
+            global,
+            TaskSource::NavigationAndTraversal,
+            self.clone(),
+            |vm, navigable| {
+                if navigable.has_been_destroyed() {
+                    return;
+                }
+                // 1. Let navigation be navigable's active window's navigation API.
+                if let Some(window) = navigable.active_window() {
+                    // 2. Set navigation's ongoing navigate event to null.
+                    // 3. Set navigation's ongoing API method tracker to null.
+                    window.state().navigation(vm).clear_ongoing_navigation();
+                }
+            },
+        );
+    }
+
     /// # Safety
     ///
     /// `navigable` must be a live Navigable.

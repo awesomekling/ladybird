@@ -319,11 +319,8 @@ public:
     bool completely_loaded_deferred() const { return has_lifecycle_flag(RustFFI::DocumentLifecycleFlag::CompletelyLoadedIsDeferred); }
 
     // NB: Callers outside LibWeb reach the focusing steps and the unfocusing steps through the document.
-    void run_focusing_steps(Node& new_focus_target, HTML::FocusTrigger = HTML::FocusTrigger::Other);
     // Sequential focus navigation that another process carries on into this document's navigable, or from a navigable
     // container in this document.
-    void navigate_focus_sequentially_into(bool forward);
-    void navigate_focus_sequentially_from_container(Node& container, bool forward);
     // NB: For WebContent, which cannot call into Rust directly.
     Optional<URL::URL> generate_text_fragment_url(Range const&) const;
     bool browsing_context_group_has_multiple_contexts() const;

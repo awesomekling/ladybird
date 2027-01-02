@@ -803,23 +803,6 @@ void RustFFI::web_dom_document_update_text_fragment_indication_visibility(Node* 
     document.page().client().page_did_set_text_fragment_indication_visibility(visible);
 }
 
-// https://html.spec.whatwg.org/multipage/interaction.html#focusing-steps
-void Document::run_focusing_steps(Node& new_focus_target, HTML::FocusTrigger focus_trigger)
-{
-    RustFFI::rust_html_run_focusing_steps(&new_focus_target, nullptr, static_cast<RustFFI::FocusTrigger>(focus_trigger), RustFFI::ScrollIntoViewOnFocus::Yes, RustFFI::RequestedFocusVisibility::Unspecified);
-}
-
-void Document::navigate_focus_sequentially_into(bool forward)
-{
-    RustFFI::rust_html_navigate_focus_sequentially_into(this, forward);
-}
-
-void Document::navigate_focus_sequentially_from_container(Node& container, bool forward)
-{
-    VERIFY(&container.document() == this);
-    RustFFI::rust_html_navigate_focus_sequentially_from_container(&container, forward);
-}
-
 Optional<URL::URL> Document::generate_text_fragment_url(Range const& range) const
 {
     URL::URL url;

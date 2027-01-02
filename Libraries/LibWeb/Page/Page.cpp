@@ -988,18 +988,6 @@ void Page::update_remote_navigable(HTML::CrossProcessId id, HTML::ReplicatedNavi
     navigable->set_replicated_state(move(state));
 }
 
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#completely-finish-loading
-void Page::content_navigable_completely_finished_loading(HTML::CrossProcessId id)
-{
-    // NB: The document completely finished loading in the process hosting it. Its container, whose document this page
-    //     hosts, runs steps 4 and 5 here.
-    auto navigable = HTML::remote_navigable_with_id(*this, id);
-    if (!navigable)
-        return;
-    if (auto container = navigable->container())
-        DOM::RustFFI::rust_html_navigable_container_content_navigable_completely_finished_loading(container.ptr());
-}
-
 void Page::discard_provisional_navigable_of(HTML::RemoteNavigable& remote_navigable)
 {
     auto navigable = remote_navigable.provisional_navigable();
@@ -2077,6 +2065,11 @@ void web_page_client_request_date_picker(DOM::Node& input, FlatPtr input_type, F
 GC::ForeignCell* web_page_state_of_document(DOM::Document& document)
 {
     return document.page().state().ptr();
+}
+
+HTML::Navigable* web_page_navigable_with_id(Page& page, HTML::CrossProcessId const& id)
+{
+    return page.navigable_with_id(id).ptr();
 }
 
 void web_page_for_each_hosted_document(Page& page, void* context, void (*append)(void*, DOM::Document*))
