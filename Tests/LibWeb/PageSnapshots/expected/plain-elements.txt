@@ -7,6 +7,7 @@ afterLoad, paint of rect: "url(\"#inheriting-pattern\")"
 afterLoad, links: [true,true]
 afterLoad, the listener of the link ran: true
 afterLoad, control of the label: "meter"
+afterLoad, labels of the meter: [true,"of labels",1]
 afterLoad, progress: [3,0.75]
 afterLoad, fills: ["inline-size: 80%;","inline-size: 75%;","inline-size: 100%;"]
 afterLoad, style of the meter: "7px"

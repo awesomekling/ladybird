@@ -64,6 +64,8 @@
             held.clicked = true;
         });
         byId("progress").value = 3;
+        held.labels = byId("meter").labels;
+        held.labels.expando = "of labels";
 
         held.sizes = sizes();
         held.time = byId("svg").getCurrentTime();
@@ -88,6 +90,7 @@
             links: [byId("svg-link"), byId("math-link")].map(link => link.matches(":any-link")),
             "the listener of the link ran": held.clicked,
             "control of the label": byId("label").control.id,
+            "labels of the meter": [byId("meter").labels === held.labels, held.labels.expando, held.labels.length],
             progress: [byId("progress").value, byId("progress").position],
             fills: [byId("meter"), byId("progress"), held.detachedMeter].map(fillOf),
             "style of the meter": getComputedStyle(byId("meter")).marginLeft,

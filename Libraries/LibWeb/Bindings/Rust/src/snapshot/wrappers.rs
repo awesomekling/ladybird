@@ -221,16 +221,17 @@ mod choice_of_subject {
     pub(super) const EVENT_TARGET: u8 = 3;
 }
 
-const ATTRIBUTES_OF_TYPE_DOM_TOKEN_LIST: &[&str] = &["classList", "relList", "part", "blocking"];
+const ATTRIBUTES_OF_TYPE_DOM_TOKEN_LIST: &[&str] = &["classList", "relList", "part", "blocking", "sizes"];
 const ATTRIBUTES_OF_TYPE_HTML_COLLECTION: &[&str] = &[
     "children", "rows", "cells", "tBodies", "areas", "forms", "images", "links", "scripts", "anchors", "embeds",
     "applets",
 ];
+const ATTRIBUTES_OF_TYPE_NODE_LIST: &[&str] = &["childNodes", "labels"];
 const ATTRIBUTES_OF_NODES: &[&[&str]] = &[
     ATTRIBUTES_OF_TYPE_DOM_TOKEN_LIST,
     ATTRIBUTES_OF_TYPE_HTML_COLLECTION,
+    ATTRIBUTES_OF_TYPE_NODE_LIST,
     &["attributes"],
-    &["childNodes"],
     &["dataset"],
     &["implementation"],
     &["style"],
@@ -250,7 +251,7 @@ fn node_shown_by(object: Gc<Object>) -> Option<(NodeRef, &'static [&'static str]
         return Some((node_of(attributes.element())?, &["attributes"]));
     }
     if let Some(list) = implementation_if_wrapper::<NodeList>(object) {
-        return Some((list.collection().root_unless_static()?, &["childNodes"]));
+        return Some((list.collection().root_unless_static()?, ATTRIBUTES_OF_TYPE_NODE_LIST));
     }
     if let Some(map) = implementation_if_wrapper::<DOMStringMap>(object) {
         return Some((node_of(map.element())?, &["dataset"]));

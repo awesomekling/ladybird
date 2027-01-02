@@ -40,6 +40,7 @@
         byId("enabled").disabled = false;
         byId("linked").expando = "of a link";
         byId("linked").relList.expando = "of relList";
+        byId("linked").sizes.expando = "of sizes";
         // A link that leaves the page loses its sheet.
         held.removed = byId("removed");
         held.removed.remove();
@@ -58,7 +59,7 @@
             media.mediaText,
         ];
         const result = {
-            expandos: [byId("linked").expando, byId("linked").relList.expando],
+            expandos: [byId("linked"), byId("linked").relList, byId("linked").sizes].map(({ expando }) => expando),
             "colors are as they were": colors().join() === held.colors.join(),
             colors: colors(),
         };
