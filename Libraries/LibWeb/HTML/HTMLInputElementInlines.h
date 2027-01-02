@@ -16,18 +16,15 @@
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/DOM/RustFFI.h>
 #include <LibWeb/Export.h>
-#include <LibWebCommon/HTML/SelectedFile.h>
+#include <LibWeb/Forward.h>
 
 namespace Web::HTML {
 
 // NB: libweb_rust keeps the state of an input element in the payload of the element and in the class state of its core,
 //     and runs its algorithms, see Rust/src/html/html_input_element.rs.
 
-enum class MultipleHandling {
-    Replace,
-    Append,
-};
-WEB_API void input_did_select_files(HTMLInputElement&, Span<SelectedFile>, MultipleHandling = MultipleHandling::Replace);
+// The files replace those that are selected if the element does not take multiple files. Can run script.
+WEB_API void append_selected_files(HTMLInputElement&, FileAPI::FileList&);
 
 // NB: libweb_rust calls these, see Rust/src/dom/hooks.rs.
 void format_date_time_parts(u8 pattern, double const* epoch_milliseconds, size_t sample_count, void* context, void (*on_part)(void*, size_t, DOM::RustFFI::DateTimePartKind, size_t));

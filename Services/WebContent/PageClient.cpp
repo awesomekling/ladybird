@@ -1388,8 +1388,6 @@ void PageClient::page_did_close()
     client().async_did_close_browsing_context(m_id);
     m_requests.cancel_all();
     page().did_close();
-    m_picker_request.cancel_all();
-    m_select_dropdown_request.cancel_all();
 
     page().drop_retired_page_compositor_context();
 
@@ -1618,52 +1616,9 @@ Optional<URL::Origin> PageClient::page_did_request_blob_url_entry_origin(Utf16St
     return response->take_origin();
 }
 
-void PageClient::page_did_request_color_picker(u64 request_id, Color current_color)
-{
-    client().async_did_request_color_picker(m_id, request_id, current_color);
-}
-
-void PageClient::page_did_request_date_picker(Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum, GC::Ref<GC::Function<void(Optional<Utf16String>)>> callback)
-{
-    client().async_did_request_date_picker(m_id, move(input_type), move(value), move(minimum), move(maximum), m_picker_request.track([callback = GC::Root { callback }](IPC::ReplyOr<Optional<Utf16String>> reply) {
-        callback->function()(reply.is_error() ? Optional<Utf16String> {} : reply.release_value());
-    }));
-}
-
-void PageClient::page_did_request_file_picker(Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files, GC::Ref<GC::Function<void(Vector<Web::HTML::SelectedFile>)>> callback)
-{
-    client().async_did_request_file_picker(m_id, accepted_file_types, allow_multiple_files, m_picker_request.track([callback = GC::Root { callback }](IPC::ReplyOr<Vector<Web::HTML::SelectedFile>> reply) {
-        callback->function()(reply.is_error() ? Vector<Web::HTML::SelectedFile> {} : reply.release_value());
-    }));
-}
-
-void PageClient::page_did_withdraw_picker()
-{
-    client().async_did_withdraw_color_picker(m_id);
-    m_picker_request.cancel_all();
-}
-
 void PageClient::page_did_show_validation_message(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint position, Utf16String message)
 {
     client().async_did_show_validation_message(m_id, local_root_id, page().css_to_device_point(position).to_type<int>(), move(message));
-}
-
-void PageClient::page_did_close_select_dropdown()
-{
-    m_select_dropdown_request.cancel_all();
-}
-
-void PageClient::page_did_request_select_dropdown(Web::HTML::CrossProcessId local_root_id, Web::DevicePixelRect select_rect, Web::CSSPixels item_font_size, Vector<Web::HTML::SelectItem> items, GC::Ptr<GC::Function<void(Optional<u32>)>> callback)
-{
-    auto font_size = static_cast<float>(item_font_size * device_pixels_per_css_pixel());
-    if (!callback) {
-        client().async_did_update_select_dropdown(m_id, local_root_id, select_rect.to_type<int>(), font_size, items);
-        return;
-    }
-    m_select_dropdown_request.cancel_all();
-    client().async_did_request_select_dropdown(m_id, local_root_id, select_rect.to_type<int>(), font_size, items, m_select_dropdown_request.track([callback = GC::Root { callback }](IPC::ReplyOr<Optional<u32>> reply) {
-        callback->function()(reply.value_or({}));
-    }));
 }
 
 void PageClient::page_did_change_theme_color(Gfx::Color color)

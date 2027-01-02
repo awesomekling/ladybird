@@ -236,4 +236,5 @@ pub extern "C" fn web_page_did_lose_devtools_client(page: PageStateRef) {
 pub extern "C" fn web_page_did_close(page: PageStateRef) {
     page.accessibility.stop();
     page.cancel_active_geolocation_request();
+    page.cancel_picker_requests();
 }

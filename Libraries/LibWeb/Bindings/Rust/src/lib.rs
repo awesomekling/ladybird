@@ -226,6 +226,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/StyleSheetIdentifier.rs"));
     include!(concat!(env!("OUT_DIR"), "/GamepadSnapshot.rs"));
     include!(concat!(env!("OUT_DIR"), "/ScriptRegistryTypes.rs"));
+    include!(concat!(env!("OUT_DIR"), "/SelectItem.rs"));
     include!(concat!(env!("OUT_DIR"), "/SessionHistoryEntryIdentity.rs"));
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
     include!(concat!(env!("OUT_DIR"), "/CacheStorageTypes.rs"));
@@ -254,6 +255,9 @@ mod ipc_types {
     use crate::css::devtools_inspection::InspectedProperties as WebView_DOMNodeProperties_Type;
     use crate::html::devtools_object_table::DebuggerValueType as WebView_DebuggerValueType;
     use crate::html::script_debugger::EnvironmentType as WebView_DebuggerEnvironmentType;
+    use crate::html::selected_file::{
+        AllowMultipleFiles as Web_HTML_AllowMultipleFiles, SelectedFile as Web_HTML_SelectedFile,
+    };
     use crate::html::visibility_state::VisibilityState as Web_HTML_VisibilityState;
     use crate::html::window::UserActivationConsumption as Web_HTML_UserActivationConsumption;
     use crate::indexed_db::devtools::InspectionRequest as Web_IndexedDB_InspectionRequest;
@@ -294,8 +298,8 @@ mod ipc_types {
         AnonymousBuffer as WebView_EncodedAccessibilityTree, AnonymousBuffer as WebView_EncodedAccessibilityTreeDelta,
     };
     use libgfx_rust::{
-        Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Web_DevicePixelRect,
-        IntSize as Gfx_IntSize,
+        Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Gfx_IntRect,
+        IntRect as Web_DevicePixelRect, IntSize as Gfx_IntSize,
     };
     use libhttp_rust::ipc_types::{
         HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie, HTTP_Cookie_VersionedCookie, HTTP_Header,
@@ -313,6 +317,7 @@ mod ipc_types {
     use libweb_rust::editing::composition::InputMode as Web_HTML_InputMode;
     use libweb_rust::editing::spelling::SpellingError as Web_SpellingError;
     use libweb_rust::editing::writing_suggestions::Suggestion as Web_WritingSuggestion;
+    use libweb_rust::html::pickers::FileFilter as Web_HTML_FileFilter;
     use libweb_rust::html::session_history_entry::ScrollRestorationMode as Web_HTML_ScrollRestorationMode;
     use libweb_rust::translation::Run as Web_TranslationRun;
     use libwebcommon_rust::html::cross_process_id::CrossProcessId as Web_HTML_CrossProcessId;

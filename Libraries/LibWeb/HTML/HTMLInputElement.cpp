@@ -14,89 +14,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <LibCore/MimeData.h>
-#include <LibGC/Heap.h>
 #include <LibUnicode/DateTimeFormat.h>
 #include <LibUnicode/Locale.h>
-#include <LibWeb/DOM/Document.h>
-#include <LibWeb/DOM/Node.h>
 #include <LibWeb/FileAPI/FileList.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
-#include <LibWeb/Page/Page.h>
-#include <LibWeb/Page/PageState.h>
-#include <LibWebCommon/HTML/SelectedFile.h>
 
 namespace Web::HTML {
 
 // NB: libweb_rust updates the selection, see Rust/src/html/file_input.rs.
-void input_did_select_files(HTMLInputElement& input, Span<SelectedFile> selected_files, MultipleHandling multiple_handling)
+void append_selected_files(HTMLInputElement& input, FileAPI::FileList& files)
 {
-    DOM::RustFFI::rust_html_input_file_picker_closed(&input);
-
-    if (selected_files.is_empty()) {
-        DOM::RustFFI::rust_html_input_did_dismiss_file_picker(&input);
-        return;
-    }
-
-    auto files = FileAPI::FileList::create();
-
-    for (auto& selected_file : selected_files) {
-        auto contents = selected_file.take_contents();
-        if (contents.is_error()) {
-            warnln("Unable to read selected file {}: {}", selected_file.name(), contents.error());
-            return;
-        }
-
-        // FIXME: The FileAPI should use ByteString for file names.
-        auto file_name = selected_file.name();
-
-        // INTEROP: Other engines take the type of a selected file from its name, and leave it empty when the name does
-        //          not say. Sniffing the contents would type an SVG image as text/plain.
-        auto mime_type = Core::mime_type_for_upload(file_name.to_utf8());
-        auto file = FileAPI::File::create(contents.value(), file_name, Utf16String::from_ascii_without_validation(mime_type.bytes()), selected_file.last_modified());
-        files->add_file(file);
-    }
-
-    DOM::RustFFI::rust_html_input_update_the_file_selection(&input, files.ptr(), multiple_handling == MultipleHandling::Append);
-}
-
-static FileFilter accepted_file_types(HTMLInputElement const& input)
-{
-    FileFilter accepted_file_types;
-    DOM::RustFFI::rust_html_input_accepted_file_types(&input, &accepted_file_types, [](void* context, DOM::RustFFI::AcceptedFileType type, size_t value) {
-        auto& filter = *static_cast<FileFilter*>(context);
-        switch (type) {
-        case DOM::RustFFI::AcceptedFileType::Audio:
-            filter.add_filter(FileFilter::FileType::Audio);
-            return;
-        case DOM::RustFFI::AcceptedFileType::Image:
-            filter.add_filter(FileFilter::FileType::Image);
-            return;
-        case DOM::RustFFI::AcceptedFileType::Video:
-            filter.add_filter(FileFilter::FileType::Video);
-            return;
-        case DOM::RustFFI::AcceptedFileType::MimeType:
-            filter.add_filter(FileFilter::MimeType { Utf16String::adopt_raw(value) });
-            return;
-        case DOM::RustFFI::AcceptedFileType::Extension:
-            filter.add_filter(FileFilter::Extension { Utf16String::adopt_raw(value) });
-            return;
-        }
-        VERIFY_NOT_REACHED();
-    });
-    return accepted_file_types;
-}
-
-extern "C" void web_page_client_request_file_picker(HTMLInputElement&);
-
-void web_page_client_request_file_picker(HTMLInputElement& input)
-{
-    auto allow_multiple_files = input.has_attribute(HTML::AttributeNames::multiple) ? AllowMultipleFiles::Yes : AllowMultipleFiles::No;
-    auto& page = input.document().page();
-    page.client().page_did_request_file_picker(accepted_file_types(input), allow_multiple_files, GC::create_function(page.heap(), GC::captures(page.state()), [](auto& state, Vector<SelectedFile> selected_files) {
-        if (auto* target = web_page_take_file_picker_target(state))
-            input_did_select_files(as<HTMLInputElement>(*target), selected_files);
-    }));
+    DOM::RustFFI::rust_html_input_append_selected_files(&input, &files);
 }
 
 void format_date_time_parts(u8 pattern_components, double const* epoch_milliseconds, size_t sample_count, void* context, void (*on_part)(void*, size_t, DOM::RustFFI::DateTimePartKind, size_t))

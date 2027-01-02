@@ -25,7 +25,6 @@
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Directive.h>
 #include <LibWebCommon/Forward.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
-#include <LibWebCommon/HTML/FileFilter.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebCommon/HTML/ReplicatedNavigableState.h>
 #include <LibWebCommon/Page/PageId.h>
@@ -275,13 +274,7 @@ private:
     virtual void page_did_retain_blob_url_token(Web::HTML::CrossProcessId navigable_id, URL::BlobURLEntry::Token) override;
     virtual Optional<Web::FileAPI::SerializedBlobURLEntry> page_did_request_blob_url_entry(Utf16String const& url, Optional<URL::BlobURLEntry::Token> token) override;
     virtual Optional<URL::Origin> page_did_request_blob_url_entry_origin(Utf16String const& url) override;
-    virtual void page_did_request_color_picker(u64 request_id, Color current_color) override;
-    virtual void page_did_request_date_picker(Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum, GC::Ref<GC::Function<void(Optional<Utf16String>)>>) override;
-    virtual void page_did_request_file_picker(Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles, GC::Ref<GC::Function<void(Vector<Web::HTML::SelectedFile>)>>) override;
-    virtual void page_did_withdraw_picker() override;
     virtual void page_did_show_validation_message(Web::HTML::CrossProcessId, Web::CSSPixelPoint, Utf16String) override;
-    virtual void page_did_close_select_dropdown() override;
-    virtual void page_did_request_select_dropdown(Web::HTML::CrossProcessId local_root_id, Web::DevicePixelRect select_rect, Web::CSSPixels item_font_size, Vector<Web::HTML::SelectItem> items, GC::Ptr<GC::Function<void(Optional<u32>)>>) override;
     virtual void page_did_cancel_screenshot(Compositing::ScreenshotRequestId) override;
     virtual Optional<Web::Permissions::PermissionSnapshot> page_did_request_permission_snapshot(Web::HTML::EnvironmentId const& requesting_environment_id) override;
     virtual Optional<Web::Permissions::PermissionSnapshot> page_did_set_permission_for_testing(Web::HTML::CrossProcessId document_id, String const& name, String const& state) override;
@@ -339,8 +332,6 @@ private:
     double m_maximum_frames_per_second { 60.0 };
     bool m_frame_rate_capped { false };
     IPC::ReplyScope m_requests;
-    IPC::ReplyScope m_picker_request;
-    IPC::ReplyScope m_select_dropdown_request;
     Web::PageId m_id { 0 };
     bool m_has_pending_input_method_state_update { false };
     u64 m_next_text_fragment_generation_id { 1 };

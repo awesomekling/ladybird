@@ -501,7 +501,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
     dom_config.includes.push("LibWeb/ScriptHook.h".to_string());
     dom_config.export.include = vec![
         "NodeCore".to_string(),
-        "SelectPickerItem".to_string(),
         "SheetEngineState".to_string(),
         "TreeVersions".to_string(),
         "CharacterDataCore".to_string(),
@@ -894,7 +893,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/html/frameset.rs"),
             manifest_dir.join("src/html/gauges.rs"),
             manifest_dir.join("src/html/input.rs"),
-            manifest_dir.join("src/html/input_activation.rs"),
             manifest_dir.join("src/html/input_interaction.rs"),
             manifest_dir.join("src/html/input_shadow_tree.rs"),
             manifest_dir.join("src/html/input_state.rs"),
@@ -951,7 +949,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/editing/composition.rs"),
             manifest_dir.join("src/editing/spelling.rs"),
             manifest_dir.join("src/editing/writing_suggestions.rs"),
-            manifest_dir.join("src/page.rs"),
         ],
         out_dir,
         Path::new("DOM/RustFFI.h"),

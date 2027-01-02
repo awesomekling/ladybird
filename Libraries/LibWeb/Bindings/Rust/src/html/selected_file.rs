@@ -8,6 +8,14 @@
 
 use libipc_rust::wire::{Decode, Encode, File, Utf16String};
 
+/// Web::HTML::AllowMultipleFiles.
+#[repr(i32)]
+#[derive(Clone, Copy, PartialEq, Eq, Encode, Decode)]
+pub(crate) enum AllowMultipleFiles {
+    No,
+    Yes,
+}
+
 #[derive(Encode, Decode)]
 pub(crate) enum FileOrContents {
     File(File),

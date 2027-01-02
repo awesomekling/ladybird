@@ -96,9 +96,6 @@ void web_media_query_lists_evaluate_and_report_changes(DOM::Document&);
 
 // Defined in Bindings/Rust/src/page/pickers.rs.
 void web_page_close_picker_of_destroyed_document(DOM::Node&);
-void web_page_select_dropdown_closed(GC::ForeignCell&, u64 request_id, u32 const* chosen_id);
-void web_page_date_picker_closed(GC::ForeignCell&, FlatPtr const* value);
-DOM::Node* web_page_take_file_picker_target(GC::ForeignCell&);
 
 // Defined in Page/Page.cpp.
 GC::ForeignCell* web_page_state_of_document(DOM::Document&);

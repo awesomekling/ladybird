@@ -494,14 +494,6 @@ DevicePixelPoint Page::css_to_device_point(CSSPixelPoint point) const
     };
 }
 
-DevicePixelRect Page::css_to_device_rect(CSSPixelRect rect) const
-{
-    return {
-        rect.location().to_type<double>() * client().device_pixels_per_css_pixel(),
-        rect.size().to_type<double>() * client().device_pixels_per_css_pixel(),
-    };
-}
-
 CSSPixelRect Page::device_to_css_rect(DevicePixelRect rect) const
 {
     auto scale = client().device_pixels_per_css_pixel();
@@ -1385,28 +1377,6 @@ void Page::run_steps_after_dialog_closed()
         on_closed->function()();
 }
 
-CSSPixelRect Page::request_select_dropdown(HTML::HTMLElement& target, Vector<HTML::SelectItem> items, CSSPixelRect target_rect, CSSPixels item_font_size, u64 request_id)
-{
-    auto navigable = target.document().navigable();
-
-    GC::Ptr<GC::Function<void(Optional<u32>)>> on_close;
-    if (request_id) {
-        on_close = GC::create_function(heap(), GC::captures(*this, request_id), [](Page& page, u64 id, Optional<u32> item) {
-            web_page_select_dropdown_closed(page.m_state, id, item.has_value() ? &item.value() : nullptr);
-        });
-    }
-    auto select_rect = navigable->to_page_rect(target_rect);
-    DevicePixelRect device_rect;
-    if (is<HTML::HTMLInputElement>(target)) {
-        device_rect = Gfx::enclosing_int_rect(select_rect.to_type<float>() * client().device_pixels_per_css_pixel()).to_type<DevicePixels>();
-    } else {
-        device_rect = css_to_device_rect(select_rect);
-        device_rect.set_bottom(css_to_device_point(select_rect.bottom_left()).y());
-    }
-    m_client->page_did_request_select_dropdown(navigable->local_root()->id(), device_rect, item_font_size, move(items), on_close);
-    return device_to_css_rect(device_rect);
-}
-
 void Page::did_close()
 {
     web_page_did_close(m_state);
@@ -1792,10 +1762,6 @@ void web_page_client_page_did_change_favicon(PageClient&, DOM::Document const&, 
 void web_page_client_page_did_close_shared_worker(PageClient&);
 void web_page_client_received_message_from_web_ui(PageClient&, FlatPtr name, void* context, WebDriver::JSONCloneSteps);
 void web_page_client_page_did_complete_container_unfullscreen(PageClient&, HTML::CrossProcessId const& requesting_navigable_id);
-void web_page_client_close_select_dropdown(DOM::Node&);
-void web_page_client_withdraw_picker(DOM::Node&);
-void web_page_client_request_color_picker(DOM::Node& input, u64 request_id, u32 color);
-void web_page_client_request_date_picker(DOM::Node& input, FlatPtr input_type, FlatPtr value);
 
 // Called by Rust/src/html/hover_link.rs.
 void DOM::RustFFI::web_page_client_did_enter_tooltip_area(void* page_client, size_t text)
@@ -1978,31 +1944,6 @@ void web_page_client_received_message_from_web_ui(PageClient& page_client, FlatP
 void web_page_client_page_did_complete_container_unfullscreen(PageClient& page_client, HTML::CrossProcessId const& requesting_navigable_id)
 {
     page_client.page_did_complete_container_unfullscreen(requesting_navigable_id);
-}
-
-void web_page_client_close_select_dropdown(DOM::Node& document)
-{
-    document.document().page().client().page_did_close_select_dropdown();
-}
-
-void web_page_client_withdraw_picker(DOM::Node& document)
-{
-    document.document().page().client().page_did_withdraw_picker();
-}
-
-void web_page_client_request_color_picker(DOM::Node& input, u64 request_id, u32 color)
-{
-    input.document().page().client().page_did_request_color_picker(request_id, Color::from_bgra(color));
-}
-
-void web_page_client_request_date_picker(DOM::Node& input, FlatPtr input_type, FlatPtr value)
-{
-    auto& element = as<DOM::Element>(input);
-    auto& page = input.document().page();
-    page.client().page_did_request_date_picker(Utf16FlyString::from_raw(input_type).to_utf16_string(), Utf16String::from_raw(value), element.get_attribute(HTML::AttributeNames::min).value_or({}), element.get_attribute(HTML::AttributeNames::max).value_or({}), GC::create_function(page.heap(), GC::captures(page.state()), [](auto& state, Optional<Utf16String> picked) {
-        auto value = picked.map([](auto const& value) { return Utf16String { value }.into_raw(); });
-        web_page_date_picker_closed(state, value.has_value() ? &value.value() : nullptr);
-    }));
 }
 
 // Called by Bindings/Rust/src/page/state.rs.

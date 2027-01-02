@@ -16,6 +16,7 @@
 #include <AK/Utf16String.h>
 #include <AK/Vector.h>
 #include <LibCore/File.h>
+#include <LibCore/MimeData.h>
 #include <LibGC/Heap.h>
 #include <LibGC/Timer.h>
 #include <LibHTTP/Cookie/Cookie.h>
@@ -23,6 +24,7 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/DocumentObserver.h>
 #include <LibWeb/DOM/Element.h>
+#include <LibWeb/FileAPI/FileList.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/HTMLFrameElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
@@ -182,13 +184,13 @@ void WebDriverConnection::select_files(u64 command_id, Web::HTML::HTMLInputEleme
     //    multiple is true files are be appended to element's selected files.
     // NB: Each file is opened in the unsandboxed UI process, because the WebContent sandbox blocks this
     //     process from opening arbitrary paths. The UI process opens only the files listed in the command's text.
-    auto read_files_and_apply_selection = [connection = make_weak_ptr(), command_id, input_element = GC::make_root(input_element)](this auto const& self, Vector<String> paths, size_t index, Vector<Web::HTML::SelectedFile> selected_files) -> void {
+    auto read_files_and_apply_selection = [connection = make_weak_ptr(), command_id, input_element = GC::make_root(input_element), files = GC::make_root(Web::FileAPI::FileList::create())](this auto const& self, Vector<String> paths, size_t index) -> void {
         if (!connection)
             return;
         if (index < paths.size()) {
             auto path = paths[index].to_byte_string();
 
-            Web::FileRequest file_request(path, [connection, self, paths = move(paths), index, selected_files = move(selected_files), path](ErrorOr<Core::Handle> file_descriptor_or_error) mutable {
+            Web::FileRequest file_request(path, [connection, self, files, paths = move(paths), index, path](ErrorOr<Core::Handle> file_descriptor_or_error) mutable {
                 if (!connection)
                     return;
                 Optional<i64> last_modified;
@@ -203,27 +205,26 @@ void WebDriverConnection::select_files(u64 command_id, Web::HTML::HTMLInputEleme
                     return;
                 }
 
-                selected_files.append(Web::HTML::SelectedFile {
-                    Utf16String::from_utf8(LexicalPath::basename(path)),
-                    contents_or_error.release_value(),
-                    last_modified });
-                self(move(paths), index + 1, move(selected_files));
+                auto name = LexicalPath::basename(path);
+                auto type = Utf16String::from_ascii_without_validation(Core::mime_type_for_upload(name).bytes());
+                files->add_file(Web::FileAPI::File::create(contents_or_error.value(), Utf16String::from_utf8(name), move(type), last_modified));
+                self(move(paths), index + 1);
             });
 
             connection->m_page_client->request_file_for_webdriver(command_id, move(file_request));
             return;
         }
 
-        Web::HTML::input_did_select_files(*input_element, selected_files, Web::HTML::MultipleHandling::Append);
+        Web::HTML::append_selected_files(*input_element, *files);
 
         // 7. Fire these events in order on element:
         //     1. input
         //     2. change
-        // NOTE: These events are fired synchronously by `input_did_select_files`.
+        // NOTE: These events are fired synchronously by `append_selected_files`.
         connection->driver_execution_complete(JsonValue {});
     };
 
-    read_files_and_apply_selection(MUST(MUST(String::from_utf8(paths)).split('\n')), 0, {});
+    read_files_and_apply_selection(MUST(MUST(String::from_utf8(paths)).split('\n')), 0);
 
     // 8. Return success with data null.
 }

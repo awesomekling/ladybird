@@ -13,7 +13,7 @@
 //! https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type=file)
 //!
 //! The Rust bindings define FileList and File, which this crate cannot name, and register what this module does with
-//! them. C++ reads the files that the user picks, see HTML/HTMLInputElement.cpp.
+//! them.
 
 use core::ffi::c_void;
 use core::ptr::NonNull;
@@ -123,30 +123,26 @@ pub(crate) fn set_files(main_thread: &mut MayRunScript<'_>, input: NodeRef, file
     update_file_input_shadow_tree(main_thread, input);
 }
 
-/// Notes that the file picker of `input` closed.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_input_file_picker_closed(input: EntryNode<'_>) {
-    let (_, input) = input.enter();
+/// The user closed the file picker of `input`, having picked `files`, a FileList, or dismissed it. Runs script.
+pub(super) fn file_picker_closed(
+    main_thread: &mut MayRunScript<'_>,
+    input: NodeRef,
+    files: Option<InterfaceObjectRef>,
+) {
     set_is_open(input, false);
-}
 
-/// Runs the steps for the user dismissing the file picker of `input` without changing their selection.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_input_did_dismiss_file_picker(input: EntryNode<'_>) {
-    let (mut main_thread, input) = input.enter();
+    if let Some(files) = files {
+        update_the_file_selection(main_thread, input, files, false);
+        return;
+    }
 
     // https://html.spec.whatwg.org/multipage/input.html#show-the-picker,-if-applicable
     // 4. If the user dismissed the prompt without changing their selection, then queue an element task on the user
     //    interaction task source given element to fire an event named cancel at element, with the bubbles attribute
     //    initialized to true.
-    queue_an_element_task(
-        &mut main_thread,
-        input,
-        TaskSource::UserInteraction,
-        |main_thread, input| {
-            fire_an_event(main_thread, input, CANCEL, EVENT_INIT_BUBBLES);
-        },
-    );
+    queue_an_element_task(main_thread, input, TaskSource::UserInteraction, |main_thread, input| {
+        fire_an_event(main_thread, input, CANCEL, EVENT_INIT_BUBBLES);
+    });
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#update-the-file-selection
@@ -180,22 +176,19 @@ fn update_the_file_selection(
     fire_an_event(main_thread, input, CHANGE, EVENT_INIT_BUBBLES);
 }
 
-/// See [`update_the_file_selection`], where `files` is the FileList of the files that the user picked, which follow the
-/// selected files of an element that takes multiple files if `append` is true, and replace them otherwise.
+/// Adds `files`, a FileList, to the selected files of `input` if it takes multiple files, and has them replace those
+/// otherwise. Runs script.
 ///
 /// # Safety
 ///
 /// `files` must be a live FileList.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_update_the_file_selection(
-    input: EntryNode<'_>,
-    files: NonNull<c_void>,
-    append: bool,
-) {
+pub unsafe extern "C" fn rust_html_input_append_selected_files(input: EntryNode<'_>, files: NonNull<c_void>) {
     let (mut main_thread, input) = input.enter_to_run_script();
     // SAFETY: Guaranteed by the caller.
     let files = unsafe { InterfaceObjectRef::from_cell(files) };
-    update_the_file_selection(&mut main_thread, input, files, append);
+    set_is_open(input, false);
+    update_the_file_selection(&mut main_thread, input, files, true);
 }
 
 /// Whether the label of `input` is elided in the middle of its line, which keeps the extension of the name of its one

@@ -22,7 +22,6 @@ use crate::dom::element_core::INPUT_TYPE_STATE_RADIO_BUTTON;
 use crate::dom::element_core::INPUT_TYPE_STATE_RESET_BUTTON;
 use crate::dom::element_core::INPUT_TYPE_STATE_SUBMIT_BUTTON;
 use crate::dom::element_steps::ActivationEventTarget;
-use crate::dom::entry_node::EntryNode;
 use crate::dom::event::EventRef;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::equals_ignoring_ascii_case;
@@ -57,7 +56,7 @@ use crate::page::{self, InputPicker};
 use crate::stage::MainThread;
 use crate::stage::MayRunScript;
 use ak::Utf16StringUnits;
-use core::ffi::c_void;
+use libipc_rust::wire::{Decode, Encode};
 use libwebcommon_rust::infra::strings::split_on_commas;
 use libwebcommon_rust::mime_sniff::mime_type::MimeType;
 
@@ -343,34 +342,47 @@ pub(crate) fn show_picker(main_thread: &mut MayRunScript<'_>, input: NodeRef) ->
     Ok(())
 }
 
-/// A token of the accept attribute of an input element, which says which files the file picker of the element offers.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AcceptedFileType {
-    /// Sound files.
+/// Web::HTML::FileFilter::FileType.
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum FileType {
     Audio,
-    /// Image files.
     Image,
-    /// Video files.
     Video,
-    /// Files of the MIME type that the string is the essence of.
-    MimeType,
-    /// Files with the file extension that the string is.
-    Extension,
+}
+
+/// A token of the accept attribute of an input element, as Web::HTML::FileFilter::FilterType encodes.
+#[derive(Clone, Debug, PartialEq, Eq, Encode, Decode)]
+pub enum AcceptedFileType {
+    FileType(FileType),
+    /// The essence of the MIME type.
+    MimeType(ak::Utf16String),
+    /// The file extension, without its full stop.
+    Extension(ak::Utf16String),
+}
+
+/// Which files the file picker of an input element offers, as Web::HTML::FileFilter encodes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Encode, Decode)]
+pub struct FileFilter {
+    pub filters: Vec<AcceptedFileType>,
+}
+
+impl FileFilter {
+    fn add(&mut self, filter: AcceptedFileType) {
+        if !self.filters.contains(&filter) {
+            self.filters.push(filter);
+        }
+    }
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#attr-input-accept
-/// Hands `push` each token of the accept attribute of `input` that says which files are accepted, in order, with the
-/// string of a MIME type or of a file extension.
-fn for_each_accepted_file_type(
-    main_thread: &MainThread<'_>,
-    input: NodeRef,
-    mut push: impl FnMut(AcceptedFileType, Option<ak::Utf16String>),
-) {
+/// The tokens of the accept attribute of `input` that say which files are accepted, in order.
+pub(super) fn accepted_file_types(main_thread: &MainThread<'_>, input: NodeRef) -> FileFilter {
+    let mut accepted = FileFilter::default();
     let Some(accept) =
         attribute(as_element(main_thread, input), ak::fly_string_raw!("accept")).map(|accept| accept.to_utf16_string())
     else {
-        return;
+        return accepted;
     };
 
     // To obtain the list of tokens from the attribute, the user agent must split the attribute value on commas.
@@ -383,17 +395,17 @@ fn for_each_accepted_file_type(
         // The string "audio/*"
         //     Indicates that sound files are accepted.
         if equals(b"audio/*") {
-            push(AcceptedFileType::Audio, None);
+            accepted.add(AcceptedFileType::FileType(FileType::Audio));
         }
         // The string "video/*"
         //     Indicates that video files are accepted.
         else if equals(b"video/*") {
-            push(AcceptedFileType::Video, None);
+            accepted.add(AcceptedFileType::FileType(FileType::Video));
         }
         // The string "image/*"
         //     Indicates that image files are accepted.
         else if equals(b"image/*") {
-            push(AcceptedFileType::Image, None);
+            accepted.add(AcceptedFileType::FileType(FileType::Image));
         }
         // A valid MIME type string with no parameters
         //     Indicates that files of the specified type are accepted.
@@ -405,39 +417,15 @@ fn for_each_accepted_file_type(
         {
             let essence = mime_type.essence();
             let essence = format!("{}/{}", essence.type_, essence.subtype);
-            push(
-                AcceptedFileType::MimeType,
-                Some(ak::Utf16String::from_ascii(essence.as_bytes())),
-            );
+            accepted.add(AcceptedFileType::MimeType(ak::Utf16String::from_ascii(
+                essence.as_bytes(),
+            )));
         }
         // A string whose first character is a U+002E FULL STOP character (.)
         //     Indicates that files with the specified file extension are accepted.
         else if value.first() == Some(&u16::from(b'.')) {
-            push(
-                AcceptedFileType::Extension,
-                Some(ak::Utf16String::from_utf16(&value[1..])),
-            );
+            accepted.add(AcceptedFileType::Extension(ak::Utf16String::from_utf16(&value[1..])));
         }
     }
-}
-
-/// Hands `push` each token of the accept attribute of `input`, an input element, that says which files are accepted,
-/// in order, with the raw word of a reference to the string of a MIME type or of a file extension, which passes to
-/// `push`, or 0, for C++, which asks the page to show the file picker.
-///
-/// # Safety
-///
-/// The element must be a live input element, the call must be made on the main thread, and the callback must be sound
-/// to call with `context`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_accepted_file_types(
-    input: EntryNode<'_>,
-    context: *mut c_void,
-    push: unsafe extern "C" fn(*mut c_void, AcceptedFileType, usize),
-) {
-    let (main_thread, input) = input.enter();
-    for_each_accepted_file_type(&main_thread, input, |file_type, value| {
-        // SAFETY: Guaranteed by the caller.
-        unsafe { push(context, file_type, value.map_or(0, ak::Utf16String::into_raw)) };
-    });
+    accepted
 }

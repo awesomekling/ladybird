@@ -13,7 +13,7 @@
 
 namespace Web::HTML {
 
-struct WEBCOMMON_API FileFilter {
+struct FileFilter {
     enum class FileType {
         Audio,
         Image,
@@ -31,8 +31,6 @@ struct WEBCOMMON_API FileFilter {
     };
 
     using FilterType = Variant<FileType, MimeType, Extension>;
-
-    void add_filter(FilterType);
 
     Vector<FilterType> filters;
 };

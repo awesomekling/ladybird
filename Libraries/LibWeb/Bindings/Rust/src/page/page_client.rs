@@ -335,7 +335,7 @@ impl CppPageClient {
     }
 
     /// Sends a request that ends with the scope, if there is one.
-    fn request_in_scope<Request>(
+    pub(super) fn request_in_scope<Request>(
         &self,
         request: Request,
         scope: Option<&RequestScope>,
