@@ -25,7 +25,6 @@ use libjs_rust::api::{
 use libsnapshot_rust::SnapshotInParts;
 use liburl_rust::origin::Origin;
 use liburl_rust::{FfiOrigin, Url};
-use libweb_rust::NativeMediaList;
 use libweb_rust::computed_style_read::computed_style_declarations;
 use libweb_rust::dom::bindings::OnMainThread;
 use libweb_rust::dom::bindings::{self as dom_bindings, CloseWatcherManager, OnMainThreadByContract};
@@ -70,7 +69,7 @@ use crate::clipboard::clipboard::SystemClipboardItem;
 use crate::cookie_store::cookie_store::CookieStore;
 use crate::css::css::ScrollToOptions;
 use crate::css::css_style_properties::CSSStyleProperties;
-use crate::css::media_query_list::MediaQueryList;
+use crate::css::media_query_list::{MediaQueryList, ParsedMediaQueryList};
 use crate::css::screen::Screen;
 use crate::css::visual_viewport::VisualViewport;
 use crate::dom::document::{self, CppDocument, document_of};
@@ -1950,7 +1949,7 @@ pub(crate) fn match_media(
     query: Utf16String,
 ) -> WebIdlResult<Ref<MediaQueryList>> {
     // 1. Let parsed media query list be the result of parsing query.
-    let parsed_media_query_list = NativeMediaList::parse(query.as_units()).queries();
+    let parsed_media_query_list = ParsedMediaQueryList::parse(query);
 
     // 2. Return a new MediaQueryList object, with this's associated Document as the document, with parsed media query list as its associated media query list.
     // SAFETY: The Window is live.

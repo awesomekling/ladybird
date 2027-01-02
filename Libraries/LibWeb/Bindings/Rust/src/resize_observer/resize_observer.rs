@@ -13,6 +13,7 @@ use core::ffi::c_void;
 use std::rc::Rc;
 
 use libjs_rust::api::{MarkedVec, Trace, Vm};
+use libsnapshot_rust::Snapshot;
 use libweb_rust::dom::node_class::NodeClassId;
 
 use super::document_resize_observers::{register_resize_observer, unregister_resize_observer};
@@ -28,22 +29,31 @@ use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{Ref, Wrappable};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::document::{CppDocument, WeakCppDocument};
+use crate::snapshot::observers::{DocumentOfPage, SavedResizeObservations};
 
 unsafe extern "C" {
     /// The serial number of the first rendering update that gathers the resize observations that are made now.
     fn web_resize_observer_first_rendering_update_to_gather(document: *mut c_void) -> u64;
 }
 
+pub(crate) fn first_rendering_update_to_gather(document: &CppDocument) -> u64 {
+    // SAFETY: The document is live.
+    unsafe { web_resize_observer_first_rendering_update_to_gather(document.as_ptr()) }
+}
+
 // https://drafts.csswg.org/resize-observer-1/#enumdef-resizeobserverboxoptions
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Snapshot)]
 #[repr(u8)]
 #[allow(
     clippy::enum_variant_names,
     reason = "the variants are named after the values of the enumeration"
 )]
 pub(crate) enum ResizeObserverBoxOptions {
+    #[snapshot("border-box")]
     BorderBox,
+    #[snapshot("content-box")]
     ContentBox,
+    #[snapshot("device-pixel-content-box")]
     DevicePixelContentBox,
 }
 
@@ -64,20 +74,26 @@ impl Default for ResizeObserverOptions {
 pub(crate) type Observations = RefCell<Vec<Rc<ResizeObservation>>>;
 
 // https://drafts.csswg.org/resize-observer-1/#resize-observer-interface
-#[derive(Trace)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct ResizeObserver {
+    #[snapshot("callback")]
     callback: CallbackFunction,
     #[gc(untraced = "an observation references its target weakly")]
+    #[snapshot("observation targets", with = RefCell<SavedResizeObservations>)]
     observation_targets: Observations,
     #[gc(untraced = "an observation references its target weakly")]
+    #[snapshot(made_again = "by each rendering update")]
     active_targets: Observations,
     #[gc(untraced = "an observation references its target weakly")]
+    #[snapshot(made_again = "by each rendering update")]
     skipped_targets: Observations,
 
     // AD-HOC: This is the document where we've registered the observer.
     #[gc(untraced = "a weak reference holds no cell")]
+    #[snapshot("document", with = RefCell<Option<DocumentOfPage>>)]
     document: RefCell<Option<WeakCppDocument>>,
     #[gc(untraced)]
+    #[snapshot(made_again = "as it is registered")]
     is_registered: Cell<bool>,
 }
 
@@ -168,10 +184,7 @@ impl ResizeObserver {
 
         // 3. Let resizeObservation be new ResizeObservation(target, observedBox).
         let resize_observation = ResizeObservation::new(WeakCppCell::new(vm, &target), observed_box);
-        // SAFETY: The Document is live.
-        resize_observation.set_first_rendering_update_to_gather(unsafe {
-            web_resize_observer_first_rendering_update_to_gather(document.as_ptr())
-        });
+        resize_observation.set_first_rendering_update_to_gather(first_rendering_update_to_gather(&document));
 
         // 4. Add the resizeObservation to the [[observationTargets]] slot.
         this.observation_targets.borrow_mut().push(Rc::new(resize_observation));
@@ -182,6 +195,16 @@ impl ResizeObserver {
 
         document.request_rendering_update(vm);
         Ok(())
+    }
+
+    pub(crate) fn register_again(this: &Ref<Self>, vm: &Vm, document: &CppDocument) {
+        for observation in this.observation_targets.borrow().iter() {
+            if let Some(target) = observation.target() {
+                element_registrations::register_resize_observer(vm, &target, *this);
+            }
+        }
+        register_resize_observer(vm, document, *this);
+        this.is_registered.set(true);
     }
 
     // https://drafts.csswg.org/resize-observer-1/#dom-resizeobserver-unobserve

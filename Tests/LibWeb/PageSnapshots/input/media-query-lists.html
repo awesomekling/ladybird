@@ -1,0 +1,69 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Media query lists</title>
+    </head>
+    <body>
+        <script>
+            const log = [];
+            const darkQuery = "(prefers-color-scheme: dark)";
+            const lightQuery = "(prefers-color-scheme: light)";
+            let narrow, wide, dark, light, legacy, removed;
+            const recordChange = (name, list, event) => {
+                log.push([name, event.matches, event.media, event.target === list]);
+            };
+            const onDark = event => recordChange("dark", dark, event);
+            const onLegacy = event => recordChange("legacy", legacy, event);
+
+            function beforeSave() {
+                internals.setPreferredColorScheme("light");
+                narrow = matchMedia("(min-width: 100px)");
+                narrow.expando = "without a listener";
+                wide = matchMedia("(min-width: 800.4321987px) , print");
+                dark = matchMedia(darkQuery);
+                light = matchMedia(lightQuery);
+                legacy = matchMedia(darkQuery);
+                matchMedia(darkQuery).addEventListener("change", function (event) {
+                    recordChange("kept", this, event);
+                });
+                removed = matchMedia(lightQuery);
+                const onRemoved = event => recordChange("removed", removed, event);
+                removed.addEventListener("change", onRemoved);
+                removed.removeEventListener("change", onRemoved);
+                legacy.addListener(onLegacy);
+                light.onchange = event => recordChange("light", light, event);
+                dark.addEventListener("change", onDark);
+            }
+
+            function afterLoad() {
+                const result = {
+                    queries: [narrow, wide, dark, light].map(list => [list.media, list.matches]),
+                    expando: narrow.expando,
+                    instance: dark instanceof MediaQueryList,
+                    class: Object.prototype.toString.call(dark),
+                };
+                internals.setPreferredColorScheme("dark");
+                return result;
+            }
+
+            function isReadyFor(step) {
+                if (step === "later") return log.some(([name, matches]) => name === "kept" && matches);
+                if (step === "evenLater") return log.some(([name, matches]) => name === "kept" && !matches);
+                return true;
+            }
+
+            function later() {
+                const changes = log.splice(0);
+                legacy.removeListener(onLegacy);
+                dark.removeEventListener("change", onDark);
+                internals.setPreferredColorScheme("light");
+                return changes;
+            }
+
+            function evenLater() {
+                return log;
+            }
+        </script>
+    </body>
+</html>

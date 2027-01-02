@@ -1200,10 +1200,10 @@ pub struct DocumentCore {
     #[snapshot(made_again = "with the performance entries of the window")]
     navigation_timing_entry: PerformanceNavigationTimingMember,
     /// See Bindings/Rust/src/intersection_observer/document_intersection_observers.rs.
-    #[snapshot(refused = "an IntersectionObserver")]
+    #[snapshot(made_again = "with the observers of the document, whose fields the bindings answer for")]
     intersection_observers: ForeignCellMember,
     /// https://drafts.csswg.org/resize-observer-1/#dom-document-resizeobservers-slot
-    #[snapshot(refused = "a ResizeObserver")]
+    #[snapshot(made_again = "with the observers of the document, whose fields the bindings answer for")]
     resize_observers: ForeignCellMember,
     /// https://drafts.csswg.org/css-view-transitions-1/#additions-to-document
     #[snapshot(refused = "a view transition")]
@@ -1314,7 +1314,7 @@ pub struct DocumentCore {
     has_last_modified: Cell<bool>,
     /// The cell of the MediaQueryLists of the document, or none where script made none, see
     /// Bindings/Rust/src/css/document_media_query_lists.rs.
-    #[snapshot(made_again = "by matchMedia(), and the bindings refuse one with a list that is alive")]
+    #[snapshot(made_again = "with the observers of the document, whose fields the bindings answer for")]
     media_query_lists: WrappableMember,
     /// The observable array of the adopted style sheets of the document, or none where script did not ask for it, see
     /// Bindings/Rust/src/dom/adopted_style_sheets.rs.

@@ -1,0 +1,11 @@
+afterLoad, roots: [null,true,true]
+afterLoad, rootMargin: "10px 20% 0.5px 20%"
+afterLoad, scrollMargin: "2% 3px 2% 3px"
+afterLoad, thresholds: [0.25,0.75,1]
+afterLoad, same array: true
+afterLoad, delay: 200
+afterLoad, trackVisibility: true
+afterLoad, no pending entries: true
+afterLoad, reports: {"viewport":1,"scroller":1,"visibility":1,"kept":1}
+later: [["viewport",false,"second"],["viewport",false,"first"],["scroller",false,"second"],["scroller",false,"first"],["kept",false,"second"],["kept",false,"first"]]
+evenLater: [["kept",true,"first"]]

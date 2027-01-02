@@ -13,9 +13,11 @@
 //! keeps for the observers and for the slots whose assignment changed is in [`MutationObserversOfAgent`].
 
 use core::cell::{Cell, RefCell};
+use core::ptr::NonNull;
 
 use ak::{Utf16FlyString, Utf16String, fly_string};
 use libjs_rust::api::{GcRefCell, MarkedVec, Trace, Vm};
+use libsnapshot_rust::Snapshot;
 use libweb_rust::dom::bindings::{self as dom_bindings, EVENT_INIT_BUBBLES, OnMainThread};
 use libweb_rust::dom::mutation_observers::{
     InterestedObserver, MutationObserverCell, MutationObserverHooks, MutationRecordType, NewMutationRecord,
@@ -41,6 +43,7 @@ use crate::dom::node_list::create_static_node_list;
 use crate::html::environments::agent_data;
 use crate::html::frozen_pages::{document_holds_microtasks, realm_holds_microtasks};
 use crate::html::microtask_queue::queue_a_microtask_to_notify_mutation_observers;
+use crate::snapshot::observers::CreationIndex;
 
 /// What a similar-origin window agent keeps for the mutation observers and the slots of its nodes.
 #[derive(Default, Trace)]
@@ -159,25 +162,30 @@ pub(crate) struct MutationObserverInit {
 }
 
 // https://dom.spec.whatwg.org/#mutationobserver
-#[derive(Trace)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct MutationObserver {
     // https://dom.spec.whatwg.org/#concept-mo-callback
+    #[snapshot("callback")]
     callback: CallbackFunction,
 
     // https://dom.spec.whatwg.org/#mutationobserver-creation-index
     #[gc(untraced)]
+    #[snapshot("creation index", with = CreationIndex)]
     creation_index: u64,
 
     // https://dom.spec.whatwg.org/#mutationobserver-node-list
     // Registered observers in a node’s registered observer list have a weak reference to the node.
     #[gc(untraced = "the references are weak")]
+    #[snapshot(made_again = "with the registered observers of the nodes")]
     node_list: RefCell<Vec<WeakCppCell>>,
 
     // https://dom.spec.whatwg.org/#mutationobserver-transient-node-set
     #[gc(untraced = "the references are weak")]
+    #[snapshot(made_again = "a node with a transient registered observer keeps the page waiting")]
     transient_node_set: RefCell<Vec<WeakCppCell>>,
 
     // https://dom.spec.whatwg.org/#concept-mo-queue
+    #[snapshot(waits_for = "records of a MutationObserver that are still to be delivered")]
     record_queue: GcRefCell<Vec<Ref<MutationRecord>>>,
 }
 
@@ -199,6 +207,20 @@ fn observer_cell(observer: Ref<MutationObserver>) -> &'static MutationObserverCe
 fn observer_of(observer: &MutationObserverCell) -> Ref<MutationObserver> {
     // SAFETY: The reference is that of a live MutationObserver, as observer_cell() made it.
     unsafe { cell_from_abi(core::ptr::from_ref(observer).cast_mut().cast()) }
+}
+
+/// # Safety
+///
+/// The node that holds the registered observer must still be live.
+pub(crate) unsafe fn registered_observer_of(observer: NonNull<MutationObserverCell>) -> Ref<MutationObserver> {
+    // SAFETY: The registered observer keeps the observer alive.
+    observer_of(unsafe { observer.as_ref() })
+}
+
+/// Has the observers that are constructed from now on come after the one with the creation index.
+pub(crate) fn note_creation_index_of_loaded_observer(vm: &Vm, creation_index: u64) {
+    let counter = &agent_data(vm).mutation_observers.mutation_observer_counter;
+    counter.set(counter.get().max(creation_index.saturating_add(1)));
 }
 
 impl MutationObserver {
@@ -330,13 +352,30 @@ impl MutationObserver {
         }
         // 9. Otherwise:
         else {
-            // 1. Append a new registered observer whose observer is this and options is options to target’s registered observer list.
-            set_registered_observer(cx, node_cell(&target), observer, flags, attribute_filter);
-
-            // 2. Append a weak reference to target to this’s node list.
-            this.node_list.borrow_mut().push(WeakCppCell::new(cx.vm(), &target));
+            Self::append_registered_observer(this, cx.vm(), &target, flags, attribute_filter);
         }
         Ok(())
+    }
+
+    /// Step 9 of observe(), for a target that the observer does not observe yet.
+    pub(crate) fn append_registered_observer(
+        this: &Ref<Self>,
+        vm: &Vm,
+        target: &CppCell,
+        options: u8,
+        attribute_filter: Vec<Utf16FlyString>,
+    ) {
+        // 1. Append a new registered observer whose observer is this and options is options to target’s registered observer list.
+        set_registered_observer(
+            on_main_thread(vm),
+            node_cell(target),
+            observer_cell(*this),
+            options,
+            attribute_filter,
+        );
+
+        // 2. Append a weak reference to target to this’s node list.
+        this.node_list.borrow_mut().push(WeakCppCell::new(vm, target));
     }
 
     // https://dom.spec.whatwg.org/#dom-mutationobserver-disconnect

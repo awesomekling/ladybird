@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Mutation observers</title>
+    </head>
+    <body>
+        <div id="outer">
+            <div id="subject" title="initial">before</div>
+        </div>
+        <script>
+            const log = [];
+            const recordMutations = name => records => {
+                for (const record of records) {
+                    log.push([
+                        name,
+                        record.type,
+                        record.target.id,
+                        record.attributeName,
+                        record.oldValue,
+                        record.addedNodes.length,
+                        record.removedNodes.length,
+                    ]);
+                }
+            };
+            class AttributeObserver extends MutationObserver {
+                label = "of script";
+            }
+            const attributes = new AttributeObserver(recordMutations("attributes"));
+            const children = new MutationObserver(recordMutations("children"));
+            const text = new MutationObserver(recordMutations("text"));
+            const disconnected = new MutationObserver(recordMutations("disconnected"));
+            const ofDocument = new MutationObserver(recordMutations("document"));
+            const ofDetached = new MutationObserver(recordMutations("detached"));
+            const detached = document.createElement("div");
+            detached.id = "detached";
+
+            function beforeSave() {
+                ofDetached.observe(detached, { attributes: true });
+                ofDocument.observe(document, { subtree: true, childList: true, attributeFilter: ["title"] });
+                disconnected.observe(subject, { attributes: true });
+                disconnected.disconnect();
+                {
+                    new MutationObserver(recordMutations("kept by target")).observe(subject, {
+                        attributeFilter: ["title"],
+                    });
+                }
+                subject.firstChild.id = "text";
+                text.observe(subject.firstChild, { characterData: true, characterDataOldValue: true });
+                children.observe(outer, { childList: true, subtree: true });
+                attributes.observe(subject, { attributes: true, attributeFilter: ["title"], attributeOldValue: true });
+
+                document.addEventListener("freeze", () => {
+                    subject.title = "frozen";
+                });
+            }
+
+            function afterLoad() {
+                const result = {
+                    freeze: log.splice(0),
+                    "no pending records": attributes.takeRecords().length === 0,
+                    subclass: [
+                        attributes instanceof MutationObserver,
+                        attributes instanceof AttributeObserver,
+                        attributes.label,
+                    ],
+                };
+                detached.title = "out of tree";
+                subject.firstChild.data = "after";
+                subject.appendChild(document.createElement("span")).remove();
+                subject.lang = "en";
+                subject.title = "resumed";
+                return result;
+            }
+
+            function isReadyFor(step) {
+                if (step === "later") return log.some(([name]) => name === "detached");
+                if (step === "evenLater") return log.some(([name]) => name === "new");
+                return true;
+            }
+
+            function later() {
+                const reports = log.splice(0);
+                attributes.observe(subject, { attributeFilter: ["lang"], attributeOldValue: true });
+                children.disconnect();
+                new MutationObserver(recordMutations("new")).observe(subject, { attributeFilter: ["title"] });
+                subject.title = "again";
+                subject.lang = "pl";
+                subject.append("more");
+                return reports;
+            }
+
+            function evenLater() {
+                return log;
+            }
+        </script>
+    </body>
+</html>

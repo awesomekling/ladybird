@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Resize observers</title>
+        <style>
+            div {
+                width: 100px;
+                height: 40px;
+            }
+            #border {
+                padding: 5px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="content"></div>
+        <div id="border"></div>
+        <div id="pixels"></div>
+        <div id="kept"></div>
+        <div id="steady"></div>
+        <script>
+            const log = [];
+            const reports = { content: 0, border: 0, pixels: 0, kept: 0, several: 0 };
+            const recordSizes = (name, box = "contentBoxSize") => entries => {
+                ++reports[name];
+                for (const entry of entries) {
+                    const { inlineSize, blockSize } = entry[box][0];
+                    log.push([name, entry.target.id, inlineSize, blockSize]);
+                }
+            };
+            const several = new ResizeObserver(recordSizes("several"));
+            const ofPixels = new ResizeObserver(recordSizes("pixels", "devicePixelContentBoxSize"));
+            const ofBorder = new ResizeObserver(recordSizes("border", "borderBoxSize"));
+            const ofContent = new ResizeObserver(recordSizes("content"));
+
+            function beforeSave() {
+                ofContent.observe(content, { box: "content-box" });
+                ofBorder.observe(border, { box: "border-box" });
+                ofPixels.observe(pixels, { box: "device-pixel-content-box" });
+                new ResizeObserver(recordSizes("kept")).observe(kept);
+                several.observe(kept);
+                several.observe(content);
+                several.observe(steady);
+            }
+
+            function isReadyFor(step) {
+                if (step === "save") return Object.values(reports).every(count => count > 0);
+                if (step === "later") return log.some(([name]) => name === "several");
+                if (step === "evenLater") return log.some(([name]) => name === "pixels");
+                return true;
+            }
+
+            function afterLoad() {
+                const before = { ...reports };
+                log.length = 0;
+                ofPixels.observe(pixels, { box: "device-pixel-content-box" });
+                content.style.width = "120px";
+                border.style.paddingRight = "15px";
+                kept.style.height = "50px";
+                return { reports: before };
+            }
+
+            function later() {
+                const changes = log.splice(0);
+                several.unobserve(content);
+                content.style.width = "140px";
+                pixels.style.height = "60px";
+                return changes;
+            }
+
+            function evenLater() {
+                return log;
+            }
+        </script>
+    </body>
+</html>

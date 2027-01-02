@@ -25,14 +25,15 @@ use libweb_rust::html::meta::referrer_policy_follows_from_meta_elements;
 
 use super::listeners::SavedListeners;
 use super::nodes::{self, SavedTree};
+use super::observers::{SavedObserversOfDocument, SavedRegisteredObservers};
 use super::policies::{SavedPolicy, expect_policies, policies_of, refuse_policies_of_meta_elements};
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
 use crate::bindings::world::on_main_thread;
-use crate::css::document_media_query_lists::has_live_media_query_list;
 use crate::html::custom_element_registry::registry_of;
 use crate::html::preload_entry::refuse_preloaded_resources;
 use crate::html::shared_responses::refuse_responses_that_requests_wait_for;
 use crate::html::timers::unsafe_shared_current_time;
+use crate::intersection_observer::document_intersection_observers::refuse_what_files_lack_of_intersection_observers;
 use crate::navigation_timing::performance_timing::estimated_monotonic_time_of_the_unix_epoch;
 use crate::page::unfinished_work::refuse_unfinished_work;
 
@@ -59,6 +60,10 @@ struct SavedDocument {
     tree: SavedTree,
     #[snapshot("listeners")]
     listeners: SavedListeners,
+    #[snapshot("observers")]
+    registered_observers: SavedRegisteredObservers,
+    #[snapshot("observers of the page")]
+    observers: SavedObserversOfDocument,
 }
 
 fn clock() -> MonotonicClock {
@@ -104,13 +109,11 @@ impl SavedCell for SavedDocument {
         if has_box_at_fallback_position(cx, document.cell()) {
             writer.refuse("a box at a fallback position of position-try-fallbacks");
         }
-        if has_live_media_query_list(cx, document.cell()) {
-            writer.refuse("a MediaQueryList");
-        }
         refuse_style_sheets_without_their_text(cx, document.cell(), writer);
         page.document.font_computer().refuse_what_files_lack(writer);
         page.document.history_if_any().refuse_what_files_lack(writer);
         refuse_preloaded_resources(&page.document, writer);
+        refuse_what_files_lack_of_intersection_observers(&page.document, writer);
         refuse_responses_that_requests_wait_for(&page.document, writer);
         let registry = dom_bindings::look_up_a_custom_element_registry(on_main_thread(page.vm), document.cell());
         if let Some(registry) = registry {
@@ -126,6 +129,8 @@ impl SavedCell for SavedDocument {
             policies: policies_of(&page.document),
             tree: SavedTree::of(document),
             listeners: SavedListeners::of(NonNull::from(document.cell()).cast()),
+            registered_observers: SavedRegisteredObservers::of(page, document.cell()),
+            observers: SavedObserversOfDocument::of(page),
         }
     }
 
@@ -161,6 +166,8 @@ impl SavedCell for SavedDocument {
         });
         self.tree.restore(page, document);
         self.listeners.restore(page, NonNull::from(document.cell()).cast());
+        self.registered_observers.restore(page, document);
+        self.observers.restore(page);
         Ok(())
     }
 }

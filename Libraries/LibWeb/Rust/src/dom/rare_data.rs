@@ -22,7 +22,7 @@ use crate::stage::MainThread;
 #[derive(Default, SnapshotInParts)]
 pub(crate) struct RareData {
     /// https://dom.spec.whatwg.org/#registered-observer-list
-    #[snapshot(refused = "a MutationObserver that observes a node")]
+    #[snapshot(in_parts)]
     pub(super) registered_observer_list: RegisteredObserverList,
     /// The state of the node that is in one more allocation, see rare_extras.rs.
     #[snapshot(in_parts)]

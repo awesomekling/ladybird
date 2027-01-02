@@ -1579,11 +1579,11 @@ pub(super) struct ElementRareCore {
     pub(super) attribute_style_map: InterfaceCellMember,
     /// The cell of the intersection observers that observe the element, which the bindings make, or null.
     /// https://www.w3.org/TR/intersection-observer/#dom-element-registeredintersectionobservers-slot
-    #[snapshot(refused = "an IntersectionObserver")]
+    #[snapshot(made_again = "as the observers of the document are registered")]
     pub(super) registered_intersection_observers: ForeignCellMember,
     /// The cell of the resize observers that observe the element, which the bindings make, or null.
     /// https://drafts.csswg.org/resize-observer-1/#lifetime
-    #[snapshot(refused = "a ResizeObserver")]
+    #[snapshot(made_again = "as the observers of the document are registered")]
     pub(super) registered_resize_observers: ForeignCellMember,
 }
 

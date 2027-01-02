@@ -1,0 +1,5 @@
+afterLoad, freeze: [["attributes","attributes","subject","title","initial",0,0],["document","attributes","subject","title",null,0,0],["kept by target","attributes","subject","title",null,0,0]]
+afterLoad, no pending records: true
+afterLoad, subclass: [true,true,"of script"]
+later: [["attributes","attributes","subject","title","frozen",0,0],["children","childList","subject",null,null,1,0],["children","childList","subject",null,null,0,1],["text","characterData","text",null,"before",0,0],["document","childList","subject",null,null,1,0],["document","childList","subject",null,null,0,1],["document","attributes","subject","title",null,0,0],["detached","attributes","detached","title",null,0,0],["kept by target","attributes","subject","title",null,0,0]]
+evenLater: [["attributes","attributes","subject","lang","en",0,0],["document","attributes","subject","title",null,0,0],["document","childList","subject",null,null,1,0],["kept by target","attributes","subject","title",null,0,0],["new","attributes","subject","title",null,0,0]]

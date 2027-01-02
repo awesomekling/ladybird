@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Observers that only what they observe keeps alive</title>
+        <style>
+            #target {
+                width: 30px;
+                height: 30px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="target"></div>
+        <script>
+            const heard = new Set();
+
+            function beforeSave() {
+                internals.setPreferredColorScheme("light");
+                new IntersectionObserver(() => heard.add("intersection")).observe(target);
+                new MutationObserver(() => heard.add("mutation")).observe(target, { attributes: true });
+                new ResizeObserver(() => heard.add("resize")).observe(target);
+                matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => heard.add("media query"));
+            }
+
+            function isReadyFor(step) {
+                if (step === "save") return heard.has("intersection") && heard.has("resize");
+                if (step === "later") return heard.size === 4;
+                return true;
+            }
+
+            function rightBeforeSave() {
+                heard.clear();
+            }
+
+            function afterLoad() {
+                internals.gc();
+                internals.setPreferredColorScheme("dark");
+                target.title = "changed";
+                target.style.display = "none";
+            }
+
+            function later() {
+                return [...heard].sort();
+            }
+        </script>
+    </body>
+</html>

@@ -1,0 +1,6 @@
+afterLoad, queries: [["(min-width: 100px)",true],["(min-width: 800.432px), print",false],["(prefers-color-scheme: dark)",false],["(prefers-color-scheme: light)",true]]
+afterLoad, expando: "without a listener"
+afterLoad, instance: true
+afterLoad, class: "[object MediaQueryList]"
+later: [["dark",true,"(prefers-color-scheme: dark)",true],["light",false,"(prefers-color-scheme: light)",true],["legacy",true,"(prefers-color-scheme: dark)",true],["kept",true,"(prefers-color-scheme: dark)",true]]
+evenLater: [["light",true,"(prefers-color-scheme: light)",true],["kept",false,"(prefers-color-scheme: dark)",true]]

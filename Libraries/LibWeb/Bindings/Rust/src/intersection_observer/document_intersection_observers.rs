@@ -12,6 +12,7 @@ use ak::time::MonotonicTime;
 use core::cell::{Cell, RefCell};
 
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, MarkedVec, Trace, Vm};
+use libsnapshot_rust::{SnapshotInParts, Writer};
 
 use super::intersection_observer::IntersectionObserver;
 use super::intersection_observer_entry::IntersectionObserverEntry;
@@ -64,29 +65,36 @@ type WeakIntersectionObserver = GcWeak<EmbedderCell<Wrapped<IntersectionObserver
 
 /// The intersection observers whose root is in the DOM tree of a document, as references that do not keep them
 /// alive: their targets do that. The document holds this cell.
-#[derive(Trace)]
+#[derive(SnapshotInParts, Trace)]
 pub(crate) struct DocumentIntersectionObservers {
     // NOTE: Not in the spec per se, but Document must be able to access all IntersectionObservers whose root is in the document.
     #[gc(untraced = "the references are weak")]
+    #[snapshot(made_again = "in the order of the record of the document")]
     observers: RefCell<Vec<WeakIntersectionObserver>>,
 
     // https://www.w3.org/TR/intersection-observer/#document-intersectionobservertaskqueued
     // Each document has an IntersectionObserverTaskQueued flag which is initialized to false.
     #[gc(untraced)]
+    #[snapshot(waits_for = "entries of an IntersectionObserver that are still to be delivered")]
     intersection_observer_task_queued: Cell<bool>,
 
     // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#lazy-load-intersection-observer
     // Each Document has a lazy load intersection observer, initially set to null but can be set to an
     // IntersectionObserver instance.
+    #[snapshot(refused = "an element that loads once it is near the viewport")]
     pub(super) lazy_load_intersection_observer: GcRefCell<Option<Ref<IntersectionObserver>>>,
     /// Observes which videos are in or near the viewport.
+    #[snapshot(refused = "a video")]
     pub(super) video_intersection_observer: GcRefCell<Option<Ref<IntersectionObserver>>>,
 
     // NB: The update reuses these lists, so that an update in which nothing changed allocates nothing. The observers
     //     and the targets of the observer whose geometry is computed are kept alive in them for the update.
+    #[snapshot(made_again = "by each update")]
     scratch_observers: GcRefCell<Vec<Ref<IntersectionObserver>>>,
+    #[snapshot(made_again = "by each update")]
     scratch_targets: GcRefCell<Vec<CppCell>>,
     #[gc(untraced)]
+    #[snapshot(made_again = "by each update")]
     scratch_geometry: RefCell<Vec<ObservedTargetGeometry>>,
 }
 
@@ -102,6 +110,25 @@ type DocumentIntersectionObserversRef = Gc<EmbedderCell<DocumentIntersectionObse
 pub(super) fn intersection_observers_of(document: &CppDocument) -> Option<DocumentIntersectionObserversRef> {
     // SAFETY: The cell is of the class.
     unsafe { document.embedder_cell(DocumentCell::IntersectionObservers) }
+}
+
+pub(crate) fn refuse_what_files_lack_of_intersection_observers(document: &CppDocument, writer: &mut Writer<'_>) {
+    if let Some(observers) = intersection_observers_of(document) {
+        observers.refuse_what_files_lack(writer);
+    }
+}
+
+pub(crate) fn live_intersection_observers_of<'vm>(
+    vm: &'vm Vm,
+    document: &CppDocument,
+) -> MarkedVec<'vm, Ref<IntersectionObserver>> {
+    let observers = MarkedVec::new(vm);
+    if let Some(registered) = intersection_observers_of(document) {
+        for observer in registered.observers.borrow().iter().filter_map(GcWeak::get) {
+            observers.push(observer);
+        }
+    }
+    observers
 }
 
 /// The intersection observers of the document, which has some from then on.
@@ -406,12 +433,7 @@ fn notify_intersection_observers(vm: &Vm, document: CppDocument) {
     intersection_observers.intersection_observer_task_queued.set(false);
 
     // 2. Let notify list be a list of all IntersectionObservers whose root is in the DOM tree of document.
-    let notify_list: MarkedVec<'_, Ref<IntersectionObserver>> = MarkedVec::new(vm);
-    for observer in intersection_observers.observers.borrow().iter() {
-        if let Some(observer) = observer.get() {
-            notify_list.push(observer);
-        }
-    }
+    let notify_list = live_intersection_observers_of(vm, &document);
 
     // 3. For each IntersectionObserver object observer in notify list, run these steps:
     for index in 0..notify_list.len() {

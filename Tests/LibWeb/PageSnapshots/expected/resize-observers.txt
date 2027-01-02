@@ -1,0 +1,3 @@
+afterLoad, reports: {"content":1,"border":1,"pixels":1,"kept":1,"several":1}
+later: [["content","content",120,40],["border","border",120,50],["kept","kept",100,50],["several","kept",100,50],["several","content",120,40]]
+evenLater: [["content","content",140,40],["pixels","pixels",100,60]]

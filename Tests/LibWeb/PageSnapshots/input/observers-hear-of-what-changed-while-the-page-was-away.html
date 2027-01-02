@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Observers hear of what changed while the page was away</title>
+        <style>
+            div {
+                width: 100px;
+                height: 40px;
+            }
+            #as-wide-as-the-window {
+                width: auto;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="as-wide-as-the-window"></div>
+        <div id="resized"></div>
+        <div id="moved"></div>
+        <div id="added"></div>
+        <script>
+            const log = [];
+            const mutations = new MutationObserver(records => {
+                log.push(["mutation", records.map(record => [record.target.id, record.oldValue])]);
+            });
+            const intersections = new IntersectionObserver(entries => {
+                log.push(["intersection", entries.map(entry => [entry.target.id, entry.isIntersecting])]);
+            });
+            const sizes = new ResizeObserver(entries => {
+                log.push(["resize", entries.map(entry => [entry.target.id, entry.contentRect.height])]);
+            });
+            const widths = new ResizeObserver(entries => {
+                log.push(["window", document.querySelector("#as-wide-as-the-window").clientWidth < 600]);
+            });
+            internals.setPreferredColorScheme("light");
+            const dark = matchMedia("(prefers-color-scheme: dark)");
+            const light = matchMedia("(prefers-color-scheme: light)");
+            const narrow = matchMedia("(max-width: 600px)");
+
+            function beforeSave() {
+                dark.addEventListener("change", event => log.push(["dark", event.matches]));
+                light.addEventListener("change", event => log.push(["light", event.matches]));
+                narrow.addEventListener("change", event => log.push(["narrow", event.matches]));
+                internals.setPreferredColorScheme("dark");
+                widths.observe(document.querySelector("#as-wide-as-the-window"));
+                mutations.observe(resized, { attributeFilter: ["title"], attributeOldValue: true });
+                resized.title = "before";
+                sizes.observe(resized);
+                intersections.observe(moved);
+
+                document.addEventListener("freeze", () => {
+                    internals.setPreferredColorScheme("light");
+                    internals.resizeWindow(500, 600);
+                    resized.title = "frozen";
+                    resized.style.height = "80px";
+                    moved.style.position = "absolute";
+                    moved.style.top = "900px";
+                    sizes.observe(added);
+                    intersections.observe(added);
+                });
+            }
+
+            function isReadyFor(step) {
+                if (step !== "save" && step !== "later") return true;
+                const expected = ["dark", "light", "mutation", "resize", "window", "intersection"];
+                if (step === "later") expected.push("narrow");
+                return expected.every(name => log.some(([observer]) => observer === name));
+            }
+
+            function rightBeforeSave() {
+                log.length = 0;
+            }
+
+            function later() {
+                return log.sort(([left], [right]) => left.localeCompare(right));
+            }
+        </script>
+    </body>
+</html>

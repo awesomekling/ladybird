@@ -25,12 +25,14 @@ use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::interface::{
     Interface, InterfaceCell, Ref, Wrapped, fill_object_without_value, wrap_object_without_value,
 };
+use crate::css::media_query_list::MediaQueryList;
 use crate::css::media_query_list_event::MediaQueryListEvent;
 use crate::dom::abort_controller::AbortController;
 use crate::dom::abort_signal::AbortSignal;
 use crate::dom::custom_event::CustomEvent;
 use crate::dom::event::{Event, EventInterface, set_interface_of_event};
 use crate::dom::html_collection::HTMLCollection;
+use crate::dom::mutation_observer::MutationObserver;
 use crate::dom::node_list::NodeList;
 use crate::dom::range::Range;
 use crate::dom::tree_walker::TreeWalker;
@@ -56,9 +58,11 @@ use crate::html::submit_event::SubmitEvent;
 use crate::html::toggle_event::ToggleEvent;
 use crate::html::visibility_state_entry::VisibilityStateEntry;
 use crate::html::xml_serializer::XMLSerializer;
+use crate::intersection_observer::intersection_observer::IntersectionObserver;
 use crate::largest_contentful_paint::largest_contentful_paint::LargestContentfulPaint;
 use crate::navigation_timing::performance_navigation_timing::PerformanceNavigationTiming;
 use crate::paint_timing::performance_paint_timing::PerformancePaintTiming;
+use crate::resize_observer::resize_observer::ResizeObserver;
 use crate::resource_timing::performance_resource_timing::PerformanceResourceTiming;
 use crate::server_timing::performance_server_timing::PerformanceServerTiming;
 use crate::trusted_types::trusted_html::TrustedHTML;
@@ -111,7 +115,10 @@ static INTERFACES: &[SavedInterface] = &[
     interface::<DOMRectReadOnly>(),
     interface::<EventCounts>(),
     interface::<HTMLCollection>(),
+    interface::<IntersectionObserver>(),
     interface::<LargestContentfulPaint>(),
+    interface::<MediaQueryList>(),
+    interface::<MutationObserver>(),
     interface::<NodeList>(),
     interface::<PerformanceEventTiming>(),
     interface::<PerformanceMark>(),
@@ -121,6 +128,7 @@ static INTERFACES: &[SavedInterface] = &[
     interface::<PerformanceResourceTiming>(),
     interface::<PerformanceServerTiming>(),
     interface::<Range>(),
+    interface::<ResizeObserver>(),
     interface::<TextDecoder>(),
     interface::<TextEncoder>(),
     interface::<TreeWalker>(),

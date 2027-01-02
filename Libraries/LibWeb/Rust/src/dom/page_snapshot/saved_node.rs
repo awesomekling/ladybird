@@ -363,7 +363,7 @@ pub(in crate::dom) enum NodeFlags {
     IsConnected = NODE_IS_CONNECTED,
     #[snapshot(made_again = "from contenteditable attributes, and designMode refuses its document")]
     InEditableSubtree = NODE_IN_EDITABLE_SUBTREE,
-    #[snapshot(refused = "a MutationObserver that observes a node")]
+    #[snapshot(made_again = "with the registered observers")]
     HasRegisteredObservers = NODE_HAS_REGISTERED_OBSERVERS,
     #[snapshot(refused = "a shadow root")]
     IsClosedShadowRoot = NODE_IS_CLOSED_SHADOW_ROOT,

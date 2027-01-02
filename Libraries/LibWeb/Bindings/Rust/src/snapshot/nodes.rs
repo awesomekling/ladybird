@@ -26,6 +26,7 @@ use libweb_rust::dom::page_snapshot::{node_of_cell, refuse_what_files_lack_of_no
 
 use super::document::DOCUMENT;
 use super::listeners::SavedListeners;
+use super::observers::SavedRegisteredObservers;
 use super::policies::refuse_style_attribute_that_violates_a_policy;
 use super::wrappers::ReferenceToWrapper;
 use super::{PageLoader, PageWriter, SavedCell, Stage, kind_of};
@@ -90,6 +91,8 @@ struct SavedNode {
     wrappers_of_attributes: Vec<ReferenceToWrapper>,
     #[snapshot("listeners")]
     listeners: SavedListeners,
+    #[snapshot("observers")]
+    registered_observers: SavedRegisteredObservers,
 }
 
 impl SavedCell for SavedNode {
@@ -114,6 +117,7 @@ impl SavedCell for SavedNode {
             wrapper: ReferenceToWrapper::of_preserving_node(page, node),
             wrappers_of_attributes: ReferenceToWrapper::of_attributes_of_node(page, node),
             listeners: SavedListeners::of(NonNull::from(node.cell()).cast()),
+            registered_observers: SavedRegisteredObservers::of(page, node.cell()),
         }
     }
 
@@ -162,6 +166,7 @@ impl SavedCell for SavedNode {
             preserve_wrapper_and_allow_cached_additions(page.vm, wrapper.object());
         }
         self.listeners.restore(page, NonNull::from(node.cell()).cast());
+        self.registered_observers.restore(page, node);
         Ok(())
     }
 }

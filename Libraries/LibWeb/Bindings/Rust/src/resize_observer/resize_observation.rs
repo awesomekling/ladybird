@@ -92,6 +92,10 @@ impl ResizeObservation {
         self.observed_box
     }
 
+    pub(crate) fn last_reported_size(&self) -> BoxSize {
+        self.last_reported_size.get()
+    }
+
     pub(crate) fn set_last_reported_size(&self, size: BoxSize) {
         self.last_reported_size.set(size);
     }

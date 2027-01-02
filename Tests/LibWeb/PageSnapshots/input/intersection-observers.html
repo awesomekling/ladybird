@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Intersection observers</title>
+        <style>
+            #scroller {
+                position: relative;
+                width: 200px;
+                height: 120px;
+                overflow: auto;
+            }
+            #scroller > div {
+                position: absolute;
+                width: 30px;
+                height: 20px;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="scroller">
+            <div id="first" style="top: 10px"></div>
+            <div id="second" style="top: 40px"></div>
+            <div id="steady" style="top: 70px"></div>
+        </div>
+        <script>
+            const log = [];
+            const reports = { viewport: 0, scroller: 0, visibility: 0, kept: 0 };
+            const recordIntersections = name => entries => {
+                ++reports[name];
+                for (const entry of entries) log.push([name, entry.isIntersecting, entry.target.id]);
+            };
+            const viewportObserver = new IntersectionObserver(recordIntersections("viewport"), {
+                root: null,
+                rootMargin: "10px 20% 0.5px",
+                scrollMargin: "2% 3px",
+                threshold: [0.25, 0.75, 1],
+            });
+            const thresholds = viewportObserver.thresholds;
+            const scrollerObserver = new IntersectionObserver(recordIntersections("scroller"), { root: scroller });
+            const visibilityObserver = new IntersectionObserver(recordIntersections("visibility"), {
+                root: document,
+                trackVisibility: true,
+                delay: 200,
+            });
+
+            function beforeSave() {
+                const keptByTargets = new IntersectionObserver(recordIntersections("kept"));
+                for (const observer of [keptByTargets, scrollerObserver, viewportObserver]) {
+                    observer.observe(second);
+                    observer.observe(first);
+                }
+                viewportObserver.observe(steady);
+                visibilityObserver.observe(steady);
+            }
+
+            function isReadyFor(step) {
+                if (step === "save") return Object.values(reports).every(count => count > 0);
+                if (step === "later") return log.some(([name, intersects]) => name === "kept" && !intersects);
+                if (step === "evenLater") return log.some(([name, intersects]) => name === "kept" && intersects);
+                return true;
+            }
+
+            function afterLoad() {
+                const result = {
+                    roots: [
+                        viewportObserver.root,
+                        scrollerObserver.root === scroller,
+                        visibilityObserver.root === document,
+                    ],
+                    rootMargin: viewportObserver.rootMargin,
+                    scrollMargin: viewportObserver.scrollMargin,
+                    thresholds: viewportObserver.thresholds,
+                    "same array": viewportObserver.thresholds === thresholds,
+                    delay: visibilityObserver.delay,
+                    trackVisibility: visibilityObserver.trackVisibility,
+                    "no pending entries": viewportObserver.takeRecords().length === 0,
+                    reports: { ...reports },
+                };
+                log.length = 0;
+                first.style.top = "900px";
+                second.style.top = "950px";
+                return result;
+            }
+
+            function later() {
+                const changes = log.splice(0);
+                viewportObserver.unobserve(first);
+                scrollerObserver.disconnect();
+                first.style.top = "10px";
+                return changes;
+            }
+
+            function evenLater() {
+                return log;
+            }
+        </script>
+    </body>
+</html>

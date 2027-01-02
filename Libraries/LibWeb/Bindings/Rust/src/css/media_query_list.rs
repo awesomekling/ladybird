@@ -12,11 +12,12 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
-use ak::Utf16String;
+use ak::{Utf16FlyString, Utf16String};
+use libjs_rust::api::snapshot::RealmLoader;
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
-use libweb_rust::NativeMediaQueries;
+use libsnapshot_rust::{Loader, Refusal, Snapshot, SnapshotField, Wire, Writer};
 use libweb_rust::dom::cssom_view::update_layout_for_media_queries_of_a_frame;
-use libweb_rust::media_queries_match_document;
+use libweb_rust::{NativeMediaList, NativeMediaQueries, media_queries_match_document};
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::callback::CallbackInterface;
@@ -27,22 +28,58 @@ use crate::css::document_media_query_lists::add_media_query_list;
 use crate::css::media_query_list_event::{MediaQueryListEvent, MediaQueryListEventInit};
 use crate::dom::document::CppDocument;
 use crate::dom::event::EventInit;
+use crate::dom::event_target::{FlattenedOptions, add_an_event_listener};
+use crate::snapshot::observers::DocumentOfPage;
 
 const CHANGE: &str = "change";
 
+/// What matchMedia() made of a text. Files have the text, as the serialization of the queries rounds their numbers.
+pub(crate) struct ParsedMediaQueryList {
+    text: Utf16String,
+    queries: NativeMediaQueries,
+}
+
+impl ParsedMediaQueryList {
+    pub(crate) fn parse(text: Utf16String) -> Self {
+        let queries = NativeMediaList::parse(text.as_units()).queries();
+        Self { text, queries }
+    }
+}
+
+impl SnapshotField for ParsedMediaQueryList {
+    fn wire() -> Wire {
+        Utf16String::wire()
+    }
+
+    fn write(&self, writer: &mut Writer<'_>) {
+        let Self { text, queries: _ } = self;
+        text.write(writer);
+    }
+
+    fn read(loader: &mut Loader<'_>) -> Result<Self, Refusal> {
+        Utf16String::read(loader).map(Self::parse)
+    }
+}
+
 // https://drafts.csswg.org/cssom-view/#the-mediaquerylist-interface
-#[derive(Trace)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct MediaQueryList {
+    #[snapshot("event target")]
     event_target: CppEventTarget,
+    #[snapshot(made_again = "the realm of the page", init = RealmLoader::of(loader).realm)]
     realm: Gc<Realm>,
 
     // A MediaQueryList object has an associated media query list and an associated document set on creation.
+    #[snapshot("document", with = DocumentOfPage)]
     document: CppDocument,
     #[gc(untraced)]
-    media: NativeMediaQueries,
+    #[snapshot("media")]
+    media: ParsedMediaQueryList,
 
     // NB: Whether the media query list matched as of its last evaluation.
+    #[snapshot("matches")]
     matches: Cell<bool>,
+    #[snapshot("has changed state")]
     has_changed_state: Cell<bool>,
 }
 
@@ -58,7 +95,7 @@ impl Wrappable for MediaQueryList {
 
 impl MediaQueryList {
     /// A new MediaQueryList of `document`, whose media query list is `media`.
-    pub(crate) fn create(vm: &Vm, document: CppDocument, media: NativeMediaQueries) -> Ref<Self> {
+    pub(crate) fn create(vm: &Vm, document: CppDocument, media: ParsedMediaQueryList) -> Ref<Self> {
         let object = allocate(vm, |_| MediaQueryList {
             event_target: CppEventTarget::new(),
             realm: document.relevant_settings_object().realm(),
@@ -73,7 +110,7 @@ impl MediaQueryList {
     }
 
     fn evaluate(&self, vm: &Vm) -> bool {
-        let matches = media_queries_match_document(on_main_thread(vm), self.document.cell(), &self.media, true);
+        let matches = media_queries_match_document(on_main_thread(vm), self.document.cell(), &self.media.queries, true);
         self.matches.set(matches);
         matches
     }
@@ -118,7 +155,7 @@ impl MediaQueryList {
             let event_init = MediaQueryListEventInit {
                 parent: EventInit::default(),
                 matches: now_matches,
-                media: self.media.media_text(),
+                media: self.media.queries.media_text(),
             };
             let event = MediaQueryListEvent::create(vm, &Utf16String::from_ascii(CHANGE.as_bytes()), event_init);
             self.event_target.dispatch_event(event);
@@ -127,7 +164,7 @@ impl MediaQueryList {
 
     // https://drafts.csswg.org/cssom-view/#dom-mediaquerylist-media
     pub(crate) fn media(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(self.media.media_text())
+        Ok(self.media.queries.media_text())
     }
 
     // https://drafts.csswg.org/cssom-view/#dom-mediaquerylist-matches
@@ -138,7 +175,7 @@ impl MediaQueryList {
     // https://www.w3.org/TR/cssom-view/#dom-mediaquerylist-addlistener
     pub(crate) fn add_listener(
         &self,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         callback: Option<CallbackInterface>,
     ) -> WebIdlResult<()> {
         // 1. If listener is null, terminate these steps.
@@ -150,7 +187,15 @@ impl MediaQueryList {
         //    to listener, and capture set to false, unless there already is an event listener in that list with the
         //    same type, callback, and capture.
         //    (NOTE: capture is set to false by default)
-        self.event_target.add_event_listener_without_options(CHANGE, &callback);
+        let callback = callback.cell();
+        add_an_event_listener(
+            cx.vm(),
+            self.event_target.cell(),
+            Utf16FlyString::from_utf8(CHANGE),
+            Some((callback.callback_object(), callback.callback_context())),
+            None,
+            FlattenedOptions::default(),
+        );
         Ok(())
     }
 

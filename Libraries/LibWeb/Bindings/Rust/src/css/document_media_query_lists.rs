@@ -9,7 +9,7 @@
 use core::cell::{Cell, RefCell};
 use core::ptr::NonNull;
 
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcWeak, Trace, Visitor, Vm};
+use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcWeak, MarkedVec, Trace, Visitor, Vm};
 use libweb_rust::dom::bindings::OnMainThread;
 use libweb_rust::dom::cssom_view::{media_query_lists, set_media_query_lists, set_needs_media_query_list_evaluation};
 use libweb_rust::dom::node::NodeCell;
@@ -58,14 +58,20 @@ fn lists_of(cx: impl OnMainThread, document: &NodeCell) -> Option<Gc<EmbedderCel
     media_query_lists(cx, document).map(|lists| unsafe { Gc::from_non_null(lists.cast()) })
 }
 
-pub(crate) fn has_live_media_query_list(cx: impl OnMainThread, document: &NodeCell) -> bool {
-    lists_of(cx, document).is_some_and(|document_lists| {
-        let lists = document_lists.lists.borrow();
-        lists.iter().any(|list| list.get().is_some())
-    })
+pub(crate) fn live_media_query_lists_of<'vm>(
+    vm: &'vm Vm,
+    document: &CppDocument,
+) -> MarkedVec<'vm, Ref<MediaQueryList>> {
+    let lists = MarkedVec::new(vm);
+    if let Some(registered) = lists_of(on_main_thread(vm), document.cell()) {
+        for list in registered.lists.borrow().iter().filter_map(GcWeak::get) {
+            lists.push(list);
+        }
+    }
+    lists
 }
 
-pub(super) fn add_media_query_list(vm: &Vm, cx: impl OnMainThread, document: &NodeCell, list: Ref<MediaQueryList>) {
+pub(crate) fn add_media_query_list(vm: &Vm, cx: impl OnMainThread, document: &NodeCell, list: Ref<MediaQueryList>) {
     let document_lists = lists_of(cx, document).unwrap_or_else(|| {
         let lists = DOCUMENT_MEDIA_QUERY_LISTS_CLASS.allocate(vm, |_| DocumentMediaQueryLists::default());
         let cell = NonNull::new(lists.as_ptr().cast()).expect("the lists have a cell");

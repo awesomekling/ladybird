@@ -14,6 +14,7 @@ use libweb_rust::dom::bindings::OnMainThread;
 
 use ak::Utf16String;
 use libjs_rust::api::{GcRefCell, MarkedVec, Trace, Vm};
+use libsnapshot_rust::Snapshot;
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::intersection_observation::{self, ObserverView};
 use libweb_rust::dom::node::NodeCell;
@@ -33,6 +34,9 @@ use crate::bindings::world::on_main_thread;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::dom::document::{CppDocument, WeakCppDocument};
 use crate::resize_observer::resize_observation::element_node_cell;
+use crate::snapshot::observers::{
+    ArrayOfMainWorld, DocumentOfPage, ElementOrDocumentOfPage, SavedIntersectionObservations, SavedMargins,
+};
 use libweb_rust::dom::document::did_begin_to_observe_intersections;
 use libweb_rust::{
     IntersectionObserverMargin, parse_an_intersection_observer_margin, serialize_intersection_observer_margins,
@@ -42,6 +46,12 @@ unsafe extern "C" {
     fn web_intersection_observer_first_rendering_update(document: *mut c_void) -> u64;
     /// Has the rendering update in flight of the document, which may be null, observe intersections in its layout.
     fn web_intersection_observer_observe_layout_in_flight(document: *mut c_void);
+}
+
+pub(crate) fn first_rendering_update(document: Option<&CppDocument>) -> u64 {
+    let document = document.map_or(core::ptr::null_mut(), CppDocument::as_ptr);
+    // SAFETY: The document is null or live.
+    unsafe { web_intersection_observer_first_rendering_update(document) }
 }
 
 /// The active document of the local root of the navigable of `document`, or `document` where it has no navigable.
@@ -87,44 +97,55 @@ pub(crate) struct IntersectionObserverInit {
 }
 
 // https://w3c.github.io/IntersectionObserver/#intersection-observer-interface
-#[derive(Trace)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct IntersectionObserver {
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-callback-slot
+    #[snapshot("callback")]
     callback: CallbackFunction,
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-root
+    #[snapshot("root", with = Option<ElementOrDocumentOfPage>)]
     root: Option<CppCell>,
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-rootmargin
     #[gc(untraced)]
+    #[snapshot("rootMargin", with = SavedMargins)]
     root_margin: [IntersectionObserverMargin; 4],
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-scrollmargin
     #[gc(untraced)]
+    #[snapshot("scrollMargin", with = SavedMargins)]
     scroll_margin: [IntersectionObserverMargin; 4],
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-thresholds
     #[gc(untraced)]
+    #[snapshot("thresholds")]
     thresholds: Vec<f64>,
+    #[snapshot("array of thresholds", with = ArrayOfMainWorld)]
     thresholds_arrays: WorldArrays,
 
     // https://w3c.github.io/IntersectionObserver/#dom-intersectionobserver-delay
     #[gc(untraced)]
+    #[snapshot("delay")]
     delay: i32,
 
     // https://w3c.github.io/IntersectionObserver/#dom-intersectionobserver-trackvisibility
     #[gc(untraced)]
+    #[snapshot("trackVisibility")]
     track_visibility: bool,
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-queuedentries-slot
+    #[snapshot(waits_for = "entries of an IntersectionObserver that are still to be delivered")]
     queued_entries: GcRefCell<Vec<Ref<IntersectionObserverEntry>>>,
 
     // https://www.w3.org/TR/intersection-observer/#dom-intersectionobserver-observationtargets-slot
     #[gc(untraced = "the targets are referenced weakly")]
+    #[snapshot("observation targets", with = RefCell<SavedIntersectionObservations>)]
     observation_targets: RefCell<Vec<ObservationTarget>>,
 
     // AD-HOC: This is the document where we've registered the IntersectionObserver.
     #[gc(untraced = "a weak reference holds no cell")]
+    #[snapshot("document", with = DocumentOfPage)]
     document: WeakCppDocument,
 }
 
@@ -213,9 +234,6 @@ impl IntersectionObserver {
             Some(root) => unsafe { CppDocument::from_raw(node_document(root, on_main_thread(vm))) },
             None => implicit_root_document,
         };
-        if let Some(root) = &root {
-            dom_bindings::note_intersection_observer_root(on_main_thread(vm), element_node_cell(root));
-        }
         let observer = allocate(vm, |_| Self {
             callback,
             root,
@@ -229,8 +247,24 @@ impl IntersectionObserver {
             observation_targets: RefCell::default(),
             document: document.downgrade(vm),
         });
-        register_intersection_observer(vm, &document, observer);
+        Self::register(&observer, vm, &document);
         Ok(observer)
+    }
+
+    fn register(this: &Ref<Self>, vm: &Vm, document: &CppDocument) {
+        if let Some(root) = &this.root {
+            dom_bindings::note_intersection_observer_root(on_main_thread(vm), element_node_cell(root));
+        }
+        register_intersection_observer(vm, document, *this);
+    }
+
+    pub(crate) fn register_again(this: &Ref<Self>, vm: &Vm, document: &CppDocument) {
+        Self::register(this, vm, document);
+        for observation in this.observation_targets.borrow().iter() {
+            if let Some(target) = observation.target.get() {
+                element_registrations::register_intersection_observer(vm, &target, *this);
+            }
+        }
     }
 
     pub(crate) fn construct(
@@ -341,9 +375,6 @@ impl IntersectionObserver {
         //     management, while the mutable registration fields live in the observer-side observation target below.
         element_registrations::register_intersection_observer(vm, target, *this);
         let document = this.document();
-        let raw_document = document
-            .as_ref()
-            .map_or(core::ptr::null_mut(), |document| document.as_ptr());
 
         // 3. Append intersectionObserverRegistration to target’s internal [[RegisteredIntersectionObservers]] slot.
         // NB: Keeping previousThresholdIndex and previousIsIntersecting on the observer-side observation target lets
@@ -354,8 +385,7 @@ impl IntersectionObserver {
             target: WeakCppCell::new(vm, target),
             previous_threshold_index: None,
             previous_is_intersecting: false,
-            // SAFETY: The document is null or live.
-            first_rendering_update: unsafe { web_intersection_observer_first_rendering_update(raw_document) },
+            first_rendering_update: first_rendering_update(document.as_ref()),
         });
 
         // AD-HOC: Registering an observation changes whether transforms can remain compositor driven. Bring any pending

@@ -14,6 +14,7 @@
 //! - `event_targets` has those that are neither nodes nor the window, `listeners` the event listeners of all, and
 //!   `abort_signals` what removes them.
 //! - `document` has the document.
+//! - `observers` has what observes the nodes of the page, and its media query lists.
 //! - `fields` has what stands for fields whose types do not say what is in them.
 //! - `window` has the window, `objects_of_window` the objects that it has one of, and `timers` its timers.
 //! - `performance_timeline` has the performance entries of the window.
@@ -44,6 +45,7 @@ mod leftovers;
 mod listeners;
 mod nodes;
 mod objects_of_window;
+pub(crate) mod observers;
 mod page_file;
 pub(crate) mod performance_timeline;
 mod policies;

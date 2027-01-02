@@ -47,6 +47,16 @@ fn resize_observers_of(document: &CppDocument) -> Option<DocumentResizeObservers
     unsafe { document.embedder_cell(DocumentCell::ResizeObservers) }
 }
 
+pub(crate) fn live_resize_observers_of<'vm>(
+    vm: &'vm Vm,
+    document: &CppDocument,
+) -> MarkedVec<'vm, Ref<ResizeObserver>> {
+    match resize_observers_of(document) {
+        Some(observers) => observers.live_observers(vm),
+        None => MarkedVec::new(vm),
+    }
+}
+
 pub(super) fn register_resize_observer(vm: &Vm, document: &CppDocument, observer: Ref<ResizeObserver>) {
     let resize_observers = resize_observers_of(document).unwrap_or_else(|| {
         let resize_observers = DOCUMENT_RESIZE_OBSERVERS_CLASS.allocate(vm, |_| DocumentResizeObservers {

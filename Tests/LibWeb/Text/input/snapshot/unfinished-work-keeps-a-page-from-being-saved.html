@@ -47,6 +47,11 @@
             let audio = new Audio();
             return () => (audio = null);
         },
+        "a PerformanceObserver": () => {
+            const observer = new PerformanceObserver(() => {});
+            observer.observe({ entryTypes: ["mark"] });
+            return () => observer.disconnect();
+        },
         "a view transition": async () => {
             const { promise, resolve } = Promise.withResolvers();
             const transition = document.startViewTransition(() => promise);
@@ -128,13 +133,6 @@
         },
     };
     const neverEnds = {
-        // No script holds the objects that these two make.
-        "a MediaQueryList": () => {
-            matchMedia("print").addEventListener("change", () => {});
-        },
-        "a MutationObserver that observes a node": () => {
-            new MutationObserver(() => {}).observe(document.body, { attributes: true });
-        },
         "a search in the page": () => {
             internals.findInPage("text");
         },

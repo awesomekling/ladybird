@@ -23,6 +23,8 @@
 //! are the bindings crate's, which changes the lists through the functions here: queuing a mutation record works out
 //! the interested observers here, and calls into the bindings, see [`MutationObserverHooks`], only when there are some.
 
+pub mod page_snapshot;
+
 use crate::bindings_hooks::bindings_hooks;
 use crate::html::document_accessibility;
 use crate::stage::OnMainThread;
@@ -293,12 +295,6 @@ impl RegisteredObserver {
 
 /// https://dom.spec.whatwg.org/#registered-observer-list
 pub(super) struct RegisteredObserverList(RawBuffer<RegisteredObserver>);
-
-impl libsnapshot_rust::field::AtRest for RegisteredObserverList {
-    fn is_at_rest(&self) -> bool {
-        self.0.len() == 0
-    }
-}
 
 impl Default for RegisteredObserverList {
     fn default() -> Self {
