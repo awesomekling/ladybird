@@ -8,6 +8,11 @@
 #[cfg(test)]
 use ladybird_test_links as _;
 
+// The libraries that link this crate link the SQLite that the disk cache calls, but its unit tests link no such library.
+#[cfg(test)]
+#[link(name = "sqlite3")]
+unsafe extern "C" {}
+
 #[cfg(feature = "allocator")]
 extern crate ladybird_allocator;
 

@@ -10,6 +10,7 @@ members = [
     "Libraries/LibCompress/Rust",
     "Libraries/LibCore/Rust",
     "Libraries/LibCrypto/Rust",
+    "Libraries/LibDatabase/Rust",
     "Libraries/LibDNS/Rust",
     "Libraries/LibDevTools/Rust",
     "Libraries/LibFetch/Rust",

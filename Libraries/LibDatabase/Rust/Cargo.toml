@@ -1,0 +1,11 @@
+[package]
+name = "libdatabase_rust"
+version = "0.1.0"
+edition = "2024"
+
+# The crate calls SQLite, and leaves linking it to its users.
+[dependencies]
+ak = { path = "../../../AK/Rust" }
+
+[lints]
+workspace = true

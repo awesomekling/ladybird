@@ -4,15 +4,39 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-//! The little of SQLite that the cache index needs, set up the way LibDatabase sets a database up, so that both read
-//! and write the same files.
+//! The little of SQLite that the Rust code of the browser needs, set up the way LibDatabase sets a database up, so that
+//! both read and write the same files.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 
-use super::Error;
+#[derive(Debug)]
+pub enum Error {
+    Message(&'static str),
+    Io(std::io::Error),
+    Database(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Message(message) => formatter.write_str(message),
+            Self::Io(error) => error.fmt(formatter),
+            Self::Database(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
 
 #[repr(C)]
 struct Sqlite3 {
@@ -32,8 +56,6 @@ const SQLITE_UTF8: u8 = 1;
 //     copy of what is bound.
 const SQLITE_TRANSIENT: isize = -1;
 
-// NB: The libraries that link this crate link SQLite, but the crate's unit tests link no such library.
-#[cfg_attr(test, link(name = "sqlite3"))]
 unsafe extern "C" {
     fn sqlite3_open(filename: *const c_char, database: *mut *mut Sqlite3) -> c_int;
     fn sqlite3_close(database: *mut Sqlite3) -> c_int;
@@ -326,7 +348,34 @@ impl Database {
         Ok(MigrationOutcome::Success)
     }
 
-    fn table_exists(&self, table: &str) -> Result<bool, Error> {
+    /// Runs the callback in a transaction, which rolls back if the callback fails.
+    pub fn transaction<T>(&self, callback: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let transaction = Transaction::begin(self)?;
+        let result = callback()?;
+        transaction.commit()?;
+        Ok(result)
+    }
+
+    /// As `transaction()`, but returns only once the changes have reached the disk.
+    pub fn durable_transaction<T>(&self, callback: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        // NB: On macOS, only F_FULLFSYNC flushes the drive's own cache, which fullfsync makes SQLite use.
+        self.execute_raw("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;")?;
+        let result = self.transaction(callback);
+        // NB: The transaction may have been committed by now, which the caller must not take for a failure. Settings
+        //     that were not restored only make later writes slower.
+        if let Err(error) = self.execute_raw("PRAGMA fullfsync=OFF; PRAGMA synchronous=NORMAL;") {
+            eprintln!("Unable to restore the synchronous setting of a database: {error}");
+        }
+        result
+    }
+
+    /// Moves what the write-ahead log holds into the database, and empties the log. A log that another connection is
+    /// reading stays for a later checkpoint.
+    pub fn checkpoint(&self) -> Result<(), Error> {
+        self.execute_raw("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    pub fn table_exists(&self, table: &str) -> Result<bool, Error> {
         let statement = self.prepare_statement("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?;")?;
 
         let mut exists = false;
@@ -349,18 +398,18 @@ impl Database {
 }
 
 /// A transaction that rolls back unless it is committed.
-pub(super) struct Transaction<'a> {
+pub struct Transaction<'a> {
     database: &'a Database,
     active: bool,
 }
 
 impl<'a> Transaction<'a> {
-    pub(super) fn begin(database: &'a Database) -> Result<Self, Error> {
+    pub fn begin(database: &'a Database) -> Result<Self, Error> {
         database.execute_raw("BEGIN IMMEDIATE;")?;
         Ok(Self { database, active: true })
     }
 
-    pub(super) fn commit(mut self) -> Result<(), Error> {
+    pub fn commit(mut self) -> Result<(), Error> {
         self.database.execute_raw("COMMIT;")?;
         self.active = false;
         Ok(())

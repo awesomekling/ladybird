@@ -8,7 +8,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -24,7 +23,6 @@ use ak::time::{Duration, UnixDateTime};
 
 mod entry;
 mod index;
-mod sqlite;
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +34,7 @@ pub use entry::{
     string_hash,
 };
 pub use index::{CacheIndex, Entry as CacheIndexEntry, OnEntryRemoved};
-pub use sqlite::{Database, Migration, MigrationMode, MigrationOutcome, Row, Statement, Value};
+pub use libdatabase_rust::{Database, Error, Migration, MigrationMode, MigrationOutcome, Row, Statement, Value};
 
 use entry::OpenEntryState;
 
@@ -45,31 +43,6 @@ use entry::OpenEntryState;
 pub const CACHE_VERSION: u32 = 1;
 
 const INDEX_DATABASE: &str = "INDEX";
-
-#[derive(Debug)]
-pub enum Error {
-    Message(&'static str),
-    Io(std::io::Error),
-    Database(String),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Message(message) => formatter.write_str(message),
-            Self::Io(error) => error.fmt(formatter),
-            Self::Database(message) => formatter.write_str(message),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<std::io::Error> for Error {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskCacheSettings {

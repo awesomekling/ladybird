@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use super::sqlite::{Database, Migration, MigrationMode, MigrationOutcome, Row, Statement, Transaction, Value};
 use super::{CACHE_VERSION, CacheAccessBucket, CacheSizes, Error, remove_entry_file};
 use crate::cache::{
     CacheDigest, DEFAULT_MAXIMUM_DISK_CACHE_SIZE, MAXIMUM_CACHE_ENTRY_VARIANT_COUNT, cache_entry_file_name,
@@ -18,6 +17,7 @@ use crate::cache::{
 use crate::header::Header;
 use crate::header_list::{HeaderList, HeaderListView};
 use ak::time::{Duration, UnixDateTime};
+use libdatabase_rust::{Database, Migration, MigrationMode, MigrationOutcome, Row, Statement, Transaction, Value};
 
 const INDEX_SCHEMA_BASELINE_VERSION: u32 = 5;
 const INDEX_SCHEMA_SENT_AUTHORIZATION_VERSION: u32 = 6;

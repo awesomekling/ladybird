@@ -1988,6 +1988,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "libdatabase_rust"
+version = "0.1.0"
+dependencies = [
+ "ak",
+]
+
+[[package]]
 name = "libdbus-sys"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2130,6 +2137,7 @@ dependencies = [
  "ladybird_test_links",
  "libc",
  "libcrypto_rust",
+ "libdatabase_rust",
  "libipc_rust",
  "liburl_rust",
  "rustc-demangle",
