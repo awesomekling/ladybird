@@ -316,6 +316,8 @@ public:
             return;
         auto& page = m_document->page();
         if (!page.has_settled()) {
+            if (MonotonicTime::now() >= m_deadline)
+                page.client().page_could_not_load_saved_page("the document to load it into did not come to rest"_string);
             m_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(1), [self = NonnullRefPtr { *this }] { self->load_once_settled(); });
             m_timer->start();
             return;
@@ -335,6 +337,8 @@ private:
     GC::Root<DOM::Document> m_document;
     HTML::NavigationSavedPage m_saved_page;
     RefPtr<Core::Timer> m_timer;
+    // NB: The document is empty, so all that it waits for is the end of its own load.
+    MonotonicTime m_deadline { MonotonicTime::now() + AK::Duration::from_seconds(10) };
 };
 
 GC::Ref<HTML::PendingDocument> load_document_of_saved_page(GC::Ref<HTML::NavigationParams> navigation_params, HTML::NavigationSavedPage saved_page)

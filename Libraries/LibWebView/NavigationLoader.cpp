@@ -34,6 +34,7 @@
 #include <LibWebView/ExtensionContentScripts.h>
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/NavigationParamsCreation.h>
+#include <LibWebView/PageKeeper.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RequestServerSiteBindings.h>
 #include <LibWebView/ViewImplementation.h>
@@ -1019,8 +1020,11 @@ Web::HTML::NavigationPopulation NavigationLoader::take_population()
             auto& pdf = result.navigation_params.get<NavigationParams>();
             *viewer = { take_response_for_document(pdf), timing_info_for_document(pdf) };
         }
-        if (auto* saved_page = content->get_pointer<Web::HTML::NavigationSavedPage>())
+        if (auto* saved_page = content->get_pointer<Web::HTML::NavigationSavedPage>()) {
             *saved_page = params.saved_page->give_to_renderer(m_request.history_entry.url);
+            if (auto view = m_navigable->top_level_traversable().view(); view.has_value())
+                view->page_keeper().did_give_page_to_renderer(*params.saved_page, *m_page_to_populate);
+        }
         // NB: The error page for an HTTP error response stands in for the navigation's own document.
         document = Web::HTML::NavigationDocument {
             .navigation_id = m_has_reported_navigation_failed ? Optional<Utf16String> {} : m_request.navigation_id,

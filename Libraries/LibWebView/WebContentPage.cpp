@@ -1129,8 +1129,7 @@ void WebContentPage::could_not_load_saved_page(String why)
     auto const& document = traversable().active_document();
     if (!document.is_of_saved_page())
         return;
-    dbgln("The page {} is loaded anew, as it could not be brought back: {}", document.creation_url(), why);
-    view().page_keeper().could_not_load_page(why);
+    view().page_keeper().could_not_load_page(document.creation_url(), why);
     client().will_end_without_its_saved_page();
 }
 
@@ -4592,6 +4591,9 @@ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id, 
 
     if (navigable->active_document().id() != document_id)
         return;
+
+    if (displays_tab() && navigable->is_top_level_traversable())
+        view().page_keeper().did_finish_loading(*this);
 
     if (navigable->tracked_load_navigation_id() != navigable->active_document_load().navigation_id)
         return;

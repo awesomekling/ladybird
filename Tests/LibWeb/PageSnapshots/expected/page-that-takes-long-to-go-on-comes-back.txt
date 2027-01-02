@@ -1,0 +1,2 @@
+afterLoad, timesItWentOn: 1
+afterLoad, navigationType: "navigate"

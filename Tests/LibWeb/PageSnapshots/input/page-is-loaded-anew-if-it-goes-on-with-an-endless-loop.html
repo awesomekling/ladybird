@@ -1,0 +1,8 @@
+<!doctype html>
+<meta name="variant" content="?new-process-is-checked-often" />
+<title>Page whose new process never responds</title>
+<script>
+    document.addEventListener("resume", () => {
+        for (;;);
+    });
+</script>

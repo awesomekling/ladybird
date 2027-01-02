@@ -19,12 +19,18 @@
 #include <AK/WeakPtr.h>
 #include <AK/Weakable.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/System.h>
+#include <LibCore/Timer.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
+#include <LibWebView/Application.h>
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/PageKeeper.h>
+#include <LibWebView/ProcessResponsiveness.h>
 #include <LibWebView/SavedPage.h>
+#include <LibWebView/WebContentClient.h>
+#include <LibWebView/WebContentPage.h>
 
 namespace TestWeb {
 
@@ -78,6 +84,10 @@ struct PageSnapshotTestVariant {
     bool change_key { false };
     bool stop_first_load { false };
     bool close_tab_while_saving { false };
+    bool end_new_process { false };
+    bool stop_new_process { false };
+    bool stop_load_and_end_another_process { false };
+    bool check_new_process_often { false };
 };
 
 static constexpr Array page_snapshot_variants {
@@ -87,6 +97,10 @@ static constexpr Array page_snapshot_variants {
     PageSnapshotTestVariant { .name = "?key-is-wrong"sv, .change_key = true },
     PageSnapshotTestVariant { .name = "?loading-is-stopped-at-first"sv, .stop_first_load = true },
     PageSnapshotTestVariant { .name = "?tab-is-closed"sv, .close_tab_while_saving = true },
+    PageSnapshotTestVariant { .name = "?new-process-ends-at-once"sv, .end_new_process = true },
+    PageSnapshotTestVariant { .name = "?new-process-stops-at-once"sv, .stop_new_process = true, .check_new_process_often = true },
+    PageSnapshotTestVariant { .name = "?loading-is-stopped-and-another-process-ends"sv, .stop_load_and_end_another_process = true },
+    PageSnapshotTestVariant { .name = "?new-process-is-checked-often"sv, .check_new_process_often = true },
 };
 
 static String page_not_saved_message(StringView why_not_saved)
@@ -239,6 +253,66 @@ private:
             page_view().stop_loading();
             page_view().load_if_deferred();
         }
+        if (m_variant.end_new_process || m_variant.stop_new_process || m_variant.stop_load_and_end_another_process)
+            interrupt_load_once_new_process_has_the_file();
+        if (m_variant.check_new_process_often) {
+            m_check_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(1), [this] { check_new_process(); });
+            m_check_timer->start();
+        }
+    }
+
+    void interrupt_load_once_new_process_has_the_file()
+    {
+        RefPtr<WebView::WebContentPage> new_host;
+        if (auto const& page = page_view().page_keeper().saved_page(); page && !page->file)
+            page_view().traversable().for_each_pending_host([&](auto& host) { new_host = host; });
+        if (!new_host) {
+            // NB: This runs again before the answer of the process to the file can, so it can't come too late.
+            Core::deferred_invoke([weak_this = make_weak_ptr()] {
+                if (auto self = weak_this.strong_ref())
+                    self->interrupt_load_once_new_process_has_the_file();
+            });
+            return;
+        }
+        if (m_variant.end_new_process)
+            return end_process(new_host->client());
+        if (m_variant.stop_load_and_end_another_process) {
+            auto new_process = new_host->client().make_weak_ptr<WebView::WebContentClient>();
+            page_view().stop_loading();
+            m_other_tab = TestWebView::create_like(m_runner_view);
+            m_other_tab->on_load_finish = [this, new_process = move(new_process)](auto const&) { end_process_of_other_tab_after(new_process); };
+            m_other_tab->on_web_content_crashed = [this](auto) { page_view().load_if_deferred(); };
+            return;
+        }
+#if defined(AK_OS_WINDOWS)
+        VERIFY_NOT_REACHED();
+#else
+        MUST(Core::System::kill(new_host->client().pid(), SIGSTOP));
+#endif
+    }
+
+    void end_process_of_other_tab_after(WeakPtr<WebView::WebContentClient> const& new_process)
+    {
+        if (!new_process)
+            return end_process(m_other_tab->page().client());
+        Core::deferred_invoke([weak_this = make_weak_ptr(), new_process] {
+            if (auto self = weak_this.strong_ref())
+                self->end_process_of_other_tab_after(new_process);
+        });
+    }
+
+    static void end_process(WebView::WebContentClient const& process)
+    {
+        MUST(WebView::Application::process_manager().terminate_child(process.child_id(), Core::Process::TerminationMode::Forceful));
+    }
+
+    void check_new_process()
+    {
+        auto check = [](WebView::WebContentPage& host) { WebView::ResponsivenessWatch::check(&host.client()); };
+        if (m_variant.stop_new_process)
+            page_view().traversable().for_each_pending_host(check);
+        else if (page_view().traversable().active_document().is_of_saved_page())
+            check(page_view().page());
     }
 
     void complete(String const& text)
@@ -260,6 +334,7 @@ private:
 
     TestWebView& m_runner_view;
     OwnPtr<TestWebView> m_tab_to_close;
+    OwnPtr<TestWebView> m_other_tab;
     TestRunContext& m_context;
     size_t m_test_index;
     URL::URL m_url;
@@ -267,6 +342,7 @@ private:
     PageSnapshotTestVariant m_variant;
     Step m_step { Step::PageGetsReady };
     pid_t m_saving_process_id { 0 };
+    RefPtr<Core::Timer> m_check_timer;
     Optional<String> m_first_round_text;
 };
 

@@ -167,6 +167,8 @@ public:
     void did_exceed_memory_limit() { m_exceeded_memory_limit = true; }
     // The process ends itself, since it could not load the saved page that it got.
     void will_end_without_its_saved_page() { m_could_not_load_saved_page = true; }
+    bool ends_without_its_saved_page() const { return m_could_not_load_saved_page; }
+    void end_without_its_saved_page();
     // A tab that a page of this process belongs to was shown or hidden.
     void did_change_visibility_of_a_tab();
     // Something the user may notice, or that other processes may wait for, started or stopped in this process.

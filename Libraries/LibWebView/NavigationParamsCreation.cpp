@@ -68,7 +68,7 @@ ErrorOr<void> NavigationParamsCreation::create_the_navigation_params(RefPtr<Web:
 
     // A tab that goes back to its saved page fetches nothing.
     if (auto view = m_navigable.top_level_traversable().view(); view.has_value() && m_navigable.is_top_level_traversable()) {
-        if (auto saved_page = view->page_keeper().page_of(entry)) {
+        if (auto saved_page = view->page_keeper().page_to_load_for(entry)) {
             create_navigation_params_of_a_saved_page(saved_page.release_nonnull());
             return {};
         }

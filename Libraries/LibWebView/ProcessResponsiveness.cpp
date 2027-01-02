@@ -70,7 +70,7 @@ ResponsivenessWatch::ResponsivenessWatch(Vector<NonnullRefPtr<WebContentPage>> p
     watches().append(this);
     did_change_pages();
     if (!timer())
-        timer() = Core::Timer::create_repeating(check_interval, check);
+        timer() = Core::Timer::create_repeating(check_interval, [] { check(); });
     if (!timer()->is_active())
         timer()->start();
 }
@@ -85,7 +85,7 @@ u64 ResponsivenessWatch::check_count()
     return s_check_interval;
 }
 
-void ResponsivenessWatch::check()
+void ResponsivenessWatch::check(WebContentClient const* only_process)
 {
     if (watches().is_empty()) {
         WebContentClient::for_each_client([](WebContentClient& client) {
@@ -108,7 +108,7 @@ void ResponsivenessWatch::check()
 
         bool missed = false;
         for (auto const& page : watch->m_pages) {
-            if (!page->is_open())
+            if (!page->is_open() || (only_process && &page->client() != only_process))
                 continue;
 
             // NB: One check for each process tells for all its pages.

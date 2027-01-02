@@ -20,6 +20,7 @@
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/PageKeeper.h>
 #include <LibWebView/PageSnapshotList.h>
+#include <LibWebView/ProcessResponsiveness.h>
 #include <LibWebView/SavedPage.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
 #include <LibWebView/ViewImplementation.h>
@@ -242,25 +243,72 @@ void PageKeeper::load_snapshot(NonnullRefPtr<SavedPage> page)
     m_page_is_from_snapshot_list = true;
 }
 
-void PageKeeper::could_not_load_page(String const& why)
+void PageKeeper::did_give_page_to_renderer(NonnullRefPtr<SavedPage> page, WebContentPage& host)
 {
+    auto watch = ResponsivenessWatch::create(host, [this] {
+        NonnullRefPtr process = m_page_coming_back->host->client();
+        could_not_load_page(m_page_coming_back->page->creation_url, "the process that loads it does not respond"sv);
+        process->end_without_its_saved_page();
+    });
+    m_page_coming_back = PageComingBack { move(page), host, move(watch) };
+}
+
+void PageKeeper::did_finish_loading(WebContentPage const& host)
+{
+    // NB: The blank document that a new tab starts with can finish loading while the page is on its way.
+    if (m_page_coming_back.has_value() && m_page_coming_back->host.ptr() == &host)
+        m_page_coming_back.clear();
+}
+
+void PageKeeper::did_lose_process(WebContentClient& process)
+{
+    // NB: The host is closed if the load was stopped, and its process can be gone by now.
+    if (!m_page_coming_back.has_value() || m_page_coming_back->host->routed_connection() != &process)
+        return;
+    auto lost = m_page_coming_back.release_value();
+    if (!process.ends_without_its_saved_page()) {
+        could_not_load_page(lost.page->creation_url, "the process that loads it has ended"sv);
+        process.will_end_without_its_saved_page();
+    }
+    // NB: The view loads the page anew itself if it loses the document that the page was loaded into.
+    if (lost.host->displays_tab())
+        return;
+    m_page = nullptr;
+    Core::deferred_invoke([view = m_view.make_weak_ptr(), page = move(lost.page)] {
+        if (view)
+            view->load_anew_instead_of(*page);
+    });
+}
+
+void PageKeeper::could_not_load_page(URL::URL const& url, StringView why)
+{
+    dbgln("The page {} is loaded anew, as it could not be brought back: {}", url, why);
     if (exchange(m_page_is_from_snapshot_list, false))
         Application::the().display_error_dialog(MUST(String::formatted("The snapshot could not be loaded, so this is the page from its server:\n{}", why)));
 }
 
-RefPtr<SavedPage> PageKeeper::page_of(Web::HTML::PendingSessionHistoryEntryDescriptor const& entry) const
+RefPtr<SavedPage> PageKeeper::page_to_load_for(Web::HTML::PendingSessionHistoryEntryDescriptor const& entry)
 {
-    if (!m_page || !m_page->file)
+    if (!m_page)
         return {};
     auto is_of_entry = m_page->history_entry_id_or_url.visit(
         [&](Utf16String const& history_entry_id) { return history_entry_id == entry.navigation_api_id; },
         [&](URL::URL const& url) { return url == entry.url; });
-    return is_of_entry ? m_page : nullptr;
+    if (!is_of_entry)
+        return {};
+    if (!m_page->file) {
+        m_page_coming_back.clear();
+        could_not_load_page(exchange(m_page, nullptr)->creation_url, "loading it was stopped after a process got its file"sv);
+        return {};
+    }
+    return m_page;
 }
 
 void PageKeeper::did_change_active_document()
 {
     m_page = nullptr;
+    if (!m_view.traversable().active_document().is_of_saved_page())
+        m_page_coming_back.clear();
     // NB: The process of the page can end without an answer.
     m_requests.cancel_all();
 }

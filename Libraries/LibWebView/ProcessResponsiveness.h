@@ -36,7 +36,7 @@ public:
 
     static bool is_unresponsive(WebContentClient const&);
     static bool is_watching(WebContentClient const&);
-    static WEBVIEW_API void check();
+    static WEBVIEW_API void check(WebContentClient const* only_process = nullptr);
     static u64 check_count();
 
 private:

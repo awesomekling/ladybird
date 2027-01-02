@@ -20,6 +20,8 @@
 
 namespace WebView {
 
+class ResponsivenessWatch;
+
 // Has the page of a tab written to a file, and keeps it while the tab has no process, until the tab goes back to it.
 class WEBVIEW_API PageKeeper {
     AK_ALLOC_WITH_KMALLOC;
@@ -43,18 +45,31 @@ public:
     void add_page_to_snapshot_list(Function<void(Optional<String> why_not_added)> on_done);
     // The page comes to the tab once that navigates to its URL.
     void load_snapshot(NonnullRefPtr<SavedPage>);
-    void could_not_load_page(String const& why);
 
     RefPtr<SavedPage> const& saved_page() const { return m_page; }
-    RefPtr<SavedPage> page_of(Web::HTML::PendingSessionHistoryEntryDescriptor const&) const;
+    RefPtr<SavedPage> page_to_load_for(Web::HTML::PendingSessionHistoryEntryDescriptor const&);
     void did_change_active_document();
+
+    // From when a renderer gets the file until it has loaded the page, the tab has nothing else to show. So if the
+    // renderer ends before, or stops responding, the page is loaded anew.
+    void did_give_page_to_renderer(NonnullRefPtr<SavedPage>, WebContentPage& host);
+    void did_finish_loading(WebContentPage const& host);
+    void could_not_load_page(URL::URL const&, StringView why);
+    void did_lose_process(WebContentClient&);
 
 private:
     Optional<String> why_page_cannot_be_saved() const;
     Optional<String> why_saved_page_cannot_be_unloaded(ReadonlySpan<Web::HTML::CrossProcessId> saved_document_ids) const;
 
+    struct PageComingBack {
+        NonnullRefPtr<SavedPage> page;
+        NonnullRefPtr<WebContentPage> host;
+        NonnullRefPtr<ResponsivenessWatch> watch;
+    };
+
     ViewImplementation& m_view;
     RefPtr<SavedPage> m_page;
+    Optional<PageComingBack> m_page_coming_back;
     bool m_page_is_from_snapshot_list { false };
     bool m_is_saving { false };
     u64 m_abandoned_save_count { 0 };

@@ -67,6 +67,7 @@
 #include <LibWebView/ProcessResponsiveness.h>
 #include <LibWebView/RequestServerManager.h>
 #include <LibWebView/RequestServerSiteBindings.h>
+#include <LibWebView/SavedPage.h>
 #include <LibWebView/SessionHistory.h>
 #include <LibWebView/TabDiscarder.h>
 #include <LibWebView/TabPerformanceMonitor.h>
@@ -6487,6 +6488,23 @@ void ViewImplementation::recover_current_session_history_entry_with_history_oper
     m_history_visit_transition_for_next_load = HistoryVisitTransition::Restore;
     begin_webdriver_navigation(WebDriverNavigationCompletionSource::CrashRecovery);
     traversable().recover_from_web_content_process_crash();
+}
+
+// The saved page was lost before its document became the active one.
+void ViewImplementation::load_anew_instead_of(SavedPage const& page)
+{
+    if (auto const* url = page.history_entry_id_or_url.get_pointer<URL::URL>()) {
+        load_from_browser_ui(*url);
+        return;
+    }
+    if (traversable().has_uncommitted_navigation() || !ensure_open_page())
+        return;
+    // NB: The page standing in for the saved one can have been lost along with it.
+    if (m_crash_state.has_value())
+        m_crash_state->recovery_started = true;
+    recover_current_session_history_entry_with_history_operation();
+    // NB: What the recovery abandoned has ended the loading state.
+    set_loading_state(true);
 }
 
 void ViewImplementation::reconstruct_current_session_history_entry_with_history_operation(StringView reason)

@@ -54,6 +54,7 @@
 #include <LibWebView/NavigationLoader.h>
 #include <LibWebView/NotificationManager.h>
 #include <LibWebView/PageHost.h>
+#include <LibWebView/PageKeeper.h>
 #include <LibWebView/Passkeys.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/PictureInPictureManager.h>
@@ -685,6 +686,13 @@ void WebContentClient::did_misbehave(StringView message_name, StringView reason)
     shutdown();
 }
 
+void WebContentClient::end_without_its_saved_page()
+{
+    will_end_without_its_saved_page();
+    (void)Application::process_manager().terminate_child(child_id(), Core::Process::TerminationMode::Forceful);
+    shutdown();
+}
+
 // Only an open page registers its context: the UI process forgets a closed page's context while the process still
 // holds it, and a request the process sent before the close can arrive after it.
 Web::CompositorContextId WebContentClient::compositor_context_id_for_page(WebContentPage const& page)
@@ -1120,6 +1128,10 @@ void WebContentClient::did_lose_process()
         });
         for (auto const& page : pages)
             page->traversable().activate_next_document_of_lost_page(*page);
+        ViewImplementation::for_each_view([&](ViewImplementation& view) {
+            view.page_keeper().did_lose_process(*this);
+            return IterationDecision::Continue;
+        });
     }
 
     struct LostPage {
@@ -1175,12 +1187,12 @@ void WebContentClient::did_lose_process()
 
     // The views are told deferred, and looked up by ID, in case they are destroyed before then.
     auto crash_reason = ViewImplementation::WebContentCrashReason::ProcessCrash;
-    if (m_rejected_ipc)
+    if (m_could_not_load_saved_page)
+        crash_reason = ViewImplementation::WebContentCrashReason::CouldNotLoadSavedPage;
+    else if (m_rejected_ipc)
         crash_reason = ViewImplementation::WebContentCrashReason::RejectedIPC;
     else if (m_exceeded_memory_limit)
         crash_reason = ViewImplementation::WebContentCrashReason::ExceededMemoryLimit;
-    else if (m_could_not_load_saved_page)
-        crash_reason = ViewImplementation::WebContentCrashReason::CouldNotLoadSavedPage;
     for (auto& lost : lost_pages) {
         if (!lost.view_id.has_value())
             continue;

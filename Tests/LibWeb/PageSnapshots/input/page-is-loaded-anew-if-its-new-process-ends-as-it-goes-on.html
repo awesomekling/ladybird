@@ -1,0 +1,6 @@
+<!doctype html>
+<meta name="variant" content="?comes-back" />
+<title>Page whose new process ends</title>
+<script>
+    document.addEventListener("resume", () => internals.panicRenderStateForTesting());
+</script>

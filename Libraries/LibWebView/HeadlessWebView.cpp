@@ -242,6 +242,9 @@ HeadlessWebView& HeadlessWebView::adopt_child_web_view(NonnullOwnPtr<HeadlessWeb
 
     // Propagate crashes from child views to parent, so parent tests don't hang waiting for a child that crashed.
     web_view->on_web_content_crashed = [child_web_view, discard_child_web_view](auto crash_reason) {
+        bool const view_loads_its_page_anew = crash_reason == WebContentCrashReason::CouldNotLoadSavedPage;
+        if (view_loads_its_page_anew)
+            return;
         child_web_view->propagate_web_content_crash(crash_reason);
         discard_child_web_view();
     };

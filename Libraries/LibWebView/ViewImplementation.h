@@ -1055,6 +1055,7 @@ public:
 
     PageTranslation& page_translation() { return *m_page_translation; }
     PageKeeper& page_keeper() { return *m_page_keeper; }
+    void load_anew_instead_of(SavedPage const&);
 
     WebContentPage& page() const;
 
