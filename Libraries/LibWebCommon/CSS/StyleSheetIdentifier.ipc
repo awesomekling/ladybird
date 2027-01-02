@@ -1,0 +1,20 @@
+// Copyright (c) 2026-present, the Ladybird developers.
+
+#include <LibWebCommon/CSS/StyleSheetIdentifier.h>
+
+[ExistingCpp]
+enum Web::CSS::StyleSheetIdentifier::Type : u8 {
+    StyleElement,
+    LinkElement,
+    ImportRule,
+    UserAgent,
+    UserStyle,
+}
+
+[ExistingCpp]
+struct Web::CSS::StyleSheetIdentifier {
+    Web::CSS::StyleSheetIdentifier::Type type;
+    Optional<Web::UniqueNodeID> dom_element_unique_id;
+    Optional<Utf16String> url;
+    size_t rule_count;
+}

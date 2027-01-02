@@ -7,7 +7,6 @@
 #pragma once
 
 #include <AK/Utf16String.h>
-#include <LibIPC/Forward.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/Export.h>
 #include <LibWebCommon/Forward.h>
@@ -39,12 +38,4 @@ WEBCOMMON_API Optional<StyleSheetIdentifier::Type> style_sheet_identifier_type_f
 
 }
 
-namespace IPC {
-
-template<>
-WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::CSS::StyleSheetIdentifier const&);
-
-template<>
-WEBCOMMON_API ErrorOr<Web::CSS::StyleSheetIdentifier> decode(Decoder&);
-
-}
+#include <LibWebCommon/CSS/StyleSheetIdentifierCodecs.h>

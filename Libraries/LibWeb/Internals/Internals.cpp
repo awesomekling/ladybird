@@ -748,11 +748,6 @@ WebIDL::Promise* web_internals_flush_session_history_traversal_queue(HTML::Windo
     return promise.ptr();
 }
 
-FlatPtr web_internals_document_source(GC::Cell& document)
-{
-    return as<DOM::Document>(document).source().into_raw();
-}
-
 void web_internals_debugger_sources(GC::Cell& document, void* sources, void (*append)(void*, FlatPtr))
 {
     auto const& registry = as<DOM::Document>(document).script_registry();

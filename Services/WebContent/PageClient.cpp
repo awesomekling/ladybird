@@ -22,7 +22,6 @@
 #include <LibIPC/ChannelEnd.h>
 #include <LibIPC/ReplyScope.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
-#include <LibWeb/CSS/StyleSheetIdentifier.h>
 #include <LibWeb/Compositor/CompositorHost.h>
 #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/DOM/CharacterData.h>
@@ -2319,36 +2318,6 @@ void PageClient::run_javascript(StringView js_source)
 void PageClient::did_output_js_console_message(WebView::ConsoleOutput const& console_output)
 {
     client().async_did_output_js_console_message(m_id, console_output);
-}
-
-Vector<Web::CSS::StyleSheetIdentifier> PageClient::list_style_sheets() const
-{
-    Vector<Web::CSS::StyleSheetIdentifier> results;
-
-    auto document = page().local_top_level_document();
-    if (document)
-        results = Web::CSS::style_sheet_identifiers_of(*document);
-
-    // User style
-    if (page().user_style().has_value()) {
-        results.append({
-            .type = Web::CSS::StyleSheetIdentifier::Type::UserStyle,
-        });
-    }
-
-    auto append_user_agent_style_sheet = [&](Utf16String url) {
-        results.append({
-            .type = Web::CSS::StyleSheetIdentifier::Type::UserAgent,
-            .url = move(url),
-        });
-    };
-    append_user_agent_style_sheet("CSS/Default.css"_utf16);
-    if (document && document->in_quirks_mode())
-        append_user_agent_style_sheet("CSS/QuirksMode.css"_utf16);
-    append_user_agent_style_sheet("MathML/Default.css"_utf16);
-    append_user_agent_style_sheet("SVG/Default.css"_utf16);
-
-    return results;
 }
 
 static Web::HTML::ScriptRegistry::Description exported_devtools_source_description(Web::DOM::Document const& document, Web::HTML::ScriptRegistry::Description description)

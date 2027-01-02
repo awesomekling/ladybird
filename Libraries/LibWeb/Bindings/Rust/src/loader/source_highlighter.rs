@@ -12,7 +12,7 @@ use core::ops::Range;
 use ak::{Utf16StringBuilder, Utf16View};
 use liballocator::{Element, Vector};
 use libjs_rust::api::{TokenCategory, Utf16View as JsUtf16View, tokenize};
-use liburl_rust::{RustUrl, Url};
+use liburl_rust::Url;
 use libweb_css_syntax::block::Unit;
 use libweb_css_syntax::css_tokenizer::{TokenizerInput, filter_code_points};
 use libweb_css_syntax::lexer::{Kind, Lexer};
@@ -22,7 +22,7 @@ use libweb_html_tokenizer::tokenizer::{HtmlTokenizer, State};
 use libweb_rust::domurl;
 
 use crate::bindings::conversions::UsvString;
-use crate::bindings::lent_string::LentUtf16String;
+use crate::dom::document::CppDocument;
 
 const STYLE: &str = r#"
     @media (prefers-color-scheme: dark) {
@@ -132,7 +132,7 @@ impl Spans {
 }
 
 /// The highlighted source, as the page that shows it.
-pub(crate) fn highlight_source(source: Utf16View<'_>, url: &Url, base_url: &Url) -> UsvString {
+fn highlight_source(source: Utf16View<'_>, url: &Url, base_url: &Url) -> UsvString {
     let mut tokenizer = HtmlTokenizer::new(normalize_newlines(source));
     let spans = highlight_markup(&mut tokenizer, base_url);
     write_page(&tokenizer.input, &spans.0, url)
@@ -503,21 +503,11 @@ fn js_view(view: Utf16View<'_>) -> JsUtf16View<'_> {
     }
 }
 
-/// The highlighted source, as the page that shows it, in a string that the caller owns.
-///
-/// # Safety
-///
-/// The URLs must be live for the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_loader_highlight_source(
-    source: LentUtf16String,
-    url: &RustUrl,
-    base_url: &RustUrl,
-) -> usize {
-    let source = source.to_utf16_string();
-    // SAFETY: Guaranteed by the caller.
-    let (url, base_url) = unsafe { (url.to_url(), base_url.to_url()) };
-    highlight_source(source.as_units().into(), &url, &base_url)
-        .into_utf16_string()
-        .into_raw()
+/// The page that shows the source of the document.
+pub(crate) fn highlighted_source_of(document: &CppDocument) -> UsvString {
+    highlight_source(
+        document.source().as_units().into(),
+        &document.url(),
+        &document.base_url(),
+    )
 }

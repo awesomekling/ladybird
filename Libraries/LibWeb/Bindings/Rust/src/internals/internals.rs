@@ -107,7 +107,7 @@ use crate::internals::session_history;
 use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::web_content_test_client::messages::*;
 use crate::ipc_types::{web_content_client, web_content_test_client};
-use crate::loader::source_highlighter::highlight_source;
+use crate::loader::source_highlighter::highlighted_source_of;
 use crate::media_capture::audio_devices::{
     disconnect_audio_server_for_testing, microphone_is_opening_for_testing, microphone_stream_count_for_testing,
 };
@@ -376,7 +376,6 @@ unsafe extern "C" {
     fn web_internals_dump_gc_graph() -> usize;
     fn web_internals_heap_census() -> usize;
     fn web_internals_flush_session_history_traversal_queue(window: *mut c_void) -> *mut c_void;
-    fn web_internals_document_source(document: *mut c_void) -> usize;
     fn web_internals_debugger_sources(
         document: *mut c_void,
         sources: *mut c_void,
@@ -3642,8 +3641,8 @@ impl Internals {
         _: &BrandedCallContext<'_>,
         document: CppInterface,
     ) -> WebIdlResult<Utf16String> {
-        // SAFETY: The document is live, and the callee gives up the string.
-        Ok(unsafe { Utf16String::from_raw_owned(web_internals_document_source(document.cell().as_ptr())) })
+        // SAFETY: The document is live.
+        Ok(unsafe { CppDocument::from_raw(document.cell().as_ptr()) }.source())
     }
 
     pub(crate) fn highlighted_source(
@@ -3651,15 +3650,10 @@ impl Internals {
         _: &BrandedCallContext<'_>,
         document: CppInterface,
     ) -> WebIdlResult<UsvString> {
-        // SAFETY: The document is live, and the callee gives up the string.
-        let source = unsafe { Utf16String::from_raw_owned(web_internals_document_source(document.cell().as_ptr())) };
         // SAFETY: The document is live.
-        let document = unsafe { CppDocument::from_raw(document.cell().as_ptr()) };
-        Ok(highlight_source(
-            source.as_units().into(),
-            &document.url(),
-            &document.base_url(),
-        ))
+        Ok(highlighted_source_of(&unsafe {
+            CppDocument::from_raw(document.cell().as_ptr())
+        }))
     }
 
     pub(crate) fn debugger_sources(

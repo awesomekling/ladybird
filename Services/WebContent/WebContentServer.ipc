@@ -195,7 +195,7 @@ endpoint WebContentServer routed by Web::PageId page_id
 
     set_page_options(Web::PageId page_id, WebView::PageOptions options) =|
     debug_request(Web::PageId page_id, ByteString request, ByteString argument) =|
-    get_source(Web::PageId page_id) =|
+    [RustReceiver] get_source(Web::PageId page_id) =|
     [RustReceiver] inspect_dom_tree(Web::PageId page_id) => async (String dom_tree)
     [RustReceiver] inspect_storage(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint) => async (JsonValue storage_items)
     storage_area_changed(Web::StorageAPI::StorageAreaId area_id, Optional<Utf16String> key, Optional<Utf16String> old_value, Optional<Utf16String> new_value, String url) =|
@@ -225,8 +225,8 @@ endpoint WebContentServer routed by Web::PageId page_id
     complete_js_console_input(Web::PageId page_id, String input) => async (Optional<Vector<String>> matches, String match_prop)
     run_javascript(Web::PageId page_id, String js_source) =|
 
-    list_style_sheets(Web::PageId page_id) => async (Vector<Web::CSS::StyleSheetIdentifier> style_sheets)
-    request_style_sheet_source(Web::PageId page_id, Web::CSS::StyleSheetIdentifier identifier) => async (Utf16String source)
+    [RustReceiver] list_style_sheets(Web::PageId page_id) => async (Vector<Web::CSS::StyleSheetIdentifier> style_sheets)
+    [RustReceiver] request_style_sheet_source(Web::PageId page_id, Web::CSS::StyleSheetIdentifier identifier) => async (Utf16String source)
     list_devtools_sources(Web::PageId page_id) => async (Vector<Web::HTML::ScriptRegistryDescription> sources)
     request_devtools_source(Web::PageId page_id, Web::HTML::ScriptRegistryIdentifier source_id) => async (Optional<Web::HTML::ScriptRegistryContent> source)
     attach_debugger(Web::PageId page_id) =|

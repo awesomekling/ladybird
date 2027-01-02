@@ -87,6 +87,7 @@ void web_page_for_each_hosted_document(Page&, void* context, void (*append)(void
 void web_page_did_change_translator_of(DOM::Document&);
 bool web_page_hosted_root_of(DOM::Document&, HTML::CrossProcessId*);
 void web_page_unfullscreen_descendant_documents(DOM::Document&);
+FlatPtr web_page_user_style(Page&);
 void web_page_take_held_viewport_size(Page&);
 }
 

@@ -40,7 +40,6 @@
 #include <LibWeb/CSS/FontComputer.h>
 #include <LibWeb/CSS/ProcessStyleData.h>
 #include <LibWeb/CSS/PropertyID.h>
-#include <LibWeb/CSS/StyleSheetIdentifier.h>
 #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/DocumentFragment.h>
@@ -1315,27 +1314,6 @@ bool Animations::RustFFI::web_animation_force_dark_applies(DOM::Node const* docu
 }
 
 namespace Web::DOM {
-
-Optional<Utf16String> Document::get_style_sheet_source(CSS::StyleSheetIdentifier const& identifier) const
-{
-    switch (identifier.type) {
-    case CSS::StyleSheetIdentifier::Type::StyleElement:
-    case CSS::StyleSheetIdentifier::Type::LinkElement:
-    case CSS::StyleSheetIdentifier::Type::ImportRule: {
-        auto const* element = identifier.dom_element_unique_id.has_value() ? Node::from_unique_id(*identifier.dom_element_unique_id) : nullptr;
-        auto source = CSS::StyleEngineFFI::rust_css_style_sheet_source(this, element, identifier.url.has_value() ? Utf16String { *identifier.url }.into_raw() : 0);
-        return source ? Utf16String::adopt_raw(source) : Optional<Utf16String> {};
-    }
-    case CSS::StyleSheetIdentifier::Type::UserAgent:
-        if (auto source = CSS::StyleEngineFFI::rust_css_user_agent_style_sheet_source(Utf16String { *identifier.url }.into_raw()))
-            return Utf16String::adopt_raw(source);
-        return {};
-    case CSS::StyleSheetIdentifier::Type::UserStyle:
-        return page().user_style();
-    }
-
-    return {};
-}
 
 void Document::update_style()
 {

@@ -1119,7 +1119,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/css/style/reaction_application.rs"),
             manifest_dir.join("src/css/style/pipeline/install.rs"),
             manifest_dir.join("src/css/style/pipeline/main_effects.rs"),
-            manifest_dir.join("src/css/style/applied_rules.rs"),
             manifest_dir.join("src/css/style/rule_cache.rs"),
             manifest_dir.join("src/css/style/rule_writes.rs"),
             manifest_dir.join("src/css/style/non_author_sheets.rs"),

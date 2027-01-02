@@ -18,7 +18,6 @@
 #include <LibIPC/ChannelEnd.h>
 #include <LibIPC/ReplyScope.h>
 #include <LibJS/Forward.h>
-#include <LibWeb/CSS/StyleSheetIdentifier.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/SameDocumentNavigationEntry.h>
 #include <LibWeb/HTML/Scripting/ConsoleInputCompletion.h>
@@ -123,7 +122,6 @@ public:
     void run_javascript(StringView js_source);
     virtual void did_output_js_console_message(WebView::ConsoleOutput const&) override;
 
-    Vector<Web::CSS::StyleSheetIdentifier> list_style_sheets() const;
     Vector<Web::HTML::ScriptRegistry::Description> list_devtools_sources() const;
     Optional<Web::HTML::ScriptRegistry::Description> devtools_source_description_of_paused_frame(size_t frame) const;
     Web::HTML::ScriptRegistry const* devtools_script_registry(Web::HTML::ScriptRegistry::Identifier const&) const;

@@ -53,6 +53,7 @@ fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
         "Libraries/LibCamera/CameraTypes",
         "Libraries/LibCamera/CameraClient",
         "Libraries/LibCamera/CameraServer",
+        "Libraries/LibWebCommon/CSS/StyleSheetIdentifier",
         "Libraries/LibWebCommon/Gamepad/GamepadSnapshot",
         "Libraries/LibWebCommon/NotificationsAPI/NotificationData",
         "Libraries/LibWebCommon/WebAuthentication/AuthenticatorMessages",

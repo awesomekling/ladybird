@@ -2095,6 +2095,12 @@ void web_page_unfullscreen_descendant_documents(DOM::Document& document)
     document.page().unfullscreen_descendant_documents(document.descendant_navigables());
 }
 
+// Called by Bindings/Rust/src/page/inspector.rs.
+FlatPtr web_page_user_style(Page& page)
+{
+    return Utf16String { page.user_style().value_or({}) }.into_raw();
+}
+
 void web_page_take_held_viewport_size(Page& page)
 {
     if (page.has_local_traversable())

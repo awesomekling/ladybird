@@ -217,6 +217,7 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/CameraTypes.rs"));
     include!(concat!(env!("OUT_DIR"), "/CameraClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/CameraServer.rs"));
+    include!(concat!(env!("OUT_DIR"), "/StyleSheetIdentifier.rs"));
     include!(concat!(env!("OUT_DIR"), "/GamepadSnapshot.rs"));
     include!(concat!(env!("OUT_DIR"), "/NotificationData.rs"));
     include!(concat!(env!("OUT_DIR"), "/AuthenticatorMessages.rs"));

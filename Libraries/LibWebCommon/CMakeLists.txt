@@ -113,6 +113,7 @@ invoke_py_generator(
                  "${LADYBIRD_SOURCE_DIR}/Meta/Utils/utils.py"
 )
 
+compile_ipc(CSS/StyleSheetIdentifier.ipc CSS/StyleSheetIdentifierCodecs.h)
 compile_ipc(Clipboard/SystemClipboard.ipc Clipboard/SystemClipboardCodecs.h)
 compile_ipc(ContentSecurityPolicy/Directives/SerializedDirective.ipc ContentSecurityPolicy/Directives/SerializedDirectiveCodecs.h)
 compile_ipc(ContentSecurityPolicy/RemoteViolationDirective.ipc ContentSecurityPolicy/RemoteViolationDirectiveCodecs.h)

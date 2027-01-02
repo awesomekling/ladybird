@@ -150,7 +150,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_request_set_prompt_text(Web::PageId page_id, Utf16String message) =|
     did_request_accept_dialog(Web::PageId page_id) =|
     did_request_dismiss_dialog(Web::PageId page_id) =|
-    did_get_highlighted_source(Web::PageId page_id, String html) =|
+    [RustSender] did_get_highlighted_source(Web::PageId page_id, String html) =|
 
     did_get_accessibility_tree(Web::PageId page_id, u64 sequence, WebView::EncodedAccessibilityTree tree) =|
     did_change_accessibility_tree(Web::PageId page_id, u64 base_sequence, u64 sequence, WebView::EncodedAccessibilityTreeDelta delta) =|

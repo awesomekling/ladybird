@@ -16,7 +16,6 @@ set(SOURCES
     CSS/MediaList.cpp
     CSS/Screen.cpp
     CSS/StyleEngineInput.cpp
-    CSS/StyleSheetIdentifier.cpp
     DOM/AbortController.cpp
     DOM/AccessibilityTree.cpp
     DOM/Document.cpp
@@ -141,7 +140,6 @@ set(SOURCES
     IntersectionObserver/IntersectionObserver.cpp
     Loader/FileRequest.cpp
     Loader/ResourceLoader.cpp
-    Loader/SourceHighlighter.cpp
     MediaClient/Client.cpp
     MediaCapture/MediaDevices.cpp
     MediaSession/MediaSession.cpp

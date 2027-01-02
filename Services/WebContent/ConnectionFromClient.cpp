@@ -72,7 +72,6 @@
 #include <LibWeb/HTML/WorkerAgentParent.h>
 #include <LibWeb/Layout/ForcedReadScope.h>
 #include <LibWeb/Loader/ResourceLoader.h>
-#include <LibWeb/Loader/SourceHighlighter.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
@@ -1446,14 +1445,6 @@ void ConnectionFromClient::debug_request(Web::PageId page_id, ByteString request
     }
 }
 
-void ConnectionFromClient::get_source(Web::PageId page_id)
-{
-    if (auto page = this->page(page_id); page.has_value()) {
-        if (auto doc = page->page().local_top_level_document())
-            async_did_get_highlighted_source(page_id, Web::highlight_source(*doc));
-    }
-}
-
 Web::StorageAPI::StorageAreaConnection ConnectionFromClient::connect_to_storage_area(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId const& environment_id)
 {
     auto response = send_sync_but_allow_failure<Messages::WebContentClient::ConnectToStorageArea>(page_id, storage_endpoint, environment_id);
@@ -1589,27 +1580,6 @@ void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::Dev
     }
 
     reply(page->page().node_id_at_position(position));
-}
-
-void ConnectionFromClient::list_style_sheets(Web::PageId page_id, IPC::Reply<Vector<Web::CSS::StyleSheetIdentifier>> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    reply(page->list_style_sheets());
-}
-
-void ConnectionFromClient::request_style_sheet_source(Web::PageId page_id, Web::CSS::StyleSheetIdentifier identifier, IPC::Reply<Utf16String> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    if (auto document = page->page().local_top_level_document()) {
-        if (auto stylesheet = document->get_style_sheet_source(identifier); stylesheet.has_value())
-            reply(*stylesheet);
-    }
 }
 
 void ConnectionFromClient::list_devtools_sources(Web::PageId page_id, IPC::Reply<Vector<Web::HTML::ScriptRegistryDescription>> reply)

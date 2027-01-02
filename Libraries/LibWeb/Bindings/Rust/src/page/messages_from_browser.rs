@@ -38,8 +38,10 @@ use crate::html::storage::inspect_storage;
 use crate::html::window::Window;
 use crate::indexed_db::devtools::{InspectionRequest, answer_devtools};
 use crate::infra::json::JsonValue;
+use crate::ipc_types::web_content_client::messages::DidGetHighlightedSource;
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
+use crate::loader::source_highlighter::highlighted_source_of;
 use crate::media_session::active_media_session;
 use crate::media_session::media_session::MediaSessionActionDetails;
 use crate::notifications_api::notification::Notification;
@@ -183,6 +185,34 @@ impl web_content_server::Stub for PageStateRef {
             message.only_look_at_parents,
         ));
         reply.send(InspectCurrentFlexboxResponse { flexbox_layout });
+        Ok(())
+    }
+
+    fn list_style_sheets(&mut self, _: ListStyleSheets, reply: Reply<ListStyleSheetsResponse>) -> Handled {
+        let style_sheets = inspector::style_sheets(*self);
+        reply.send(ListStyleSheetsResponse { style_sheets });
+        Ok(())
+    }
+
+    fn request_style_sheet_source(
+        &mut self,
+        message: RequestStyleSheetSource,
+        reply: Reply<RequestStyleSheetSourceResponse>,
+    ) -> Handled {
+        if let Some(source) = inspector::text_of_style_sheet(*self, &message.identifier) {
+            reply.send(RequestStyleSheetSourceResponse {
+                source: (&source).into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn get_source(&mut self, _: GetSource) -> Handled {
+        if let Some(document) = self.top_level_document(Vm::of_this_thread()) {
+            let page_id = self.client.id();
+            let html = (&highlighted_source_of(&document).into_utf16_string()).into();
+            self.client.post_to_browser(DidGetHighlightedSource { page_id, html });
+        }
         Ok(())
     }
 

@@ -6,8 +6,6 @@
 
 //! The rules that apply to an element, and the style sheets of a document, as DevTools shows them.
 
-use crate::dom::entry_node::EntryNode;
-use std::ffi::c_void;
 use std::rc::Rc;
 
 use ak::{Utf16FlyString, Utf16String};
@@ -34,7 +32,7 @@ use crate::css::static_data::UserAgentStyleSheetKind;
 use crate::css::style_sheet::NativeStyleSheet;
 use crate::css::style_value::StyleValueData;
 use crate::dom::attributes::synchronize_attribute;
-use crate::dom::bindings::{OnMainThreadByContract, node};
+use crate::dom::bindings::{main_thread_and_node, node};
 use crate::dom::cssom_view::forced_read;
 use crate::dom::document::begin_layout_read;
 use crate::dom::element::{as_element, inline_style_declarations};
@@ -113,83 +111,48 @@ fn source_text_of_sheet_at(sheet: &NativeStyleSheet, url: &Utf16String) -> Optio
     text
 }
 
-/// The text of the style sheet of `document` that DevTools names by its style element, or else by the raw string `url`,
-/// if it is not 0. Returns a raw string which the caller takes over, or 0 if there is no such sheet.
-///
-/// # Safety
-///
-/// `url` must be a raw string that the caller gives up or 0, and this runs on the document thread, on which no code
-/// holds a borrow of a node.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_css_style_sheet_source(
+/// The text of the style sheet of `document` that DevTools names by `element`, its style element, or else by `url`.
+pub fn style_sheet_source(
+    cx: impl OnMainThread,
     document: &NodeCell,
     element: Option<&NodeCell>,
-    url: usize,
-) -> usize {
-    // SAFETY: Guaranteed by the caller.
-    let cx = unsafe { OnMainThreadByContract::new() };
+    url: Option<&Utf16String>,
+) -> Option<Utf16String> {
+    let (_, document) = main_thread_and_node(cx, document);
     let element = element.map(|element| node(cx, element));
-    // SAFETY: Guaranteed by the caller.
-    let url = (url != 0).then(|| unsafe { Utf16String::from_raw_owned(url) });
-    let mut source = None;
     if let Some(element) = element.filter(|element| is_style_element_class(element.class_id())) {
-        source = associated_sheet(element).and_then(|sheet| sheet.rules().source_text());
-    } else if let Some(url) = url {
-        for_each_sheet(node(cx, document), FfiScopeSheets::ListAndAdopted, &mut |sheet| {
-            if source.is_none() {
-                source = source_text_of_sheet_at(sheet, &url);
-            }
-        });
+        return associated_sheet(element)?.rules().source_text();
     }
-    source.map_or(0, Utf16String::into_raw)
-}
-
-/// The text of the user agent style sheet that DevTools names by the raw string `url`. Returns a raw string which the
-/// caller takes over, or 0 if there is no such sheet.
-///
-/// # Safety
-///
-/// `url` must be a raw string that the caller gives up.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_css_user_agent_style_sheet_source(url: usize) -> usize {
-    // SAFETY: Guaranteed by the caller.
-    let url = unsafe { Utf16String::from_raw_owned(url) };
-    [
-        ("CSS/Default.css", UserAgentStyleSheetKind::Default),
-        ("CSS/QuirksMode.css", UserAgentStyleSheetKind::QuirksMode),
-        ("MathML/Default.css", UserAgentStyleSheetKind::MathML),
-        ("SVG/Default.css", UserAgentStyleSheetKind::SVG),
-    ]
-    .into_iter()
-    .find(|(name, _)| url == Utf16String::from_utf8(name))
-    .map_or(0, |(_, kind)| {
-        preparsed_user_agent_style_sheet_source_text(kind).into_raw()
-    })
-}
-
-/// What DevTools names a style sheet of a document by, as CSS::StyleSheetIdentifier keeps it.
-#[repr(C)]
-pub struct FfiStyleSheetIdentifier {
-    pub owner_type: StyleSheetOwnerType,
-    pub has_dom_element_unique_id: bool,
-    pub has_url: bool,
-    pub dom_element_unique_id: i64,
-    /// The raw string, which the callee takes over where there is one.
-    pub url: usize,
-    pub rule_count: usize,
-}
-
-impl From<StyleSheetIdentifier> for FfiStyleSheetIdentifier {
-    fn from(identifier: StyleSheetIdentifier) -> Self {
-        Self {
-            owner_type: identifier.owner_type,
-            has_dom_element_unique_id: identifier.dom_element_unique_id.is_some(),
-            has_url: identifier.url.is_some(),
-            dom_element_unique_id: identifier.dom_element_unique_id.unwrap_or_default(),
-            url: identifier.url.map_or(0, Utf16String::into_raw),
-            rule_count: identifier.rule_count,
+    let url = url?;
+    let mut source = None;
+    for_each_sheet(document, FfiScopeSheets::ListAndAdopted, &mut |sheet| {
+        if source.is_none() {
+            source = source_text_of_sheet_at(sheet, url);
         }
-    }
+    });
+    source
+}
+
+const USER_AGENT_STYLE_SHEETS: [(&str, UserAgentStyleSheetKind); 4] = [
+    ("CSS/Default.css", UserAgentStyleSheetKind::Default),
+    ("CSS/QuirksMode.css", UserAgentStyleSheetKind::QuirksMode),
+    ("MathML/Default.css", UserAgentStyleSheetKind::MathML),
+    ("SVG/Default.css", UserAgentStyleSheetKind::SVG),
+];
+
+/// The names that DevTools has for the user agent style sheets.
+pub fn names_of_user_agent_style_sheets(in_quirks_mode: bool) -> impl Iterator<Item = &'static str> {
+    USER_AGENT_STYLE_SHEETS
+        .iter()
+        .filter(move |(_, kind)| in_quirks_mode || !matches!(kind, UserAgentStyleSheetKind::QuirksMode))
+        .map(|(name, _)| *name)
+}
+
+pub fn user_agent_style_sheet_source(name: &Utf16String) -> Option<Utf16String> {
+    let (_, kind) = USER_AGENT_STYLE_SHEETS
+        .iter()
+        .find(|(candidate, _)| *name == Utf16String::from_utf8(candidate))?;
+    Some(preparsed_user_agent_style_sheet_source_text(*kind))
 }
 
 fn gather_style_sheets(
@@ -214,26 +177,14 @@ fn gather_style_sheets(
     }
 }
 
-/// Calls `callback` with what names each of the CSS style sheets of `document` and the sheets they import.
-///
-/// # Safety
-///
-/// The document must be live, the call made on the main thread, and `callback` must take `context`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_document_visit_style_sheet_identifiers(
-    document: EntryNode<'_>,
-    context: *mut c_void,
-    callback: unsafe extern "C" fn(*mut c_void, &FfiStyleSheetIdentifier),
-) {
-    let (mut main_thread, document) = document.enter();
+/// What names each of the CSS style sheets of `document`, and the sheets they import.
+pub fn style_sheet_identifiers(cx: impl OnMainThread, document: &NodeCell) -> Vec<StyleSheetIdentifier> {
+    let (mut main_thread, document) = main_thread_and_node(cx, document);
     let mut identifiers = Vec::new();
     for_each_sheet(document, FfiScopeSheets::List, &mut |sheet| {
         gather_style_sheets(&mut main_thread, sheet, &mut identifiers);
     });
-    for identifier in identifiers {
-        // SAFETY: The callback takes the context, and the string of the identifier.
-        unsafe { callback(context, &identifier.into()) };
-    }
+    identifiers
 }
 
 pub struct AppliedDeclaration {

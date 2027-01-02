@@ -181,7 +181,6 @@ public:
     // NB: The functions that take it are in CSS/FontComputer.h.
     GC::ForeignCell& font_computer() const { return *m_font_computer; }
 
-    Optional<Utf16String> get_style_sheet_source(CSS::StyleSheetIdentifier const&) const;
 
     // NB: The Rust bindings move it, see Bindings/Rust/src/ui_events/boundary_events.rs.
     GC::Ptr<Node> hovered_node() const { return m_document_core.hovered_node; }

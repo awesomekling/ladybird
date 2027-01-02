@@ -6,11 +6,17 @@
 
 //! What the inspector of DevTools reads of the documents of a page, and the overlays that it has them paint.
 
+use core::ffi::c_void;
+
+use ak::Utf16String;
 use libgfx_rust::Color;
 use libjs_rust::api::Vm;
-use libweb_rust::applied_rules::AppliedRulesOptions;
+use libweb_rust::applied_rules::{
+    AppliedRulesOptions, StyleSheetOwnerType, names_of_user_agent_style_sheets, style_sheet_identifiers,
+    style_sheet_source, user_agent_style_sheet_source,
+};
 use libweb_rust::devtools_layout::{inspect_current_flexbox, inspect_current_grid, inspect_grid_layouts};
-use libweb_rust::dom::bindings as dom_bindings;
+use libweb_rust::dom::bindings::{self as dom_bindings, is_in_quirks_mode};
 use libweb_rust::dom::inspector_overlays::{
     GridOverlayOptions, InspectorOverlay, InspectorOverlayKind, put_inspector_overlay, remove_inspector_overlays,
 };
@@ -26,6 +32,14 @@ use crate::dom::document::CppDocument;
 use crate::dom::inspector_edits::node_with_id;
 use crate::dom::node::node_of;
 use crate::ipc_types::web_content_server::messages::InspectDomNode;
+use crate::ipc_types::{
+    Web_CSS_StyleSheetIdentifier as StyleSheetIdentifier, Web_CSS_StyleSheetIdentifier_Type as StyleSheetType,
+};
+
+unsafe extern "C" {
+    /// The user style sheet, which is empty if there is none. The caller takes the string.
+    fn web_page_user_style(page: *mut c_void) -> usize;
+}
 
 /// Selects the element of the message in the inspector, and gives what the message asks about it, or null if it is no
 /// such element.
@@ -131,4 +145,61 @@ pub(super) fn highlight_grid(node_id: i64, options: &Value) {
         show_infinite_lines: option(&["showInfiniteLines"], false),
     };
     put_overlay(node_id, InspectorOverlay::Grid(options));
+}
+
+fn user_style(page: PageStateRef) -> Option<Utf16String> {
+    // SAFETY: The page is live, and the callee gives up the string.
+    let style = unsafe { Utf16String::from_raw_owned(web_page_user_style(page.page())) };
+    (!style.is_empty()).then_some(style)
+}
+
+/// What DevTools names the style sheets of the page by.
+pub(super) fn style_sheets(page: PageStateRef) -> Vec<StyleSheetIdentifier> {
+    let vm = Vm::of_this_thread();
+    let cx = on_main_thread(vm);
+    let document = page.top_level_document(vm);
+    let of_document = document
+        .iter()
+        .flat_map(|document| style_sheet_identifiers(cx, document.cell()));
+    let of_document = of_document.map(|identifier| StyleSheetIdentifier {
+        r#type: match identifier.owner_type {
+            StyleSheetOwnerType::StyleElement => StyleSheetType::StyleElement,
+            StyleSheetOwnerType::LinkElement => StyleSheetType::LinkElement,
+            StyleSheetOwnerType::ImportRule => StyleSheetType::ImportRule,
+        },
+        dom_element_unique_id: identifier.dom_element_unique_id,
+        url: identifier.url.as_ref().map(Into::into),
+        rule_count: identifier.rule_count,
+    });
+    let of_process = |r#type, url| StyleSheetIdentifier {
+        r#type,
+        dom_element_unique_id: None,
+        url,
+        rule_count: 0,
+    };
+    let in_quirks_mode = document
+        .as_ref()
+        .is_some_and(|document| is_in_quirks_mode(cx, document.cell()));
+    of_document
+        .chain(user_style(page).map(|_| of_process(StyleSheetType::UserStyle, None)))
+        .chain(
+            names_of_user_agent_style_sheets(in_quirks_mode)
+                .map(|name| of_process(StyleSheetType::UserAgent, Some(name.into()))),
+        )
+        .collect()
+}
+
+pub(super) fn text_of_style_sheet(page: PageStateRef, sheet: &StyleSheetIdentifier) -> Option<Utf16String> {
+    let vm = Vm::of_this_thread();
+    let cx = on_main_thread(vm);
+    let document = page.top_level_document(vm)?;
+    let url = sheet.url.clone().map(Utf16String::from);
+    match sheet.r#type {
+        StyleSheetType::StyleElement | StyleSheetType::LinkElement | StyleSheetType::ImportRule => {
+            let element = sheet.dom_element_unique_id.and_then(|id| node_with_id(cx, id));
+            style_sheet_source(cx, document.cell(), element.as_ref().map(DomNode::cell), url.as_ref())
+        }
+        StyleSheetType::UserAgent => user_agent_style_sheet_source(&url?),
+        StyleSheetType::UserStyle => user_style(page),
+    }
 }
