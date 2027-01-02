@@ -96,6 +96,7 @@ class Settings;
 class CertificateUI;
 class SettingsUI;
 class SpellChecker;
+class TabProxy;
 class Translator;
 class StorageJar;
 class TabDiscarder;

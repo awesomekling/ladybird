@@ -138,7 +138,9 @@ public:
     // The proxies of the tabs that have none of their own: those that an extension set, or else the default one that the
     // user chose, or else those of the environment.
     static HTTP::ProxyConfiguration proxy_configuration();
+    void default_proxy_did_connect(Badge<TabProxy>);
     void update_webrtc_network_access();
+    void start_to_download_updates();
     static WebContentOptions& web_content_options() { return the().m_web_content_options; }
 
     struct HelperProcessPaths {
@@ -985,6 +987,7 @@ private:
     bool m_webrtc_may_use_network { true };
     // The same for a tab that is set to use no proxy.
     bool m_webrtc_may_use_network_without_proxy { true };
+    bool m_waits_to_download_updates { false };
     void update_proxy_configuration_set_by_extension();
     Optional<HTTP::ProxyConfiguration> m_proxy_configuration_set_by_extension;
     bool m_proxy_configuration_may_have_changed { false };

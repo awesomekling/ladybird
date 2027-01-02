@@ -604,6 +604,8 @@ void RequestServerManager::update_default_proxy()
         return;
 
     Application::the().update_webrtc_network_access();
+    if (!m_default_proxy || m_default_proxy->is_connected())
+        Application::the().start_to_download_updates();
 }
 
 bool RequestServerManager::has_tab_with_proxy() const

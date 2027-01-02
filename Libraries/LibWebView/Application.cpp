@@ -947,7 +947,6 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
             start_content_blocker_list_update(ContentBlockerListUpdateTrigger::Automatic);
         });
         m_content_blocker_list_update_timer->start();
-        start_content_blocker_list_update(ContentBlockerListUpdateTrigger::Automatic);
     }
 
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
@@ -961,12 +960,32 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
         m_update_checker->on_download_finished = [this](String const& version, UpdateDownloadResult result, ByteString path) {
             finish_update_download(version, result, move(path));
         };
-        if (!profile().is_temporary())
-            m_update_checker->start();
     }
 #endif
 
+    // NB: These would only fail until ssh has connected to the default proxy.
+    auto const* default_proxy = request_server_manager().default_proxy();
+    m_waits_to_download_updates = true;
+    if (!default_proxy || default_proxy->is_connected())
+        start_to_download_updates();
     return {};
+}
+
+void Application::default_proxy_did_connect(Badge<TabProxy>)
+{
+    start_to_download_updates();
+}
+
+void Application::start_to_download_updates()
+{
+    if (!exchange(m_waits_to_download_updates, false))
+        return;
+    if (m_content_blocker_list_update_timer)
+        start_content_blocker_list_update(ContentBlockerListUpdateTrigger::Automatic);
+#if defined(LADYBIRD_HAS_UPDATE_CHECK)
+    if (m_update_checker && !profile().is_temporary())
+        m_update_checker->start();
+#endif
 }
 
 // NB: Extensions are loaded before any tab opens, so that they are there for the first document of every tab.

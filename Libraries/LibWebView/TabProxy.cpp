@@ -313,6 +313,8 @@ void TabProxy::check_tunnel()
     if (m_is_connected) {
         m_has_connected = true;
         m_told_why_it_failed = false;
+        if (Application::request_server_manager().default_proxy() == this)
+            Application::the().default_proxy_did_connect({});
     }
 
     // NB: A tab that was just given the proxy waits for it. Nothing else tells the user why a proxy that gave up, or a
