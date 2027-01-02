@@ -22,7 +22,7 @@ jit.compile(fill);
 // CHECK-NEXT: BranchIndexInBounds ([[LENGTH]], [[CAPACITY]]) -> [[ROOM:b[0-9]+]], [[GROW:b[0-9]+]]
 // CHECK: [[ROOM]] <- {{b[0-9]+}}:
 // CHECK-NEXT: [[INDEX:v[0-9]+]]:int32 = RefineIndexInBounds ([[LENGTH]], [[CAPACITY]])
-// CHECK-NEXT: [[NEW:v[0-9]+]]:int32 = AppendElement ([[ARRAY]], [[INDEX]], [[VALUE:v[0-9]+]])
+// CHECK-NEXT: [[NEW:v[0-9]+]]:int32 = AppendElements ([[ARRAY]], [[INDEX]], [[VALUE:v[0-9]+]])
 // CHECK-NEXT: BoxInt32 ([[NEW]])
 // CHECK: [[GROW]] <- {{b[0-9]+}} cold:
 // CHECK-NEXT: CallArrayPush ([[CHECKED]], [[VALUE]])

@@ -210,7 +210,7 @@ impl<'a> GraphBuilder<'a, '_> {
         self.block = hot;
         let next_index = self.refine(room, true, &[next_index, capacity]);
         self.emit(
-            Op::AppendElement,
+            Op::AppendElements,
             &[array_address, next_index, value],
             Some(Repr::Int32),
         );

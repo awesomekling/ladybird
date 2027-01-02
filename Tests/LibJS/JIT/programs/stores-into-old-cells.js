@@ -18,6 +18,9 @@ function makeStores() {
         pushed(target, value) {
             target.pushes.push(value);
         },
+        pushedSeveral(target, value) {
+            target.pushes.push(0, 1.5, true, value);
+        },
         environment(target, value) {
             binding = value;
         },
@@ -75,7 +78,13 @@ for (const name of Object.keys(stores)) {
     for (let i = 0; i < 3_000; ++i) store(makeTarget(), { fresh: [i] }, i, i + 0.5);
 
     const targets = [];
-    for (let i = 0; i < 50; ++i) targets.push(makeTarget());
+    for (let i = 0; i < 50; ++i) {
+        const target = makeTarget();
+        // Keep room for the inline stores in storage that the collections will age.
+        target.pushes.push(0, 0, 0, 0);
+        target.pushes.length = 0;
+        targets.push(target);
+    }
     gc();
     gc();
     for (let i = 0; i < targets.length; ++i) store(targets[i], { fresh: [i, name] }, i, i + 0.5);

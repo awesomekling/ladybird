@@ -653,7 +653,11 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         // The object's elements.
         Op::LoadElementsCapacity => plain,
         Op::PopElement => plain.with_temps(1),
-        Op::AppendElement => plain.with_immediate(2).with_temps(1),
+        Op::AppendElements => {
+            let mut info = plain.with_temps(1);
+            info.inputs.set_from(2, InputConstraint::RegisterOrConstant);
+            info
+        }
         Op::CallArrayPush | Op::CallStoreIndexedElement | Op::OpenArrayIteration => plain.saving_registers(),
         // The receiver, its shape or an object of its prototype chain, and the keys.
         Op::OpenPropertyIteration => plain.with_temps(3).saving_registers(),
@@ -687,7 +691,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
 pub(super) fn zero_extends_int32_output(op: &Op) -> bool {
     matches!(
         op,
-        Op::AppendElement
+        Op::AppendElements
             | Op::ArgumentCount
             | Op::BoolToInt32
             | Op::CheckFloat64Int32

@@ -738,13 +738,12 @@ impl Op<'_> {
                 writes: Locations::ELEMENTS_AND_COUNTS,
                 ..P::PURE
             }),
-            Op::AppendElement => {
-                OpInfo::pure(I::Exactly(&[Repr::Pointer, Repr::Int32, Repr::Tagged])).with_properties(P {
+            Op::AppendElements => OpInfo::pure(I::AtLeast(&[Repr::Pointer, Repr::Int32, Repr::Tagged], Repr::Tagged))
+                .with_properties(P {
                     reads: Locations::ELEMENTS_AND_COUNTS,
                     writes: Locations::ELEMENTS_AND_COUNTS,
                     ..P::PURE
-                })
-            }
+                }),
             Op::CallArrayPush => OpInfo::pure(I::TAGGED_2).with_properties(P {
                 reads: Locations::ELEMENTS_AND_COUNTS,
                 writes: Locations::ELEMENTS_AND_COUNTS,

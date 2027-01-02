@@ -17,11 +17,11 @@ jit.compile(putPair);
 // CHECK-FUNCTION: putPair
 // CHECK-PASS: frame initialization
 // CHECK: BranchElementsKind Packed
-// CHECK: AppendElement
+// CHECK: AppendElements
 // CHECK-NOT: BranchElementsKind
 // CHECK: LoadElementsLength
 // CHECK: LoadElementsCapacity
-// CHECK: AppendElement
+// CHECK: AppendElements
 // CHECK-NOT: CheckElements
 // CHECK: LoadElementChecked
 
@@ -47,7 +47,7 @@ jit.compile(readAfterPush);
 // CHECK-FUNCTION: readAfterPush
 // CHECK-PASS: frame initialization
 // CHECK: CheckElements Holey
-// CHECK: AppendElement
+// CHECK: AppendElements
 // CHECK: CheckElements Holey
 
 const sparse = [1, , 2];

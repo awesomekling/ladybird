@@ -1136,7 +1136,7 @@ impl<'w> Facts<'w> {
         // array stays packed even when its storage grows (see Object::indexed_append()).
         if writes.intersects(Locations::ELEMENT_COUNTS)
             && !self.elements.is_empty()
-            && !matches!(op, Op::AppendElement | Op::PopElement)
+            && !matches!(op, Op::AppendElements | Op::PopElement)
         {
             self.elements.retain(zone, |_, kind| {
                 matches!(kind, ElementsKind::TypedArray(_))
@@ -1456,7 +1456,7 @@ mod tests {
         let mut facts = facts();
         facts.set_elements_kind(packed, ElementsKind::Packed);
         facts.set_elements_kind(holey, ElementsKind::Holey);
-        for op in [Op::AppendElement, Op::PopElement, Op::CallArrayPush] {
+        for op in [Op::AppendElements, Op::PopElement, Op::CallArrayPush] {
             facts.set_contents(length, NodeId(3));
             facts.apply(&op, &[]);
             assert_eq!(facts.contents(length), None);
