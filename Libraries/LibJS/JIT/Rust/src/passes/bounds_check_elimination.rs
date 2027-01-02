@@ -116,6 +116,14 @@ impl Range {
     }
 }
 
+/// Checks that rule out the high bit of an int32 on their successful path.
+fn checks_non_negative(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::CheckNonNegativeInt32 | Op::CheckUint32IsInt32 | Op::CheckTypedArrayLength
+    )
+}
+
 /// Ranges that follow from the operation alone. The filter for arithmetic
 /// worth analyzing must recognize the same inputs as the range analysis.
 fn fixed_range(op: &Op) -> Option<Range> {
@@ -201,6 +209,10 @@ impl Ranges<'_, '_> {
         if bounds_index(&node.op) {
             let index = self.of(node.inputs[0]);
             return self.below_count(index, node.inputs[1]);
+        }
+        if checks_non_negative(&node.op) {
+            let input = self.of(node.inputs[0]).unwrap_or(Range::INT32);
+            return Range::new(input.min.max(0), input.max);
         }
         if let Some(refined) = node.op.refined_input() {
             return self.of(node.inputs[refined]);
@@ -739,7 +751,7 @@ fn checked_branch_target(
         }
         // A bounds check compares unsigned values. If the count fits in a signed int32, so does the index.
         if comparison != comparison.unsigned()
-            && !matches!(graph.node(count).op, Op::CheckNonNegativeInt32 | Op::CheckUint32IsInt32)
+            && !checks_non_negative(&graph.node(count).op)
             && !graph.is_non_negative_int32(count)
         {
             return false;
@@ -873,6 +885,9 @@ pub fn run(graph: &mut Graph, work: &Zone, dominators: &mut Dominators) {
     //     only operations whose operands may have ranges (see `Ranges::compute()`)
     //     can stop checking for overflow. The others need no analysis.
     let may_have_range = |value: NodeId| {
+        if checks_non_negative(&graph.node(value).op) {
+            return true;
+        }
         let value = graph.unrefined(value);
         graph.int32_constant(value).is_some()
             || bounded.contains_key(&value)
