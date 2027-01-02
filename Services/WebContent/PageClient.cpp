@@ -51,7 +51,6 @@
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/Streams/ReadableStreamDefaultReader.h>
 #include <LibWeb/WebDriver/Actions.h>
@@ -1630,9 +1629,6 @@ PageClient::NewWebViewResult PageClient::page_did_request_new_web_view(Web::HTML
 
 void PageClient::page_did_close()
 {
-    // NB: The pointer lock state of a closed page would keep its pointer-lock target alive for as long as the process.
-    Web::PointerLock::release_pointer_lock(page());
-
     if (page().has_local_traversable() && page().local_traversable()->has_compositor_context())
         page().local_traversable()->compositor_context().stop_presenting_to_client();
 

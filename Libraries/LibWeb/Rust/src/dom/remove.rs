@@ -668,6 +668,7 @@ fn run_removing_steps_for_subtree(
                         && (descendant == node
                             || character_data_removing_steps_do_nothing(descendant, parent)
                             || try_finish_element_removing_steps(
+                                tree,
                                 descendant,
                                 IsSubtreeRoot::No,
                                 &mut form_control_left,
@@ -679,7 +680,7 @@ fn run_removing_steps_for_subtree(
     }
     if steps_may_do_something(node)
         && (!parent_root.is_connected()
-            || !try_finish_element_removing_steps(node, IsSubtreeRoot::Yes, &mut form_control_left))
+            || !try_finish_element_removing_steps(tree, node, IsSubtreeRoot::Yes, &mut form_control_left))
     {
         // NB: The removing steps can look at the form, which must see that the controls so far have left.
         if core::mem::take(&mut form_control_left) {
@@ -712,7 +713,7 @@ fn run_removing_steps_for_subtree(
     //     2. Run the removing steps with descendant, false, and parent.
     for_each_shadow_including_descendant(node, &mut |descendant| {
         if !steps_may_do_something(descendant)
-            || try_finish_element_removing_steps(descendant, IsSubtreeRoot::No, &mut form_control_left)
+            || try_finish_element_removing_steps(tree, descendant, IsSubtreeRoot::No, &mut form_control_left)
         {
             return;
         }

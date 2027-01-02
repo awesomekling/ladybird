@@ -302,8 +302,6 @@ pub(crate) extern "C" fn web_page_pointers_selection_drag_for_lanes(
 #[allow(dead_code, reason = "C++ passes the variants")]
 #[derive(Clone, Copy)]
 pub(crate) enum MouseRelease {
-    /// The pointer is locked, which releases the capture with the next event.
-    PointerLock,
     /// The press ended in another document, so no pointerup here releases a capture it set, and the mouse holds no button
     /// that a capture needs.
     PressEndedElsewhere,
@@ -325,11 +323,6 @@ pub(crate) enum MouseRelease {
 pub(crate) unsafe extern "C" fn web_page_pointers_release_mouse(pointers: &LentPointers, release: MouseRelease) {
     let mouse = &pointers.mouse;
     match release {
-        MouseRelease::PointerLock => {
-            mouse.end_media_controls_slider_drag(Vm::of_this_thread());
-            mouse.slider_drag.replace(None);
-            mouse.pending_capture_target.set(None);
-        }
         MouseRelease::PressEndedElsewhere => {
             pointers.wheel_latch.clear();
             pointers.end_press_elsewhere();

@@ -23,7 +23,7 @@ use super::{
 };
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
-use crate::pointer_lock::pointer_lock_target;
+use crate::page::state::PageState;
 use crate::ui_events::platform_event::{
     PlatformPointerInput, create_platform_mouse_event, create_platform_pointer_event,
 };
@@ -78,15 +78,23 @@ impl DispatchedPointerEvent {
 }
 
 impl Pointers {
-    /// https://w3c.github.io/pointerlock/#dfn-pointer-lock-target, if it is in the active document. The events of the
-    /// locked pointer go to it, as those of a captured pointer go to the pointer capture target override.
-    pub(super) fn pointer_lock_target(&self, vm: &Vm, page_id: u64) -> Option<DomNode> {
-        pointer_lock_target(page_id).filter(|&target| self.is_active_document(node_document(vm, target)))
+    /// https://w3c.github.io/pointerlock/#dfn-pointer-lock-target of the page.
+    pub(super) fn pointer_lock_target(&self) -> Option<DomNode> {
+        PageState::of_document_node(self.active_document.get()?)
+            .pointer_lock
+            .target()
+    }
+
+    /// The pointer-lock target, if it is in the active document. The events of the locked pointer go to it, as those of
+    /// a captured pointer go to the pointer capture target override.
+    pub(super) fn pointer_lock_target_here(&self, vm: &Vm) -> Option<DomNode> {
+        self.pointer_lock_target()
+            .filter(|&target| self.is_active_document(node_document(vm, target)))
     }
 
     /// Whether the next pointer event of the mouse goes to a capturing element or a resize drag rather than to the hit
     /// test target.
-    pub(super) fn next_mouse_event_is_captured(&self, vm: &Vm, page_id: u64) -> bool {
+    pub(super) fn next_mouse_event_is_captured(&self, vm: &Vm) -> bool {
         // Processing the pending pointer capture before the event makes the pending override the override, or clears the
         // override, and drops a pending override that is no longer connected.
         self.resize_capture_document.get().is_some()
@@ -96,7 +104,7 @@ impl Pointers {
                 .get()
                 .is_some_and(|target| is_connected(vm, target))
             || self.mouse.dragged_media_controls_slider(vm).is_some()
-            || self.pointer_lock_target(vm, page_id).is_some()
+            || self.pointer_lock_target_here(vm).is_some()
     }
 
     /// https://w3c.github.io/pointerevents/#mapping-for-devices-that-support-hover
@@ -128,7 +136,7 @@ impl Pointers {
             // https://w3c.github.io/pointerlock/#dom-mouseevent-movementx
             // But movementX and movementY must continue to provide the change in position of the pointer as when the
             // pointer is unlocked.
-            if pointer_lock_target(context.page_id).is_some() {
+            if self.pointer_lock_target().is_some() {
                 context.locked_movement
             } else {
                 movement_to(screen_position, previous_screen_position)
@@ -195,7 +203,7 @@ impl Pointers {
         // mousemove, mousedown, mouseup, click, dblclick, auxclick, and wheel [POINTEREVENTS]. No other elements receive
         // these events while in pointer lock state.
         let pointer_capture_target = self
-            .pointer_lock_target(vm, context.page_id)
+            .pointer_lock_target_here(vm)
             .or_else(|| mouse.capture_target.get())
             .or_else(|| mouse.dragged_media_controls_slider(vm));
         let node = pointer_capture_target.unwrap_or(hit_test_target);

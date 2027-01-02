@@ -27,12 +27,14 @@ use super::pickers::Pickers;
 use super::text_services::TextServices;
 use super::translation::Translation;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
+use crate::bindings::dom_node::DomNode;
 use crate::bindings::promise::OnceSteps;
 use crate::dom::document::CppDocument;
 use crate::ipc_types::web_content_client::messages::DidStartUsingGamepads;
 use crate::ipc_types::web_content_test_client::messages::ResetGamepadAccessForTesting;
 use crate::media_session::active_media_session::ActiveMediaSession;
 use crate::picture_in_picture::picture_in_picture_controller::PictureInPictureController;
+use crate::pointer_lock::PointerLock;
 use crate::web_authentication::ceremony::PendingCeremony;
 use crate::webdriver::input_commands::WebDriverInput;
 
@@ -65,6 +67,7 @@ pub(crate) struct PageState {
     pub(super) notifications: Notifications,
     pub(super) pickers: Pickers,
     pub(crate) picture_in_picture: PictureInPictureController,
+    pub(crate) pointer_lock: PointerLock,
     pub(super) text_services: TextServices,
     pub(super) translation: Translation,
     /// The ceremonies that the documents of the page wait for.
@@ -94,6 +97,10 @@ impl PageState {
         unsafe { Gc::from_non_null(web_page_state_of_document(document.as_ptr()).cast()) }
     }
 
+    pub(crate) fn of_document_node(document: DomNode) -> PageStateRef {
+        Self::of_document(&CppDocument::from(document.downcast().expect("it is a document")))
+    }
+
     /// Refuses to save the page while the user interface does something for it that no file has.
     pub(super) fn refuse_what_files_lack(&self, writer: &mut Writer<'_>) {
         let Self {
@@ -112,6 +119,7 @@ impl PageState {
             notifications,
             pickers,
             picture_in_picture,
+            pointer_lock,
             text_services,
             translation,
             web_authentication_ceremonies,
@@ -127,6 +135,7 @@ impl PageState {
             ("a notification", notifications.is_at_rest()),
             ("a picker that is open", pickers.is_at_rest()),
             ("Picture-in-Picture", picture_in_picture.is_at_rest()),
+            ("a locked pointer", pointer_lock.is_at_rest()),
             (
                 "words that the user added to the spelling",
                 !text_services.has_accepted_spelling_words(),
@@ -212,6 +221,7 @@ pub extern "C" fn web_page_state_create(
         notifications: Notifications::default(),
         pickers: Pickers::default(),
         picture_in_picture: PictureInPictureController::default(),
+        pointer_lock: PointerLock::default(),
         text_services: TextServices::default(),
         translation: Translation::default(),
         web_authentication_ceremonies: GcRefCell::default(),

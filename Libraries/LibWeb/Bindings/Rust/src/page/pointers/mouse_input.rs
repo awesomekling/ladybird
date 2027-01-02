@@ -210,7 +210,7 @@ impl Pointers {
         outcome: &mut PointerInputOutcome,
     ) -> Option<EventResult> {
         // NB: A locked pointer goes to the pointer-lock target, not to a captured child.
-        if self.pointer_lock_target(vm, context.page_id).is_some() {
+        if self.pointer_lock_target_here(vm).is_some() {
             return None;
         }
         let container = self.press.container.get()?;
@@ -359,7 +359,7 @@ impl Pointers {
         let content = target.content(vm, document, input.position.into());
         if !ends_middle_button_scroll {
             let container_of_press = content
-                .filter(|_| !self.next_mouse_event_is_captured(vm, context.page_id))
+                .filter(|_| !self.next_mouse_event_is_captured(vm))
                 .map(|(container, _)| container)
                 .filter(|&container| ContentPointers::of(container).local().is_some());
             if !pressed_on_chrome && !input.is_on_dragged_scrollbar && container_of_press.is_none() {
@@ -379,9 +379,7 @@ impl Pointers {
             press.click_count.set(click_count);
         }
 
-        if !scrollbar_is_in_this_document
-            && (input.is_on_dragged_scrollbar || !self.next_mouse_event_is_captured(vm, context.page_id))
-        {
+        if !scrollbar_is_in_this_document && (input.is_on_dragged_scrollbar || !self.next_mouse_event_is_captured(vm)) {
             if let Some((container, position)) = content {
                 return Self::send_to_content(vm, context, container, position, input, outcome);
             }
@@ -393,7 +391,7 @@ impl Pointers {
         // A press that ends a scroll needs the count for pointerup and mouseup, but no mousedown target to click.
         if ends_middle_button_scroll {
             notify(document, PressEvent::IsTracked);
-            if press_opens_context_menu(button, modifiers) && self.pointer_lock_target(vm, context.page_id).is_none() {
+            if press_opens_context_menu(button, modifiers) && self.pointer_lock_target_here(vm).is_none() {
                 let target = target.for_event_dispatch(vm);
                 if let Some(node) = target.node {
                     let coordinates = position.coordinates(vm, target.slot);
@@ -420,7 +418,7 @@ impl Pointers {
 
         // NB: The press of a locked pointer goes to the pointer-lock target, not to what is under where it was locked. It
         //     stays a press of the locked pointer, also if a listener ends the lock.
-        let pointer_lock_target = self.pointer_lock_target(vm, context.page_id);
+        let pointer_lock_target = self.pointer_lock_target_here(vm);
         let press_is_locked = pointer_lock_target.is_some();
         press.was_locked.set(press_is_locked);
         if !continues_press {
@@ -801,7 +799,7 @@ impl Pointers {
             // A move the lanes handed to a same-process iframe goes to it, whose lanes hovered what is under the pointer
             // there.
             if let Some((container, position)) = target.content(vm, document, point)
-                && !self.next_mouse_event_is_captured(vm, context.page_id)
+                && !self.next_mouse_event_is_captured(vm)
             {
                 let result = Self::send_to_content(vm, context, container, position, input, outcome);
                 self.enter_content(vm, context, Some(container));
@@ -944,7 +942,7 @@ impl Pointers {
         //     navigable never heard of: the press of a pointer that was locked in it, whose release comes once the lock
         //     ended. It drops a release without a press itself.
         if let Some((container, position)) = hit.and_then(|hit| hit.content(vm, document, input.position.into()))
-            && !self.next_mouse_event_is_captured(vm, context.page_id)
+            && !self.next_mouse_event_is_captured(vm)
         {
             // NB: The release of a press that began in this document goes to the page under the mouse, though that never
             //     heard of the press.
@@ -1019,7 +1017,7 @@ impl Pointers {
 
         // NB: A release of a locked pointer stays one, also if a listener ends the lock, and so does the release of a press
         //     of one.
-        let is_locked = self.pointer_lock_target(vm, context.page_id).is_some() || press.was_locked.get();
+        let is_locked = self.pointer_lock_target_here(vm).is_some() || press.was_locked.get();
         let mut coordinates = position.coordinates(vm, target.slot);
         let dispatched = self.dispatch_mouse_event(vm, context, event_type, (target, coordinates), input, click_count);
         let result = if dispatched.result == PointerEventDispatchResult::CancelledByPage {

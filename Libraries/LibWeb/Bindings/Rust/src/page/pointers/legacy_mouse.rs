@@ -21,7 +21,6 @@ use super::{NodeSlot, Pointers, is_connected};
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
 use crate::html::navigable_scrolling::for_pointers as scrolls;
-use crate::pointer_lock::pointer_lock_target;
 use crate::ui_events::boundary_events::{BoundaryCrossing, BoundaryEventTypes, move_mouse_boundary};
 use crate::ui_events::platform_event::{PlatformPointerInput, PointerType};
 
@@ -29,7 +28,6 @@ use crate::ui_events::platform_event::{PlatformPointerInput, PointerType};
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct MouseContext<'a> {
-    pub(super) page_id: u64,
     page_client: NonNull<c_void>,
     hover_link: &'a PageHoverLink,
     page_cursor: FfiPageCursor,
@@ -125,7 +123,7 @@ impl Pointers {
         // https://w3c.github.io/pointerlock/#dfn-pointer-lock-state
         // There will be no dispatching of events that require the concept of a mouse cursor: namely, mouseenter,
         // mouseleave, mouseover, mouseout, drag, and drop.
-        if pointer_lock_target(context.page_id).is_some() {
+        if self.pointer_lock_target().is_some() {
             return;
         }
         mouse.pointer_type.set(PointerType::Mouse);

@@ -60,7 +60,6 @@
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/PageState.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/SVG/AttributeNames.h>
 #include <LibWeb/SVG/SVGSVGElement.h>
 #include <LibWebCommon/Bindings/CSS.h>
@@ -231,12 +230,6 @@ Optional<Utf16FlyString> Element::name() const
     if (!name.has_value() || name->is_empty())
         return {};
     return Utf16FlyString::from_utf16(name->utf16_view());
-}
-
-// NB: A plain HTML element can run the rest of its removing steps in Rust, see Rust/src/dom/steps.rs.
-void RustFFI::web_dom_element_run_pointer_lock_removing_steps(Node* element)
-{
-    PointerLock::removing_steps(as<Element>(*element));
 }
 
 void scroll_element_into_view(Element& element, Bindings::ScrollBehavior behavior, Bindings::ScrollLogicalPosition block, Bindings::ScrollLogicalPosition inline_)

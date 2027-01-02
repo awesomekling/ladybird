@@ -31,6 +31,7 @@ use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::CppDocument;
 use crate::html::navigable_scrolling::for_pointers as scrolls;
+use crate::pointer_lock;
 
 fn event_handler_of(pointers: &LentPointers) -> EventHandlerRef {
     // SAFETY: These are the pointers of a navigable.
@@ -77,6 +78,9 @@ pub(crate) const HOOKS: PointersHooks = PointersHooks {
             .insert(key);
     },
     take_key_kept_by_media_controls,
+    run_pointer_lock_removing_steps: |document| {
+        pointer_lock::removing_steps(Vm::of_this_thread(), DomNode::from(document));
+    },
     scroll_for_key: ScriptHook::new(|handler, document, key, scroll| {
         let target = pointers_of(&handler).scroll_target_of_keys(Vm::of_this_thread());
         scrolls::scroll_for_key(document, target.as_ref().map(DomNode::cell), key, scroll);

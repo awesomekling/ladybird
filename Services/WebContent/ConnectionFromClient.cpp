@@ -80,7 +80,6 @@
 #include <LibWeb/PermissionsAPI/Permissions.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Platform/FontPlugin.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/UIEvents/EventNames.h>
@@ -352,12 +351,6 @@ void ConnectionFromClient::end_middle_button_scroll_for_press(Web::PageId page_i
 {
     if (auto page = this->page(page_id); page.has_value())
         page->page().end_middle_button_scroll_for_press(input_event_id);
-}
-
-void ConnectionFromClient::take_pointer_lock(Web::PageId page_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        Web::PointerLock::lose_pointer_lock(page->page());
 }
 
 void ConnectionFromClient::set_ongoing_navigation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
