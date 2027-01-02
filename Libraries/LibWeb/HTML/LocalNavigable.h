@@ -222,6 +222,7 @@ public:
     // Coalesce window resizes at the next rendering opportunity. A document waiting for
     // its first frame still takes its initial size immediately.
     void set_viewport_size_for_next_frame(CSSPixelSize);
+    void hold_viewport_size_for_next_frame(CSSPixelSize);
     bool has_held_viewport_size() const { return m_held_viewport_size.has_value(); }
     void take_held_viewport_size();
 

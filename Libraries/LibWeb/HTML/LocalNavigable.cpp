@@ -1580,6 +1580,7 @@ void web_html_local_navigable_apply_the_reload_history_step(LocalNavigable*, Ses
 bool web_html_navigable_is_of_an_svg_page(LocalNavigable*);
 bool web_html_document_viewport_size_in_device_pixels(DOM::Document const&, Gfx::IntSize*);
 void web_html_exchange_viewport_size(DOM::Document&, CSSPixelSize*);
+void web_html_resize_loaded_page(DOM::Document&, CSSPixelSize const*);
 void web_html_snapshot_target_snapshot_params(LocalNavigable*, TargetSnapshotParams*);
 bool web_html_is_fetch_scheme(ReadonlyBytes);
 XHR::FormData* web_html_prepared_navigation_create_form_data(PreparedNavigation const*);
@@ -1643,6 +1644,16 @@ void web_html_exchange_viewport_size(DOM::Document& document, CSSPixelSize* size
     auto previous_size = navigable.viewport_size();
     navigable.set_viewport_size(*size);
     *size = previous_size;
+}
+
+void web_html_resize_loaded_page(DOM::Document& document, CSSPixelSize const* size)
+{
+    auto& navigable = as<LocalNavigable>(*document.navigable());
+    // NB: The page had frames before it was saved, so it reads the size of its last one until the next, unless it is hidden.
+    if (document.hidden())
+        navigable.set_viewport_size(*size);
+    else
+        navigable.hold_viewport_size_for_next_frame(*size);
 }
 
 void web_html_snapshot_target_snapshot_params(LocalNavigable* navigable, TargetSnapshotParams* target_snapshot_params)
@@ -1837,7 +1848,11 @@ void LocalNavigable::set_viewport_size_for_next_frame(CSSPixelSize size)
         set_viewport_size(size);
         return;
     }
+    hold_viewport_size_for_next_frame(size);
+}
 
+void LocalNavigable::hold_viewport_size_for_next_frame(CSSPixelSize size)
+{
     // Tasks between frames can read the geometry of the previous frame, even when the
     // resize arrived after layout finished. Only the next rendering update needs the new size.
     if (size == viewport_size()) {

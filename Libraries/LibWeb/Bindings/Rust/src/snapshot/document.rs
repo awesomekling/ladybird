@@ -41,6 +41,8 @@ unsafe extern "C" {
     fn web_dom_document_what_no_file_has(document: *mut c_void) -> *const c_char;
     /// Gives the window of the document the size, and writes the size that it had.
     fn web_html_exchange_viewport_size(document: *mut c_void, size: &mut FfiCssPixelSize);
+    /// Gives the window of the document the size as the browser does when the user resizes it.
+    fn web_html_resize_loaded_page(document: *mut c_void, size: &FfiCssPixelSize);
 }
 
 pub(super) static DOCUMENT: Kind = kind_of::<SavedDocument>();
@@ -180,5 +182,5 @@ pub(super) fn lay_out(page: &PageLoader<'_>) {
     unsafe { web_html_exchange_viewport_size(page.document.as_ptr(), &mut size) };
     lay_out_loaded_page(on_main_thread(page.vm), page.document.cell());
     // SAFETY: As above.
-    unsafe { web_html_exchange_viewport_size(page.document.as_ptr(), &mut size) };
+    unsafe { web_html_resize_loaded_page(page.document.as_ptr(), &size) };
 }

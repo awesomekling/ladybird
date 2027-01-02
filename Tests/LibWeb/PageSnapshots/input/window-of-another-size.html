@@ -23,13 +23,14 @@
             addEventListener("resize", () => heard.push(`window: ${innerWidth}x${innerHeight}`));
             addEventListener("transitionend", ({ propertyName }) => heard.push(`transition: ${propertyName}`));
             document.addEventListener("resume", () => {
+                heard.push(`window before its next frame: ${innerWidth}x${innerHeight}`);
                 visualViewport.addEventListener("resize", () =>
                     heard.push(`visual viewport: ${visualViewport.width}x${visualViewport.height}`)
                 );
             });
             // A page that no frame has shown yet takes the new size at once, and would fade out before it is saved.
             function isReadyFor(step) {
-                return step === "later" ? heard.length >= 3 : internals.hasCompletedInitialPaint;
+                return step === "later" ? heard.length >= 4 : internals.hasCompletedInitialPaint;
             }
             function later() {
                 return heard;
