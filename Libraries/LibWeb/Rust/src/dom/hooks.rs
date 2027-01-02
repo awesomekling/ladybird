@@ -27,7 +27,6 @@ use super::node_ref::RawNodeRef;
 use super::node_ref::RawNullableNodeRef;
 use super::range::RangeCell;
 use crate::bindings_hooks::bindings_hooks;
-use crate::css::color_resolution::Rgba;
 use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::display::FfiDisplay;
 use crate::css::property_metadata::property_id;
@@ -96,7 +95,6 @@ pub struct KeyInputHooks {
 /// Only a ScriptHook can run script, or update style or layout.
 #[repr(C)]
 pub struct EditingHooks {
-    pub editing_history_state_changed: extern "C" fn(document: RawNodeRef, can_undo: bool, can_redo: bool),
     pub had_user_edits_changed: extern "C" fn(document: RawNodeRef),
 }
 
@@ -106,8 +104,6 @@ pub struct EditingHooks {
 /// Only a ScriptHook can run script, or update style or layout.
 #[repr(C)]
 pub struct ElementStepHooks {
-    pub document_title_changed: extern "C" fn(document: RawNodeRef),
-    pub theme_color_changed: extern "C" fn(document: RawNodeRef, color: u32),
     /// `policy` is a ReferrerPolicy.
     pub set_referrer_policy: extern "C" fn(document: RawNodeRef, policy: u8),
     pub enforce_meta_content_security_policy: unsafe extern "C" fn(document: RawNodeRef, input: usize),
@@ -119,7 +115,6 @@ pub struct ElementStepHooks {
         context: *mut c_void,
         on_part: unsafe extern "C" fn(context: *mut c_void, sample: usize, kind: DateTimePartKind, value: usize),
     ),
-    pub did_focus_web_authentication_field: extern "C" fn(document: RawNodeRef),
     pub show_validation_message: ScriptHook<extern "C" fn(control: RawNodeRef) -> bool>,
     pub plan_form_navigation:
         unsafe extern "C" fn(form: RawNodeRef, navigation: &FormNavigation, submitter: RawNodeRef) -> u64,
@@ -135,7 +130,7 @@ pub struct ElementStepHooks {
         label_at: TypeAheadLabelAt,
         context: *const c_void,
     ) -> i64,
-    pub media_step: extern "C" fn(element: RawNodeRef, step: MediaStep, argument: f64),
+    pub media_step: extern "C" fn(element: RawNodeRef, step: MediaStep),
     pub intersection_observation_facts: unsafe extern "C" fn(
         document: RawNodeRef,
         observer_document: RawNullableNodeRef,
@@ -205,15 +200,6 @@ pub unsafe extern "C" fn rust_dom_register_hooks(hooks: &'static DomHooks) {
     unsafe { *HOOKS.0.get() = Some(hooks) };
 }
 
-/// Tells the page of the title of `document`, which may have changed, where the document is the active document of a
-/// traversable navigable.
-///
-/// Allocates. Runs no script, and leaves the tree as it is.
-#[inline]
-pub(crate) fn document_title_changed(main_thread: &mut MainThread<'_>, document: NodeRef) {
-    (hooks(main_thread).element_steps.document_title_changed)(document);
-}
-
 /// What a part of a date and time that the formatter of the user's locale writes holds, as C++ hands it to Rust: a
 /// component of the date and time, or a literal between them.
 #[repr(u8)]
@@ -276,14 +262,6 @@ pub(crate) fn format_date_time_parts(
         );
     }
     parts
-}
-
-/// Tells the page of `document` that the user interacted with a field with the "webauthn" autofill token, which offers
-/// the credentials of a request with conditional mediation.
-///
-/// Runs no script, and leaves the tree as it is.
-pub(crate) fn did_focus_web_authentication_field(main_thread: &mut MainThread<'_>, document: NodeRef) {
-    (hooks(main_thread).element_steps.did_focus_web_authentication_field)(document);
 }
 
 /// Reports the problems with the constraints of `control` to the user, and answers whether it did.
@@ -432,19 +410,16 @@ pub enum MediaStep {
     /// Removes the tasks of the media element event task source of the element from their task queues, as the media
     /// element load algorithm does.
     RemovePendingTasks,
-    /// Tells the page of the element, the player of a Picture-in-Picture window, whether its controls show, which the
-    /// argument says.
-    PictureInPicturePlayerControlsVisibilityChanged,
     /// Asks for a rendering update.
     RequestFrame,
 }
 
-/// Runs `step` for `element`, a media element, with `argument` where it takes one.
+/// Runs `step` for `element`, a media element.
 ///
 /// Can allocate. Runs no script but where the step says so, and leaves the tree as it is.
 #[inline]
-pub(crate) fn media_step(main_thread: &mut MainThread<'_>, element: NodeRef, step: MediaStep, argument: f64) {
-    (hooks(main_thread).element_steps.media_step)(element, step, argument);
+pub(crate) fn media_step(main_thread: &mut MainThread<'_>, element: NodeRef, step: MediaStep) {
+    (hooks(main_thread).element_steps.media_step)(element, step);
 }
 
 /// A step that C++ takes for a select element, whose rendering Rust keeps, see [`select_step`].
@@ -536,16 +511,6 @@ pub(crate) fn main_thread_task_generation(main_thread: &mut MainThread<'_>) -> u
 /// Runs no script, and leaves the tree as it is.
 pub(crate) fn accessibility_tree_changed(main_thread: &mut MainThread<'_>, node: NodeRef) {
     (hooks(main_thread).element_steps.accessibility_tree_changed)(node);
-}
-
-/// Tells the page of `document` that its theme color is `color` now.
-///
-/// Allocates. Runs no script, and leaves the tree as it is.
-#[inline]
-pub(crate) fn theme_color_changed(main_thread: &mut MainThread<'_>, document: NodeRef, color: Rgba) {
-    // NB: C++ reads the color as a Gfx::Color, whose value has the alpha, red, green and blue from its top byte down.
-    let value = u32::from_be_bytes([color.a, color.r, color.g, color.b]);
-    (hooks(main_thread).element_steps.theme_color_changed)(document, value);
 }
 
 /// Sets the referrer policy of the policy container of `document` to `policy`.
@@ -698,19 +663,6 @@ pub(crate) fn had_user_edits_changed(main_thread: &mut MainThread<'_>, document:
 pub(crate) fn finish_editing_command(main_thread: &mut MayRunScript<'_>, document: NodeRef, tasks: u8) {
     queue_editing_tasks(document, tasks);
     crate::dom::text_cursor::scroll_selection_focus_into_view(main_thread, document);
-}
-
-/// Tells the user interface of the page of `document` whether undo and redo are available.
-///
-/// Runs no script, and leaves the tree as it is.
-#[inline]
-pub(crate) fn editing_history_state_changed(
-    main_thread: &mut MainThread<'_>,
-    document: NodeRef,
-    can_undo: bool,
-    can_redo: bool,
-) {
-    (hooks(main_thread).editing.editing_history_state_changed)(document, can_undo, can_redo);
 }
 
 /// What handles the input events of the navigable whose active document is `document`, or null if none has it. Runs no

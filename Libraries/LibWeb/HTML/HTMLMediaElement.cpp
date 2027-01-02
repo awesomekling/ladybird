@@ -73,7 +73,7 @@ void queue_a_media_element_task(HTMLMediaElement& element, GC::Ref<GC::Function<
     main_thread_event_loop().task_queue().add(Task::create_following_element(media_element_event_task_source(element), element, task_steps, retention));
 }
 
-void run_media_step(DOM::Node* node, DOM::RustFFI::MediaStep step, double argument)
+void run_media_step(DOM::Node* node, DOM::RustFFI::MediaStep step)
 {
     using Step = DOM::RustFFI::MediaStep;
     auto& self = as<HTMLMediaElement>(*node);
@@ -85,9 +85,6 @@ void run_media_step(DOM::Node* node, DOM::RustFFI::MediaStep step, double argume
         main_thread_event_loop().task_queue().remove_tasks_matching([&](auto& task) {
             return task.source() == media_element_event_task_source(self);
         });
-        return;
-    case Step::PictureInPicturePlayerControlsVisibilityChanged:
-        self.document().page().client().page_did_change_picture_in_picture_player_controls_visibility(argument != 0);
         return;
     case Step::RequestFrame:
         self.document().page().client().request_frame();

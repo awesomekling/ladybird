@@ -12,6 +12,7 @@
 
 //! Making documents active, and completely finishing their loading.
 
+use crate::html::title::report_title_to_page;
 use libhttp_rust::cache::CacheMode;
 
 use super::document_lifecycle::DocumentLifecycleOperation as Operation;
@@ -25,7 +26,6 @@ use super::title::document_title;
 use super::window_hooks;
 use crate::dom::devtools_changes;
 use crate::dom::entry_node::EntryNode;
-use crate::dom::hooks;
 use crate::dom::node_core::DocumentLifecycleFlag;
 use crate::dom::node_ref::NodeRef;
 use crate::html::document_followers;
@@ -69,7 +69,7 @@ pub(crate) fn make_active(main_thread: &mut MayRunScript<'_>, document: NodeRef)
                         navigable.is_top_level_traversable() && navigable.active_document() == Some(document)
                     });
                     if is_shown_by_page && !document_title(main_thread, document).is_empty() {
-                        hooks::document_title_changed(main_thread, document);
+                        report_title_to_page(main_thread, document);
                     }
                 },
             );

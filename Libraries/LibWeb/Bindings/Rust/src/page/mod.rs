@@ -15,6 +15,7 @@ pub(crate) mod geolocation;
 pub(crate) mod media_context_menu;
 pub(crate) mod media_elements;
 mod messages_from_browser;
+pub(crate) mod notices;
 pub(crate) mod notifications;
 #[expect(clippy::module_inception, reason = "it mirrors Page/Page.h")]
 pub(crate) mod page;
@@ -36,6 +37,7 @@ use crate::picture_in_picture::picture_in_picture_controller;
 
 /// What the page does for the algorithms of libweb_rust.
 pub(crate) const HOOKS: PageHooks = PageHooks {
+    tell_user_interface: notices::tell_user_interface,
     is_webdriver_active: |document| document_of(Vm::of_this_thread(), document).page().is_webdriver_active(),
     show_picker: ScriptHook::new(pickers::show_picker),
     close_input_picker: pickers::close_input_picker,

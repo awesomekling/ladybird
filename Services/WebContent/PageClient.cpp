@@ -60,7 +60,6 @@
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebCommon/WebDriver/Input.h>
 #include <LibWebCommon/WebView/Debugger.h>
-#include <LibWebCommon/WebView/PageTitle.h>
 #include <LibWebCommon/WebView/ZoomLevel.h>
 #include <WebContent/ConnectionFromClient.h>
 #include <WebContent/PageClient.h>
@@ -1018,21 +1017,6 @@ void PageClient::set_maximum_frames_per_second(double maximum_frames_per_second)
     m_last_rendering_opportunity_frame_interval = 1000.0 / maximum_frames_per_second;
 }
 
-void PageClient::page_did_change_title(Utf16String const& title)
-{
-    client().async_did_change_title(m_id, WebView::truncate_page_title(title));
-}
-
-void PageClient::page_did_update_editing_history_state(bool can_undo, bool can_redo)
-{
-    client().async_did_update_editing_history_state(m_id, can_undo, can_redo);
-}
-
-void PageClient::page_did_set_text_fragment_indication_visibility(bool visible)
-{
-    client().async_did_set_text_fragment_indication_visibility(m_id, visible);
-}
-
 void PageClient::page_could_not_load_saved_page(String why)
 {
     // NB: The browser process has to hear of it before this process is gone, which would be a crash otherwise.
@@ -1082,21 +1066,6 @@ void PageClient::page_did_request_minimize_window()
 void PageClient::page_did_stop_middle_button_scroll(u64 input_event_id)
 {
     client().async_did_stop_middle_button_scroll(m_id, input_event_id);
-}
-
-void PageClient::page_did_change_picture_in_picture_player_controls_visibility(bool shown)
-{
-    client().async_did_change_picture_in_picture_player_controls_visibility(m_id, shown);
-}
-
-void PageClient::page_did_enter_tooltip_area(ByteString const& title)
-{
-    client().async_did_enter_tooltip_area(m_id, title);
-}
-
-void PageClient::page_did_leave_tooltip_area()
-{
-    client().async_did_leave_tooltip_area(m_id);
 }
 
 void PageClient::page_did_click_link(Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers)
@@ -1340,11 +1309,6 @@ void PageClient::page_did_request_image_context_menu(Web::HTML::CrossProcessId l
 void PageClient::page_did_request_media_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, ByteString const& target, unsigned modifiers, Web::Page::MediaContextMenu const& menu, Optional<Web::HTML::PreparedNavigationDescriptor> navigation, Web::HTML::ResourceRequestSettings const& request_settings, String extension_options)
 {
     client().async_did_request_media_context_menu(m_id, local_root_id, navigable_id, page().css_to_device_point(content_position).to_type<int>(), target, modifiers, menu, move(navigation), request_settings, move(extension_options));
-}
-
-void PageClient::page_did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id)
-{
-    client().async_did_focus_web_authentication_field(m_id, document_id);
 }
 
 void PageClient::set_browser_zoom_for_testing(double factor)
@@ -1860,11 +1824,6 @@ void PageClient::page_did_show_validation_message(Web::HTML::CrossProcessId loca
     client().async_did_show_validation_message(m_id, local_root_id, page().css_to_device_point(position).to_type<int>(), move(message));
 }
 
-void PageClient::page_did_change_theme_color(Gfx::Color color)
-{
-    client().async_did_change_theme_color(m_id, color);
-}
-
 void PageClient::page_did_change_background_color(Gfx::Color color)
 {
     // NB: Every recording of a display list reports the color, also those of an animation that never changes it.
@@ -1913,11 +1872,6 @@ NonnullRefPtr<Camera::CaptureStream::CreatePromise> PageClient::create_camera_ca
 NonnullRefPtr<Audio::RecordStream::CreatePromise> PageClient::create_audio_record_stream(StringView device_id, Audio::RecordStream::RecordCallback callback)
 {
     return Audio::RecordStream::create(device_id, audio_playback_group(), move(callback));
-}
-
-void PageClient::page_did_change_screen_wake_lock_state(Web::ScreenWakeLockState wake_lock_state)
-{
-    client().async_did_change_screen_wake_lock_state(m_id, wake_lock_state);
 }
 
 void PageClient::pump_gamepad_events()

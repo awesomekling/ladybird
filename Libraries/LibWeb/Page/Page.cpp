@@ -128,20 +128,6 @@ void Page::reset_hover_link_for_testing()
     DOM::RustFFI::rust_page_hover_link_reset_for_testing(m_hover_link);
 }
 
-void DOM::RustFFI::web_dom_document_hold_screen_wake_lock(DOM::Node* document, bool holds)
-{
-    document->document().page().hold_screen_wake_lock(holds);
-}
-
-void Page::hold_screen_wake_lock(bool holds)
-{
-    VERIFY(holds || m_active_screen_wake_lock_count > 0);
-    auto was_active = is_screen_wake_lock_active();
-    m_active_screen_wake_lock_count += holds ? 1 : -1;
-    if (was_active != is_screen_wake_lock_active())
-        client().page_did_change_screen_wake_lock_state(holds ? ScreenWakeLockState::Acquired : ScreenWakeLockState::Released);
-}
-
 bool Page::has_compositor_host() const
 {
     return m_client->compositor_host();
@@ -1802,17 +1788,6 @@ void web_page_client_page_did_use_service_worker_script(PageClient&, URL::FFI::R
 void web_page_client_page_did_fetch_imported_service_worker_script_from_network(PageClient&);
 void web_page_client_received_message_from_web_ui(PageClient&, FlatPtr name, void* context, WebDriver::JSONCloneSteps);
 void web_page_client_page_did_complete_container_unfullscreen(PageClient&, HTML::CrossProcessId const& requesting_navigable_id);
-
-// Called by Rust/src/html/hover_link.rs.
-void DOM::RustFFI::web_page_client_did_enter_tooltip_area(void* page_client, size_t text)
-{
-    static_cast<PageClient*>(page_client)->page_did_enter_tooltip_area(Utf16String::from_raw(text).to_byte_string());
-}
-
-void DOM::RustFFI::web_page_client_did_leave_tooltip_area(void* page_client)
-{
-    static_cast<PageClient*>(page_client)->page_did_leave_tooltip_area();
-}
 
 PageClient* web_page_client(Page& page)
 {

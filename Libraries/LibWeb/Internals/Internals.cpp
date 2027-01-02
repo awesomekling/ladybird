@@ -1116,11 +1116,6 @@ void web_internals_resize_window(HTML::Window& window, i32 width, i32 height)
     window.page().client().page_did_request_resize_window({ width, height }, nullptr);
 }
 
-bool web_internals_screen_wake_lock_active(HTML::Window& window)
-{
-    return window.page().is_screen_wake_lock_active();
-}
-
 void web_internals_set_user_style(HTML::Window& window, FlatPtr source)
 {
     window.page().set_user_style(Utf16String::from_raw(source));

@@ -13,6 +13,7 @@
 
 //! https://html.spec.whatwg.org/multipage/browsing-the-web.html#scrolling-to-a-fragment
 
+use crate::page::{Notice, tell_user_interface};
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ptr::NonNull;
 use libsnapshot_rust::SnapshotInParts;
@@ -67,8 +68,6 @@ use crate::stage::{MainThread, OnMainThread};
 
 unsafe extern "C" {
     // None of these runs script, or updates style or layout.
-    /// https://wicg.github.io/scroll-to-text-fragment/#urls-in-ua-features
-    fn web_dom_document_update_text_fragment_indication_visibility(document: RawNodeRef, visible: bool);
     fn web_dom_document_browsing_context_group_has_multiple_contexts(document: RawNodeRef) -> bool;
 }
 
@@ -181,9 +180,11 @@ pub(crate) fn set_target_element(main_thread: &mut MainThread<'_>, document: Nod
     request_document_repaint(main_thread, document, DisplayListInvalidation::PaintCommands);
 }
 
-fn update_text_fragment_indication_visibility(_: &mut MainThread<'_>, document: NodeRef, visible: bool) {
-    // SAFETY: The document is live.
-    unsafe { web_dom_document_update_text_fragment_indication_visibility(document, visible) };
+fn update_text_fragment_indication_visibility(main_thread: &MainThread<'_>, document: NodeRef, visible: bool) {
+    let is_top_level = node_navigable(document).is_some_and(|navigable| navigable.is_top_level_traversable());
+    if is_top_level && is_fully_active(document) {
+        tell_user_interface(main_thread, document, Notice::TextFragmentIndicationVisibility(visible));
+    }
 }
 
 fn invalidate_text_fragment_range_paint(main_thread: &mut MainThread<'_>, document: NodeRef) {

@@ -746,7 +746,7 @@ void EventHandler::reset_hover_for_document_replacement(Badge<HTML::LocalNavigab
     // If the link or tooltip the client shows is of the outgoing document, it stays up until the pointer's next move. So,
     // report it gone now.
     if (auto document = m_navigable->active_document())
-        DOM::RustFFI::rust_page_end_hover_of_replaced_document(&m_navigable->page().hover_link(), &m_navigable->page().client(), document.ptr());
+        DOM::RustFFI::rust_page_end_hover_of_replaced_document(&m_navigable->page().hover_link(), document.ptr());
 }
 
 // Show a cursor for the page of `document`, see Rust/src/html/cursor.rs.

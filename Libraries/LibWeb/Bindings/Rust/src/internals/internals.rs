@@ -414,7 +414,6 @@ unsafe extern "C" {
         finest_runs: bool,
     );
     fn web_internals_resize_window(window: *mut c_void, width: i32, height: i32);
-    fn web_internals_screen_wake_lock_active(window: *mut c_void) -> bool;
     fn web_internals_set_user_style(window: *mut c_void, source: usize);
     fn web_internals_set_preferred_color_scheme(window: *mut c_void, color_scheme: usize);
     fn web_internals_set_page_focus(window: *mut c_void, has_focus: bool);
@@ -4170,9 +4169,8 @@ impl Internals {
         Ok(self.window.page_client().is_headless())
     }
 
-    pub(crate) fn screen_wake_lock_active(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
-        // SAFETY: The window is live.
-        Ok(unsafe { web_internals_screen_wake_lock_active(self.window.as_ptr()) })
+    pub(crate) fn screen_wake_lock_active(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
+        Ok(page(cx).screen_wake_lock_count.get() > 0)
     }
 
     pub(crate) fn needs_repaint(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<bool> {

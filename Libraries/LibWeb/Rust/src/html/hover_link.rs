@@ -13,6 +13,7 @@
 //! information.
 
 use crate::dom::entry_node::EntryNode;
+use crate::page::{Notice, tell_user_interface};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
@@ -54,13 +55,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Asks the connection of a page's client to show `url`, a RustUrl, for the page `page_id`, or no link where it is null.
 type ShowHoveredLink = unsafe extern "C" fn(connection: *mut c_void, page_id: u64, url: *const c_void);
-
-unsafe extern "C" {
-    // None of these runs script, or updates style or layout.
-    /// Asks the PageClient to show the advisory information `text`, the raw word of a lent string.
-    fn web_page_client_did_enter_tooltip_area(page_client: *mut c_void, text: usize);
-    fn web_page_client_did_leave_tooltip_area(page_client: *mut c_void);
-}
 
 /// Only a ScriptHook can run script, or update style or layout.
 struct HoverLinkClient {
@@ -137,26 +131,21 @@ impl PageHoverLink {
         link.update(None);
     }
 
-    /// Has the page's client show the advisory information of an element of `document`, or none where it is empty.
-    ///
-    /// # Safety
-    ///
-    /// `page_client` must be the live PageClient of the page.
-    unsafe fn show_advisory_information(
+    /// Has the page's client show the advisory information `text` of an element of `document`, whose unique ID is `id`,
+    /// or none where it is empty.
+    fn show_advisory_information(
         &self,
-        page_client: *mut c_void,
-        document: Option<i64>,
-        text: &ak::Utf16String,
+        main_thread: &MainThread<'_>,
+        document: NodeRef,
+        id: i64,
+        text: ak::Utf16String,
     ) {
-        let shown = document.filter(|_| !text.is_empty());
+        let shown = (!text.is_empty()).then_some(id);
         let previously_shown = core::mem::replace(&mut lock(&self.link).document_of_advisory_information, shown);
-        // SAFETY: Guaranteed by the caller, and the string is lent for the call.
-        unsafe {
-            if shown.is_some() {
-                web_page_client_did_enter_tooltip_area(page_client, text.raw_identity());
-            } else if previously_shown.is_some() {
-                web_page_client_did_leave_tooltip_area(page_client);
-            }
+        if shown.is_some() {
+            tell_user_interface(main_thread, document, Notice::AdvisoryInformation(text));
+        } else if previously_shown.is_some() {
+            tell_user_interface(main_thread, document, Notice::NoAdvisoryInformation);
         }
     }
 
@@ -468,15 +457,10 @@ pub enum HoverReport {
     LinkAndAdvisoryInformation,
 }
 
-/// Tells the page with `page_client` of what the pointer is over, which is `target` in `document`, or nothing of it.
-///
-/// # Safety
-///
-/// `page_client` must be the live PageClient of the page.
-pub unsafe fn report_hovered_node(
+/// Tells the page of what the pointer is over, which is `target` in `document`, or nothing of it.
+pub fn report_hovered_node(
     cx: impl OnMainThread,
     hover_link: &PageHoverLink,
-    page_client: *mut c_void,
     document: &NodeCell,
     target: Option<&NodeCell>,
     input_event_id: u64,
@@ -506,8 +490,7 @@ pub unsafe fn report_hovered_node(
             advisory_information(&main_thread, element)
         });
         let document_id = unique_id(&mut main_thread, document);
-        // SAFETY: Guaranteed by the caller.
-        unsafe { hover_link.show_advisory_information(page_client, Some(document_id), &text) };
+        hover_link.show_advisory_information(&main_thread, document, document_id, text);
     }
 
     report_hovered_link(&mut main_thread, hover_link, document, target, input_event_id);
@@ -517,24 +500,15 @@ pub unsafe fn report_hovered_node(
 /// there, of which the main thread has not heard yet, and must not tell of another. What the page's client shows of
 /// another document stands: The pointer rests there, and this document, that of an iframe the pointer once passed
 /// through, e.g., is going away underneath it.
-///
-/// # Safety
-///
-/// `page_client` must be the live PageClient of the page.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_page_end_hover_of_replaced_document(
-    hover_link: &PageHoverLink,
-    page_client: *mut c_void,
-    document: EntryNode<'_>,
-) {
+pub extern "C" fn rust_page_end_hover_of_replaced_document(hover_link: &PageHoverLink, document: EntryNode<'_>) {
     let (mut main_thread, document) = document.enter();
     let links = hover_links(&mut main_thread, &document);
     links.retire();
     hover_link.withdraw(links.document, 0);
     let shows_advisory_information = lock(&hover_link.link).document_of_advisory_information == Some(links.document);
     if shows_advisory_information {
-        // SAFETY: Guaranteed by the caller.
-        unsafe { hover_link.show_advisory_information(page_client, None, &ak::Utf16String::default()) };
+        hover_link.show_advisory_information(&main_thread, document, links.document, ak::Utf16String::default());
     }
 }
 

@@ -7,6 +7,8 @@
 //! The title element, https://html.spec.whatwg.org/multipage/semantics.html#the-title-element
 
 use crate::dom::entry_node::EntryNode;
+use crate::html::navigable_container::node_navigable;
+use crate::page::{Notice, tell_user_interface};
 use core::cell::UnsafeCell;
 
 use ak::Utf16StringUnits;
@@ -15,7 +17,6 @@ use crate::dom::cssom_view::document_element;
 use crate::dom::element_factory;
 use crate::dom::element_factory::CreatedElementName;
 use crate::dom::element_steps::ChildrenChangeKind;
-use crate::dom::hooks;
 use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::insert::insert;
 use crate::dom::node_class::NodeClassId;
@@ -56,9 +57,16 @@ fn set_title_text_replacement(_main_thread: &mut MainThread<'_>, element: Option
     unsafe { *TITLE_TEXT_REPLACEMENT.0.get() = element };
 }
 
-/// Tells the page of the title of the document of `element`, which `element` may have changed.
-fn report_title_change_to_page(main_thread: &mut MainThread<'_>, element: NodeRef) {
-    hooks::document_title_changed(main_thread, element.document());
+/// Tells the page of the title of `document`, which may have changed, where the document is that of a traversable
+/// navigable.
+pub(super) fn report_title_to_page(main_thread: &MainThread<'_>, document: NodeRef) {
+    if node_navigable(document).is_some_and(|navigable| navigable.is_top_level_traversable()) {
+        tell_user_interface(
+            main_thread,
+            document,
+            Notice::Title(document_title(main_thread, document)),
+        );
+    }
 }
 
 /// The insertion steps of a title element.
@@ -66,7 +74,7 @@ fn report_title_change_to_page(main_thread: &mut MainThread<'_>, element: NodeRe
 //     document's title, without any change to a title element's own children.
 pub(crate) fn insertion_steps(main_thread: &mut MayRunScript<'_>, inserted_node: NodeRef) {
     if inserted_node.is_connected() {
-        report_title_change_to_page(main_thread, inserted_node);
+        report_title_to_page(main_thread, inserted_node.document());
     }
 }
 
@@ -79,7 +87,7 @@ pub(crate) fn removing_steps(
     old_root: NodeRef,
 ) {
     if old_root.node_type() == NodeType::DOCUMENT_NODE {
-        report_title_change_to_page(tree, removed_node);
+        report_title_to_page(tree, removed_node.document());
     }
 }
 
@@ -93,7 +101,7 @@ pub(crate) fn children_changed_steps(
 ) {
     // NB: A disconnected title element isn't the document's title element, so changing its text changes nothing.
     if title_text_replacement(main_thread) != Some(element) && element.is_connected() {
-        report_title_change_to_page(main_thread, element);
+        report_title_to_page(main_thread, element.document());
     }
 }
 
@@ -107,7 +115,7 @@ pub(crate) fn text(main_thread: &MainThread<'_>, element: NodeRef) -> ak::Utf16S
 pub(crate) fn set_text(main_thread: &mut MayRunScript<'_>, element: NodeRef, value: BorrowedString) {
     // The text attribute's setter must string replace all with the given value within this title element.
     replace_text_reporting_once(main_thread, element, value);
-    report_title_change_to_page(main_thread, element);
+    report_title_to_page(main_thread, element.document());
 }
 
 // NB: Replacing the children removes the old text before it inserts the new one. The page hears the title once, after
@@ -125,7 +133,7 @@ fn report_svg_title_change_to_page(main_thread: &mut MainThread<'_>, element: No
     if document_element.is_some_and(|document_element| {
         element.parent() == Some(document_element) && document_element.class_id().is_a(NodeClassId::SVGElement)
     }) {
-        report_title_change_to_page(main_thread, element);
+        report_title_to_page(main_thread, element.document());
     }
 }
 

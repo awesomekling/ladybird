@@ -243,6 +243,7 @@ mod ipc_types {
     use crate::media_session::media_session::MediaSessionAction as Web_Bindings_MediaSessionAction;
     use crate::notifications_api::notification::NotificationDirection as Web_Bindings_NotificationDirection;
     use crate::page::media_context_menu::MediaContextMenuAction as Web_MediaContextMenuAction;
+    use crate::page::notices::ScreenWakeLockState as Web_ScreenWakeLockState;
     use crate::page::pickers::ColorPickerUpdateState as Web_HTML_ColorPickerUpdateState;
     use crate::page::text_services::TextReplacement as Web_TextReplacement;
     use crate::page::translation::{

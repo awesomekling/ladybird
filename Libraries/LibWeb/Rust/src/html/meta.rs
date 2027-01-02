@@ -6,7 +6,9 @@
 
 //! The meta element, https://html.spec.whatwg.org/multipage/semantics.html#the-meta-element
 
+use crate::page::{Notice, tell_user_interface};
 use ak::{Utf16FlyString, Utf16StringUnits};
+use libgfx_rust::Color;
 
 use super::declarative_refresh::shared_declarative_refresh_steps;
 use super::navigable_container::report_container_state_of_child_navigables;
@@ -207,8 +209,9 @@ pub(crate) fn theme_color(main_thread: &mut MainThread<'_>, document: NodeRef) -
 }
 
 fn obtain_theme_color(main_thread: &mut MainThread<'_>, document: NodeRef) {
-    let color = theme_color(main_thread, document);
-    hooks::theme_color_changed(main_thread, document, color);
+    let Rgba { r, g, b, a } = theme_color(main_thread, document);
+    let color = Color(u32::from_be_bytes([a, r, g, b]));
+    tell_user_interface(main_thread, document, Notice::ThemeColor(color));
 }
 
 /// https://html.spec.whatwg.org/multipage/semantics.html#meta-referrer
