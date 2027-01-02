@@ -40,6 +40,10 @@ struct SavedDeclaration {
     property: Utf16String,
     #[snapshot("value")]
     value: Utf16String,
+    /// Whether the value is a list. The mask shorthand gives its longhands values that are not, but each of them parses
+    /// as a list of one.
+    #[snapshot("list flag")]
+    is_list: bool,
     #[snapshot("important flag")]
     is_important: bool,
     /// What the inline style still has of a shorthand with variables. None for any other property.
@@ -94,16 +98,15 @@ impl SavedDeclaration {
     fn new(property: Utf16String, value: &StyleValueData, is_important: bool) -> Self {
         let mut text = TextSink::new();
         serialize_style_value(&mut text, value, SerializationMode::AsWritten);
-        let text = text.into_utf16_string();
+        let mut text = text.into_utf16_string();
         // NB: A custom property can be empty, and no text at all parses as no value.
-        let value = if text.is_empty() {
-            Utf16String::from_utf8(" ")
-        } else {
-            text
-        };
+        if text.is_empty() {
+            text = Utf16String::from_utf8(" ");
+        }
         Self {
             property,
-            value,
+            value: text,
+            is_list: matches!(value, StyleValueData::ValueList { .. }),
             is_important,
             parts_of_shorthand: Vec::new(),
         }
@@ -138,7 +141,12 @@ impl SavedDeclaration {
     /// Fails for what this build does not parse.
     fn append_to(&self, block: &mut DeclarationBlockBuilder, in_quirks_mode: bool) -> Option<()> {
         let (name, property) = property_from_name(&self.property)?;
-        let value = parse_declaration_value(property, &name, &self.value, in_quirks_mode)?;
+        let mut value = parse_declaration_value(property, &name, &self.value, in_quirks_mode)?;
+        if let StyleValueData::ValueList { values, .. } = value.data()
+            && !self.is_list
+        {
+            value = values.as_slice().first()?.clone();
+        }
         let declare = |property_id, value: &RetainedStyleValueData| DeclaredProperty {
             property_id,
             important: self.is_important,
