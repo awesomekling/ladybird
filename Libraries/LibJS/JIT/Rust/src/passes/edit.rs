@@ -9,6 +9,7 @@
 
 use crate::code::{ExitKind, Repr};
 use crate::ir::BlockId;
+use crate::ir::BranchCondition;
 use crate::ir::FrameState;
 use crate::ir::FrameStateId;
 use crate::ir::Graph;
@@ -130,6 +131,35 @@ impl<'w> Replacements<'w> {
     }
 }
 
+/// Whether the edge into this block already proves that `value` is an object.
+fn branch_checks_object(graph: &Graph, block: usize, value: NodeId) -> bool {
+    let [predecessor] = graph.blocks[block].predecessors.as_slice() else {
+        return false;
+    };
+    let branch = graph.control(*predecessor);
+    let Op::Branch {
+        condition,
+        if_true,
+        if_false,
+    } = branch.op
+    else {
+        return false;
+    };
+    if if_true.index() != block || if_true == if_false {
+        return false;
+    }
+    let input = branch.inputs[0];
+    match condition {
+        BranchCondition::Object => input == value,
+        // A primitive has no prototype chain.
+        BranchCondition::Bool => {
+            let test = graph.node(input);
+            test.op == Op::HasInPrototypeChain && test.inputs[0] == value
+        }
+        _ => false,
+    }
+}
+
 /// Makes every use of a refined value (see `Op::refined_input()`) a use of
 /// the value it refines, once the passes no longer move or share nodes:
 /// `Refine` nodes go away, and checks no longer have a value, so that
@@ -169,13 +199,17 @@ pub fn remove_refinements(graph: &mut Graph, work: &Zone) {
                     addresses.push((*node, address));
                 }
             }
-            let Some(index) = data.op.refined_input() else {
+            let Some(refined_input) = data.op.refined_input() else {
                 continue;
             };
             if data.repr.is_some() {
-                replacements.replace(*node, data.inputs[index]);
+                replacements.replace(*node, data.inputs[refined_input]);
             }
-            if matches!(data.op, Op::Refine { .. }) {
+            // Once nothing can move above its check, the incoming branch
+            // can stand in for the check without a separate refinement.
+            if matches!(data.op, Op::Refine { .. })
+                || (data.op == Op::CheckObject && branch_checks_object(graph, index, data.inputs[0]))
+            {
                 removed.insert(node.index());
             } else {
                 graph.nodes[node.index()].repr = None;
