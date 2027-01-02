@@ -44,7 +44,6 @@ use crate::stage::{MainThread, OnMainThread};
 use crate::svg::animation::saved_timeline::SavedTimeline;
 
 /// What a node is from the start, which its head in the file has.
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeToMake {
     Element {
         namespace: Option<Utf16FlyString>,
