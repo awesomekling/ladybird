@@ -19,9 +19,14 @@ use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
+use crate::runtime::array::Array;
+use crate::runtime::completion::ThrowCompletionOr;
+use crate::runtime::iterator::{entry_adder, get_array_values, packed_entry};
+use crate::runtime::keyed_collections::canonicalize_keyed_collection_key;
 use crate::runtime::map_iterator::MapIterator;
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, PropertyKind};
 use crate::runtime::realm::Realm;
+use crate::runtime::realm_watchpoints;
 use crate::runtime::value::same_value;
 use crate::snapshot::{RealmLoader, expect};
 
@@ -285,6 +290,33 @@ impl<V: StoredValue> Storage<V> {
             entries.clone().count()
         };
         (0..count).map(move |_| entries.next().expect("one live entry per remaining item"))
+    }
+
+    /// Read packed entries in one borrow. Return the index at which ordinary iteration must resume.
+    pub(super) fn try_extend_from_array(
+        storage: &GcRefCell<Self>,
+        vm: &Vm,
+        realm: Gc<Realm>,
+        object: Gc<Object>,
+        entry: impl Fn(Value) -> Option<(Value, V)>,
+    ) -> Option<u32> {
+        let array = object.downcast::<Array>()?;
+        if !array.is_simple_packed_array() || !realm_watchpoints::array_is_iterated_unobservably(vm, realm, &array) {
+            return None;
+        }
+        let length = array.indexed_array_like_size();
+        Some(Self::modify(storage, vm, |storage| {
+            for index in 0..length {
+                let element = array
+                    .indexed_get(index)
+                    .expect("a packed array has an element at each index");
+                let Some((key, value)) = entry(element.value) else {
+                    return index;
+                };
+                storage.set(canonicalize_keyed_collection_key(key), value);
+            }
+            length
+        }))
     }
 
     /// Add the remaining entries of a builtin iterator to a different collection.
@@ -668,11 +700,24 @@ impl Map {
         Storage::modify(&self.storage, vm, |storage| storage.set(key, value));
     }
 
-    pub(super) fn try_add_entries_from(&self, vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> bool {
-        MapIterator::try_consume(vm, realm, object, |source, kind, start| {
+    pub(super) fn try_add_entries_from(
+        &self,
+        vm: &Vm,
+        realm: Gc<Realm>,
+        object: Gc<Object>,
+    ) -> ThrowCompletionOr<bool> {
+        if let Some(start) = Storage::try_extend_from_array(&self.storage, vm, realm, object, packed_entry) {
+            let add = entry_adder(vm, |key, value| {
+                self.map_set(vm, canonicalize_keyed_collection_key(key), value);
+                Ok(())
+            });
+            get_array_values(vm, realm, object, u64::from(start), add).into_throw_completion_or()?;
+            return Ok(true);
+        }
+        Ok(MapIterator::try_consume(vm, realm, object, |source, kind, start| {
             (kind == PropertyKind::KeyAndValue).then(|| Storage::extend(&self.storage, vm, &source.storage, start))
         })
-        .is_some()
+        .is_some())
     }
 
     /// Borrow the storage for an operation that neither runs user code nor collects.

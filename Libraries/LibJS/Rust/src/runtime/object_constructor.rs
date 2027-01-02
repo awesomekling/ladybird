@@ -23,7 +23,7 @@ use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_object::FunctionObject;
 use crate::runtime::indexed_properties::ValueAndAttributes;
 use crate::runtime::intrinsics::Intrinsics;
-use crate::runtime::iterator::add_entries_from_iterable;
+use crate::runtime::iterator::{add_entries_from_iterable, packed_entry};
 use crate::runtime::map_iterator::MapIterator;
 use crate::runtime::native_function::{NativeFunction, define_constructor, raw_native};
 use crate::runtime::object::{
@@ -960,14 +960,6 @@ fn from_direct_entries(
         cache.set(Some(ShapeKey::of(result.shape())));
     }
     Some(result)
-}
-
-#[inline]
-fn packed_entry(entry: Value) -> Option<(Value, Value)> {
-    if !entry.is_object() {
-        return None;
-    }
-    entry.as_object().packed_entry()
 }
 
 /// The first key is zero. If each following key is the next array

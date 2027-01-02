@@ -839,13 +839,13 @@ pub fn setter_that_ignores_prototype_properties(
 
 /// get_iterator_values() for an array that is iterated with the array iterators of `realm` without anything observing
 /// them (see `realm_watchpoints::array_is_iterated_unobservably()`).
-fn get_array_values(
+pub(super) fn get_array_values(
     vm: &Vm,
     realm: Gc<Realm>,
     array: Gc<Object>,
+    mut index: u64,
     mut callback: impl FnMut(Value) -> Option<Completion>,
 ) -> Completion {
-    let mut index = 0;
     while index < u64::from(array.indexed_array_like_size()) {
         let value = match iterated_array_like_element(vm, &array, index) {
             Ok(value) => value,
@@ -884,7 +884,7 @@ pub fn get_iterator_values(
         && let Some(realm) = vm.current_realm()
         && realm_watchpoints::array_is_iterated_unobservably(vm, realm, &iterable.as_object())
     {
-        return get_array_values(vm, realm, iterable.as_object(), callback);
+        return get_array_values(vm, realm, iterable.as_object(), 0, callback);
     }
 
     let iterator_record = match get_iterator_impl(vm, iterable, IteratorHint::Sync) {
@@ -904,6 +904,14 @@ pub fn get_iterator_values(
     Completion::normal(Value::UNDEFINED)
 }
 
+#[inline]
+pub(super) fn packed_entry(entry: Value) -> Option<(Value, Value)> {
+    if !entry.is_object() {
+        return None;
+    }
+    entry.as_object().packed_entry()
+}
+
 // 24.1.1.2 AddEntriesFromIterable ( target, iterable, adder ), https://tc39.es/ecma262/#sec-add-entries-from-iterable
 /// `add_entry` is the adder, which knows its target.
 pub fn add_entries_from_iterable(
@@ -911,7 +919,20 @@ pub fn add_entries_from_iterable(
     iterable: Value,
     add_entry: impl Fn(Value, Value) -> ThrowCompletionOr<()>,
 ) -> ThrowCompletionOr<()> {
-    let add_next = |next: Value| -> ThrowCompletionOr<()> {
+    // 1. Let iteratorRecord be ? GetIterator(iterable, sync).
+    // 2. Repeat,
+    //     a. Let next be ? IteratorStepValue(iteratorRecord).
+    //     b. If next is done, return target.
+    get_iterator_values(vm, iterable, entry_adder(vm, add_entry)).into_throw_completion_or()?;
+    Ok(())
+}
+
+/// Steps 2.c to 2.i of AddEntriesFromIterable, also used to resume after a run of packed pairs.
+pub(super) fn entry_adder(
+    vm: &Vm,
+    add_entry: impl Fn(Value, Value) -> ThrowCompletionOr<()>,
+) -> impl Fn(Value) -> Option<Completion> {
+    let add_next = move |next: Value| -> ThrowCompletionOr<()> {
         // c. If next is not an Object, then
         if !next.is_object() {
             // i. Let error be ThrowCompletion(a newly created TypeError object).
@@ -941,10 +962,5 @@ pub fn add_entries_from_iterable(
         add_entry(key, value)
     };
 
-    // 1. Let iteratorRecord be ? GetIterator(iterable, sync).
-    // 2. Repeat,
-    //     a. Let next be ? IteratorStepValue(iteratorRecord).
-    //     b. If next is done, return target.
-    get_iterator_values(vm, iterable, |next| add_next(next).err().map(Completion::from)).into_throw_completion_or()?;
-    Ok(())
+    move |next| add_next(next).err().map(Completion::from)
 }

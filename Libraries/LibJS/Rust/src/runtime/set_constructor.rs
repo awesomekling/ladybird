@@ -71,7 +71,7 @@ impl SetConstructor {
         }
 
         // 5. Let adder be ? Get(set, "add").
-        let adder = set.get(vm, &NAMES.add)?;
+        let adder = set.get_with_keyed_cache(vm, &NAMES.add)?;
 
         // 6. If IsCallable(adder) is false, throw a TypeError exception.
         if !adder.is_function() {

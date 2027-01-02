@@ -98,6 +98,9 @@ impl Set {
     }
 
     pub(super) fn try_add_entries_from(&self, vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> bool {
+        if Storage::try_extend_from_array(&self.storage, vm, realm, object, |key| Some((key, NoValue))).is_some() {
+            return true;
+        }
         SetIterator::try_consume(vm, realm, object, |source, kind, start| {
             (kind == PropertyKind::Value).then(|| Storage::extend(&self.storage, vm, &source.storage, start))
         })

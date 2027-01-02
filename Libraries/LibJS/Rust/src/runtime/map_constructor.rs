@@ -60,7 +60,7 @@ impl MapConstructor {
             return Ok(map.upcast());
         }
 
-        let adder = map.get(vm, &NAMES.set)?;
+        let adder = map.get_with_keyed_cache(vm, &NAMES.set)?;
         if !adder.is_function() {
             return vm.throw_completion(
                 ErrorKind::TypeError,
@@ -72,7 +72,7 @@ impl MapConstructor {
         // OPTIMIZATION: Calling %Map.prototype.set% with the map as its this value only sets the entry.
         let adder_is_intrinsic = is_raw_native_function_running(vm, adder, map_prototype::SET_FUNCTION);
 
-        if adder_is_intrinsic && iterable.is_object() && map.try_add_entries_from(vm, realm, iterable.as_object()) {
+        if adder_is_intrinsic && iterable.is_object() && map.try_add_entries_from(vm, realm, iterable.as_object())? {
             return Ok(map.upcast());
         }
 
