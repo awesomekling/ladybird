@@ -73,6 +73,41 @@ describe("normal behavior", () => {
         expect(callbackCalled).toBe(3);
     });
 
+    test("building groups ignores inherited setters and changes to Map methods", () => {
+        const { get, set } = Map.prototype;
+        const unexpected = () => {
+            throw new Error("observable group construction");
+        };
+        let groups;
+        try {
+            groups = Map.groupBy([1, 2, 3], value => {
+                if (value === 2) {
+                    Map.prototype.get = Map.prototype.set = unexpected;
+                    Object.defineProperty(Array.prototype, 1, { set: unexpected, configurable: true });
+                }
+                return value === 1 ? -0 : 0;
+            });
+        } finally {
+            delete Array.prototype[1];
+            Map.prototype.get = get;
+            Map.prototype.set = set;
+        }
+        expect(groups.size).toBe(1);
+        expect(groups.get(0)).toEqual([1, 2, 3]);
+    });
+
+    test("keeps groups alive across callbacks", () => {
+        function* items() {
+            for (let i = 0; i < 32; ++i) yield { i };
+        }
+        const groups = Map.groupBy(items(), ({ i }) => {
+            if (i === 16) gc();
+            return i % 16;
+        });
+        expect(groups.get(0)).toEqual([{ i: 0 }, { i: 16 }]);
+        expect(groups.get(15)).toEqual([{ i: 15 }, { i: 31 }]);
+    });
+
     test("still returns a Map even if the global Map constructor was changed", () => {
         const mapGroupBy = Map.groupBy;
         globalThis.Map = null;

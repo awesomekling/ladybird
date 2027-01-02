@@ -6,7 +6,7 @@
 
 //! Hashing values the way Map and Set tell their keys apart.
 
-use core::hash::{BuildHasher, Hash, Hasher};
+use core::hash::{Hash, Hasher};
 
 use crate::layout::value::Value;
 use crate::runtime::value::same_value;
@@ -57,8 +57,3 @@ impl PartialEq for ValueTraitsKey {
 }
 
 impl Eq for ValueTraitsKey {}
-
-/// ValueTraits::hash(), for tables that keep their values elsewhere and only hold the hashes.
-pub fn value_traits_hash(value: Value) -> u64 {
-    foldhash::fast::FixedState::default().hash_one(ValueTraitsKey(value))
-}
