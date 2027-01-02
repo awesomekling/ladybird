@@ -128,7 +128,9 @@ pub(crate) fn attribute_change_steps(
     _old_value: Option<BorrowedString>,
     _value_changed: bool,
 ) {
-    // NB: These match the local name of the attribute, whatever its namespace.
+    if name.namespace().is_some() {
+        return;
+    }
     let Utf16StringUnits::Ascii(local_name) = name.local_name().units() else {
         return;
     };

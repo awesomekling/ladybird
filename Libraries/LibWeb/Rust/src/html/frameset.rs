@@ -367,10 +367,12 @@ pub(crate) fn attribute_change_steps(
     _old_value: Option<BorrowedString>,
     _value_changed: bool,
 ) {
+    if name.namespace().is_some() {
+        return;
+    }
     let Utf16StringUnits::Ascii(local_name) = name.local_name().units() else {
         return;
     };
-    // NB: These match the local name of the attribute, whatever its namespace.
     if event_handlers::WINDOW_EVENT_HANDLER_CONTENT_ATTRIBUTES.contains(&local_name) {
         let value = changed_attribute_value(main_thread, element, name, |value| value.raw());
         event_handlers::element_event_handler_attribute_changed(
@@ -380,9 +382,6 @@ pub(crate) fn attribute_change_steps(
             name.local_name().raw_identity(),
             value,
         );
-        return;
-    }
-    if name.namespace().is_some() {
         return;
     }
     let is_border_of_parent = matches!(local_name, b"frameborder" | b"bordercolor");

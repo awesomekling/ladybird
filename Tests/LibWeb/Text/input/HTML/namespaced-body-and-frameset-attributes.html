@@ -1,0 +1,21 @@
+<!doctype html>
+<script src="../include.js"></script>
+<body>
+<a href="about:blank#unvisited">link</a>
+<script>
+    test(() => {
+        for (const name of ["body", "frameset"]) {
+            const element = document.createElement(name);
+            element.setAttributeNS("urn:test", "test:onhashchange", "return 1;");
+            println(`Window handler after a namespaced onhashchange on ${name}: ${window.onhashchange}`);
+            window.onhashchange = null;
+        }
+
+        const link = document.querySelector("a");
+        const color = getComputedStyle(link).color;
+        document.body.setAttributeNS("urn:test", "test:link", "#123456");
+        println(`Link color unchanged by a namespaced link on body: ${getComputedStyle(link).color === color}`);
+        link.remove();
+    });
+</script>
+</body>

@@ -1,0 +1,3 @@
+Window handler after a namespaced onhashchange on body: null
+Window handler after a namespaced onhashchange on frameset: null
+Link color unchanged by a namespaced link on body: true
