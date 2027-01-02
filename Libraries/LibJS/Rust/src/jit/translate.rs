@@ -279,7 +279,7 @@ impl<'a> SiteValues<'a> {
                 self.created.insert(index, object);
                 if self.remember {
                     self.code
-                        .remember_materialized_object(self.root.as_ptr(), description.allocation(), object);
+                        .remember_materialized_object(self.root.as_ptr(), origin, object);
                 }
                 for (index, location) in (0..).zip(elements) {
                     let value = self.value(location);
