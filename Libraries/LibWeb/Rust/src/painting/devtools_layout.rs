@@ -8,10 +8,11 @@
 
 use crate::css::style::style_nodes::node_for_style_node;
 use crate::css::style::tree::StyleNodeID;
+use crate::dom::bindings::{OnMainThread, may_run_script_and_node};
 use crate::dom::cssom_view::forced_read;
 use crate::dom::devtools_tree::box_of;
 use crate::dom::document::{UpdateLayoutReason, update_layout};
-use crate::dom::entry_node::EntryNode;
+use crate::dom::node::NodeCell;
 use crate::dom::node_directory::unique_id;
 use crate::dom::node_ref::NodeRef;
 use crate::html::navigable_container::content_document_of;
@@ -214,36 +215,31 @@ fn append_grid_layouts(main_thread: &mut MayRunScript<'_>, root: NodeRef, grid_l
     }
 }
 
-/// The raw word of a reference to the string of `value`, which passes to the caller.
-fn into_raw_json(value: Option<Value>) -> usize {
-    ak::Utf16String::from_utf8(&value.unwrap_or_default().to_string()).into_raw()
-}
-
-/// The array of the grid containers at and below `root`, those in the frames below it included, as JSON.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_devtools_inspect_grid_layouts(root: EntryNode<'_>) -> usize {
-    let (mut main_thread, root) = root.enter_to_run_script();
+/// The array of the grid containers at and below `root`, those in the frames below it included.
+pub fn inspect_grid_layouts(cx: impl OnMainThread, root: &NodeCell) -> Value {
+    let (mut main_thread, root) = may_run_script_and_node(cx, root);
     let mut grid_layouts = Vec::new();
     append_grid_layouts(&mut main_thread, root, &mut grid_layouts);
-    into_raw_json(Some(grid_layouts.into()))
+    grid_layouts.into()
 }
 
-/// The grid container that `node` is, or that is the closest one around it, as JSON, or null.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_devtools_inspect_current_grid(node: EntryNode<'_>) -> usize {
-    let (mut main_thread, node) = node.enter_to_run_script();
+/// The grid container that `node` is, or that is the closest one around it, or null.
+pub fn inspect_current_grid(cx: impl OnMainThread, node: &NodeCell) -> Value {
+    let (mut main_thread, node) = may_run_script_and_node(cx, node);
     update_layout(&mut main_thread, node.document(), UpdateLayoutReason::Debugging);
     let mut ancestors = core::iter::successors(Some(node), |node| node.parent_or_shadow_host());
-    into_raw_json(ancestors.find_map(|node| grid_layout_of(&mut main_thread, node)))
+    ancestors
+        .find_map(|node| grid_layout_of(&mut main_thread, node))
+        .unwrap_or_default()
 }
 
-/// The flex container that `node` is, unless `only_look_at_parents`, or that is the closest one around it, as JSON, or
-/// null.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_devtools_inspect_current_flexbox(node: EntryNode<'_>, only_look_at_parents: bool) -> usize {
-    let (mut main_thread, node) = node.enter_to_run_script();
+/// The flex container that `node` is, unless `only_look_at_parents`, or that is the closest one around it, or null.
+pub fn inspect_current_flexbox(cx: impl OnMainThread, node: &NodeCell, only_look_at_parents: bool) -> Value {
+    let (mut main_thread, node) = may_run_script_and_node(cx, node);
     update_layout(&mut main_thread, node.document(), UpdateLayoutReason::Debugging);
     let mut ancestors =
         core::iter::successors(Some(node), |node| node.parent_or_shadow_host()).skip(usize::from(only_look_at_parents));
-    into_raw_json(ancestors.find_map(|node| flex_layout_of(&mut main_thread, node)))
+    ancestors
+        .find_map(|node| flex_layout_of(&mut main_thread, node))
+        .unwrap_or_default()
 }

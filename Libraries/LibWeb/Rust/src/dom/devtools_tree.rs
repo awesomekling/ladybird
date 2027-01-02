@@ -7,10 +7,12 @@
 //! The DOM tree as JSON, for the inspector of DevTools.
 
 use super::attributes::synchronize_style_attribute;
+use super::bindings::{OnMainThread, may_run_script_and_node};
 use super::cssom_view::{forced_read, layout_node};
 use super::document::{UpdateLayoutReason, descendant_navigables, layout_is_up_to_date, update_layout};
 use super::element::as_element;
 use super::entry_node::EntryNode;
+use super::node::NodeCell;
 use super::node_core::NodeType;
 use super::node_directory::unique_id;
 use super::node_interface::node_name;
@@ -265,24 +267,23 @@ fn write_node(main_thread: &mut MainThread<'_>, json: &mut Json, node: NodeRef) 
     json.0.push('}');
 }
 
-fn serialize(main_thread: &mut MainThread<'_>, node: NodeRef) -> usize {
+fn serialize(main_thread: &mut MainThread<'_>, node: NodeRef) -> String {
     let mut json = Json(String::new());
     write_node(main_thread, &mut json, node);
-    ak::Utf16String::from_utf8(&json.0).into_raw()
+    json.0
 }
 
 /// `node` and everything below it as JSON, as the raw word of a reference to a string that passes to the caller.
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_devtools_serialize_dom_tree(node: EntryNode<'_>) -> usize {
     let (mut main_thread, node) = node.enter();
-    serialize(&mut main_thread, node)
+    ak::Utf16String::from_utf8(&serialize(&mut main_thread, node)).into_raw()
 }
 
-/// As [`rust_devtools_serialize_dom_tree`], with the layout it reads brought up to date: that of `document`, and of
-/// each nested navigable in this process, every parent before its children.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_devtools_inspect_dom_tree(document: EntryNode<'_>) -> usize {
-    let (mut main_thread, document) = document.enter_to_run_script();
+/// `document` and everything below it as JSON, with the layout that is in it brought up to date: that of `document`, and
+/// of each nested navigable in this process, every parent before its children.
+pub fn inspect_dom_tree(cx: impl OnMainThread, document: &NodeCell) -> String {
+    let (mut main_thread, document) = may_run_script_and_node(cx, document);
     update_layout(&mut main_thread, document, UpdateLayoutReason::InspectDOMTree);
     for navigable in descendant_navigables(document) {
         let nested_document = rooted_navigable(&navigable)

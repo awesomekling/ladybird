@@ -60,6 +60,8 @@ pub(crate) struct PageState {
     pub(super) find_in_page: GcRefCell<Option<Gc<EmbedderCell<FindInPage>>>>,
     pub(super) fullscreen: Fullscreen,
     pub(super) geolocation: GeolocationRequests,
+    /// The element that is selected in the inspector of DevTools.
+    pub(super) inspected_node: GcRefCell<Option<DomNode>>,
     pub(super) media_context_menu: MediaContextMenu,
     pub(super) media_elements: MediaElements,
     pub(super) notifications: Notifications,
@@ -159,6 +161,7 @@ pub extern "C" fn web_page_state_create(
         find_in_page: GcRefCell::default(),
         fullscreen: Fullscreen::default(),
         geolocation: GeolocationRequests::default(),
+        inspected_node: GcRefCell::default(),
         media_context_menu: MediaContextMenu::default(),
         media_elements: MediaElements::default(),
         notifications: Notifications::default(),

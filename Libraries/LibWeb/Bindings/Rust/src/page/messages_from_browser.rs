@@ -11,22 +11,29 @@ use libipc_rust::Reply;
 use libipc_rust::cpp_connection::RawMessage;
 use libipc_rust::wire::{self, ByteString, Misbehavior, Utf8String};
 use libjs_rust::api::Vm;
+use libweb_rust::dom::bindings::{AccessibilityReport, accessibility_report};
+use libweb_rust::dom::devtools_tree::inspect_dom_tree;
+use libweb_rust::dom::inspector_overlays::InspectorOverlayKind;
 use libweb_rust::editing::document_editing::{EDITING_SERVICE_SPELL_CHECKING, EDITING_SERVICE_WRITING_SUGGESTIONS};
 use libweb_rust::editing::history::HistoryAction;
 use libweb_rust::html::key_input::ClipboardAction;
 use libweb_rust::html::media_controls;
+use serde_json::json;
 
 use super::editing_commands::{self, web_page_update_input_method_state};
 use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
-use super::{dictionary_lookup, fullscreen, geolocation, media_context_menu, text_services, translation};
+use super::{dictionary_lookup, fullscreen, geolocation, inspector, media_context_menu, text_services, translation};
 use crate::bindings::world::on_main_thread;
 use crate::clipboard::clipboard_actions::ContentToPaste;
 use crate::cookie_store::cookie_store::CookieStore;
 use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
+use crate::html::storage::inspect_storage;
 use crate::html::window::Window;
+use crate::indexed_db::devtools::{InspectionRequest, answer_devtools};
+use crate::infra::json::JsonValue;
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
 use crate::media_session::active_media_session;
@@ -65,6 +72,138 @@ impl web_content_server::Stub for PageStateRef {
         {
             CookieStore::process_cookie_changes(CookieStore::of_window(vm, &window), vm, message.cookies);
         }
+        Ok(())
+    }
+
+    fn inspect_dom_tree(&mut self, _: InspectDomTree, reply: Reply<InspectDomTreeResponse>) -> Handled {
+        let vm = Vm::of_this_thread();
+        if let Some(document) = self.top_level_document(vm) {
+            let dom_tree = inspect_dom_tree(on_main_thread(vm), document.cell()).into();
+            reply.send(InspectDomTreeResponse { dom_tree });
+        }
+        Ok(())
+    }
+
+    fn inspect_accessibility_tree(
+        &mut self,
+        _: InspectAccessibilityTree,
+        reply: Reply<InspectAccessibilityTreeResponse>,
+    ) -> Handled {
+        let vm = Vm::of_this_thread();
+        if let Some(document) = self.top_level_document(vm) {
+            let tree = accessibility_report(on_main_thread(vm), document.cell(), AccessibilityReport::Tree);
+            reply.send(InspectAccessibilityTreeResponse {
+                accessibility_tree: (&tree).into(),
+            });
+        }
+        Ok(())
+    }
+
+    fn inspect_storage(&mut self, message: InspectStorage, reply: Reply<InspectStorageResponse>) -> Handled {
+        let document = self.top_level_document(Vm::of_this_thread());
+        let items = document.map_or(json!([]), |document| {
+            inspect_storage(&document, message.storage_endpoint)
+        });
+        reply.send(InspectStorageResponse {
+            storage_items: JsonValue(items),
+        });
+        Ok(())
+    }
+
+    fn inspect_indexed_databases(
+        &mut self,
+        message: InspectIndexedDatabases,
+        reply: Reply<InspectIndexedDatabasesResponse>,
+    ) -> Handled {
+        let InspectIndexedDatabases {
+            request,
+            host,
+            names,
+            options,
+            ..
+        } = message;
+        let answer = match self.top_level_document(Vm::of_this_thread()) {
+            Some(document) => answer_devtools(&document, request, &utf8(host)?, &names.0, &options.0),
+            None => matches!(
+                request,
+                InspectionRequest::InspectStorage | InspectionRequest::InspectObjects
+            )
+            .then(|| json!({})),
+        };
+        if let Some(answer) = answer {
+            reply.send(InspectIndexedDatabasesResponse {
+                result: JsonValue(answer),
+            });
+        }
+        Ok(())
+    }
+
+    fn inspect_dom_node(&mut self, message: InspectDomNode, reply: Reply<InspectDomNodeResponse>) -> Handled {
+        let properties = JsonValue(inspector::inspect_node(*self, &message));
+        reply.send(InspectDomNodeResponse { properties });
+        Ok(())
+    }
+
+    fn clear_inspected_dom_node(&mut self, _: ClearInspectedDomNode) -> Handled {
+        self.inspected_node.replace(None);
+        Ok(())
+    }
+
+    fn inspect_grid_layouts(
+        &mut self,
+        message: InspectGridLayouts,
+        reply: Reply<InspectGridLayoutsResponse>,
+    ) -> Handled {
+        let grid_layouts = JsonValue(inspector::grid_layouts(message.root_node_id));
+        reply.send(InspectGridLayoutsResponse { grid_layouts });
+        Ok(())
+    }
+
+    fn inspect_current_grid(
+        &mut self,
+        message: InspectCurrentGrid,
+        reply: Reply<InspectCurrentGridResponse>,
+    ) -> Handled {
+        let grid_layout = JsonValue(inspector::current_grid(message.node_id));
+        reply.send(InspectCurrentGridResponse { grid_layout });
+        Ok(())
+    }
+
+    fn inspect_current_flexbox(
+        &mut self,
+        message: InspectCurrentFlexbox,
+        reply: Reply<InspectCurrentFlexboxResponse>,
+    ) -> Handled {
+        let flexbox_layout = JsonValue(inspector::current_flexbox(
+            message.node_id,
+            message.only_look_at_parents,
+        ));
+        reply.send(InspectCurrentFlexboxResponse { flexbox_layout });
+        Ok(())
+    }
+
+    fn highlight_dom_node(&mut self, message: HighlightDomNode) -> Handled {
+        inspector::highlight_node(*self, message.node_id, message.pseudo_element);
+        Ok(())
+    }
+
+    fn highlight_flexbox(&mut self, message: HighlightFlexbox) -> Handled {
+        inspector::highlight_flexbox(message.node_id, &message.options.0);
+        Ok(())
+    }
+
+    fn clear_flexbox_highlight(&mut self, message: ClearFlexboxHighlight) -> Handled {
+        inspector::remove_overlays(*self, InspectorOverlayKind::Flexbox, message.node_id);
+        Ok(())
+    }
+
+    fn highlight_grid(&mut self, message: HighlightGrid) -> Handled {
+        inspector::highlight_grid(message.node_id, &message.options.0);
+        Ok(())
+    }
+
+    fn clear_grid_highlight(&mut self, message: ClearGridHighlight) -> Handled {
+        inspector::remove_overlays(*self, InspectorOverlayKind::Grid, message.node_id);
         Ok(())
     }
 

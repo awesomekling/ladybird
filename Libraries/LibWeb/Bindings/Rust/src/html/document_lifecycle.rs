@@ -30,7 +30,7 @@ use crate::bindings::interface::{
 use crate::bindings::world::on_main_thread;
 use crate::dom::document::{CppDocument, document_of};
 use crate::media_session::active_media_session;
-use crate::page::{find_in_page, notifications, translation};
+use crate::page::{find_in_page, inspector, notifications, translation};
 use crate::web_sockets::web_socket::WebSocket;
 use crate::{indexed_db, picture_in_picture, pointer_lock, resize_observer, web_locks, web_rtc};
 
@@ -120,6 +120,8 @@ fn run_unloading_cleanup_steps_of_other_specifications(node: &NodeCell) {
     });
 
     pointer_lock::unloading_cleanup_steps(vm, DomNode::from(node));
+
+    inspector::unloading_cleanup_steps(&document);
 
     // SAFETY: The document is live.
     unsafe { web_file_system_run_unloading_cleanup_steps(document.as_ptr()) };

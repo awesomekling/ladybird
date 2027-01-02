@@ -446,7 +446,6 @@ void Document::visit_edges(Cell::Visitor& visitor)
     Base::visit_edges(visitor);
     visitor.visit(m_web_extension_contexts);
     visitor.visit(m_page);
-    visitor.visit(m_inspected_node);
 
     visitor.visit(m_font_computer);
 
@@ -658,8 +657,7 @@ bool Document::take_layout_step(RustFFI::DocumentLayoutStep step)
 
 void Document::clear_devtools_layout_inspection_data()
 {
-    remove_inspector_overlays(RustFFI::InspectorOverlayKind::Grid);
-    remove_inspector_overlays(RustFFI::InspectorOverlayKind::Flexbox);
+    RustFFI::rust_dom_remove_layout_overlays(this);
 }
 
 bool Document::layout_is_up_to_date() const
@@ -718,31 +716,6 @@ bool Document::has_committed_viewport_box() const
     // The layout node arena reports the presence of the viewport's box as it commits it, so the host knows without
     // reading the render state.
     return is_rendered();
-}
-
-void Document::set_inspected_node(GC::Ptr<Node> node)
-{
-    m_inspected_node = node;
-}
-
-void Document::highlight_node(Node& node, Optional<CSS::PseudoElement> pseudo_element)
-{
-    RustFFI::rust_dom_put_inspector_highlight(&node, pseudo_element.has_value() ? to_underlying(*pseudo_element) : NumericLimits<u8>::max());
-}
-
-void Document::put_grid_overlay(Node& grid, RustFFI::GridOverlayOptions const& options)
-{
-    RustFFI::rust_dom_put_grid_overlay(&grid, &options);
-}
-
-void Document::put_flexbox_overlay(Node& flexbox, Color color)
-{
-    RustFFI::rust_dom_put_flexbox_overlay(&flexbox, &color);
-}
-
-void Document::remove_inspector_overlays(RustFFI::InspectorOverlayKind kind, UniqueNodeID node_id)
-{
-    RustFFI::rust_dom_remove_inspector_overlays(this, kind, node_id.value());
 }
 
 void Document::set_source(Utf16String source)

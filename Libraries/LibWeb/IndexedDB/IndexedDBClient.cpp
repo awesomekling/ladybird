@@ -16,7 +16,6 @@ extern "C" {
 
 void web_rust_indexed_db_set_client(IndexedDBClient*);
 void web_rust_indexed_db_did_receive_events(u64 client_id, u8 const* bytes, size_t length);
-FlatPtr web_rust_indexed_db_answer_devtools(DOM::Document&, InspectionRequest, FlatPtr host, FlatPtr names, FlatPtr options);
 
 bool web_indexed_db_client_connect(IndexedDBClient*, u64 page_id, HTML::EnvironmentSettingsObject*, u64* client_id);
 void web_indexed_db_client_request(IndexedDBClient*, u64 client_id, u8 const* bytes, size_t length);
@@ -32,17 +31,6 @@ void set_indexed_db_client(IndexedDBClient* client)
 void indexed_db_did_receive_events(u64 client_id, ReadonlyBytes events)
 {
     web_rust_indexed_db_did_receive_events(client_id, events.data(), events.size());
-}
-
-Optional<JsonValue> answer_devtools(DOM::Document& document, InspectionRequest request, String const& host, JsonValue const& names, JsonValue const& options)
-{
-    auto utf16_host = Utf16String::from_utf8(host);
-    auto utf16_names = Utf16String::from_utf8(names.serialized());
-    auto utf16_options = Utf16String::from_utf8(options.serialized());
-    auto answer = web_rust_indexed_db_answer_devtools(document, request, utf16_host.raw_identity(), utf16_names.raw_identity(), utf16_options.raw_identity());
-    if (!answer)
-        return {};
-    return MUST(JsonValue::from_string(Utf16String::adopt_raw(answer).to_utf8()));
 }
 
 bool web_indexed_db_client_connect(IndexedDBClient* client, u64 page_id, HTML::EnvironmentSettingsObject* environment, u64* client_id)

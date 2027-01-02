@@ -9,10 +9,10 @@
 use std::rc::Rc;
 
 use ak::Utf16String;
+use libipc_rust::wire::{Decode, Encode};
 use libjs_rust::api::{Gc, MarkedVec, Realm, Vm};
 use liburl_rust::url::{ExcludeFragment, Url};
 use libweb_rust::dom::bindings as dom_bindings;
-use libweb_rust::dom::node::NodeCell;
 use libwebcommon_rust::indexed_db::Name;
 use libwebcommon_rust::indexed_db::backend::inspection::{
     InspectedRecord, Inspection, InspectionResult, InspectionStatus,
@@ -23,7 +23,6 @@ use libwebcommon_rust::indexed_db::key::{Key, KeyValue};
 use serde_json::{Map, Value as JsonValue, json};
 
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
-use crate::bindings::lent_string::LentUtf16String;
 use crate::bindings::world::{on_main_thread, with_call_context};
 use crate::dom::document::{CppDocument, document_of};
 use crate::html::structured_serialize::{structured_deserialize_for_storage, structured_serialize_for_storage};
@@ -408,42 +407,35 @@ fn delete_record(vm: &Vm, realm: Gc<Realm>, path: &JsonValue) -> Option<JsonValu
     (status == InspectionStatus::Done).then(|| json!({}))
 }
 
-// What DevTools asks of the databases of a document: Web::IndexedDB::InspectionRequest in
-// Libraries/LibWebCommon/IndexedDB/InspectionRequest.h, which comes from IPC and can have any value.
-const INSPECT_STORAGE: u8 = 0;
-const INSPECT_OBJECTS: u8 = 1;
-const DELETE_DATABASE: u8 = 2;
-const CLEAR_OBJECT_STORE: u8 = 3;
-const DELETE_RECORD: u8 = 4;
+/// What DevTools asks of the databases of a document. Laid out as Web::IndexedDB::InspectionRequest.
+#[derive(Clone, Copy, Debug, Encode, Decode, PartialEq)]
+#[repr(u8)]
+pub(crate) enum InspectionRequest {
+    InspectStorage,
+    InspectObjects,
+    DeleteDatabase,
+    ClearObjectStore,
+    DeleteRecord,
+}
 
-/// The JSON of the answer to the request about the host's databases of the document, or none if the request failed, as
-/// a string that the caller takes over. The names and the options are the JSON that DevTools sends.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_rust_indexed_db_answer_devtools(
-    document: &NodeCell,
-    request: u8,
-    host: LentUtf16String<'_>,
-    names: LentUtf16String<'_>,
-    options: LentUtf16String<'_>,
-) -> usize {
+/// The answer to the request about the host's databases of the document, or none if the request failed.
+pub(crate) fn answer_devtools(
+    document: &CppDocument,
+    request: InspectionRequest,
+    host: &str,
+    names: &JsonValue,
+    options: &JsonValue,
+) -> Option<JsonValue> {
     let vm = Vm::of_this_thread();
-    let document = document_of(vm, document);
-    let json_of = |text: &LentUtf16String<'_>| -> JsonValue {
-        serde_json::from_str(&text.to_utf16_string().to_utf8()).unwrap_or_default()
-    };
-    let host = host.to_utf16_string().to_utf8();
-    let names = json_of(&names);
     let realm = || {
-        let (hosts, realms) = storage_hosts(vm, &document);
+        let (hosts, realms) = storage_hosts(vm, document);
         realms.get(hosts.iter().position(|candidate| *candidate == host)?)
     };
-    let answer = match request {
-        INSPECT_STORAGE => Some(storage(vm, &document)),
-        INSPECT_OBJECTS => Some(objects(vm, realm(), &host, &names, &json_of(&options))),
-        DELETE_DATABASE => realm().and_then(|realm| delete_database(vm, realm, &names)),
-        CLEAR_OBJECT_STORE => realm().and_then(|realm| clear_object_store(vm, realm, &names)),
-        DELETE_RECORD => realm().and_then(|realm| delete_record(vm, realm, &names)),
-        _ => None,
-    };
-    answer.map_or(0, |answer| Utf16String::from_utf8(&answer.to_string()).into_raw())
+    match request {
+        InspectionRequest::InspectStorage => Some(storage(vm, document)),
+        InspectionRequest::InspectObjects => Some(objects(vm, realm(), host, names, options)),
+        InspectionRequest::DeleteDatabase => realm().and_then(|realm| delete_database(vm, realm, names)),
+        InspectionRequest::ClearObjectStore => realm().and_then(|realm| clear_object_store(vm, realm, names)),
+        InspectionRequest::DeleteRecord => realm().and_then(|realm| delete_record(vm, realm, names)),
+    }
 }

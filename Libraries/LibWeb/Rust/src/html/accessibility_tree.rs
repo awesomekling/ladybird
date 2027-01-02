@@ -2344,13 +2344,6 @@ pub(crate) fn build_tree_change(
     }
 }
 
-/// The accessibility tree of `document` as JSON, as the raw word of a reference to a string that passes to the caller.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_accessibility_tree_as_json(document: EntryNode<'_>) -> usize {
-    let (mut main_thread, document) = document.enter_to_run_script();
-    tree_as_json(&mut main_thread, document).into_raw()
-}
-
 /// Has `append` add each node of the accessibility tree of `document` to `list`, in tree order.
 ///
 /// # Safety

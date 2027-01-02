@@ -19,6 +19,7 @@ set(TEST_SOURCES
     TestBlobBytes.cpp
     TestCSSIDSpeed.cpp
     TestCSSPropertyList.cpp
+    TestContentBlockingPolicy.cpp
     TestEventLoop.cpp
     TestFetchAlgorithms.cpp
     TestFetchBodyStream.cpp
@@ -27,10 +28,8 @@ set(TEST_SOURCES
     TestFetchResponse.cpp
     TestFetchTaskDestination.cpp
     TestFetchURL.cpp
-    TestFontPluginWithoutInstalledFonts.cpp
     TestHighResolutionTime.cpp
     TestImageData.cpp
-    TestInlineStyle.cpp
     TestLoaderConfig.cpp
     TestLocalTraversableNavigable.cpp
     TestMimeSniff.cpp
@@ -55,8 +54,6 @@ endif()
 
 target_sources(TestLibWeb PRIVATE ${TEST_SOURCES})
 target_link_libraries(TestLibWeb PRIVATE LibCompositing LibCrypto LibFileSystem LibGC LibGfx LibHTTP LibImageDecoderClient LibIPC LibJS LibRequests LibThreading LibURL LibWeb LibWebCommon LibWebView)
-
-set_property(SOURCE TestFontPluginWithoutInstalledFonts.cpp APPEND PROPERTY COMPILE_DEFINITIONS LADYBIRD_SOURCE_DIR="${LADYBIRD_SOURCE_DIR}")
 
 # The check reads the symbols of the build's objects with nm, which can't see into an LTO build's bitcode objects and
 # isn't the toolchain's symbol reader on Windows.

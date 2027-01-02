@@ -39,6 +39,5 @@ WEB_API void set_indexed_db_client(IndexedDBClient*);
 WEB_API void indexed_db_did_receive_events(u64 client_id, ReadonlyBytes events);
 
 // The answer to a request of DevTools about the host's databases of the document, or none if the request failed.
-WEB_API Optional<JsonValue> answer_devtools(DOM::Document&, InspectionRequest, String const& host, JsonValue const& names, JsonValue const& options);
 
 }

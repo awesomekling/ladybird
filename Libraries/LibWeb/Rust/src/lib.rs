@@ -122,6 +122,7 @@ pub use layout::bidi::BidiLine;
 pub use layout::paint_timing;
 pub use layout::text_chunker::for_each_font_run;
 pub use libweb_css_parser::ua_stylesheets;
+pub use painting::devtools_layout;
 
 pub mod typed_om {
     pub use crate::css::table_group_builder::{parse_a_string_into_an_abstract_matrix, transform_matrix};

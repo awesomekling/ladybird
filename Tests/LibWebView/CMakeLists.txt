@@ -265,6 +265,7 @@ if (NOT WIN32)
         TestSystemTimeZone.cpp
         TestTabOpenFailure.cpp
         TestTitleElementChanges.cpp
+        TestUsedFonts.cpp
         TestUserActivation.cpp
         TestViewSource.cpp
         TestWebCompatReport.cpp

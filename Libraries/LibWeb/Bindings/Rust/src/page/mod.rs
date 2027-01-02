@@ -12,6 +12,7 @@ pub(crate) mod editing_commands;
 pub(crate) mod find_in_page;
 pub(crate) mod fullscreen;
 pub(crate) mod geolocation;
+pub(crate) mod inspector;
 pub(crate) mod media_context_menu;
 pub(crate) mod media_elements;
 mod messages_from_browser;

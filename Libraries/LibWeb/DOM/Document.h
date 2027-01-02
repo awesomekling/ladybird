@@ -186,14 +186,6 @@ public:
     // NB: The Rust bindings move it, see Bindings/Rust/src/ui_events/boundary_events.rs.
     GC::Ptr<Node> hovered_node() const { return m_document_core.hovered_node; }
 
-    void set_inspected_node(GC::Ptr<Node>);
-    GC::Ptr<Node const> inspected_node() const { return m_inspected_node; }
-
-    static void highlight_node(Node&, Optional<CSS::PseudoElement>);
-    static void put_grid_overlay(Node& grid, RustFFI::GridOverlayOptions const&);
-    static void put_flexbox_overlay(Node& flexbox, Color);
-    // Removes the overlays from the node with the given ID, or all of them if it is 0.
-    void remove_inspector_overlays(RustFFI::InspectorOverlayKind, UniqueNodeID = 0);
 
     Element* document_element();
     Element const* document_element() const { return const_cast<Document*>(this)->document_element(); }
@@ -455,7 +447,6 @@ public:
 
     bool is_allowed_to_use_feature(PolicyControlledFeature) const;
 
-    Utf16String dump_accessibility_tree_as_json();
     Vector<WebView::AccessibilityNodeData> build_accessibility_node_data();
 
     // A change to the accessibility tree of a document since it was last asked for one.
@@ -655,7 +646,6 @@ private:
 
     mutable OwnPtr<RenderingStats> m_rendering_stats;
 
-    GC::Ptr<Node> m_inspected_node;
 
     HTML::ScriptRegistry m_script_registry;
 

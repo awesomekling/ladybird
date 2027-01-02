@@ -1906,8 +1906,8 @@ def rust_type(cpp_type: str) -> str:
                 raise RuntimeError(f"{cpp_type} does not name an endpoint")
             return f"::libipc_rust::ChannelEnd<{string_hash(arguments[0].removesuffix('Endpoint'))}>"
         raise RuntimeError(f"No Rust type for {cpp_type}")
-    # NB: Namespaced user types are supplied by the crate, with "::" as "_".
-    if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(?:::[A-Za-z_][A-Za-z_0-9]*)+", cpp_type):
+    # NB: Namespaced user types are supplied by the crate, with "::" as "_". So is JsonValue, as few crates use JSON.
+    if cpp_type == "JsonValue" or re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*(?:::[A-Za-z_][A-Za-z_0-9]*)+", cpp_type):
         return "crate::ipc_types::" + rust_field_name(cpp_type.replace("::", "_"))
     raise RuntimeError(f"No Rust type for {cpp_type}")
 

@@ -7,7 +7,9 @@
 //! JSON, https://infra.spec.whatwg.org/#json
 
 use ak::{Span, Utf16FlyString, Utf16String};
+use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
 use libjs_rust::api::{Gc, Object, PropertyKey, Realm, Value, Vm, call};
+use serde_json::Value as SerdeJsonValue;
 
 use crate::bindings::interface::with_temporary_execution_context;
 use crate::bindings::{Exception, WebIdlResult};
@@ -132,4 +134,25 @@ pub(crate) fn serialize_an_infra_value_to_json_bytes(vm: &Vm, realm: Gc<Realm>, 
 
     // 2. Return the result of running UTF-8 encode on string. [ENCODING]
     string.into_bytes()
+}
+
+/// A `JsonValue` of C++ in an IPC message, which goes as the text of it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct JsonValue(pub SerdeJsonValue);
+
+impl Encode for JsonValue {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        self.0.to_string().as_bytes().encode(encoder)
+    }
+}
+
+impl Decode for JsonValue {
+    const MIN_ENCODED_SIZE: usize = 4;
+
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let size = decoder.decode_size()?;
+        serde_json::from_slice(decoder.read_bytes(size)?)
+            .map(Self)
+            .map_err(|_| DecodeError::InvalidValue("JsonValue"))
+    }
 }

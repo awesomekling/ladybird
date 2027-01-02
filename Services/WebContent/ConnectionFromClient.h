@@ -192,8 +192,6 @@ private:
     virtual void set_page_options(Web::PageId, WebView::PageOptions) override;
     virtual void debug_request(Web::PageId page_id, ByteString, ByteString) override;
     virtual void get_source(Web::PageId page_id) override;
-    virtual void inspect_dom_tree(Web::PageId page_id, IPC::Reply<String> reply) override;
-    virtual void inspect_storage(Web::PageId page_id, Web::StorageAPI::StorageEndpointType storage_endpoint, IPC::Reply<JsonValue> reply) override;
     // Web::StorageAPI::StorageAreaMirrorClient: the mirrors' link to the browser process, which owns the storage.
     virtual Web::StorageAPI::StorageAreaConnection connect_to_storage_area(Web::PageId, Web::StorageAPI::StorageEndpointType, Web::HTML::EnvironmentId const&) override;
     virtual void disconnect_from_storage_area(Web::StorageAPI::StorageAreaId) override;
@@ -212,18 +210,6 @@ private:
     virtual void disconnect_from_indexed_db(u64 client_id) override;
     virtual ByteBuffer inspect_indexed_db(u64 client_id, ReadonlyBytes inspection) override;
     virtual void indexed_db_events(u64 client_id, ByteBuffer events) override;
-    virtual void inspect_dom_node(Web::PageId page_id, WebView::DOMNodeProperties::Type, Web::UniqueNodeID node_id, Optional<Web::CSS::PseudoElement> pseudo_element, JsonValue options, IPC::Reply<JsonValue> reply) override;
-    virtual void inspect_grid_layouts(Web::PageId page_id, Web::UniqueNodeID root_node_id, IPC::Reply<JsonValue> reply) override;
-    virtual void inspect_current_grid(Web::PageId page_id, Web::UniqueNodeID node_id, IPC::Reply<JsonValue> reply) override;
-    virtual void inspect_current_flexbox(Web::PageId page_id, Web::UniqueNodeID node_id, bool only_look_at_parents, IPC::Reply<JsonValue> reply) override;
-    virtual void inspect_indexed_databases(Web::PageId page_id, Web::IndexedDB::InspectionRequest request, String host, JsonValue names, JsonValue options, IPC::Reply<JsonValue> reply) override;
-    virtual void clear_inspected_dom_node(Web::PageId page_id) override;
-    virtual void highlight_dom_node(Web::PageId page_id, Web::UniqueNodeID node_id, Optional<Web::CSS::PseudoElement> pseudo_element) override;
-    virtual void highlight_flexbox(Web::PageId page_id, Web::UniqueNodeID node_id, JsonValue options) override;
-    virtual void clear_flexbox_highlight(Web::PageId page_id, Web::UniqueNodeID node_id) override;
-    virtual void highlight_grid(Web::PageId page_id, Web::UniqueNodeID node_id, JsonValue options) override;
-    virtual void clear_grid_highlight(Web::PageId page_id, Web::UniqueNodeID node_id) override;
-    virtual void inspect_accessibility_tree(Web::PageId page_id, IPC::Reply<String> reply) override;
     virtual void request_accessibility_tree(Web::PageId page_id) override;
     virtual void perform_accessibility_press(Web::PageId page_id, Web::UniqueNodeID node_id, IPC::Reply<Web::HTML::CrossProcessId> reply) override;
     virtual void perform_accessibility_action(Web::PageId page_id, i64 node_id, String action, WebView::AccessibilityActionValue value) override;

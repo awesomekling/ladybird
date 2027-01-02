@@ -35,6 +35,7 @@ use crate::html::devtools_object_table::{
     preview_text,
 };
 use crate::html::running_scripts::run_a_classic_script;
+use crate::page::inspector::inspected_node_in;
 use crate::webdriver::json::{ErrorSlot, Json, JsonBuilder, JsonCloneSteps, JsonObject, json_clone_steps};
 
 /// Where a console message goes, as HTML/Scripting/DevToolsConsole.cpp names it.
@@ -91,7 +92,6 @@ unsafe extern "C" {
         context: *mut c_void,
         on_text: unsafe extern "C" fn(*mut c_void, Span<'_, u8>),
     );
-    fn web_html_devtools_console_inspected_node(document: *mut c_void) -> *mut c_void;
 }
 
 /// The DevTools console of a document, which the document holds.
@@ -598,14 +598,7 @@ fn wrap_node(console: &DevToolsConsole, node: &NodeCell) -> Value {
 fn inspected_node_getter(vm: &Vm, console: &DevToolsConsoleRef) -> ThrowCompletionOr<Value> {
     let console = this_console(vm, *console)?;
     let document = realm_window_associated_document(console.binding_object.shape().realm());
-    // SAFETY: LibWeb returns null or a live node.
-    let node = unsafe { web_html_devtools_console_inspected_node(document.as_ptr()) };
-    if node.is_null() {
-        return Ok(Value::UNDEFINED);
-    }
-    // SAFETY: LibWeb returns a live node.
-    let node = unsafe { DomNode::from_ptr(node) }.expect("the node is not null");
-    Ok(wrap_node(&console, node.cell()))
+    Ok(inspected_node_in(&document).map_or(Value::UNDEFINED, |node| wrap_node(&console, node.cell())))
 }
 
 // $_, the value of the most recent expression entered into the console

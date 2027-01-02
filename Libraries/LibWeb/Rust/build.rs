@@ -758,7 +758,6 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
             manifest_dir.join("src/dom/html_serialization.rs"),
             manifest_dir.join("src/dom/devtools_tree.rs"),
             manifest_dir.join("src/dom/screenshot.rs"),
-            manifest_dir.join("src/painting/devtools_layout.rs"),
             manifest_dir.join("src/dom/layout_invalidation.rs"),
             manifest_dir.join("src/dom/element_kind_facts.rs"),
             manifest_dir.join("src/dom/element_steps.rs"),

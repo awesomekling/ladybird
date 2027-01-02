@@ -13,7 +13,7 @@
 namespace WebView {
 
 struct WEBCOMMON_API DOMNodeProperties {
-    enum class Type {
+    enum class Type : u8 {
         AppliedStyleRules,
         ComputedStyle,
         Layout,

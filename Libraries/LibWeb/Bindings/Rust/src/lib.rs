@@ -228,12 +228,17 @@ mod ipc_types {
     include!(concat!(env!("OUT_DIR"), "/WebContentTestClient.rs"));
     include!(concat!(env!("OUT_DIR"), "/WebWorkerClient.rs"));
 
-    use core::primitive::{i64 as Web_UniqueNodeID, u32 as Web_Gamepad_GamepadHandle, u64 as Web_PageId};
+    use core::primitive::{
+        i64 as Web_UniqueNodeID, u8 as Web_CSS_PseudoElement, u32 as Web_Gamepad_GamepadHandle, u64 as Web_PageId,
+    };
 
     use crate::bindings::interface::NavigatorCompatibilityMode as Web_NavigatorCompatibilityMode;
     use crate::clipboard::system_clipboard::Item as Web_Clipboard_SystemClipboardItem;
+    use crate::css::devtools_inspection::InspectedProperties as WebView_DOMNodeProperties_Type;
     use crate::html::visibility_state::VisibilityState as Web_HTML_VisibilityState;
     use crate::html::window::UserActivationConsumption as Web_HTML_UserActivationConsumption;
+    use crate::indexed_db::devtools::InspectionRequest as Web_IndexedDB_InspectionRequest;
+    use crate::infra::json::JsonValue;
     use crate::internals::internals::SpellingMenuItem as Web_SpellingMenuActionForTesting;
     use crate::media_session::media_session::MediaSessionAction as Web_Bindings_MediaSessionAction;
     use crate::notifications_api::notification::NotificationDirection as Web_Bindings_NotificationDirection;

@@ -7,9 +7,12 @@
 //! What the developer tools have a document paint over its boxes: the box model of a highlighted node, and the tracks
 //! and lines of grid and flex containers. A document names the nodes by their unique IDs, which do not keep them alive.
 
+use super::bindings::{OnMainThread, main_thread_and_node, may_run_script_and_node};
 use super::box_description::describe_box;
+use super::document::{UpdateLayoutReason, update_layout};
 use super::entry_node::EntryNode;
 use super::highlight_states::HighlightReads;
+use super::node::NodeCell;
 use super::node_directory::{node_from_unique_id, unique_id};
 use super::node_ref::NodeRef;
 use super::rare_extras::{ensure_rare_extras, rare_extras};
@@ -36,7 +39,6 @@ struct InspectorOverlays {
 pub(crate) struct InspectorOverlaysField(OnceCell<Box<InspectorOverlays>>);
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
 pub struct GridOverlayOptions {
     pub color: Color,
     pub show_area_names: bool,
@@ -45,7 +47,6 @@ pub struct GridOverlayOptions {
     pub show_infinite_lines: bool,
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum InspectorOverlayKind {
     Highlight,
@@ -79,43 +80,44 @@ pub(super) fn put_highlight(main_thread: &mut MainThread<'_>, node: NodeRef, pse
     });
 }
 
-/// As `put_highlight`, where a `pseudo_element` of `u8::MAX` is none.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_put_inspector_highlight(node: EntryNode<'_>, pseudo_element: u8) {
-    let (mut main_thread, node) = node.enter();
-    put_highlight(
-        &mut main_thread,
-        node,
-        (pseudo_element != u8::MAX).then_some(pseudo_element),
-    );
+pub enum InspectorOverlay {
+    Highlight { pseudo_element: Option<u8> },
+    Grid(GridOverlayOptions),
+    Flexbox(Color),
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_put_grid_overlay(node: EntryNode<'_>, options: &GridOverlayOptions) {
-    let (mut main_thread, node) = node.enter();
-    put_overlay(&mut main_thread, node, |overlays, id| {
-        put_in_list(&overlays.grids, id, *options);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_put_flexbox_overlay(node: EntryNode<'_>, color: &Color) {
-    let (mut main_thread, node) = node.enter();
-    put_overlay(&mut main_thread, node, |overlays, id| {
-        put_in_list(&overlays.flexboxes, id, *color);
-    });
+/// Has the document of `node` paint the overlay over it, if it has a box once layout is up to date.
+pub fn put_inspector_overlay(cx: impl OnMainThread, node: &NodeCell, overlay: InspectorOverlay) {
+    let (mut main_thread, node) = may_run_script_and_node(cx, node);
+    update_layout(&mut main_thread, node.document(), UpdateLayoutReason::Debugging);
+    if !node.cpp_flags().has_layout_box() {
+        return;
+    }
+    match overlay {
+        InspectorOverlay::Highlight { pseudo_element } => put_highlight(&mut main_thread, node, pseudo_element),
+        InspectorOverlay::Grid(options) => put_overlay(&mut main_thread, node, |overlays, id| {
+            put_in_list(&overlays.grids, id, options);
+        }),
+        InspectorOverlay::Flexbox(color) => put_overlay(&mut main_thread, node, |overlays, id| {
+            put_in_list(&overlays.flexboxes, id, color);
+        }),
+    }
 }
 
 /// Removes the overlays of `kind` of `document` from the node whose unique ID is `node_id`, or all of them where that
 /// is 0.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_dom_remove_inspector_overlays(
-    document: EntryNode<'_>,
-    kind: InspectorOverlayKind,
-    node_id: i64,
-) {
-    let (mut main_thread, document) = document.enter();
+pub fn remove_inspector_overlays(cx: impl OnMainThread, document: &NodeCell, kind: InspectorOverlayKind, node_id: i64) {
+    let (mut main_thread, document) = main_thread_and_node(cx, document);
     remove_overlays(&mut main_thread, document, kind, node_id);
+}
+
+/// Removes every overlay over a grid or flex container of `document`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_dom_remove_layout_overlays(document: EntryNode<'_>) {
+    let (mut main_thread, document) = document.enter();
+    for kind in [InspectorOverlayKind::Grid, InspectorOverlayKind::Flexbox] {
+        remove_overlays(&mut main_thread, document, kind, 0);
+    }
 }
 
 pub(super) fn remove_overlays(
