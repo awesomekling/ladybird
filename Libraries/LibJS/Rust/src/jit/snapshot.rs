@@ -23,8 +23,9 @@ use libjs_jit::snapshot::{
     List, LiteralPropertySnapshot, ModuleBindingSnapshot, NamespaceExportSnapshot, NativeCallTarget,
     OrdinaryHasInstanceSnapshot, OwnKeysSnapshot, OwnValueSlot, PrimitivePropertySnapshot, PrimitiveReceiver,
     PrivateMethodSnapshot, PropertyCacheEntrySnapshot, PropertyCacheEntryType, PropertyCacheKind,
-    PropertyCacheSnapshot, ProxyGetKind, ProxyGetSnapshot, Row, ShapeSnapshot, Snapshot, SnapshotWriter, StressOptions,
-    StringIterationSnapshot, SuperBaseSnapshot, SuperConstructTarget, TypedArraySnapshot,
+    PropertyCacheSnapshot, PrototypeProperty, ProxyGetKind, ProxyGetSnapshot, Row, ShapeSnapshot, Snapshot,
+    SnapshotWriter, StressOptions, StringIterationSnapshot, SuperBaseSnapshot, SuperConstructTarget,
+    TypedArraySnapshot,
 };
 
 use super::allocation::{
@@ -986,12 +987,20 @@ impl SnapshotBuilder<'_> {
             ),
             None => return None,
         };
-        let (prototype_offset, _) = own_prototype_data_property(function)?;
+        let (property, value) = own_prototype_data_property(function)?;
+        // A class constructor's prototype property cannot change. An
+        // ordinary function's can, even while the shape stays the same.
+        let prototype =
+            if value.is_object() && !property.attributes.is_configurable() && !property.attributes.is_writable() {
+                PrototypeProperty::Constant(self.cell(value.as_object()))
+            } else {
+                PrototypeProperty::Slot(property.offset)
+            };
         Some(OrdinaryHasInstanceSnapshot {
             shape: self.cell(shape),
             dictionary_generation: shape.is_dictionary().then(|| shape.dictionary_generation()),
             prototype_chain_validity: self.optional_cell(prototype_chain_validity),
-            prototype_offset,
+            prototype,
         })
     }
 

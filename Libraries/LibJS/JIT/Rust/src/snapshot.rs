@@ -343,7 +343,7 @@ pub struct TypedArraySnapshot {
 /// A function whose `@@hasInstance` is `%Function.prototype%`'s, for as long
 /// as it has `shape` (which has no `@@hasInstance` property) and the objects
 /// between it and `%Function.prototype%` have none, with its `prototype` data
-/// property at `prototype_offset`.
+/// property read as described by `prototype`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrdinaryHasInstanceSnapshot {
     pub shape: CellId,
@@ -353,7 +353,16 @@ pub struct OrdinaryHasInstanceSnapshot {
     /// inherits through, up to `%Function.prototype%`, stay as they are. A
     /// function whose prototype is `%Function.prototype%` has none.
     pub prototype_chain_validity: Option<CellId>,
-    pub prototype_offset: u32,
+    pub prototype: PrototypeProperty,
+}
+
+/// How to obtain the prototype that OrdinaryHasInstance looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrototypeProperty {
+    /// An object in a non-writable, non-configurable data property.
+    Constant(CellId),
+    /// The current value of the property at this offset.
+    Slot(u32),
 }
 
 /// A function object like the closures of one `NewFunction` instruction,

@@ -2616,7 +2616,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
                         shape: CellId::from_address(shape),
                         dictionary_generation: None,
                         prototype_chain_validity: None,
-                        prototype_offset: 1,
+                        prototype: crate::snapshot::PrototypeProperty::Slot(1),
                     }),
                 }),
             }),

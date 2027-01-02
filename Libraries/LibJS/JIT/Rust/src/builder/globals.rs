@@ -58,6 +58,7 @@ use crate::ir::value::tag;
 use crate::snapshot::CellId;
 use crate::snapshot::GlobalCacheSnapshot;
 use crate::snapshot::GlobalValueSnapshot;
+use crate::snapshot::PrototypeProperty;
 
 /// The global object and the global declarative environment of the realm
 /// of the executable being built (see `GlobalsSnapshot`).
@@ -295,7 +296,13 @@ impl GraphBuilder<'_, '_> {
         if let Some(validity) = has_instance.prototype_chain_validity {
             self.check_prototype_chain(validity, true);
         }
-        let prototype = self.load_named(function, has_instance.prototype_offset);
+        let prototype = match has_instance.prototype {
+            PrototypeProperty::Constant(cell) => {
+                self.embed(cell);
+                self.constant(self.boxed_object(cell))
+            }
+            PrototypeProperty::Slot(offset) => self.load_named(function, offset),
+        };
         let value = self.read(lhs)?;
         let result = self.emit_checked(Op::HasInPrototypeChain, &[value, prototype], Some(Repr::Bool));
         let boxed = self.emit(Op::BoxBool, &[result], Some(Repr::Tagged));

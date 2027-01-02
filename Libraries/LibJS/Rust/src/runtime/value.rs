@@ -34,6 +34,7 @@ use crate::runtime::bound_function::BoundFunction;
 use crate::runtime::common_property_names::NAMES;
 use crate::runtime::completion::{Must, ThrowCompletionOr};
 use crate::runtime::date::Date;
+use crate::runtime::descriptor_array::PropertyMetadata;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::number_object::NumberObject;
@@ -1963,12 +1964,12 @@ pub(crate) fn inherits_has_instance_from(vm: &Vm, function: Gc<Object>, function
     }
 }
 
-/// Where `function` keeps its `prototype` property, and the value of the property, if it is a data property.
+/// The metadata and value of `function`'s own `prototype` data property, if it has one.
 /// NB: ECMAScript functions create their prototype property lazily, but one in their shape is the one they have.
-pub(crate) fn own_prototype_data_property(function: Gc<Object>) -> Option<(u32, Value)> {
+pub(crate) fn own_prototype_data_property(function: Gc<Object>) -> Option<(PropertyMetadata, Value)> {
     let prototype = function.shape().lookup(&NAMES.prototype)?;
     let value = function.get_direct(prototype.offset);
-    (!value.is_accessor()).then_some((prototype.offset, value))
+    (!value.is_accessor()).then_some((prototype, value))
 }
 
 /// The `prototype` property of `target`, if InstanceofOperator with this target is known to run no code before it

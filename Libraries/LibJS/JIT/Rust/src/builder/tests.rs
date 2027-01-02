@@ -767,7 +767,7 @@ fn instanceof_depends_on_the_prototype_chain_of_the_target() {
                     shape: CellId::from_address(0x100),
                     dictionary_generation: None,
                     prototype_chain_validity,
-                    prototype_offset: 1,
+                    prototype: crate::snapshot::PrototypeProperty::Slot(1),
                 }),
             },
         )]);

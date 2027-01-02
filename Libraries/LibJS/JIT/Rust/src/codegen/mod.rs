@@ -2811,9 +2811,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
     }
 
-    /// Replaces the address of an object with its prototype's address, continuing at `null` if there is
-    /// none and at `exotic` if the method can run code.
-    fn emit_load_ordinary_prototype(&mut self, object: Gpr, exotic: Label, null: Label) {
+    /// Replaces the address of an object with the compressed pointer to its prototype.
+    /// Continues at `null` if there is none and at `exotic` if the method can run code.
+    fn emit_load_compressed_ordinary_prototype(&mut self, object: Gpr, exotic: Label, null: Label) {
         let scratch = self.pinned.scratch;
         let layout = self.runtime.layout;
         let offsets = self.runtime.offsets;
@@ -2836,7 +2836,9 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         );
         self.masm.bind(ordinary);
         self.emit_load_compressed_cell(object, &Address::new(object, offsets.object_shape as i32));
-        self.emit_load_compressed_cell_or_branch(object, &Address::new(object, layout.shape_prototype as i32), null);
+        self.masm
+            .load32(object, &Address::new(object, layout.shape_prototype as i32));
+        self.masm.branch_test32(Condition::Zero, object, u32::MAX, null);
     }
 
     fn emit_get_prototype_of(&mut self, node: NodeId, executable: Option<u32>) {
@@ -2856,7 +2858,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         } else {
             self.unbox_object_input_or_branch(output, node, 0, declined);
         }
-        self.emit_load_ordinary_prototype(output, declined, null);
+        self.emit_load_compressed_ordinary_prototype(output, declined, null);
+        self.emit_decompress_cell(output);
         self.masm.bind(found);
         self.box_object(output);
         self.masm.jump(done);
@@ -2882,21 +2885,22 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
 
     fn emit_has_in_prototype_chain(&mut self, node: NodeId) {
         let exit = self.exit_site(node);
-        let (value, prototype) = (self.input(node, 0), self.input(node, 1));
+        let prototype = self.input(node, 1);
         let output = self.output(node);
         let object = self.temp(node, 0);
-        let scratch = self.pinned.scratch;
         let walk = self.masm.new_label();
         let (comparison_use, found, not_found) = self.comparison_use();
         // OrdinaryHasInstance throws unless the prototype is an object, and
         // values that are not objects have no prototype chain.
-        self.branch_on_tag(Condition::NotEqual, prototype, value::OBJECT_TAG, scratch, exit);
-        self.branch_on_tag(Condition::NotEqual, value, value::OBJECT_TAG, scratch, not_found);
-        self.emit_unbox_cell(object, value);
+        self.branch_unless_input_has_tag(node, 1, value::OBJECT_TAG, exit);
+        self.unbox_object_input_or_branch(object, node, 0, not_found);
+        // After the shift the low 32 bits hold the compressed pointer.
+        // Only decompress a prototype to follow the next link.
+        self.masm.shr64_imm(output, prototype, COMPRESSED_POINTER_SHIFT);
         self.masm.bind(walk);
-        self.emit_load_ordinary_prototype(object, exit, not_found);
-        self.emit_unbox_cell(output, prototype);
-        self.masm.branch64(Condition::Equal, object, output, found);
+        self.emit_load_compressed_ordinary_prototype(object, exit, not_found);
+        self.masm.branch32(Condition::Equal, object, output, found);
+        self.emit_decompress_cell(object);
         self.masm.jump(walk);
         self.emit_comparison_result(comparison_use, output, found, not_found);
     }
