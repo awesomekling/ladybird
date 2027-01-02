@@ -29,6 +29,25 @@ if (!inherits(proto, object) || inherits(object, proto) || inherits(null, 0)) th
 // CHECK: HasInPrototypeChain
 // CHECK-COUNT-0: CallNative
 
+// isPrototypeOf checks its argument before converting the receiver to an object.
+function nullReceiver(value) {
+    return isPrototypeOf.call(null, value);
+}
+jit.prepare(nullReceiver);
+for (let i = 0; i < 10; ++i) nullReceiver(0);
+jit.compile(nullReceiver);
+if (nullReceiver(0)) throw new Error("primitive argument with null receiver");
+try {
+    nullReceiver(object);
+    throw new Error("accepted a null receiver");
+} catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+}
+
+// CHECK-FUNCTION: nullReceiver
+// CHECK-PASS: graph building
+// CHECK: HasInPrototypeChain
+
 function own(receiver, key) {
     return hasOwnProperty.call(receiver, key, 123);
 }

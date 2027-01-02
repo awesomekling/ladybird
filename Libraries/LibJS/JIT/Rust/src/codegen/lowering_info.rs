@@ -551,7 +551,7 @@ pub fn lowering_info(node: &Node) -> LoweringInfo {
         Op::CheckShape { .. } | Op::ShapeSwitch { .. } => plain.with_object_address(1),
         Op::CheckPrototypeChainValid { .. } => plain,
         // The object whose prototype comes next.
-        Op::HasInPrototypeChain => plain.with_temps(1),
+        Op::HasInPrototypeChain => plain.with_immediate(1).with_temps(1),
         Op::AssumeValid | Op::CheckInterrupt | Op::LoadGlobalBinding { .. } => plain,
         // The environment's binding values.
         Op::StoreGlobalBinding { .. } => plain.with_immediate(0).with_temps(1),
