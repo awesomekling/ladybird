@@ -403,3 +403,35 @@ if (assigned[1] !== 23) throw new Error("element store");
 // CHECK-NEXT: [[CAPACITY:v[0-9]+]]:int32 = LoadElementsCapacity
 // CHECK-NEXT: CheckBothBounds (#i32:1, [[LENGTH]], [[CAPACITY]])
 // CHECK-NEXT: StoreElementAt Packed
+
+// The only length for which length - 1 is out of bounds is zero.
+// Then it also fails the unsigned check against the capacity.
+function last(a) {
+    return a[a.length - 1];
+}
+function atOtherLength(a, b) {
+    return a[b.length - 1];
+}
+for (const f of [last, atOtherLength]) {
+    jit.prepare(f);
+    for (let i = 0; i < 12; ++i) f([1, 2, 3], [4, 5]);
+    jit.compile(f);
+}
+
+// CHECK-FUNCTION: last
+// CHECK-PASS: frame initialization
+// CHECK: [[INDEX:v[0-9]+]]:int32 = Int32WrappingSub
+// CHECK: [[LIMIT:v[0-9]+]]:int32 = LoadElementsCapacity
+// CHECK-NEXT: CheckBounds ([[INDEX]], [[LIMIT]])
+// CHECK-NEXT: LoadElementAt Packed
+
+// CHECK-FUNCTION: atOtherLength
+// CHECK-PASS: frame initialization
+// CHECK: LoadElementChecked
+
+const shortened = [1, 2, 3];
+shortened.pop();
+if (last(shortened) !== 2 || atOtherLength(shortened, [1, 2, 3]) !== undefined) throw new Error("last element");
+shortened.length = 0;
+shortened[-1] = 17;
+if (last(shortened) !== 17) throw new Error("negative property on empty array");

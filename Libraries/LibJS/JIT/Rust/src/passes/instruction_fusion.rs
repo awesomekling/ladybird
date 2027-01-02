@@ -69,6 +69,13 @@ fn fuse_bounds(graph: &mut Graph, bound: NodeId, check: NodeId) -> bool {
     let [first, second] = graph.node(bound).inputs[..] else {
         unreachable!("a minimum has two inputs");
     };
+    // For a[a.length - 1], the capacity check suffices. Subtracting
+    // one always gives an index below the length, except at zero where
+    // it gives UINT32_MAX and fails the capacity check as well.
+    if let Some((-1, _)) = graph.int32_step(first, index) {
+        graph.nodes[check.index()].inputs[1] = second;
+        return true;
+    }
     let data = &mut graph.nodes[check.index()];
     data.op = op;
     data.inputs.assign(&[index, first, second]);
