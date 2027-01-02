@@ -503,6 +503,7 @@ impl DataBlock {
         };
     }
 
+    // 6.2.9.3 CopyDataBlockBytes ( toBlock, toIndex, fromBlock, fromIndex, count ), https://tc39.es/ecma262/#sec-copydatablockbytes
     #[inline]
     fn copy_to_block(
         &self,
@@ -1636,12 +1637,7 @@ impl ArrayBuffer {
             None
         };
 
-        let old_external_memory_size = self.external_memory_size();
-        let is_shared = self.data_block.borrow().is_shared;
-        let block = self.data_block.replace(DataBlock::empty(is_shared));
-        self.update_shared_store_data_offset();
-        self.invalidate_cached_typed_array_view_offsets(vm);
-        self.account_external_memory_change(vm, old_external_memory_size, 0);
+        let block = self.detach_buffer(vm);
         Ok(copy_of_external_storage.unwrap_or(block))
     }
 
@@ -1748,13 +1744,12 @@ impl ArrayBuffer {
         self.detach_key.set(detach_key);
     }
 
-    pub fn detach_buffer(&self, vm: &Vm) {
-        let old_external_memory_size = self.external_memory_size();
+    fn detach_buffer(&self, vm: &Vm) -> DataBlock {
+        assert!(!self.is_shared_array_buffer());
         self.invalidate_cached_typed_array_view_offsets(vm);
-        let is_shared = self.data_block.borrow().is_shared;
-        drop(self.data_block.replace(DataBlock::empty(is_shared)));
-        self.update_shared_store_data_offset();
-        self.account_external_memory_change(vm, old_external_memory_size, 0);
+        let block = self.data_block.replace(DataBlock::empty(Shared::No));
+        self.account_external_memory_change(vm, block.external_memory_size(), 0);
+        block
     }
 
     // 25.1.3.4 IsDetachedBuffer ( arrayBuffer ), https://tc39.es/ecma262/#sec-isdetachedbuffer
@@ -2236,7 +2231,16 @@ fn try_create_shared_byte_data_block(
     Ok(DataBlock::new(data_block, Shared::Yes))
 }
 
-// 6.2.9.3 CopyDataBlockBytes ( toBlock, toIndex, fromBlock, fromIndex, count ), https://tc39.es/ecma262/#sec-copydatablockbytes
+fn check_max_byte_length(vm: &Vm, byte_length: usize, max_byte_length: usize) -> ThrowCompletionOr<()> {
+    if byte_length > max_byte_length {
+        return vm.throw_completion(
+            ErrorKind::RangeError,
+            ErrorType::ByteLengthExceedsMaxByteLength,
+            &[&byte_length, &max_byte_length],
+        );
+    }
+    Ok(())
+}
 
 // 25.1.3.1 AllocateArrayBuffer ( constructor, byteLength [ , maxByteLength ] ), https://tc39.es/ecma262/#sec-allocatearraybuffer
 pub fn allocate_array_buffer(
@@ -2254,13 +2258,7 @@ pub fn allocate_array_buffer(
     // 3. If allocatingResizableBuffer is true, then
     if let Some(max_byte_length) = max_byte_length {
         // a. If byteLength > maxByteLength, throw a RangeError exception.
-        if byte_length > max_byte_length {
-            return vm.throw_completion(
-                ErrorKind::RangeError,
-                ErrorType::ByteLengthExceedsMaxByteLength,
-                &[&byte_length, &max_byte_length],
-            );
-        }
+        check_max_byte_length(vm, byte_length, max_byte_length)?;
 
         // b. Append [[ArrayBufferMaxByteLength]] to slots.
     }
@@ -2359,24 +2357,44 @@ pub fn array_buffer_copy_and_detach(
     }
 
     // 9. Let newBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, newByteLength, newMaxByteLength).
-    let new_buffer = allocate_array_buffer(
-        vm,
-        realm.intrinsics().array_buffer_constructor(vm),
-        new_byte_length,
-        new_max_byte_length,
-    )?;
+    if let Some(max_byte_length) = new_max_byte_length {
+        check_max_byte_length(vm, new_byte_length, max_byte_length)?;
+    }
+    if exceeds_max_array_buffer_byte_length(new_byte_length, new_max_byte_length) {
+        return DataBlockError::InvalidLength.throw(vm, "array buffer");
+    }
 
-    // 10. Let copyLength be min(newByteLength, arrayBuffer.[[ArrayBufferByteLength]]).
-    let copy_length = new_byte_length.min(array_buffer.byte_length());
+    // OPTIMIZATION: Move or grow owned storage. Copy on shrink to release unused pages,
+    //               and on conversion to fixed length to release the reservation.
+    let old_byte_length = array_buffer.byte_length();
+    let can_move = new_byte_length >= old_byte_length && new_max_byte_length == array_buffer.max_byte_length.get();
+    let copy = if can_move && !array_buffer.is_external() {
+        if new_byte_length != old_byte_length {
+            allocate_or_retry_after_gc(vm.heap(), || {
+                array_buffer.try_resize(vm, new_byte_length, ZeroFillNewBytes::Yes)
+            })
+            .or_else(|_| DataBlockError::NotEnoughMemory(new_byte_length).throw(vm, "array buffer"))?;
+        }
+        None
+    } else {
+        let block = create_byte_data_block(vm, new_byte_length, new_max_byte_length)?;
 
-    // 11. Let fromBlock be arrayBuffer.[[ArrayBufferData]].
-    // 12. Let toBlock be newBuffer.[[ArrayBufferData]].
-    // 13. Perform CopyDataBlockBytes(toBlock, 0, fromBlock, 0, copyLength).
-    // 14. NOTE: Neither creation of the new Data Block nor copying from the old Data Block are observable. Implementations may implement this method as a zero-copy move or a realloc.
-    array_buffer.copy_data_to(&new_buffer, 0, 0, copy_length);
+        // 10. Let copyLength be min(newByteLength, arrayBuffer.[[ArrayBufferByteLength]]).
+        let copy_length = new_byte_length.min(old_byte_length);
+
+        // 11. Let fromBlock be arrayBuffer.[[ArrayBufferData]].
+        // 12. Let toBlock be newBuffer.[[ArrayBufferData]].
+        // 13. Perform CopyDataBlockBytes(toBlock, 0, fromBlock, 0, copyLength).
+        // 14. NOTE: Neither creation of the new Data Block nor copying from the old Data Block are observable. Implementations may implement this method as a zero-copy move or a realloc.
+        array_buffer.copy_data_to_block(&block, 0, 0, copy_length);
+        Some(block)
+    };
 
     // 15. Perform ! DetachArrayBuffer(arrayBuffer).
-    detach_array_buffer(vm, array_buffer, None).must();
+    let old_block = array_buffer.detach_buffer(vm);
+    let block = copy.unwrap_or(old_block);
+    let prototype = realm.intrinsics().array_buffer_prototype(vm);
+    let new_buffer = ArrayBuffer::create_with_prototype(vm, realm, prototype, block, new_max_byte_length);
 
     // 16. Return newBuffer.
     Ok(new_buffer)
@@ -2467,13 +2485,7 @@ pub fn allocate_shared_array_buffer(
     // 3. If allocatingGrowableBuffer is true, then
     if let Some(max_byte_length) = max_byte_length {
         // a. If byteLength > maxByteLength, throw a RangeError exception.
-        if byte_length > max_byte_length {
-            return vm.throw_completion(
-                ErrorKind::RangeError,
-                ErrorType::ByteLengthExceedsMaxByteLength,
-                &[&byte_length, &max_byte_length],
-            );
-        }
+        check_max_byte_length(vm, byte_length, max_byte_length)?;
 
         // b. Append [[ArrayBufferByteLengthData]] and [[ArrayBufferMaxByteLength]] to slots.
     }
