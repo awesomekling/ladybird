@@ -224,8 +224,8 @@ endpoint WebContentServer routed by Web::PageId page_id
     get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position) => async (Web::UniqueNodeID node_id)
 
     js_console_input(Web::PageId page_id, String js_source) => async (WebView::DebuggerValue result)
-    evaluate_console_input(Web::PageId page_id, String source) => async (WebView::DebuggerEvaluationResult result)
-    complete_js_console_input(Web::PageId page_id, String input) => async (Optional<Vector<String>> matches, String match_prop)
+    evaluate_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String source) => async (WebView::DebuggerEvaluationResult result)
+    complete_js_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String input) => async (Optional<Vector<String>> matches, String match_prop)
     run_javascript(Web::PageId page_id, String js_source) =|
 
     list_style_sheets(Web::PageId page_id) => async (Vector<Web::CSS::StyleSheetIdentifier> style_sheets)

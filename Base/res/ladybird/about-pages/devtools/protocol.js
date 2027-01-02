@@ -10,6 +10,7 @@
 
 const EVENT_TYPES = new Set([
     "evaluationResult",
+    "frames-changed",
     "frameUpdate",
     "inspectObject",
     "layerPicker",

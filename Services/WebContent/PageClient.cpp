@@ -2096,15 +2096,29 @@ Optional<WebView::DebuggerValue> PageClient::js_console_input(StringView js_sour
     return {};
 }
 
-void PageClient::evaluate_console_input(StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete)
+// The document that the tab shows, or the active one of a frame with that ID.
+GC::Ptr<Web::DOM::Document> PageClient::document_for_console_input(Optional<Web::HTML::CrossProcessId> document_id)
 {
-    if (auto document = m_top_level_console_document.ptr())
+    if (!document_id.has_value())
+        return m_top_level_console_document.ptr();
+
+    GC::Ptr<Web::DOM::Document> named_document;
+    for_each_document_with_devtools_console([&](Web::DOM::Document& document) {
+        if (document.optional_id() == document_id)
+            named_document = document;
+    });
+    return named_document;
+}
+
+void PageClient::evaluate_console_input(Optional<Web::HTML::CrossProcessId> document_id, StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete)
+{
+    if (auto document = document_for_console_input(document_id))
         Web::HTML::evaluate_devtools_console_input(*document, source, move(on_complete));
 }
 
-Optional<Web::HTML::ConsoleInputCompletion> PageClient::complete_js_console_input(StringView input)
+Optional<Web::HTML::ConsoleInputCompletion> PageClient::complete_js_console_input(Optional<Web::HTML::CrossProcessId> document_id, StringView input)
 {
-    auto document = m_top_level_console_document.ptr();
+    auto document = document_for_console_input(document_id);
     if (!document)
         return {};
     return Web::HTML::complete_console_input(document->relevant_settings_object(), input);

@@ -868,10 +868,10 @@ private:
     virtual void evaluate_javascript_in_debugger_frame(u64 view_id, Optional<Web::PageId> frame_page, u64 frame_id, String const&, OnDebuggerEvaluationComplete) const override;
     virtual void retrieve_debugger_object_properties(u64 view_id, Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const override;
     virtual void retrieve_debugger_source_positions(u64 view_id, Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier, OnDebuggerSourcePositionsReceived) const override;
-    virtual void complete_console_input(u64 view_id, String const&, OnConsoleInputCompleted) const override;
+    virtual void complete_console_input(u64 view_id, Optional<Web::PageId> frame_page, Optional<String> const& document, String const&, OnConsoleInputCompleted) const override;
     virtual void resolve_dom_node_url(u64 view_id, Optional<Web::UniqueNodeID>, String const&, OnResolvedURLReceived) const override;
     virtual void evaluate_javascript(u64 view_id, String const&, OnScriptEvaluationComplete) const override;
-    virtual void evaluate_console_input(u64 view_id, String const&, OnConsoleInputEvaluated) const override;
+    virtual void evaluate_console_input(u64 view_id, Optional<Web::PageId> frame_page, Optional<String> const& document, String const&, OnConsoleInputEvaluated) const override;
     virtual void listen_for_console_messages(u64 view_id, OnConsoleMessage) const override;
     virtual void stop_listening_for_console_messages(u64 view_id) const override;
     virtual void start_sending_console_output(u64 view_id, bool messages, bool errors) const override;

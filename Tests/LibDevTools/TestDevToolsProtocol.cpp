@@ -1400,7 +1400,7 @@ public:
         on_complete(console_evaluation_result);
     }
 
-    virtual void evaluate_console_input(DevTools::ViewID, String const& input, OnConsoleInputEvaluated on_complete) const override
+    virtual void evaluate_console_input(DevTools::ViewID, Optional<Web::PageId>, Optional<String> const&, String const& input, OnConsoleInputEvaluated on_complete) const override
     {
         last_evaluated_script = input;
         if (fail_console_evaluation) {
@@ -1448,7 +1448,7 @@ public:
         on_complete(move(properties));
     }
 
-    virtual void complete_console_input(DevTools::ViewID, String const& input, OnConsoleInputCompleted callback) const override
+    virtual void complete_console_input(DevTools::ViewID, Optional<Web::PageId>, Optional<String> const&, String const& input, OnConsoleInputCompleted callback) const override
     {
         last_console_input_to_complete = input;
         callback(console_input_completion);

@@ -170,6 +170,7 @@ impl Actor for FramePageActor {
 mod tests {
     use serde_json::Value;
 
+    use super::super::console::DOCUMENT_IS_GONE;
     use super::*;
     use crate::fake_host::{TAB, TestBench, TestClient};
     use crate::host::{HostCall, HostRequest, HostTopic, PageId};
@@ -231,6 +232,12 @@ mod tests {
             form["consoleActor"].as_str().unwrap().to_owned()
         }
 
+        fn console_of_tab(&self) -> String {
+            let consoles = self.client.context().actors::<ConsoleActor>();
+            let mut names = consoles.iter().map(|console| console.context().name().to_owned());
+            names.find(|name| *name != self.console(7)).unwrap()
+        }
+
         /// What the client hears of, once the page paused.
         fn pause(&self, page: Option<PageId>) -> Vec<Value> {
             let location = json!({ "source": source("a"), "line": 4, "column": 2 });
@@ -273,8 +280,21 @@ mod tests {
                 .iter()
                 .map(|page| json!({ "page": page, "frames": [frame(*page)] }))
                 .collect();
-            self.bench.event(HostTopic::FramePages, &Value::Array(pages), &[]);
+            let mut packets = self.set_frames(&Value::Array(pages));
+            assert_eq!(packets.pop().unwrap()["type"], "frames-changed");
+            packets
+        }
+
+        fn set_frames(&self, pages: &Value) -> Vec<Value> {
+            self.bench.event(HostTopic::FramePages, pages, &[]);
             self.client.take_packets()
+        }
+
+        /// Gives the event with the result, if there is one already.
+        fn evaluate(&self, console: &str, document: &Value) -> Option<Value> {
+            self.client
+                .send(&json!({ "to": console, "type": "evaluateJSAsync", "text": "x", "document": document }));
+            self.client.take_packets().into_iter().nth(1)
         }
 
         #[track_caller]
@@ -309,7 +329,7 @@ mod tests {
     }
 
     fn frame(page: PageId) -> Value {
-        json!({ "navigable": format!("2:{page}"), "url": format!("https://frame{page}.example/") })
+        json!({ "navigable": format!("2:{page}"), "document": format!("3:{page}"), "url": format!("https://frame{page}.example/") })
     }
 
     fn kinds_and_actors(packets: &[Value]) -> Vec<(&str, &str)> {
@@ -346,8 +366,7 @@ mod tests {
 
         // Another frame in the same page does not make another target.
         let pages = json!([{ "page": 7, "frames": [frame(7), frame(9)] }]);
-        fixture.bench.event(HostTopic::FramePages, &pages, &[]);
-        assert_eq!(fixture.client.take_packets(), Vec::<Value>::new());
+        assert_eq!(kinds_and_actors(&fixture.set_frames(&pages)), []);
 
         let packets = fixture.set_pages(&[7, 8]);
         let [("target-available-form", second)] = kinds_and_actors(&packets)[..] else {
@@ -756,6 +775,83 @@ mod tests {
         resumed.sort_unstable();
         assert_eq!(resumed, [7, 8]);
         assert_eq!(fixture.resume_count(), 1);
+    }
+
+    #[test]
+    fn console_input_runs_in_the_document_that_is_named() {
+        let fixture = Fixture::new();
+        let in_page = json!({ "navigable": "2:1", "document": "3:1", "url": "https://example.com/a" });
+        let pages = json!([{ "page": null, "frames": [in_page] }, { "page": 7, "frames": [frame(7)] }]);
+        let packets = fixture.set_frames(&pages);
+        let target = packets[0]["target"]["actor"].as_str().unwrap();
+        assert_eq!(
+            packets[1]["frames"],
+            json!([
+                { "target": fixture.target, "document": "3:1", "url": "https://example.com/a" },
+                { "target": target, "document": "3:7", "url": "https://frame7.example/" },
+            ])
+        );
+        let (of_tab, of_page) = (&fixture.console_of_tab(), &fixture.console(7));
+
+        let host = &fixture.bench.host;
+        let result = json!({ "value": { "type": "number", "value": 3 }, "isThrow": false, "exceptionMessage": null });
+        host.set_answer(HostRequest::EvaluateConsoleInput, Ok(result));
+        host.take_requests();
+        assert_eq!(fixture.evaluate(of_tab, &json!("3:1")).unwrap()["result"], 3);
+        assert_eq!(fixture.evaluate(of_tab, &Value::Null).unwrap()["result"], 3);
+        let documents: Vec<_> = host
+            .take_requests()
+            .into_iter()
+            .map(|it| it.2["document"].clone())
+            .collect();
+        assert_eq!(documents, [json!("3:1"), Value::Null]);
+        assert_eq!(fixture.evaluate(of_page, &json!("3:7")).unwrap()["result"], 3);
+        let requests = host.take_requests_to_frame_pages();
+        assert_eq!((requests.len(), requests[0].1), (1, 7));
+        assert_eq!(requests[0].2["document"], "3:7");
+
+        // Input without the name of a document that is of use does not run in another one.
+        for (console, document) in [(of_tab, json!(3)), (of_page, json!(3)), (of_page, Value::Null)] {
+            let event = fixture.evaluate(console, &document).unwrap();
+            assert_eq!(event["exceptionMessage"], DOCUMENT_IS_GONE);
+            let request = json!({ "to": console, "type": "autocomplete", "text": "x", "document": document });
+            assert_eq!(fixture.client.request(request)["message"], DOCUMENT_IS_GONE);
+        }
+        // Nor does it when the page may not be used any more.
+        host.frame_pages.borrow_mut().clear();
+        assert_eq!(fixture.evaluate(of_page, &json!("3:7")).unwrap()["hasException"], true);
+        assert_eq!(host.take_requests(), []);
+        assert_eq!(host.take_requests_to_frame_pages(), []);
+    }
+
+    #[test]
+    fn console_input_ends_with_its_document() {
+        let fixture = Fixture::new();
+        let in_page = json!({ "navigable": "2:1", "document": "3:1", "url": "https://example.com/a" });
+        fixture.set_frames(&json!([{ "page": null, "frames": [in_page] }, { "page": 7, "frames": [frame(7)] }]));
+        let (of_tab, of_page) = (&fixture.console_of_tab(), &fixture.console(7));
+        // It waits for a promise.
+        assert_eq!(fixture.evaluate(of_page, &json!("3:7")), None);
+        assert_eq!(fixture.evaluate(of_tab, &json!("3:1")), None);
+        assert_eq!(fixture.evaluate(of_tab, &Value::Null), None);
+        let navigated = json!({ "navigable": "2:7", "document": "3:8", "url": "https://frame7.example/b" });
+        let packets = fixture.set_frames(&json!([{ "page": 7, "frames": [navigated] }]));
+        let [first, second, changed] = &packets[..] else {
+            panic!("not two results and the frames: {packets:?}");
+        };
+        for event in [first, second] {
+            assert_eq!(event["exceptionMessage"], DOCUMENT_IS_GONE);
+        }
+        assert_eq!(changed["frames"][0]["document"], "3:8");
+        // The answers that come late change nothing, and the input of the page still gets its own.
+        let result = json!({ "value": { "type": "number", "value": 3 }, "isThrow": false, "exceptionMessage": null });
+        for _ in 0..3 {
+            let answer = Ok(result.clone());
+            fixture.bench.complete(HostRequest::EvaluateConsoleInput, answer);
+        }
+        let packets = fixture.client.take_packets();
+        assert_eq!(packets.len(), 1, "{packets:?}");
+        assert_eq!(packets[0]["result"], 3);
     }
 
     fn request_started(page: Option<PageId>, url: &str) -> Value {

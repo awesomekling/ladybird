@@ -322,7 +322,7 @@ struct ToJSON {
         return object("timestamp"sv, it.timestamp, "output"sv, move(output), "navigable"sv, it.navigable_id);
     }
 
-    static JsonValue from(DevToolsDelegate::FramePage::Frame const& it) { return object("navigable"sv, it.navigable_id, "url"sv, it.url); }
+    static JsonValue from(DevToolsDelegate::FramePage::Frame const& it) { return object("navigable"sv, it.navigable_id, "document"sv, it.document_id, "url"sv, it.url); }
     static JsonValue from(DevToolsDelegate::FramePage const& it) { return object("page"sv, it.page_id, "frames"sv, it.frames); }
 
     static JsonValue from(DevToolsDelegate::ConsoleInputCompletion const& it) { return object("matches"sv, it.matches, "matchProp"sv, it.match_prop); }
@@ -772,7 +772,9 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<
             FFI::HostRequest::RetrieveDebuggerEnvironments,
             FFI::HostRequest::EvaluateJavaScriptInDebuggerFrame,
             FFI::HostRequest::RetrieveDebuggerObjectProperties,
-            FFI::HostRequest::RetrieveDebuggerSourcePositions));
+            FFI::HostRequest::RetrieveDebuggerSourcePositions,
+            FFI::HostRequest::EvaluateConsoleInput,
+            FFI::HostRequest::CompleteConsoleInput));
 
     Answer answer { *this, wait };
     auto node_id = [&] { return arguments.get<Web::UniqueNodeID>("nodeId"sv); };
@@ -908,10 +910,10 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<
         m_delegate.evaluate_javascript(view, arguments.get<String>("source"sv), move(answer));
         break;
     case FFI::HostRequest::EvaluateConsoleInput:
-        m_delegate.evaluate_console_input(view, arguments.get<String>("source"sv), move(answer));
+        m_delegate.evaluate_console_input(view, frame_page, arguments.get<Optional<String>>("document"sv), arguments.get<String>("source"sv), move(answer));
         break;
     case FFI::HostRequest::CompleteConsoleInput:
-        m_delegate.complete_console_input(view, arguments.get<String>("input"sv), move(answer));
+        m_delegate.complete_console_input(view, frame_page, arguments.get<Optional<String>>("document"sv), arguments.get<String>("input"sv), move(answer));
         break;
     }
 }

@@ -235,7 +235,7 @@ private:
     virtual void get_debugger_object_properties(Web::PageId page_id, u64 object_id, WebView::DebuggerObjectScope scope, IPC::Reply<Optional<String>, WebView::DebuggerObjectProperties> reply) override;
     virtual void get_debugger_source_positions(Web::PageId page_id, Web::HTML::ScriptRegistry::Identifier, IPC::Reply<Vector<WebView::DebuggerSourcePosition>> reply) override;
     virtual void resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply) override;
-    virtual void complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply) override;
+    virtual void complete_js_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply) override;
 
     virtual void set_listen_for_dom_changes(Web::PageId page_id, bool) override;
     virtual void set_has_devtools_client(Web::PageId page_id, bool has_devtools_client) override;
@@ -287,7 +287,7 @@ private:
     virtual void reset_zoom(Web::PageId page_id) override;
 
     virtual void js_console_input(Web::PageId page_id, String, IPC::Reply<WebView::DebuggerValue> reply) override;
-    virtual void evaluate_console_input(Web::PageId page_id, String source, IPC::Reply<WebView::DebuggerEvaluationResult> reply) override;
+    virtual void evaluate_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String source, IPC::Reply<WebView::DebuggerEvaluationResult> reply) override;
     virtual void run_javascript(Web::PageId page_id, String) override;
 
     virtual void copy_context_menu_image(Web::PageId page_id) override;

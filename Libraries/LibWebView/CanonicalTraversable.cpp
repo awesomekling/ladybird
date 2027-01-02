@@ -261,6 +261,8 @@ void CanonicalTraversable::insert(NonnullRefPtr<WebContentPage> reporting_page, 
     auto& navigable_ref = parent.append_child(move(navigable));
     navigable_ref.set_hosted_state(move(hosted_state));
     m_navigable_index.set(navigable_ref.id(), navigable_ref.make_weak_ptr());
+    if (auto view = this->view(); view.has_value())
+        view->frames_did_change();
 
     for_each_page_representing(navigable_ref, [&](WebContentPage& page) {
         page.async_insert_remote_navigable({ .id = navigable_ref.id(), .parent_id = parent.id(), .replicated_state = *navigable_ref.replicated_state() });

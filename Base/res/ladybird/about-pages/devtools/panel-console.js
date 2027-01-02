@@ -17,6 +17,7 @@ import {
     hasCommandKey,
     icon,
     loadStyleSheet,
+    nameOfFrame,
     nameOfURL,
     showContextMenu,
     showMenu,
@@ -209,7 +210,6 @@ function placeLabel({ name, line }, limit) {
 }
 
 /** The name of a frame that runs in another process, by its address. */
-const nameOfFrame = url => URL.parse(url)?.host || nameOfURL(url) || "frame";
 
 /** Something in the console. It makes its rows when they are first needed, and keeps them until they change. */
 class Entry {
@@ -614,8 +614,8 @@ class ConsolePanel {
         });
     }
 
-    #inputEntry({ input }) {
-        return new Entry({ kind: "input", input, pieces: [[null, input]] });
+    #inputEntry({ input, frameUrl = null }) {
+        return new Entry({ kind: "input", input, pieces: [[null, input]], frameUrl });
     }
 
     #resultEntry({ result, exception, hasException, exceptionMessage }) {

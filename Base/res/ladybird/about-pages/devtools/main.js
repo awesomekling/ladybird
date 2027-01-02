@@ -29,6 +29,7 @@ import {
     hasCommandKey,
     icon,
     installTooltips,
+    nameOfFrame,
     setPressed,
     shortcutText,
     showMenu,
@@ -104,6 +105,8 @@ class Settings {
 /** The line for input below every panel. */
 class Prompt {
     #shell;
+    // Where the input runs, which is the page for null.
+    #frame = null;
     #history = [];
     #ownHistory = [];
     #historyIndex = 0;
@@ -134,11 +137,25 @@ class Prompt {
         });
         new Completions(this.input, {
             above: true,
-            complete: (value, cursor) => shell.session?.complete(value, cursor) ?? null,
+            complete: (value, cursor) => shell.session?.complete(value, cursor, { frame: this.#frame }) ?? null,
         });
+        this.frameName = element("span");
+        this.frameButton = element(
+            "button",
+            {
+                type: "button",
+                class: "tool frame-menu",
+                "aria-haspopup": "menu",
+                hidden: true,
+                onclick: () => this.#showFrameMenu(),
+            },
+            this.frameName,
+            icon("chevron")
+        );
         this.element = element(
             "div",
             { class: "prompt mono", onclick: event => event.target === this.element && this.focus() },
+            this.frameButton,
             element("span", { class: "caret" }, icon("chevron")),
             element("div", { class: "prompt-field" }, this.colors, this.input),
             this.result
@@ -147,6 +164,50 @@ class Prompt {
 
     focus() {
         this.input.focus({ preventScroll: true });
+    }
+
+    /**
+     * Follows the frames of the page, and the debugger. Input goes to the page again once the chosen frame went away or
+     * shows another document.
+     */
+    updateFrames() {
+        const { session } = this.#shell;
+        const frames = session?.frames ?? [];
+        if (this.#frame) {
+            const { document } = this.#frame;
+            const frame = frames.find(other => other.document === document) ?? null;
+            if (!frame && session) this.#shell.notify("The frame changed. Input runs in the page again");
+            this.#frame = frame;
+        }
+        // During a pause the input runs where the script is.
+        this.frameButton.hidden = frames.length === 0 || Boolean(session.pausedFrame);
+        const url = this.#frame?.url;
+        this.frameName.textContent = this.#frame ? nameOfFrame(url) : "Page";
+        const label = `Run in ${this.#frame ? `frame ${url}` : "the page"}`;
+        this.frameButton.setAttribute("aria-label", label);
+        this.frameButton.dataset.tooltip = label;
+    }
+
+    #showFrameMenu() {
+        const choose = frame => () => {
+            this.#frame = frame;
+            this.updateFrames();
+            this.focus();
+        };
+        const names = this.#shell.session.frames.map(({ url }) => nameOfFrame(url));
+        showMenu(
+            [
+                { label: "Page", checked: this.#frame === null, action: choose(null) },
+                null,
+                ...this.#shell.session.frames.map((frame, index) => ({
+                    // The address tells frames of one host apart.
+                    label: names.filter(name => name === names[index]).length > 1 ? frame.url : names[index],
+                    checked: frame.document === this.#frame?.document,
+                    action: choose(frame),
+                })),
+            ],
+            { anchor: this.frameButton }
+        );
     }
 
     /** Takes up what ran on the site before, and keeps what ran since the tools opened. */
@@ -204,6 +265,7 @@ class Prompt {
     async #evaluate() {
         const input = this.input.value.trim();
         const { session } = this.#shell;
+        const frame = this.#frame;
         if (!input || !session?.target) return;
         this.#remember(input);
         this.setValue("");
@@ -211,7 +273,9 @@ class Prompt {
         const serial = ++this.#serial;
         let content;
         try {
-            const { result, exception, hasException, exceptionMessage } = await session.evaluate(input);
+            const { result, exception, hasException, exceptionMessage } = await session.evaluate(input, {
+                frame,
+            });
             if (!hasException) content = valueElement(result);
             else
                 content = text(
@@ -221,7 +285,7 @@ class Prompt {
                         : (valueElement(exception).textContent ?? "")
                 );
         } catch (error) {
-            content = text("e", isGone(error) ? "The page went away" : error.message);
+            content = text("e", isGone(error) ? `The ${frame ? "frame" : "page"} went away` : error.message);
         }
         if (serial === this.#serial) fill(this.result, content);
     }
@@ -540,6 +604,8 @@ export class Shell {
         this.#followErrors(session);
         this.#followDebugger(session);
         session.onTarget(target => this.#onTarget(target));
+        session.onFrames(() => this.prompt.updateFrames());
+        this.prompt.updateFrames();
         session.siteSettings.onSite(({ history }) => this.prompt.loadHistory(history));
         this.#updateVisibility();
     }
@@ -553,6 +619,7 @@ export class Shell {
         this.session?.close();
         this.session = null;
         this.debugger = null;
+        this.prompt.updateFrames();
         fill(this.debuggerArea);
         this.#setPicking(false);
         this.#setErrorCount(0);
@@ -585,14 +652,21 @@ export class Shell {
         fill(this.debuggerArea, this.#pausedBar.element);
         this.debugger.listen({
             paused: ({ why }) => {
+                this.prompt.updateFrames();
                 this.sendMessage("paused", { paused: true });
                 // A step ends in a pause too, and the user may watch its effect in another panel.
                 if (why?.type === "resumeLimit") return;
                 this.showPanel("sources");
             },
             // The page takes keys again at once, and the panels show where it was for a moment longer.
-            resuming: () => this.sendMessage("paused", { paused: false }),
-            resumed: () => this.sendMessage("paused", { paused: false }),
+            resuming: () => {
+                this.prompt.updateFrames();
+                this.sendMessage("paused", { paused: false });
+            },
+            resumed: () => {
+                this.prompt.updateFrames();
+                this.sendMessage("paused", { paused: false });
+            },
         });
     }
 

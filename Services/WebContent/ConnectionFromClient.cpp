@@ -2757,19 +2757,19 @@ void ConnectionFromClient::js_console_input(Web::PageId page_id, String js_sourc
         reply(*result);
 }
 
-void ConnectionFromClient::evaluate_console_input(Web::PageId page_id, String source, IPC::Reply<WebView::DebuggerEvaluationResult> reply)
+void ConnectionFromClient::evaluate_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String source, IPC::Reply<WebView::DebuggerEvaluationResult> reply)
 {
     auto page = this->page(page_id);
     if (!page.has_value())
         return;
 
-    page->evaluate_console_input(source, [reply = move(reply)](auto result) { reply(move(result)); });
+    page->evaluate_console_input(document_id, source, [reply = move(reply)](auto result) { reply(move(result)); });
 }
 
-void ConnectionFromClient::complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply)
+void ConnectionFromClient::complete_js_console_input(Web::PageId page_id, Optional<Web::HTML::CrossProcessId> document_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply)
 {
     auto page = this->page(page_id);
-    auto completion = page.has_value() ? page->complete_js_console_input(input) : OptionalNone {};
+    auto completion = page.has_value() ? page->complete_js_console_input(document_id, input) : OptionalNone {};
     if (!completion.has_value()) {
         reply(OptionalNone {}, String {});
         return;

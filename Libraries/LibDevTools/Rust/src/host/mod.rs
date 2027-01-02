@@ -274,15 +274,16 @@ pub enum HostRequest {
     // --- Console
     /// `{ source }` -> `DebuggerValue`. What the source throws goes to the console of the page.
     EvaluateJavaScript,
-    /// `{ source }` -> `DebuggerEvaluationResult`, with what the source throws, which the page does not hear of.
+    /// `{ document?, source }` -> `DebuggerEvaluationResult`, with what the source throws, which the page does not hear
+    /// of. With a document, as `Frame` names it, the source runs there or the request fails.
     EvaluateConsoleInput,
-    /// `{ input }` -> `ConsoleInputCompletion`.
+    /// `{ document?, input }` -> `ConsoleInputCompletion`.
     CompleteConsoleInput,
 }
 
 impl HostRequest {
-    /// Whether a page that only has frames of the tab can be asked. It answers for their scripts, and for the objects
-    /// that it told of.
+    /// Whether a page that only has frames of the tab can be asked. It answers for their scripts, for the objects
+    /// that it told of, and for console input in one of them.
     pub(crate) fn can_ask_frame_page(self) -> bool {
         matches!(
             self,
@@ -295,6 +296,8 @@ impl HostRequest {
                 | Self::EvaluateJavaScriptInDebuggerFrame
                 | Self::RetrieveDebuggerObjectProperties
                 | Self::RetrieveDebuggerSourcePositions
+                | Self::EvaluateConsoleInput
+                | Self::CompleteConsoleInput
         )
     }
 }
@@ -330,7 +333,7 @@ pub enum HostTopic {
     Debugger,
     /// `ConsoleOutput`. Output of the pages in `FramePages` comes only while there is a subscriber of that.
     ConsoleMessages,
-    /// Array of `FramePage`: all pages that have frames of the tab but do not show the tab.
+    /// Array of `FramePage`: all frames of the tab, by the pages that have them.
     FramePages,
     /// `NetworkEvent`, where the bytes of a body come beside the JSON.
     NetworkEvents,

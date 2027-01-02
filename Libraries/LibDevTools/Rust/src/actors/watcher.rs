@@ -29,7 +29,7 @@ use super::target_configuration::TargetConfigurationActor;
 use super::thread::ThreadActor;
 use super::thread_configuration::ThreadConfigurationActor;
 use crate::actor::{Actor, ActorContext, ActorSlot, weak_callback};
-use crate::host::console::{ConsoleOutput, FramePage};
+use crate::host::console::{ConsoleOutput, Frame, FramePage};
 use crate::host::debugger::{DebuggerBlackboxRange, DebuggerBlackboxingOperation, DebuggerEvent, DebuggerResumeMode};
 use crate::host::sources::{SourceEvent, SourceIdentifier};
 use crate::host::storage::StorageEndpoint;
@@ -100,6 +100,8 @@ pub struct WatcherActor {
     debugger: RefCell<Subscription>,
     /// The targets for the frames of the tab that run in another process, by the pages that have them.
     frame_page_targets: RefCell<BTreeMap<PageId, Weak<FramePageActor>>>,
+    /// All frames of the tab, by the pages that have them.
+    frames: RefCell<Vec<FramePage>>,
     /// Lasts for as long as the client watches targets, if it takes those.
     frame_pages: RefCell<Option<Subscription>>,
     /// Lasts for as long as the client watches targets.
@@ -128,6 +130,7 @@ impl WatcherActor {
             sources: RefCell::default(),
             debugger: RefCell::default(),
             frame_page_targets: RefCell::default(),
+            frames: RefCell::default(),
             frame_pages: RefCell::default(),
             client: RefCell::default(),
         })
@@ -203,10 +206,15 @@ impl WatcherActor {
 
     /// Ends the targets of the pages that are not there any more, and makes those of the new ones.
     fn update_frame_page_targets(self: &Rc<Self>, pages: Vec<FramePage>) {
+        self.frames.replace(pages.clone());
+        let pages: Vec<_> = pages
+            .into_iter()
+            .filter_map(|FramePage { page, frames }| Some((page?, frames)))
+            .collect();
         // NB: A navigation of the tab ends the targets here, before `switch_frame_target()` ends the one of the tab.
         let mut targets = self.frame_page_targets.take();
         targets.retain(|page, target| {
-            let is_current = pages.iter().any(|current| current.page == *page);
+            let is_current = pages.iter().any(|(current, _)| current == page);
             if !is_current && let Some(target) = target.upgrade() {
                 target.resume();
                 if let Some(target_of_tab) = self.target.get() {
@@ -220,7 +228,7 @@ impl WatcherActor {
             }
             is_current
         });
-        for FramePage { page, frames } in pages {
+        for (page, frames) in pages {
             if let Some(target) = targets.get(&page).and_then(Weak::upgrade) {
                 target.set_frames(frames);
                 continue;
@@ -240,6 +248,33 @@ impl WatcherActor {
             }
         }
         self.frame_page_targets.replace(targets);
+        self.send_frames();
+    }
+
+    /// Tells the client of all frames that console input can run in, and ends the input in those that are gone.
+    fn send_frames(&self) {
+        let pages = self.frames.borrow();
+        for console in self.context.actors::<ConsoleActor>() {
+            console.frames_changed(|document| {
+                let mut frames = pages.iter().flat_map(|page| &page.frames);
+                frames.any(|frame| frame.document == document)
+            });
+        }
+        let target_of = |page| match page {
+            Some(page) => Some(self.frame_page_target(page)?.context().name().to_owned()),
+            None => Some(self.target.get()?.context().name().to_owned()),
+        };
+        let frames: Vec<_> = pages
+            .iter()
+            .filter_map(|FramePage { page, frames }| Some((target_of(*page)?, frames)))
+            .flat_map(|(target, frames)| {
+                let describe =
+                    move |frame: &Frame| json!({ "target": target, "document": frame.document, "url": frame.url });
+                frames.iter().map(describe)
+            })
+            .collect();
+        // NB: This is not of Firefox.
+        self.context.emit(json!({ "type": "frames-changed", "frames": frames }));
     }
 
     fn frame_page_target(&self, page: PageId) -> Option<Rc<FramePageActor>> {
@@ -329,6 +364,9 @@ impl WatcherActor {
         let target = self.create_frame_target();
         target.take_network_events_from(previous_target);
         self.send_frame_target_available_message(&target);
+        if self.frame_pages.borrow().is_some() {
+            self.send_frames();
+        }
         target.report_navigation_later(navigation);
         let watched_resources = self.watched_resources.borrow().clone();
         self.send_existing_resources(&watched_resources);

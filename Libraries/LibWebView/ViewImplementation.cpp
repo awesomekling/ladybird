@@ -4555,9 +4555,14 @@ void ViewImplementation::retrieve_debugger_source_positions(Optional<Web::PageId
     page->async_get_debugger_source_positions(source_id, m_debugger_requests.track(IPC::settling(move(on_complete))));
 }
 
-void ViewImplementation::complete_js_console_input(String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted on_complete)
+void ViewImplementation::complete_js_console_input(Optional<Web::PageId> frame_page, Optional<String> const& document, String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted on_complete)
 {
-    page().async_complete_js_console_input(input, m_page_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::CompleteJsConsoleInputResponse> reply) {
+    auto target = console_input_target(frame_page, document);
+    if (!target.has_value()) {
+        on_complete(DevTools::DevToolsDelegate::ConsoleInputCompletion {});
+        return;
+    }
+    target->page->async_complete_js_console_input(target->document_id, input, m_page_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::CompleteJsConsoleInputResponse> reply) {
         if (reply.is_error())
             on_complete(DevTools::DevToolsDelegate::ConsoleInputCompletion {});
         else
@@ -4636,6 +4641,32 @@ RefPtr<WebContentPage> ViewImplementation::page_for_devtools(Optional<Web::PageI
     return page;
 }
 
+Optional<ViewImplementation::ConsoleInputTarget> ViewImplementation::console_input_target(Optional<Web::PageId> frame_page, Optional<String> const& document) const
+{
+    auto page = page_for_devtools(frame_page);
+    if (!page)
+        return {};
+    if (!document.has_value()) {
+        // NB: A page that only has frames of the tab has no document that stands for all of it.
+        if (frame_page.has_value())
+            return {};
+        return ConsoleInputTarget { page.release_nonnull(), {} };
+    }
+
+    Optional<Web::HTML::CrossProcessId> document_id;
+    traversable().for_each_in_subtree([&](CanonicalNavigable const& navigable) {
+        auto id = navigable.active_document().id();
+        if (MUST(String::formatted("{}", id)) != *document)
+            return IterationDecision::Continue;
+        if (traversable().page_hosting(navigable) == page)
+            document_id = id;
+        return IterationDecision::Break;
+    });
+    if (!document_id.has_value())
+        return {};
+    return ConsoleInputTarget { page.release_nonnull(), document_id };
+}
+
 void ViewImplementation::for_each_frame_page_for_devtools(Function<void(WebContentPage&)> const& callback) const
 {
     if (!has_traversable())
@@ -4684,15 +4715,16 @@ void ViewImplementation::send_frame_pages_to_devtools()
     static constexpr size_t maximum_url_length = 2000;
 
     auto display_page = traversable().display_page();
-    OrderedHashMap<Web::PageId, Vector<DevTools::DevToolsDelegate::FramePage::Frame>> frames_by_page;
+    OrderedHashMap<Optional<Web::PageId>, Vector<DevTools::DevToolsDelegate::FramePage::Frame>> frames_by_page;
     traversable().for_each_in_subtree([&](CanonicalNavigable const& navigable) {
         auto page = traversable().page_hosting(navigable);
-        if (!page || page == display_page)
+        if (!page || &navigable == &traversable())
             return IterationDecision::Continue;
         auto url = navigable.active_document_url().serialize();
         if (url.byte_count() > maximum_url_length)
             url = MUST(url.substring_from_byte_offset(0, maximum_url_length));
-        frames_by_page.ensure(page->id()).append({ .navigable_id = navigable.id(), .url = move(url) });
+        auto page_id = page == display_page ? Optional<Web::PageId> {} : page->id();
+        frames_by_page.ensure(page_id).append({ .navigable_id = navigable.id(), .document_id = navigable.active_document().id(), .url = move(url) });
         return IterationDecision::Continue;
     });
 
@@ -4909,9 +4941,14 @@ void ViewImplementation::js_console_input(String const& js_source, DevTools::Dev
     page().async_js_console_input(js_source, m_page_requests.track(IPC::settling(move(on_complete))));
 }
 
-void ViewImplementation::evaluate_console_input(String const& source, DevTools::DevToolsDelegate::OnConsoleInputEvaluated on_complete)
+void ViewImplementation::evaluate_console_input(Optional<Web::PageId> frame_page, Optional<String> const& document, String const& source, DevTools::DevToolsDelegate::OnConsoleInputEvaluated on_complete)
 {
-    page().async_evaluate_console_input(source, m_page_requests.track(IPC::settling(move(on_complete))));
+    auto target = console_input_target(frame_page, document);
+    if (!target.has_value()) {
+        on_complete(Error::from_string_literal("Unable to locate document"));
+        return;
+    }
+    target->page->async_evaluate_console_input(target->document_id, source, m_page_requests.track(IPC::settling(move(on_complete))));
 }
 
 void ViewImplementation::exit_fullscreen()

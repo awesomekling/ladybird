@@ -68,16 +68,19 @@ pub struct ConsoleOutput {
     pub frame_page: Option<PageId>,
 }
 
-/// A page that has frames of the tab but does not show the tab.
+/// A page that has frames of the tab.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FramePage {
-    pub page: PageId,
+    /// Nothing for the page that the tab shows. Its own document is none of the frames.
+    pub page: Option<PageId>,
     pub frames: Vec<Frame>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frame {
     pub navigable: String,
+    /// Another one once the frame has navigated.
+    pub document: String,
     pub url: String,
 }
 
@@ -121,8 +124,8 @@ impl InspectedTab {
         self.subscribe(HostTopic::ConsoleMessages, &json!({}), on_output)
     }
 
-    /// Tells of all pages that have frames of the tab but do not show the tab, and again after each change. Those pages
-    /// send their console output as well for as long as this lasts.
+    /// Tells of all frames of the tab by the pages that have them, and again after each change. The pages that do not
+    /// show the tab send their console output as well for as long as this lasts.
     pub fn listen_for_frame_pages(&self, on_frame_pages: impl Fn(Vec<FramePage>) + 'static) -> Subscription {
         self.subscribe(HostTopic::FramePages, &json!({}), on_frame_pages)
     }
@@ -139,24 +142,32 @@ impl InspectedTab {
         self.request(HostRequest::EvaluateJavaScript, &json!({ "source": source }), on_answer);
     }
 
-    /// Gives what the input throws, or its syntax error, as a result too. The page does not hear of it.
+    /// Gives what the input throws, or its syntax error, as a result too. The page does not hear of it. Runs in the
+    /// document of a frame if one is named, and fails if that is not active any more.
     pub fn evaluate_console_input(
         &self,
+        document: Option<&str>,
         source: &str,
         on_answer: impl FnOnce(Result<DebuggerEvaluationResult, String>) + 'static,
     ) {
         self.request(
             HostRequest::EvaluateConsoleInput,
-            &json!({ "source": source }),
+            &json!({ "document": document, "source": source }),
             on_answer,
         );
     }
 
+    /// `document` is that of `evaluate_console_input()`.
     pub fn complete_console_input(
         &self,
+        document: Option<&str>,
         input: &str,
         on_answer: impl FnOnce(Result<ConsoleInputCompletion, String>) + 'static,
     ) {
-        self.request(HostRequest::CompleteConsoleInput, &json!({ "input": input }), on_answer);
+        self.request(
+            HostRequest::CompleteConsoleInput,
+            &json!({ "document": document, "input": input }),
+            on_answer,
+        );
     }
 }

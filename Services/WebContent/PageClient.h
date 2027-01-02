@@ -116,10 +116,11 @@ public:
 
     void for_each_document_with_devtools_console(Function<void(Web::DOM::Document&)> const&);
     Optional<WebView::DebuggerValue> js_console_input(StringView js_source);
-    void evaluate_console_input(StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete);
-    Optional<Web::HTML::ConsoleInputCompletion> complete_js_console_input(StringView input);
+    void evaluate_console_input(Optional<Web::HTML::CrossProcessId> document_id, StringView source, Function<void(WebView::DebuggerEvaluationResult)> on_complete);
+    Optional<Web::HTML::ConsoleInputCompletion> complete_js_console_input(Optional<Web::HTML::CrossProcessId> document_id, StringView input);
     ErrorOr<WebView::DebuggerObjectProperties> console_object_properties(u64 object_id);
     GC::Ptr<Web::DOM::Document> document_with_console_object(u64 object_id);
+    GC::Ptr<Web::DOM::Document> document_for_console_input(Optional<Web::HTML::CrossProcessId> document_id);
     GC::Ptr<Web::DOM::Document> document_for_devtools_request(StringView request);
     void did_stop_hosting_navigable();
     void run_javascript(StringView js_source);

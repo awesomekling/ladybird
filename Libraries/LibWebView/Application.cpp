@@ -6215,7 +6215,7 @@ void Application::retrieve_debugger_source_positions(u64 view_id, Optional<Web::
     view->retrieve_debugger_source_positions(frame_page, source_id, move(on_complete));
 }
 
-void Application::complete_console_input(u64 view_id, String const& input, OnConsoleInputCompleted on_complete) const
+void Application::complete_console_input(u64 view_id, Optional<Web::PageId> frame_page, Optional<String> const& document, String const& input, OnConsoleInputCompleted on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
@@ -6223,7 +6223,7 @@ void Application::complete_console_input(u64 view_id, String const& input, OnCon
         return;
     }
 
-    view->complete_js_console_input(input, move(on_complete));
+    view->complete_js_console_input(frame_page, document, input, move(on_complete));
 }
 
 void Application::resolve_dom_node_url(u64 view_id, Optional<Web::UniqueNodeID> node_id, String const& url, OnResolvedURLReceived on_complete) const
@@ -6248,7 +6248,7 @@ void Application::evaluate_javascript(u64 view_id, String const& script, OnScrip
     view->js_console_input(script, move(on_complete));
 }
 
-void Application::evaluate_console_input(u64 view_id, String const& source, OnConsoleInputEvaluated on_complete) const
+void Application::evaluate_console_input(u64 view_id, Optional<Web::PageId> frame_page, Optional<String> const& document, String const& source, OnConsoleInputEvaluated on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
@@ -6256,7 +6256,7 @@ void Application::evaluate_console_input(u64 view_id, String const& source, OnCo
         return;
     }
 
-    view->evaluate_console_input(source, move(on_complete));
+    view->evaluate_console_input(frame_page, document, source, move(on_complete));
 }
 
 void Application::listen_for_console_messages(u64 view_id, OnConsoleMessage on_console_message) const

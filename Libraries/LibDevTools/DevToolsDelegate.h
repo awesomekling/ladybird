@@ -68,13 +68,14 @@ public:
     // there is nothing if the developer tools of the tab may not use it.
     virtual Optional<TargetProcess> target_process(ViewID, Optional<Web::PageId>) const { return {}; }
 
-    // A page that has frames of the tab but does not display it, as they run in another process.
+    // A page that has frames of the tab. The one that displays the tab has no ID here, and only names the frames in it.
     struct FramePage {
         struct Frame {
             Web::HTML::CrossProcessId navigable_id;
+            Web::HTML::CrossProcessId document_id;
             String url;
         };
-        Web::PageId page_id;
+        Optional<Web::PageId> page_id;
         Vector<Frame> frames;
     };
     // Gets all of them at first, and again after each change.
@@ -244,7 +245,8 @@ public:
         String match_prop;
     };
     using OnConsoleInputCompleted = Function<void(ErrorOr<ConsoleInputCompletion>)>;
-    virtual void complete_console_input(ViewID, String const&, OnConsoleInputCompleted on_complete) const { on_complete(ConsoleInputCompletion {}); }
+    // A frame is named by its document, as FramePage does. Nothing happens in any other document of the page.
+    virtual void complete_console_input(ViewID, Optional<Web::PageId>, Optional<String> const&, String const&, OnConsoleInputCompleted on_complete) const { on_complete(ConsoleInputCompletion {}); }
 
     using OnStyleSheetsReceived = Function<void(ErrorOr<Vector<Web::CSS::StyleSheetIdentifier>>)>;
     using OnStyleSheetSourceReceived = Function<void(Utf16String)>;
@@ -283,9 +285,9 @@ public:
     virtual void evaluate_javascript(ViewID, String const&, OnScriptEvaluationComplete) const { }
 
     // Unlike evaluate_javascript(), this completes with what the input threw, or with its parse error, and the page does
-    // not hear of it.
+    // not hear of it. A frame is named by its document, as for complete_console_input().
     using OnConsoleInputEvaluated = Function<void(ErrorOr<WebView::DebuggerEvaluationResult>)>;
-    virtual void evaluate_console_input(ViewID, String const&, OnConsoleInputEvaluated) const { }
+    virtual void evaluate_console_input(ViewID, Optional<Web::PageId>, Optional<String> const&, String const&, OnConsoleInputEvaluated) const { }
 
     using OnConsoleMessage = Function<void(WebView::ConsoleOutput, Optional<Web::PageId> frame_page)>;
     virtual void listen_for_console_messages(ViewID, OnConsoleMessage) const { }

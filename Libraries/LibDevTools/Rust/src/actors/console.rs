@@ -24,6 +24,7 @@ use crate::reply::{Reply, Request};
 const ELEMENT_NODE: u16 = 1;
 
 const FRAME_IS_GONE: &str = "Unable to locate paused frame";
+pub(super) const DOCUMENT_IS_GONE: &str = "The frame went away";
 const TARGET_IS_GONE: &str = "The console target went away";
 
 /// Runs what the user types into the console. What the page logs comes from the frame actor.
@@ -33,7 +34,13 @@ pub struct ConsoleActor {
     thread: Weak<ThreadActor>,
     next_evaluation_id: Cell<u64>,
     /// The input of the evaluations that have no result yet.
-    pending_evaluations: RefCell<BTreeMap<u64, String>>,
+    pending_evaluations: RefCell<BTreeMap<u64, PendingEvaluation>>,
+}
+
+struct PendingEvaluation {
+    input: String,
+    /// The document that it runs in, if that is one of a frame.
+    document: Option<String>,
 }
 
 enum Outcome {
@@ -95,7 +102,7 @@ impl ConsoleActor {
     }
 
     fn finish_evaluation(&self, evaluation: u64, outcome: Outcome) {
-        let Some(input) = self.pending_evaluations.borrow_mut().remove(&evaluation) else {
+        let Some(PendingEvaluation { input, .. }) = self.pending_evaluations.borrow_mut().remove(&evaluation) else {
             return;
         };
         let has_exception = matches!(outcome, Outcome::Threw { .. });
@@ -123,15 +130,47 @@ impl ConsoleActor {
         );
     }
 
+    /// Ends the evaluations in documents that no frame shows any more. Input that waits for a promise of one would have
+    /// no result otherwise.
+    pub fn frames_changed(&self, is_current: impl Fn(&str) -> bool) {
+        let is_over = |evaluation: &PendingEvaluation| evaluation.document.as_ref().is_some_and(|it| !is_current(it));
+        let evaluations = self.pending_evaluations.borrow();
+        let over: Vec<_> = evaluations
+            .iter()
+            .filter(|(_, evaluation)| is_over(evaluation))
+            .map(|(id, _)| *id)
+            .collect();
+        drop(evaluations);
+        for evaluation in over {
+            self.finish_evaluation(evaluation, Outcome::failed(DOCUMENT_IS_GONE));
+        }
+    }
+
+    /// The document of a frame that the client names, or none for what the tab shows. Fails if that says nothing of use,
+    /// so that the input does not run anywhere else.
+    fn document(&self, data: &Object) -> Result<Option<String>, ()> {
+        // NB: This is not of Firefox.
+        match data.get("document") {
+            Some(Value::String(document)) => Ok(Some(document.clone())),
+            None | Some(Value::Null) if self.tab.frame_page().is_none() => Ok(None),
+            _ => Err(()),
+        }
+    }
+
     fn evaluate(self: Rc<Self>, data: &Object, reply: Reply) {
         let Some(input) = reply.required::<&str>(data, "text") else {
             return;
         };
+        let document = self.document(data);
         let evaluation = self.next_evaluation_id.get();
         self.next_evaluation_id.set(evaluation + 1);
-        self.pending_evaluations
-            .borrow_mut()
-            .insert(evaluation, input.to_owned());
+        self.pending_evaluations.borrow_mut().insert(
+            evaluation,
+            PendingEvaluation {
+                input: input.to_owned(),
+                document: document.clone().ok().flatten(),
+            },
+        );
         reply.send(json!({ "resultID": self.result_id(evaluation) }));
 
         // FIXME: We do not support eager evaluation of scripts.
@@ -158,9 +197,15 @@ impl ConsoleActor {
             return;
         }
 
-        tab.evaluate_console_input(input, move |result| {
+        let Ok(document) = document else {
+            self.finish_evaluation(evaluation, Outcome::failed(DOCUMENT_IS_GONE));
+            return;
+        };
+        let is_in_frame = document.is_some();
+        tab.evaluate_console_input(document.as_deref(), input, move |result| {
             let outcome = match (self.thread.upgrade(), result) {
                 (Some(thread), Ok(result)) => Outcome::new(&thread, &result, DebuggerObjectScope::Console),
+                (_, Err(_)) if is_in_frame => Outcome::failed(DOCUMENT_IS_GONE),
                 (_, Err(message)) => Outcome::failed(&message),
                 (None, Ok(_)) => Outcome::failed(TARGET_IS_GONE),
             };
@@ -176,8 +221,13 @@ impl ConsoleActor {
         let Some(text) = reply.required::<&str>(data, "text") else {
             return;
         };
+        let Ok(document) = self.document(data) else {
+            reply.wrong_state(DOCUMENT_IS_GONE);
+            return;
+        };
         let cursor = data.integer("cursor").unwrap_or(usize::MAX);
         self.tab.complete_console_input(
+            document.as_deref(),
             &text_before_cursor(text, cursor),
             reply.with(|completion: ConsoleInputCompletion| {
                 json!({
@@ -342,7 +392,10 @@ mod tests {
             client.request(json!({ "to": name, "type": "autocomplete", "text": "document.bo + 1", "cursor": 11 })),
             json!({ "matches": ["body"], "matchProp": "bo", "isElementAccess": false, "from": name })
         );
-        assert_eq!(bench.host.take_requests()[0].2, json!({ "input": "document.bo" }));
+        assert_eq!(
+            bench.host.take_requests()[0].2,
+            json!({ "document": null, "input": "document.bo" })
+        );
         bench.host.set_answer(
             HostRequest::CompleteConsoleInput,
             Ok(json!({ "matches": null, "matchProp": "" })),

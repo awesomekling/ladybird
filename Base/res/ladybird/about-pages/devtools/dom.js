@@ -206,6 +206,9 @@ export function nameOfURL(address) {
     }
 }
 
+/** A short name for the frame that shows an address. */
+export const nameOfFrame = address => URL.parse(address)?.host || nameOfURL(address) || "frame";
+
 /** A number of bytes, in the unit that suits it. */
 export function formatSize(bytes) {
     if (bytes < 1000) return `${bytes} B`;

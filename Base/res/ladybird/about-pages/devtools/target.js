@@ -311,9 +311,15 @@ export class TabSession {
     #frameTargets = new Map();
     #targetOfResource = new WeakMap();
     #pausedFrame = null;
+    #frameCallbacks = new Set();
 
     /** The current target, which is null until the server named the first one. It is never that of a frame. */
     target = null;
+    /**
+     * All frames of the page, each as `{ document, url, target }` with the target of its process. One that navigated is
+     * another one, as code for a document must not run in the next.
+     */
+    frames = [];
     /** Opens a session for the tab that the connection may inspect. Fails with the code "tabInUse" when another client has it. */
     static async open(connection) {
         const session = new TabSession(connection);
@@ -372,6 +378,12 @@ export class TabSession {
     /** The target that evaluations run in, and that has their objects. */
     get evaluationTarget() {
         return this.pausedFrame?.target ?? this.target;
+    }
+
+    /** Runs `callback(frames)` after each change of the frames. */
+    onFrames(callback) {
+        this.#frameCallbacks.add(callback);
+        return () => this.#frameCallbacks.delete(callback);
     }
 
     /** Listens to an event of any actor until the session ends. */
@@ -440,20 +452,23 @@ export class TabSession {
     }
 
     /**
-     * Runs code in the page, or in the paused frame, and resolves with `{ result, exception, hasException }`. The input
-     * and its result also become an "evaluation" resource, unless `silent` is set.
+     * Runs code in the page, or in one of `frames`, and resolves with `{ result, exception, hasException }`. During a
+     * pause it runs in the paused frame instead. The input and its result also become an "evaluation" resource, unless
+     * `silent` is set.
      */
-    async evaluate(input, { silent = false } = {}) {
+    async evaluate(input, { silent = false, frame = null } = {}) {
         const { pausedFrame } = this;
-        const target = this.evaluationTarget;
+        if (pausedFrame) frame = null;
+        const target = frame?.target ?? this.evaluationTarget;
         if (!target) throw new ProtocolError("noDocument", "The page has no document");
         const resource = {
             resourceId: `evaluation-${this.#nextResourceId++}`,
             input,
             timeStamp: Date.now(),
             reply: null,
+            frameUrl: frame?.url ?? null,
         };
-        if (!silent) this.#add("evaluation", [resource]);
+        if (!silent) this.#add("evaluation", [resource], { target });
         const finish = reply => {
             if (silent) return reply;
             target.hold(gripsOfResource("evaluation", { reply }));
@@ -467,6 +482,7 @@ export class TabSession {
             const { resultID } = await target.request("console", "evaluateJSAsync", {
                 text: input,
                 ...(pausedFrame ? { frameActor: pausedFrame.actor } : {}),
+                ...(frame ? { document: frame.document } : {}),
             });
             return finish(await this.#evaluationResult(resultID, target.signal));
         } catch (error) {
@@ -474,17 +490,24 @@ export class TabSession {
                 result: null,
                 exception: null,
                 hasException: true,
-                exceptionMessage: isGone(error) ? "The page went away" : error.message,
+                exceptionMessage: isGone(error) ? `The ${frame ? "frame" : "page"} went away` : error.message,
             });
             throw error;
         }
     }
 
-    /** Completions for console input, in the form that `Completions` takes. */
-    async complete(input, cursor) {
+    /** Completions for input to `evaluate()`, in the form that `Completions` takes. */
+    async complete(input, cursor, { frame = null } = {}) {
         // FIXME: Complete input for a paused frame that runs in another process.
-        if (!this.target || this.evaluationTarget !== this.target || input.slice(0, cursor).trim() === "") return null;
-        const { matches, matchProp } = await this.target.request("console", "autocomplete", { text: input, cursor });
+        if (this.pausedFrame && this.pausedFrame.target !== this.target) return null;
+        if (this.pausedFrame) frame = null;
+        const target = frame?.target ?? this.target;
+        if (!target || input.slice(0, cursor).trim() === "") return null;
+        const { matches, matchProp } = await target.request("console", "autocomplete", {
+            text: input,
+            cursor,
+            ...(frame ? { document: frame.document } : {}),
+        });
         if (!matches?.length || (matches.length === 1 && matches[0] === matchProp)) return null;
         return { matches, length: matchProp?.length ?? 0 };
     }
@@ -508,6 +531,7 @@ export class TabSession {
             frameTarget.end();
             this.#removeResourcesOfEndedTargets();
         });
+        this.on(watcher, "frames-changed", ({ frames }) => this.#setFrames(frames));
         this.#listenForResources(watcher);
         await this.request("watcher", "watchTargets", { targetType: "frame" });
         for (const type of WATCHED_FROM_THE_START) this.#watch(type);
@@ -527,6 +551,16 @@ export class TabSession {
         // The server reports that the new page finished loading after this request only.
         target.request("target", "listFrames").catch(() => {});
         for (const callback of [...this.#targetCallbacks]) callback(target, previous);
+    }
+
+    #setFrames(frames) {
+        if (!Array.isArray(frames)) return;
+        const targets = new Map(this.#frameTargets);
+        if (this.target) targets.set(this.target.form.actor, this.target);
+        this.frames = frames
+            .map(({ target, document, url }) => ({ target: targets.get(target), document, url: url ?? "" }))
+            .filter(({ target }) => target);
+        for (const callback of [...this.#frameCallbacks]) callback(this.frames);
     }
 
     #addFrameTarget(form) {

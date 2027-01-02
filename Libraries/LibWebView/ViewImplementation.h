@@ -652,7 +652,7 @@ public:
     void retrieve_debugger_object_properties(Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived);
     void retrieve_debugger_source_positions(Optional<Web::PageId> frame_page, Web::HTML::ScriptRegistryIdentifier, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived);
     void resolve_dom_node_url(Optional<Web::UniqueNodeID> node_id, String const& url, DevTools::DevToolsDelegate::OnResolvedURLReceived);
-    void complete_js_console_input(String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted);
+    void complete_js_console_input(Optional<Web::PageId> frame_page, Optional<String> const& document, String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted);
     void clear_inspected_dom_node();
 
     void highlight_dom_node(Web::UniqueNodeID node_id, Optional<Web::CSS::PseudoElement> pseudo_element);
@@ -666,9 +666,16 @@ public:
     void stop_listening_for_dom_changes();
     // The page that displays the tab, or the given one that has frames of it. Nothing if DevTools may not use it.
     RefPtr<WebContentPage> page_for_devtools(Optional<Web::PageId> frame_page) const;
+    struct ConsoleInputTarget {
+        NonnullRefPtr<WebContentPage> page;
+        // Empty for what the tab shows.
+        Optional<Web::HTML::CrossProcessId> document_id;
+    };
+    // Where console input runs, if the page has an active document of that name and DevTools may use it.
+    Optional<ConsoleInputTarget> console_input_target(Optional<Web::PageId> frame_page, Optional<String> const& document) const;
     void listen_for_frame_pages(DevTools::DevToolsDelegate::OnFramePages);
     void stop_listening_for_frame_pages();
-    // A frame of the tab went away, or shows another document or URL.
+    // A frame of the tab came, went away, or shows another document or URL.
     void frames_did_change();
     void did_choose_page_to_host_frame(Badge<CanonicalNavigable>, WebContentPage&);
     // Gives the callback the name that DevTools knows the page by, which is empty for the page that displays the tab.
@@ -702,7 +709,7 @@ public:
 
     void run_javascript(String const&);
     void js_console_input(String const&, DevTools::DevToolsDelegate::OnScriptEvaluationComplete);
-    void evaluate_console_input(String const& source, DevTools::DevToolsDelegate::OnConsoleInputEvaluated);
+    void evaluate_console_input(Optional<Web::PageId> frame_page, Optional<String> const& document, String const& source, DevTools::DevToolsDelegate::OnConsoleInputEvaluated);
     void exit_fullscreen();
     void deny_fullscreen_window();
     // The user lets go of the pointer, as with the default unlock gesture.
