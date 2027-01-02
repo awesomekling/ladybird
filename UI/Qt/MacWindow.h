@@ -77,6 +77,8 @@ NSView* appkit_view_of(QWidget&);
 void make_appkit_window_first_responder(QWidget&);
 void give_qt_focus_to_key_appkit_window(QWidget&);
 void install_appkit_first_responder_repair();
+// Lets the user quit the browser, or log out, while a dialog hangs from a window. AppKit would wait for an answer.
+void install_appkit_termination_past_sheets();
 // Rounds the corners of a native child widget's view, which shows what is below it through them, and outlines it.
 void round_appkit_view_corners(QWidget&, qreal radius, QColor const& border_color);
 // The opacity of a native view embedded in another window, which has no window opacity of its own.

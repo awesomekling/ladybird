@@ -940,6 +940,21 @@ void disable_appkit_window_animations(QWidget& widget)
     view.window.animationBehavior = NSWindowAnimationBehaviorNone;
 }
 
+void install_appkit_termination_past_sheets()
+{
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillBeginSheetNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification* notification) {
+                                                    NSWindow* window = notification.object;
+                                                    // The window does not have the sheet yet.
+                                                    dispatch_async(dispatch_get_main_queue(), ^{
+                                                        for (NSWindow* sheet in window.sheets)
+                                                            sheet.preventsApplicationTerminationWhenModal = NO;
+                                                    });
+                                                }];
+}
+
 void open_appkit_sheet_without_background(QDialog& dialog)
 {
     // AppKit puts a visual effect view behind the content of a sheet, even if the window is borderless and clear. It is
