@@ -49,9 +49,9 @@ endpoint WebWorkerClient {
     [RustSender] did_request_service_worker_registration(Web::HTML::EnvironmentId environment_id, URL::URL client_url) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
     [RustSender] did_request_service_worker_registrations(Web::HTML::EnvironmentId environment_id) => async (Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot> registrations)
     [RustSender] did_request_service_worker_ready(Web::HTML::EnvironmentId environment_id, URL::URL creation_url) => async (Web::ServiceWorker::ServiceWorkerRegistrationSnapshot registration)
-    did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource script) =|
-    did_use_service_worker_script(URL::URL url) =|
-    did_fetch_imported_service_worker_script_from_network() =|
+    [RustSender] did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource script) =|
+    [RustSender] did_use_service_worker_script(URL::URL url) =|
+    [RustSender] did_fetch_imported_service_worker_script_from_network() =|
     [RustSender] did_call_service_worker_skip_waiting() => async ()
     did_post_message_to_service_worker(Web::ServiceWorker::ServiceWorkerClientSnapshot source, u64 service_worker_id, Web::HTML::SerializedTransferRecord message) =|
     did_post_message_to_service_worker_client(String client_id, Web::HTML::SerializedTransferRecord message) =|

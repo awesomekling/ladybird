@@ -15,7 +15,10 @@ use std::collections::{HashMap, HashSet};
 use libfetch_rust::infrastructure::http::request::ServiceWorkersMode;
 use libfetch_rust::infrastructure::http::response::{CacheState, ResponseType};
 use libhttp_rust::cache::CacheMode;
+use libhttp_rust::ipc_types::HTTP_Header;
 use libipc_rust::cpp_connection::EncodedValue;
+use libipc_rust::url::Url as WireUrl;
+use libipc_rust::wire::ByteString;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, Trace, Value, Vm};
 use liburl_rust::{RustUrl, Url};
 use libweb_rust::dom::event_target::EVENT_TARGET_IS_SERVICE_WORKER_GLOBAL_SCOPE;
@@ -28,6 +31,7 @@ use crate::bindings::dom_event_target::DomEventTarget;
 use crate::bindings::interface::{with_temporary_execution_context_and_callbacks, wrap};
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
+use crate::browser::post_as_worker;
 use crate::cookie_store::cookie_store::CookieStore;
 use crate::fetch::fetching::{
     BodyIntent, FetchAlgorithms, ProcessResponseConsumeBody, ProcessResponseConsumeBodySteps, UseParallelQueue, fetch,
@@ -40,7 +44,11 @@ use crate::html::window_or_worker_global_scope::{
     global_scope_cell, relevant_settings_object_of, wrapped_global_scope_object,
 };
 use crate::html::worker_global_scope::WorkerGlobalScopeRef;
+use crate::ipc_types::Web_ServiceWorker_ServiceWorkerScriptResource as ServiceWorkerScriptResource;
 use crate::ipc_types::web_worker_client::messages::DidCallServiceWorkerSkipWaiting;
+use crate::ipc_types::web_worker_client::messages::{
+    DidFetchImportedServiceWorkerScriptFromNetwork, DidImportServiceWorkerScript, DidUseServiceWorkerScript,
+};
 use crate::service_worker::clients::Clients;
 use crate::service_worker::service_worker::{ServiceWorkerState, get_the_service_worker_object};
 use crate::service_worker::service_worker_container::{PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind};
@@ -296,8 +304,9 @@ impl ServiceWorkerGlobalScope {
             // 1. Append url to serviceWorker's set of used scripts.
             // NB: The Hub prunes the map that it holds by the set, so it is told of each script that is used.
             if this.set_of_used_scripts.borrow_mut().insert(url.clone()) {
-                let page_client = this.worker_global_scope.page().client();
-                page_client.page_did_use_service_worker_script(&url);
+                post_as_worker(DidUseServiceWorkerScript {
+                    url: WireUrl::from_serialization(url.as_str()),
+                });
             }
 
             // 2. Return map[url].
@@ -372,14 +381,13 @@ struct ProcessImportedScriptResponse {
 impl ProcessResponseConsumeBody for ProcessImportedScriptResponse {
     // https://w3c.github.io/ServiceWorker/#importscripts
     fn process_response(&self, vm: &Vm, response: &CppResponseView, body_bytes: BodyBytes<'_>) {
-        let page_client = self.global_scope.worker_global_scope.page().client();
         let fields = response.describe_without_body();
 
         // 10. If response's cache state is not "local", set registration's last update check time to the current time.
         // NB: The Hub holds the registration. A registration that was checked this moment is not stale.
         if fields.cache_state != Some(CacheState::Local) {
             self.global_scope.registration_is_stale.set(false);
-            page_client.page_did_fetch_imported_service_worker_script_from_network();
+            post_as_worker(DidFetchImportedServiceWorkerScriptFromNetwork {});
         }
 
         // 11. If response's unsafe response is a bad import script response, then return a network error.
@@ -406,7 +414,28 @@ impl ProcessResponseConsumeBody for ProcessImportedScriptResponse {
                 body: CppImmutableBytes::from_lent(body),
             },
         );
-        page_client.page_did_import_service_worker_script(&self.url, response, body);
+        // A module script's base URL is its response's URL, which a redirect makes another than the script's.
+        let unsafe_response = fields.unsafe_response();
+        let response_url = unsafe_response.url().filter(|&response_url| *response_url != self.url);
+        post_as_worker(DidImportServiceWorkerScript {
+            script: ServiceWorkerScriptResource {
+                url: WireUrl::from_serialization(self.url.as_str()),
+                response_url: response_url.map(|url| WireUrl::from_serialization(url.as_str())),
+                status: unsafe_response.status,
+                header_list: unsafe_response
+                    .header_list
+                    .borrow()
+                    .headers()
+                    .iter()
+                    .map(|header| HTTP_Header {
+                        name: ByteString(header.name.clone()),
+                        value: ByteString(header.value.clone()),
+                    })
+                    .collect(),
+                body: body.as_slice().to_vec(),
+                is_cors_cross_origin: fields.is_cors_cross_origin(),
+            },
+        });
 
         // 13. Append url to serviceWorker's set of used scripts.
         self.global_scope

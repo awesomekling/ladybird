@@ -1798,9 +1798,6 @@ void web_page_client_page_did_change_favicon(PageClient&, DOM::Document const&, 
 void web_page_client_page_did_close_shared_worker(PageClient&);
 void web_page_client_page_did_update_session_history_entry_navigation_api_state(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&, ReadonlyBytes navigation_api_state);
 void web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(PageClient&, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const&);
-void web_page_client_page_did_import_service_worker_script(PageClient&, URL::FFI::RustUrl const&, Fetch::Infrastructure::ResponseView const&, Core::ImmutableBytes const& body);
-void web_page_client_page_did_use_service_worker_script(PageClient&, URL::FFI::RustUrl const&);
-void web_page_client_page_did_fetch_imported_service_worker_script_from_network(PageClient&);
 void web_page_client_received_message_from_web_ui(PageClient&, FlatPtr name, void* context, WebDriver::JSONCloneSteps);
 void web_page_client_page_did_complete_container_unfullscreen(PageClient&, HTML::CrossProcessId const& requesting_navigable_id);
 void web_page_client_close_select_dropdown(DOM::Node&);
@@ -1983,25 +1980,6 @@ void web_page_client_page_did_update_session_history_entry_navigation_api_state(
 void web_page_client_page_did_update_session_history_entry_scroll_restoration_mode(PageClient& page_client, HTML::CrossProcessId const& navigable_id, HTML::SessionHistoryEntry const& entry)
 {
     page_client.page_did_update_session_history_entry_scroll_restoration_mode(navigable_id, HTML::session_history_entry_identity(entry), entry.scroll_restoration_mode());
-}
-
-void web_page_client_page_did_import_service_worker_script(PageClient& page_client, URL::FFI::RustUrl const& rust_url, Fetch::Infrastructure::ResponseView const& response, Core::ImmutableBytes const& body)
-{
-    URL::URL url;
-    url.set_from_rust(rust_url);
-    page_client.page_did_import_service_worker_script(ServiceWorker::script_resource_from_response(move(url), response, body.bytes()));
-}
-
-void web_page_client_page_did_use_service_worker_script(PageClient& page_client, URL::FFI::RustUrl const& rust_url)
-{
-    URL::URL url;
-    url.set_from_rust(rust_url);
-    page_client.page_did_use_service_worker_script(url);
-}
-
-void web_page_client_page_did_fetch_imported_service_worker_script_from_network(PageClient& page_client)
-{
-    page_client.page_did_fetch_imported_service_worker_script_from_network();
 }
 
 void web_page_client_received_message_from_web_ui(PageClient& page_client, FlatPtr name, void* context, WebDriver::JSONCloneSteps steps)

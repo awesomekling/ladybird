@@ -286,21 +286,6 @@ void PageHost::request_from_browser(IPC::MessageBuffer& request, i32 response_me
     m_client.send_raw_request(request, response_message_id, (scope ? *scope : m_client.agent_requests()).track(move(on_reply)));
 }
 
-void PageHost::page_did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource const& script)
-{
-    m_client.async_did_import_service_worker_script(script);
-}
-
-void PageHost::page_did_use_service_worker_script(URL::URL const& url)
-{
-    m_client.async_did_use_service_worker_script(url);
-}
-
-void PageHost::page_did_fetch_imported_service_worker_script_from_network()
-{
-    m_client.async_did_fetch_imported_service_worker_script_from_network();
-}
-
 void PageHost::page_did_fetch_subresource_with_service_worker(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId service_worker_id)
 {
     m_client.async_did_fetch_subresource_with_service_worker(client, service_worker_id);

@@ -50,9 +50,6 @@ public:
     virtual void page_did_close_shared_worker() override;
     virtual void page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const&, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerJobResult>)> on_reply) override;
     virtual void request_from_browser(IPC::MessageBuffer& request, i32 response_message_id, IPC::ReplyScope*, Function<void(IPC::ReplyOr<IPC::FfiRawMessage>)> on_reply) override;
-    virtual void page_did_import_service_worker_script(Web::ServiceWorker::ServiceWorkerScriptResource const&) override;
-    virtual void page_did_use_service_worker_script(URL::URL const&) override;
-    virtual void page_did_fetch_imported_service_worker_script_from_network() override;
     virtual void page_did_fetch_subresource_with_service_worker(Web::HTML::EnvironmentId const& client, Web::ServiceWorker::ServiceWorkerId) override;
     virtual void page_did_post_message_to_service_worker(Web::ServiceWorker::ServiceWorkerClientSnapshot, Web::ServiceWorker::ServiceWorkerId, Web::HTML::SerializedTransferRecord) override;
     virtual void page_did_post_message_to_service_worker_client(String client_id, Web::HTML::SerializedTransferRecord) override;

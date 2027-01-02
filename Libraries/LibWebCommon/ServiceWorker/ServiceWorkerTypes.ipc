@@ -127,3 +127,13 @@ struct Web::ServiceWorker::ServiceWorkerNavigationPreloadState {
     bool enabled;
     ByteString header_value;
 }
+
+[ExistingCpp]
+struct Web::ServiceWorker::ServiceWorkerScriptResource {
+    URL::URL url;
+    Optional<URL::URL> response_url;
+    u16 status;
+    Vector<HTTP::Header> header_list;
+    ByteBuffer body;
+    bool is_cors_cross_origin;
+}

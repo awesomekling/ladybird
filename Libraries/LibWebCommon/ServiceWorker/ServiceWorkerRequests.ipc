@@ -18,16 +18,6 @@ struct Web::ServiceWorker::ServiceWorkerJobRequest {
 }
 
 [ExistingCpp]
-struct Web::ServiceWorker::ServiceWorkerScriptResource {
-    URL::URL url;
-    Optional<URL::URL> response_url;
-    u16 status;
-    Vector<HTTP::Header> header_list;
-    ByteBuffer body;
-    bool is_cors_cross_origin;
-}
-
-[ExistingCpp]
 struct Web::ServiceWorker::ServiceWorkerStartRequest {
     Web::ServiceWorker::ServiceWorkerDescriptor worker;
     Web::HTML::WorkerType worker_type;

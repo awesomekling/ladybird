@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use libipc_rust::cpp_connection::{CppConnection, FfiConnection, RawMessage};
-use libipc_rust::wire::Misbehavior;
+use libipc_rust::wire::{EndpointMessage, Misbehavior};
 
 use crate::indexed_db::client::did_receive_events;
 use crate::ipc_types::web_content_server::messages::{
@@ -19,7 +19,7 @@ use crate::ipc_types::web_content_server::messages::{
     StorageAreaWriteRefused,
 };
 use crate::ipc_types::web_content_server::{UnroutedStub, dispatch_unrouted};
-use crate::ipc_types::web_worker_server;
+use crate::ipc_types::{web_worker_client, web_worker_server};
 use crate::service_worker::service_worker_registration::{
     service_worker_registration_state_changed, service_worker_registration_update_via_cache_changed,
     service_worker_update_found,
@@ -47,6 +47,13 @@ pub(crate) fn connection_to_browser() -> Option<ConnectionToBrowser> {
 
 pub(crate) fn this_thread_is_a_worker() -> bool {
     matches!(connection_to_browser(), Some(ConnectionToBrowser::OfWorker(_)))
+}
+
+/// Posts the message of a worker, which is lost once the agent goes away.
+pub(crate) fn post_as_worker(message: impl EndpointMessage<Endpoint = web_worker_client::Endpoint>) {
+    if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
+        connection.post(message);
+    }
 }
 
 /// Receives the messages about no page.

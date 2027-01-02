@@ -15,7 +15,6 @@
 
 namespace Web::ServiceWorker {
 
-WEB_API ServiceWorkerScriptResource script_resource_from_response(URL::URL, Fetch::Infrastructure::ResponseView const&, ReadonlyBytes body);
 WEB_API GC::Ref<Fetch::Infrastructure::ResponseView> response_from_script_resource(ServiceWorkerScriptResource const&);
 
 // https://w3c.github.io/ServiceWorker/#serviceworkerglobalscope
