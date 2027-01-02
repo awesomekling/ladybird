@@ -82,6 +82,8 @@ DOM::Node* web_page_take_file_picker_target(GC::ForeignCell&);
 
 // Defined in Page/Page.cpp.
 GC::ForeignCell* web_page_state_of_document(DOM::Document&);
+HTML::Navigable* web_page_navigable_with_id(Page&, HTML::CrossProcessId const&);
+HTML::Navigable* web_page_remote_navigable_with_id(Page&, HTML::CrossProcessId const&);
 void web_page_for_each_hosted_document(Page&, void* context, void (*append)(void*, DOM::Document*));
 void web_page_did_change_translator_of(DOM::Document&);
 bool web_page_hosted_root_of(DOM::Document&, HTML::CrossProcessId*);

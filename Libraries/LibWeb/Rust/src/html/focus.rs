@@ -105,6 +105,7 @@ use crate::stage::MayRunScript;
 use crate::stage::TreeChange;
 use crate::stage::script_calls;
 use crate::svg;
+use libipc_rust::wire::{Decode, Encode};
 
 // NB: What focus asks of C++, which DOM/Document.cpp and DOM/Element.cpp define.
 unsafe extern "C" {
@@ -125,7 +126,7 @@ crate::stage::main_thread_ffi_entries!(without_host);
 
 /// What causes a focus, as HTML::FocusTrigger numbers them.
 #[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode)]
 pub enum FocusTrigger {
     Click,
     Key,
@@ -3222,17 +3223,16 @@ fn focus_sequential_navigation_candidate(
 
 /// Carries on sequential focus navigation, forward or backward, from `container`, whose content navigable the focus
 /// moved out of in another process.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_navigate_focus_sequentially_from_container(
-    container: EntryNode<'_>,
+pub(crate) fn navigate_focus_sequentially_from_container(
+    main_thread: &mut MayRunScript<'_>,
+    container: NodeRef,
     forward: bool,
-) -> bool {
+) {
     let direction = if forward {
         SequentialFocusDirection::Forward
     } else {
         SequentialFocusDirection::Backward
     };
-    let (mut main_thread, container) = container.enter_to_run_script();
     let mut document = container.document();
     // NB: Where the focus has already moved on from the container, as for a second key the user pressed before the
     //     focus left the content navigable, the navigation goes on from where the focus is now, in the deepest focused
@@ -3244,23 +3244,22 @@ pub extern "C" fn rust_html_navigate_focus_sequentially_from_container(
         {
             document = active_document;
         }
-        return navigate_focus_sequentially(&mut main_thread, document, direction);
+        navigate_focus_sequentially(main_thread, document, direction);
+        return;
     }
-    navigate_focus_sequentially_from(&mut main_thread, container, false, direction)
+    navigate_focus_sequentially_from(main_thread, container, false, direction);
 }
 
 /// Focuses the first sequentially focusable area in `document`, or the last one where `forward` is false, as
 /// sequential focus navigation moves into the document's navigable from its container in another process. Where it has
 /// none, the document's viewport gets the focus, since the navigable is a stop of its own.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_navigate_focus_sequentially_into(document: EntryNode<'_>, forward: bool) {
+pub(crate) fn navigate_focus_sequentially_into(main_thread: &mut MayRunScript<'_>, document: NodeRef, forward: bool) {
     let direction = if forward {
         SequentialFocusDirection::Forward
     } else {
         SequentialFocusDirection::Backward
     };
-    let (mut main_thread, document) = document.enter_to_run_script();
-    with_rooted_nodes(&mut main_thread, |main_thread, pins| {
+    with_rooted_nodes(main_thread, |main_thread, pins| {
         let Some(candidate) =
             sequential_navigation_search(main_thread, document, true, direction, SelectionMechanism::Sequential)
         else {

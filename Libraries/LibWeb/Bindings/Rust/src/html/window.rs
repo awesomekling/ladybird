@@ -289,7 +289,7 @@ impl Window {
     }
 
     // https://html.spec.whatwg.org/multipage/interaction.html#dom-window-focus
-    fn focus(&self) {
+    pub(crate) fn focus(&self) {
         // 1. Let current be this's navigable.
         // 2. If current is null, then return.
         if self.navigable().is_none() {

@@ -653,7 +653,7 @@ pub(super) fn report_container_state_of_child_navigables(main_thread: &mut MainT
 }
 
 /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#completely-finish-loading
-pub(super) fn content_navigable_completely_finished_loading(main_thread: &mut MainThread<'_>, container: NodeRef) {
+pub(crate) fn content_navigable_completely_finished_loading(main_thread: &mut MainThread<'_>, container: NodeRef) {
     // 4. If container is an iframe element, then queue an element task on the DOM manipulation task source given
     //    container to run the iframe load event steps given container.
     if container.class_id() == NodeClassId::HTMLIFrameElement {
@@ -680,14 +680,6 @@ pub(super) fn content_navigable_completely_finished_loading(main_thread: &mut Ma
     // AD-HOC: Finishing a child document can unblock its parent's load-event-delay phase, so wake the parent parser end
     //         state after queueing the container's load event.
     schedule_parser_end_check(container.document());
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_navigable_container_content_navigable_completely_finished_loading(
-    container: EntryNode<'_>,
-) {
-    let (mut main_thread, container) = container.enter();
-    content_navigable_completely_finished_loading(&mut main_thread, container);
 }
 
 /// Has the document of `container` see whether its parser can go on, as its content navigable may not delay the load

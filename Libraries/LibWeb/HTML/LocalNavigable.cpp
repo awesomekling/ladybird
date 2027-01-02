@@ -655,27 +655,6 @@ void LocalNavigable::update_nonchanging_navigable_history_step_state(HistoryObje
     }));
 }
 
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step
-// The steps queued for a navigable of changingNavigables whose targetEntry's document is not its active document.
-void LocalNavigable::queue_navigation_api_state_clear_task()
-{
-    // AD-HOC: The UI process can ask this while the navigable has no active document.
-    if (!active_window())
-        return;
-
-    queue_global_task(Task::Source::NavigationAndTraversal, relevant_settings_object(*active_window()), GC::create_function(heap(), GC::captures(GC::Ref { *this }), [](auto& navigable) {
-        if (navigable->has_been_destroyed() || !navigable->active_window())
-            return;
-
-        // 1. Let navigation be navigable's active window's navigation API.
-        auto navigation = navigable->active_window()->navigation();
-
-        // 2. Set navigation's ongoing navigate event to null.
-        // 3. Set navigation's ongoing API method tracker to null.
-        navigation->clear_ongoing_navigate_event_and_api_method_tracker();
-    }));
-}
-
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document-and-its-descendants
 void LocalNavigable::run_ui_descendant_unload_task(ChildNavigableDestruction child_navigable_destruction, StopHostingAfterUnload stop_hosting_after_unload, GC::Ref<GC::Function<void()>> on_complete)
 {

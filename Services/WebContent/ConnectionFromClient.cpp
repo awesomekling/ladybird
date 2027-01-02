@@ -283,12 +283,6 @@ void ConnectionFromClient::update_remote_navigable(Web::PageId page_id, Web::HTM
         page->page().update_remote_navigable(navigable_id, move(state));
 }
 
-void ConnectionFromClient::content_navigable_completely_finished_loading(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->page().content_navigable_completely_finished_loading(navigable_id);
-}
-
 void ConnectionFromClient::update_local_root_container_state(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState state)
 {
     auto page = this->page(page_id);
@@ -429,54 +423,6 @@ void ConnectionFromClient::close_traversable_from_script(Web::PageId page_id, We
         return;
     if (auto* traversable = as_if<Web::HTML::LocalTraversableNavigable>(page->page().navigable_with_id(navigable_id).ptr()))
         traversable->close_top_level_traversable_from_script();
-}
-
-void ConnectionFromClient::run_focusing_steps_for_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::FocusTrigger focus_trigger)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr())) {
-        if (auto document = navigable->active_document())
-            document->run_focusing_steps(*document, focus_trigger);
-    }
-}
-
-void ConnectionFromClient::navigate_focus_sequentially_into_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, bool forward)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr())) {
-        if (auto document = navigable->active_document(); document && document->is_fully_active())
-            document->navigate_focus_sequentially_into(forward);
-    }
-}
-
-void ConnectionFromClient::navigate_focus_sequentially_from_container_of(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, bool forward)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    auto navigable = page->page().navigable_with_id(navigable_id);
-    if (!navigable)
-        return;
-    auto container = navigable->container();
-    if (!container || !container->document().is_fully_active())
-        return;
-    container->document().navigate_focus_sequentially_from_container(*container, forward);
-}
-
-void ConnectionFromClient::focus_window_of_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr());
-    if (!navigable)
-        return;
-    if (auto window = navigable->active_window())
-        window->focus();
 }
 
 void ConnectionFromClient::set_opener_of_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId opener_navigable_id)
@@ -808,16 +754,6 @@ void ConnectionFromClient::discard_embedded_page(Web::PageId page_id)
         m_input_event_queue.enqueue(events_for_other_pages.dequeue());
 
     page->page().discard();
-}
-
-void ConnectionFromClient::queue_navigation_api_state_clear_task(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
-{
-    auto page = this->page(page_id);
-    auto* navigable = page.has_value() ? as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr()) : nullptr;
-    if (!navigable)
-        return;
-
-    navigable->queue_navigation_api_state_clear_task();
 }
 
 void ConnectionFromClient::continue_history_navigation_population(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::NavigationPopulation population, IPC::Reply<Web::HTML::ChangingNavigableHistoryStepJobDisposition, bool> reply)
@@ -3071,17 +3007,6 @@ void ConnectionFromClient::traversable_close_canceled(Web::PageId page_id)
     if (auto page = this->page(page_id); page.has_value()) {
         if (auto* traversable = as_if<Web::HTML::LocalTraversableNavigable>(page->page().top_level_traversable().ptr()))
             traversable->did_cancel_close();
-    }
-}
-
-void ConnectionFromClient::exit_fullscreen(Web::PageId page_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-    if (auto document = page->page().local_top_level_document()) {
-        Web::HTML::TemporaryExecutionContext context(document->relevant_settings_object(), Web::HTML::TemporaryExecutionContext::CallbacksEnabled::Yes);
-        document->fully_exit_fullscreen();
     }
 }
 

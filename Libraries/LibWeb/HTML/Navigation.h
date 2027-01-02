@@ -36,8 +36,6 @@ public:
 
     bool has_entries_and_events_disabled() const;
 
-    void clear_ongoing_navigate_event_and_api_method_tracker();
-
     bool fire_a_traverse_navigate_event(SessionHistoryEntry& destination_she, UserNavigationInvolvement);
 
     void initialize_the_navigation_api_entries_for_reconstructed_session_history(Vector<NonnullRefPtr<SessionHistoryEntry>> const& new_shes, SessionHistoryEntry& initial_she);

@@ -15,6 +15,7 @@ use libcore_rust::anonymous_buffer::SharedMemoryMapping;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Trace, Vm};
 use libsnapshot_rust::Writer;
 use libsnapshot_rust::field::AtRest;
+use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
 use super::find_in_page::FindInPage;
 use super::fullscreen::Fullscreen;
@@ -30,6 +31,7 @@ use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::promise::OnceSteps;
 use crate::dom::document::CppDocument;
+use crate::html::navigable::CppNavigable;
 use crate::ipc_types::web_content_client::messages::DidStartUsingGamepads;
 use crate::ipc_types::web_content_test_client::messages::ResetGamepadAccessForTesting;
 use crate::media_session::active_media_session::ActiveMediaSession;
@@ -46,6 +48,10 @@ unsafe extern "C" {
         context: *mut c_void,
         append: unsafe extern "C" fn(*mut c_void, NonNull<c_void>),
     );
+    /// The navigable of the page that has the ID, or null.
+    fn web_page_navigable_with_id(page: *mut c_void, id: &CrossProcessId) -> *mut c_void;
+    /// The navigable of the page that has the ID and that another process hosts, or null.
+    fn web_page_remote_navigable_with_id(page: *mut c_void, id: &CrossProcessId) -> *mut c_void;
 }
 
 #[derive(Trace)]
@@ -190,6 +196,28 @@ impl PageState {
         // SAFETY: The page is live, and the list outlives the call.
         unsafe { web_page_for_each_hosted_document(self.page.as_ptr(), (&raw mut documents).cast(), append) };
         documents
+    }
+
+    pub(super) fn navigable_with_id(&self, id: CrossProcessId) -> Option<CppNavigable> {
+        // SAFETY: The page is live.
+        let navigable = NonNull::new(unsafe { web_page_navigable_with_id(self.page(), &id) })?;
+        // SAFETY: LibWeb returns a live navigable.
+        Some(unsafe { CppNavigable::from_raw(navigable.as_ptr()) })
+    }
+
+    /// The navigable that another process hosts, also while a local navigable with the same ID is to replace it.
+    pub(super) fn remote_navigable_with_id(&self, id: CrossProcessId) -> Option<CppNavigable> {
+        // SAFETY: The page is live.
+        let navigable = NonNull::new(unsafe { web_page_remote_navigable_with_id(self.page(), &id) })?;
+        // SAFETY: LibWeb returns a live navigable.
+        Some(unsafe { CppNavigable::from_raw(navigable.as_ptr()) })
+    }
+
+    /// The active document of the navigable, if this process hosts it.
+    pub(super) fn active_document_of_hosted_navigable(&self, id: CrossProcessId) -> Option<CppDocument> {
+        self.navigable_with_id(id)
+            .filter(CppNavigable::is_local)?
+            .active_document()
     }
 
     /// The active document of the top-level traversable, if this process hosts it.

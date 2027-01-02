@@ -265,6 +265,7 @@ mod ipc_types {
         ScreenCapture_BrowserPickerAnswerForTesting, ScreenCapture_DisplayCaptureOutcome,
         ScreenCapture_SelectionOptions, ScreenCapture_SourceEnd, ScreenCapture_SyntheticSelection,
     };
+    use libweb_rust::FocusTrigger as Web_HTML_FocusTrigger;
     use libweb_rust::dom::fullscreen::FullscreenRequestType as Web_Fullscreen_RequestType;
     use libweb_rust::editing::composition::InputMode as Web_HTML_InputMode;
     use libweb_rust::editing::spelling::SpellingError as Web_SpellingError;

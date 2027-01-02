@@ -11,6 +11,8 @@ use libipc_rust::Reply;
 use libipc_rust::cpp_connection::RawMessage;
 use libipc_rust::wire::{self, ByteString, Misbehavior, Utf8String};
 use libjs_rust::api::Vm;
+use libweb_rust::dom::bindings as dom_bindings;
+use libweb_rust::dom::fullscreen::fully_exit_fullscreen_of_document;
 use libweb_rust::editing::document_editing::{EDITING_SERVICE_SPELL_CHECKING, EDITING_SERVICE_WRITING_SUGGESTIONS};
 use libweb_rust::editing::history::HistoryAction;
 use libweb_rust::html::key_input::ClipboardAction;
@@ -21,11 +23,14 @@ use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
 use super::{dictionary_lookup, fullscreen, geolocation, media_context_menu, text_services, translation};
+use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
 use crate::bindings::world::on_main_thread;
 use crate::clipboard::clipboard_actions::ContentToPaste;
 use crate::cookie_store::cookie_store::CookieStore;
+use crate::dom::document::{CppDocument, document_of};
 use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
+use crate::html::navigable::CppNavigable;
 use crate::html::window::Window;
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
@@ -64,6 +69,89 @@ impl web_content_server::Stub for PageStateRef {
             && let Some(window) = document.window()
         {
             CookieStore::process_cookie_changes(CookieStore::of_window(vm, &window), vm, message.cookies);
+        }
+        Ok(())
+    }
+
+    fn run_focusing_steps_for_navigable(&mut self, message: RunFocusingStepsForNavigable) -> Handled {
+        if let Some(document) = self.active_document_of_hosted_navigable(message.navigable_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            dom_bindings::run_focusing_steps_with_trigger(cx, document.cell(), message.focus_trigger);
+        }
+        Ok(())
+    }
+
+    fn navigate_focus_sequentially_into_navigable(
+        &mut self,
+        message: NavigateFocusSequentiallyIntoNavigable,
+    ) -> Handled {
+        let document = self.active_document_of_hosted_navigable(message.navigable_id);
+        if let Some(document) = document.filter(CppDocument::is_fully_active) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            dom_bindings::navigate_focus_sequentially_into(cx, document.cell(), message.forward);
+        }
+        Ok(())
+    }
+
+    fn navigate_focus_sequentially_from_container_of(
+        &mut self,
+        message: NavigateFocusSequentiallyFromContainerOf,
+    ) -> Handled {
+        let vm = Vm::of_this_thread();
+        let container = self
+            .navigable_with_id(message.navigable_id)
+            .and_then(|navigable| navigable.container());
+        if let Some(container) = container
+            && document_of(vm, container.cell()).is_fully_active()
+        {
+            dom_bindings::navigate_focus_sequentially_from_container(
+                on_main_thread(vm),
+                container.cell(),
+                message.forward,
+            );
+        }
+        Ok(())
+    }
+
+    fn focus_window_of_navigable(&mut self, message: FocusWindowOfNavigable) -> Handled {
+        if let Some(document) = self.active_document_of_hosted_navigable(message.navigable_id)
+            && let Some(window) = document.window()
+        {
+            window.state().focus();
+        }
+        Ok(())
+    }
+
+    fn content_navigable_completely_finished_loading(
+        &mut self,
+        message: ContentNavigableCompletelyFinishedLoading,
+    ) -> Handled {
+        // NB: The document completely finished loading in the process hosting it. Its container, whose document this
+        //     page hosts, runs steps 4 and 5 here.
+        let navigable = self.remote_navigable_with_id(message.navigable_id);
+        if let Some(container) = navigable.and_then(|navigable| navigable.container()) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            dom_bindings::content_navigable_completely_finished_loading(cx, container.cell());
+        }
+        Ok(())
+    }
+
+    fn queue_navigation_api_state_clear_task(&mut self, message: QueueNavigationApiStateClearTask) -> Handled {
+        if let Some(navigable) = self
+            .navigable_with_id(message.navigable_id)
+            .filter(CppNavigable::is_local)
+        {
+            navigable.queue_navigation_api_state_clear_task(Vm::of_this_thread());
+        }
+        Ok(())
+    }
+
+    fn exit_fullscreen(&mut self, _: ExitFullscreen) -> Handled {
+        let vm = Vm::of_this_thread();
+        if let Some(document) = self.top_level_document(vm) {
+            with_temporary_execution_context_and_callbacks(document.relevant_settings_object().realm(), || {
+                fully_exit_fullscreen_of_document(on_main_thread(vm), document.cell());
+            });
         }
         Ok(())
     }
