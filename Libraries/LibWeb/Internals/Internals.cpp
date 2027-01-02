@@ -706,11 +706,6 @@ void web_internals_simulate_request_server_connection_loss(HTML::Window& window)
         window.page().client().page_did_lose_request_server_connection(top_level_site);
 }
 
-void web_internals_send_bad_ipc_message_for_testing(HTML::Window& window)
-{
-    window.page().client().send_bad_ipc_message_for_testing("cookie-request-unknown-page-id"sv, window.associated_document().url());
-}
-
 // Returns the message of an OperationError, or 0.
 FlatPtr web_internals_set_content_blockers(HTML::Window& window, FlatPtr raw_patterns)
 {
@@ -1084,14 +1079,6 @@ void web_internals_set_browser_zoom(HTML::Window& window, double factor)
 void web_internals_set_device_pixel_ratio(HTML::Window& window, double ratio)
 {
     window.page().client().set_device_pixel_ratio_for_testing(ratio);
-}
-
-void web_internals_reset_cookie_versions(HTML::Window& window)
-{
-    for (auto const& navigable : window.page().hosted_navigables()) {
-        if (auto document = navigable->active_document())
-            document->reset_cookie_version();
-    }
 }
 
 void web_internals_clear_input_state(HTML::Window& window)

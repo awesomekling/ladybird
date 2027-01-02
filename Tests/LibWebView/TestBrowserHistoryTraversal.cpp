@@ -348,7 +348,6 @@ TEST_CASE(browser_history_traversal)
     auto new_tab_requests = app->new_tab_requests();
     stub.did_get_highlighted_source(popup_page_id, {});
     VERIFY(app->new_tab_requests() == ++new_tab_requests);
-    VERIFY(stub.did_request_cookie(popup_page_id, {}, cookie_url, HTTP::Cookie::Source::Http).cookie().cookie == "page-lifecycle=preserved"sv);
     auto transport = MUST(IPC::Transport::create_paired());
     auto delete_cookies = [&] {
         auto request = make<Messages::WebContentClient::DidRequestDeleteAllCookies>(popup_page_id, cookie_url);
@@ -368,7 +367,6 @@ TEST_CASE(browser_history_traversal)
     VERIFY(!client.may_act_for_page(0));
     delete_cookies();
     VERIFY(cookie_jar.get_named_cookie(cookie_url, cookie.name).has_value());
-    VERIFY(stub.did_request_cookie(popup_page_id, {}, cookie_url, HTTP::Cookie::Source::Http).cookie().cookie.is_empty());
     stub.did_get_highlighted_source(popup_page_id, {});
     VERIFY(app->new_tab_requests() == new_tab_requests);
     static_cast<WebContentClientStub&>(client).did_close_browsing_context(popup_page_id);
@@ -376,7 +374,6 @@ TEST_CASE(browser_history_traversal)
     VERIFY(!client.may_act_for_page(0));
     delete_cookies();
     VERIFY(cookie_jar.get_named_cookie(cookie_url, cookie.name).has_value());
-    VERIFY(stub.did_request_cookie(popup_page_id, {}, cookie_url, HTTP::Cookie::Source::Http).cookie().cookie.is_empty());
     stub.did_get_highlighted_source(popup_page_id, {});
     VERIFY(app->new_tab_requests() == new_tab_requests);
 
@@ -391,16 +388,6 @@ TEST_CASE(browser_history_traversal)
     VERIFY(rejected_page_id != 0);
     VERIFY(!client.may_act_for_page(rejected_page_id));
     restored_view->on_new_web_view = nullptr;
-
-    // An initial page can read cookies before the UI adopts it into a view.
-    {
-        auto transport = TRY_OR_FAIL(IPC::Transport::create_paired());
-        auto initial_page_id = app->allocate_page_id();
-        auto initial_client = adopt_ref(*new WebView::WebContentClient(move(transport.local), client.session(), initial_page_id, app->allocate_ui_process_cross_process_id()));
-        VERIFY(!initial_client->page(initial_page_id));
-        auto& initial_stub = static_cast<WebContentClientStub&>(*initial_client);
-        VERIFY(initial_stub.did_request_cookie(initial_page_id, {}, cookie_url, HTTP::Cookie::Source::Http).cookie().cookie == "page-lifecycle=preserved"sv);
-    }
 
     // A reload from the browser's UI fires no navigate event.
     {

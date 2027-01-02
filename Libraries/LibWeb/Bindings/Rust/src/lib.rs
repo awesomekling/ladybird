@@ -253,11 +253,12 @@ mod ipc_types {
         MakeCredentialResult as Web_WebAuthentication_MakeCredentialResult,
     };
     use libcompositing_rust::ipc_types::Gfx_ShareableBitmap;
+    use libcore_rust::anonymous_buffer::AnonymousBuffer as Core_AnonymousBuffer;
     use libgfx_rust::{
         Color as Gfx_Color, IntPoint as Gfx_IntPoint, IntPoint as Web_DevicePixelPoint, IntRect as Web_DevicePixelRect,
         IntSize as Gfx_IntSize,
     };
-    use libhttp_rust::ipc_types::{HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie};
+    use libhttp_rust::ipc_types::{HTTP_Cookie_Cookie, HTTP_Cookie_ParsedCookie, HTTP_Cookie_VersionedCookie};
     use libipc_rust::url::Url as URL_URL;
     use libipc_rust::wire::Utf8String as Web_HTML_EnvironmentId;
     use libscreencapture_rust::ipc_types::{

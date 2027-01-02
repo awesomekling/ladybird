@@ -373,7 +373,6 @@ private:
     virtual void did_request_set_prompt_text(Utf16String message) override;
     virtual void did_request_accept_dialog() override;
     virtual void did_request_dismiss_dialog() override;
-    virtual void did_request_document_cookie_version_index(Web::HTML::EnvironmentId environment_id, i64 document_id, String domain) override;
     virtual void did_set_cookie(Web::HTML::EnvironmentId, URL::URL, HTTP::Cookie::ParsedCookie) override;
     void did_remove_blob_url_entries(Web::HTML::EnvironmentId environment_id, Vector<Utf16String> urls);
     Messages::WebContentClient::ConnectToStorageAreaResponse connect_to_storage_area(Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId environment_id);
@@ -530,7 +529,7 @@ private:
     virtual void did_request_navigation_preload(Web::HTML::EnvironmentId environment_id, u64 registration_id, Web::ServiceWorker::ServiceWorkerNavigationPreloadOperation operation, ByteString header_value, IPC::Reply<Optional<Web::ServiceWorker::ServiceWorkerNavigationPreloadState>> reply) override;
     virtual void did_request_cache_storage_operation(Web::HTML::EnvironmentId environment_id, Web::ServiceWorker::CacheStorageRequest request, IPC::Reply<Web::ServiceWorker::CacheStorageResult> reply) override;
     virtual void did_release_cache_objects(Web::HTML::EnvironmentId environment_id, Vector<u64> cache_ids) override;
-    Messages::WebContentClient::DidRequestCookieResponse did_request_cookie(Optional<Web::HTML::EnvironmentId> const&, URL::URL, HTTP::Cookie::Source);
+    Messages::WebContentClient::DidRequestCookieResponse did_request_cookie(Web::HTML::EnvironmentId const&, URL::URL const&);
     Messages::WebContentClient::DidRequestAllCookiesCookiestoreResponse did_request_all_cookies_cookiestore(Web::HTML::EnvironmentId const&, URL::URL);
     Messages::WebContentClient::DidRequestFileSystemOperationResponse did_request_file_system_operation(Web::HTML::EnvironmentId environment_id, Web::FileSystem::Request);
     Messages::WebContentClient::DidAddBlobUrlEntryResponse did_add_blob_url_entry(Web::HTML::EnvironmentId environment_id, Web::FileAPI::SerializedBlobURLEntry);

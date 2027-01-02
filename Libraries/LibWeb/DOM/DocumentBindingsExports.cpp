@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/Utf16String.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Event.h>
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
@@ -19,21 +18,9 @@ namespace Web::DOM {
 extern "C" {
 
 // Called by Bindings/Rust/src/dom/document.rs.
-FlatPtr web_dom_document_cookie_string(Document*);
-void web_dom_document_reset_cookie_version(Document*);
 GC::ForeignCell* web_dom_document_font_computer(Document*);
 // Called by Bindings/Rust/src/clipboard/clipboard.rs.
 bool web_clipboard_access_granted_by_embedder(Document*, bool write);
-
-FlatPtr web_dom_document_cookie_string(Document* document)
-{
-    return document->cookie_string().to_raw_leaked();
-}
-
-void web_dom_document_reset_cookie_version(Document* document)
-{
-    document->reset_cookie_version();
-}
 
 GC::ForeignCell* web_dom_document_font_computer(Document* document)
 {

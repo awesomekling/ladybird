@@ -60,6 +60,7 @@ use crate::html::timers::{
 use crate::html::worker_location::WorkerLocation;
 use crate::html::worker_navigator::WorkerNavigator;
 use crate::indexed_db::idb_factory::IDBFactory;
+use crate::page::document_cookie::ReadCookie;
 use crate::performance_timeline::performance_timeline::PerformanceTimeline;
 use crate::permissions_api::permission_status::PermissionStatus;
 use crate::service_worker::cache_storage::CacheStorage;
@@ -183,6 +184,10 @@ pub(crate) struct GlobalScopeObjects {
     /// The associated CookieStore of a Window or a ServiceWorkerGlobalScope, https://cookiestore.spec.whatwg.org/#globals
     #[snapshot(made_again = "as one of the objects of the window")]
     pub(crate) cookie_store: RecordedCell<Option<Ref<CookieStore>>>,
+    /// What the document of a Window read from document.cookie last, while that can still be current.
+    #[gc(untraced = "it holds no GC cells")]
+    #[snapshot(made_again = "by asking the Browser for the cookies")]
+    pub(crate) document_cookie: RefCell<Option<Box<ReadCookie>>>,
     /// https://w3c.github.io/ServiceWorker/#service-worker-global-scope-clients
     #[snapshot(refused = "a worker")]
     pub(crate) service_worker_clients: RecordedCell<Option<Ref<Clients>>>,

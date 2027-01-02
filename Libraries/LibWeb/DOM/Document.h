@@ -26,7 +26,6 @@
 #include <AK/Vector.h>
 #include <AK/WeakPtr.h>
 #include <LibCore/Forward.h>
-#include <LibCore/SharedVersion.h>
 #include <LibGC/Weak.h>
 #include <LibGC/WeakHashMap.h>
 #include <LibGC/WeakHashSet.h>
@@ -153,13 +152,7 @@ public:
 
     bool has_spelling_markers() const { return m_document_core.style_flags & RustFFI::DOCUMENT_STYLE_HAS_SPELLING_MARKERS; }
 
-    // The cookie-string for the document's URL for a "non-HTTP" API.
-    Utf16String cookie_string();
     bool is_cookie_averse() const;
-
-    void set_cookie_version_index(Core::SharedVersionIndex cookie_version_index) { m_cookie_version_index = cookie_version_index; }
-    void ensure_cookie_version_index(URL::URL const& new_url, URL::URL const& old_url);
-    void reset_cookie_version() { m_cookie_version = Core::INVALID_SHARED_VERSION; }
 
     void set_url(URL::URL const& url);
     URL::URL url() const;
@@ -707,11 +700,6 @@ private:
 
     GC::Ptr<GC::Function<void()>> m_steps_that_load_saved_page;
     bool m_waits_for_saved_page { false };
-
-    Core::SharedVersion m_cookie_version { Core::INVALID_SHARED_VERSION };
-    Optional<Core::SharedVersionIndex> m_cookie_version_index;
-    Optional<UnixDateTime> m_cookie_expiry;
-    Utf16String m_cookie;
 
     Vector<GC::Ref<GC::Cell>> m_web_extension_contexts;
     ClipboardAccessGrantedByEmbedder m_clipboard_access_granted_by_embedder;

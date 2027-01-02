@@ -67,6 +67,11 @@ impl web_content_server::Stub for PageStateRef {
         Ok(())
     }
 
+    fn set_document_cookie_version_buffer(&mut self, message: SetDocumentCookieVersionBuffer) -> Handled {
+        *self.cookie_versions.borrow_mut() = message.document_cookie_version_buffer.map_read_only().ok();
+        Ok(())
+    }
+
     fn deny_fullscreen_window(&mut self, _: DenyFullscreenWindow) -> Handled {
         fullscreen::did_deny_fullscreen_window(*self);
         Ok(())

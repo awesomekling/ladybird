@@ -3138,31 +3138,22 @@ void ViewImplementation::remove_indexed_database_change_listener(u64 listener_id
     m_indexed_database_change_listeners.remove(listener_id);
 }
 
-ErrorOr<Core::SharedVersionIndex> ViewImplementation::ensure_document_cookie_version_index(Badge<WebContentPage>, String const& domain)
-{
-    return m_document_cookie_version_indices.try_ensure(domain, [&]() -> ErrorOr<Core::SharedVersionIndex> {
-        Core::SharedVersionIndex document_index = m_document_cookie_version_indices.size();
-
-        if (!Core::initialize_shared_version(m_document_cookie_version_buffer, document_index)) {
-            dbgln("Reached maximum document cookie version count for {}, cannot create new version for {}", url(), domain);
-            return Error::from_string_literal("Reached maximum document cookie version count");
-        }
-
-        return document_index;
-    });
-}
-
-Optional<Core::SharedVersion> ViewImplementation::document_cookie_version(URL::URL const& url) const
+Optional<HTTP::Cookie::CookieVersion> ViewImplementation::document_cookie_version(URL::URL const& url)
 {
     auto domain = HTTP::Cookie::canonicalize_domain(url);
     if (!domain.has_value())
         return {};
 
-    auto document_index = m_document_cookie_version_indices.get(*domain);
-    if (!document_index.has_value())
-        return {};
+    auto index = m_document_cookie_version_indices.get(*domain).copy();
+    if (!index.has_value()) {
+        index = m_document_cookie_version_indices.size();
+        // NB: The buffer has room for a limited number of domains. Pages ask for the cookies of any more each time.
+        if (!Core::initialize_shared_version(m_document_cookie_version_buffer, *index))
+            return {};
+        m_document_cookie_version_indices.set(*domain, *index);
+    }
 
-    return Core::get_shared_version(m_document_cookie_version_buffer, *document_index);
+    return HTTP::Cookie::CookieVersion { *index, *Core::get_shared_version(m_document_cookie_version_buffer, *index) };
 }
 
 NonnullRefPtr<Core::Promise<ByteString>> ViewImplementation::selected_text()

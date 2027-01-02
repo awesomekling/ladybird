@@ -23,6 +23,7 @@ use libcompositing_rust::scrolling::{
 };
 use libhttp_rust::hsts::{ParsedHstsPolicy, parse_header};
 use libipc_rust::cpp_connection::CppConnection;
+use libipc_rust::url::Url as WireUrl;
 use libipc_rust::wire::{AsyncMessage, Decode, Encode, EndpointMessage, SyncMessage, Utf8String};
 use libjs_rust::api::{
     Array, CellRoot, DEFAULT_ATTRIBUTES, EmbedderClass, EmbedderValue, ErrorKind, ErrorType, Gc, GcRefCell, MarkedVec,
@@ -356,7 +357,6 @@ unsafe extern "C" {
     safe fn web_internals_set_disk_cache_enabled_for_navigations(enabled: bool) -> bool;
     safe fn web_internals_disconnect_from_request_server();
     fn web_internals_simulate_request_server_connection_loss(window: *mut c_void);
-    fn web_internals_send_bad_ipc_message_for_testing(window: *mut c_void);
     // These answer the message of an OperationError, a raw AK::Utf16String, or 0.
     fn web_internals_set_content_blockers(window: *mut c_void, patterns: usize) -> usize;
     fn web_internals_set_site_compatibility_data(window: *mut c_void, source: usize) -> usize;
@@ -403,7 +403,6 @@ unsafe extern "C" {
     fn web_internals_rendering_update_holds_tasks_of(document: *mut c_void) -> bool;
     fn web_internals_set_browser_zoom(window: *mut c_void, factor: f64);
     fn web_internals_set_device_pixel_ratio(window: *mut c_void, ratio: f64);
-    fn web_internals_reset_cookie_versions(window: *mut c_void);
     fn web_internals_clear_input_state(window: *mut c_void);
     fn web_internals_set_force_dark_enabled(window: *mut c_void, enabled: bool);
     fn web_internals_set_show_line_box_borders(window: *mut c_void, enabled: bool);
@@ -2067,9 +2066,6 @@ impl Internals {
             host: host.into(),
             offset: Duration::from_seconds(seconds),
         })?;
-        // NB: The documents read their cookies again, which the Browser has expired by now.
-        // SAFETY: The window is live.
-        unsafe { web_internals_reset_cookie_versions(self.window.as_ptr()) };
         Ok(())
     }
 
@@ -3202,7 +3198,7 @@ impl Internals {
 
     pub(crate) fn send_bad_ipc_message_for_testing(
         &self,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         kind: Utf16String,
     ) -> WebIdlResult<()> {
         if kind != "cookie-request-unknown-page-id" {
@@ -3211,8 +3207,14 @@ impl Internals {
                 kind.to_utf8()
             )));
         }
-        // SAFETY: The window is live.
-        unsafe { web_internals_send_bad_ipc_message_for_testing(self.window.as_ptr()) };
+        // NB: The Browser ends this process rather than answer.
+        if let Some(connection) = page(cx).client.connection_to_browser() {
+            connection.send_sync(DidRequestCookie {
+                page_id: 0,
+                environment_id: self.window.relevant_settings_object().id().into(),
+                url: WireUrl::from_serialization(document(cx).url().as_str()),
+            });
+        }
         Ok(())
     }
 

@@ -7,10 +7,11 @@
 //! What a page has asked the user interface for, and what it does with the answers. A cell of this holds the state of a
 //! Page, which C++ creates along with the page, and traces.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+use libcore_rust::anonymous_buffer::SharedMemoryMapping;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Trace, Vm};
 use libsnapshot_rust::Writer;
 use libsnapshot_rust::field::AtRest;
@@ -50,6 +51,9 @@ pub(crate) struct PageState {
     pub(super) page: CppCell,
     pub(crate) active_media_session: ActiveMediaSession,
     pub(crate) client: CppPageClient,
+    /// The versions of the cookies of each domain that a document of the tab read, see `document_cookie`.
+    #[gc(untraced)]
+    pub(super) cookie_versions: RefCell<Option<SharedMemoryMapping>>,
     #[gc(untraced)]
     did_start_using_gamepads: Cell<bool>,
     /// The find-in-page session, once the page was searched.
@@ -96,6 +100,8 @@ impl PageState {
             page: _,
             active_media_session,
             client: _,
+            // NB: The loaded page gets the versions from its own view.
+            cookie_versions: _,
             // NB: Who uses gamepads has a Gamepad or listens for them, and either refuses the page.
             did_start_using_gamepads: _,
             find_in_page,
@@ -196,6 +202,7 @@ pub extern "C" fn web_page_state_create(
         page: CppCell::from_lent(page),
         active_media_session: ActiveMediaSession::default(),
         client: CppPageClient::from_lent(client),
+        cookie_versions: RefCell::default(),
         did_start_using_gamepads: Cell::default(),
         find_in_page: GcRefCell::default(),
         fullscreen: Fullscreen::default(),

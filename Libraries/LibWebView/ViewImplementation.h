@@ -565,8 +565,7 @@ public:
     void did_receive_network_activity(u64 request_id, Web::Fetch::Engine::Event::TransportActivity const&);
     u64 add_indexed_database_change_listener(DevTools::DevToolsDelegate::OnIndexedDatabaseChange);
     void remove_indexed_database_change_listener(u64 listener_id);
-    ErrorOr<Core::SharedVersionIndex> ensure_document_cookie_version_index(Badge<WebContentPage>, String const&);
-    Optional<Core::SharedVersion> document_cookie_version(URL::URL const&) const;
+    Optional<HTTP::Cookie::CookieVersion> document_cookie_version(URL::URL const&);
 
     void notify_storage_changed(DevTools::DevToolsDelegate::StorageChange);
     u64 add_storage_change_listener(DevTools::DevToolsDelegate::OnStorageChange);

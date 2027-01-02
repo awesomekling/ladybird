@@ -1,0 +1,3 @@
+At the first path: ""
+Under /other: "cookie=of-other"
+Once deleted: ""

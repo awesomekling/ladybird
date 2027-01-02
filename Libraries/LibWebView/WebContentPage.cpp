@@ -1351,18 +1351,6 @@ void WebContentPage::did_request_dismiss_dialog()
         view().on_request_dismiss_dialog();
 }
 
-void WebContentPage::did_request_document_cookie_version_index(Web::HTML::EnvironmentId environment_id, i64 document_id, String domain)
-{
-    auto environment = hosted_environment(environment_id);
-    if (!environment.has_value() || environment->origin().is_opaque() || domain != environment->origin().host().serialize().to_ascii_lowercase())
-        return;
-
-    if (displays_tab()) {
-        if (auto document_index = view().ensure_document_cookie_version_index({}, domain); !document_index.is_error())
-            async_set_document_cookie_version_index(document_id, document_index.value());
-    }
-}
-
 void WebContentPage::clear_storage_for_testing(Web::StorageAPI::StorageEndpointType storage_endpoint, Web::HTML::EnvironmentId const& environment_id)
 {
     auto canonical_key = canonical_storage_key(environment_id);
@@ -5613,12 +5601,9 @@ Optional<bool> WebContentPage::hosted_environment_is_cross_origin_isolated(Web::
 // Script reaches cookies through an environment the page hosts, and only those of that environment's origin. This is
 // the environment's cookie partition context, or nothing if the page hosts no such environment, or if the environment's
 // top-level document has an opaque origin and so is a third-party context of no site, which has no cookies.
-static Optional<HTTP::Cookie::PartitionContext> cookie_partition_context_for(WebContentPage const& page, Optional<Web::HTML::EnvironmentId> const& environment_id, URL::URL const& url)
+static Optional<HTTP::Cookie::PartitionContext> cookie_partition_context_for(WebContentPage const& page, Web::HTML::EnvironmentId const& environment_id, URL::URL const& url)
 {
-    if (!environment_id.has_value())
-        return {};
-
-    auto environment = page.hosted_environment(*environment_id);
+    auto environment = page.hosted_environment(environment_id);
     if (!environment.has_value() || !environment->may_use_cookies_of(url))
         return {};
 
@@ -5647,22 +5632,15 @@ Messages::WebContentClient::DidRequestAllCookiesCookiestoreResponse WebContentPa
     return client().session().cookie_jar->get_all_cookies_cookiestore(url, partition_context, HTTP::Cookie::non_http_same_site_context(*partition_context));
 }
 
-Messages::WebContentClient::DidRequestCookieResponse WebContentPage::did_request_cookie(Optional<Web::HTML::EnvironmentId> const& environment_id, URL::URL url, HTTP::Cookie::Source source)
+Messages::WebContentClient::DidRequestCookieResponse WebContentPage::did_request_cookie(Web::HTML::EnvironmentId const& environment_id, URL::URL const& url)
 {
-    // NB: Only WebDriver reads cookies like HTTP does, for the top-level documents it drives.
-    Optional<HTTP::Cookie::PartitionContext> partition_context;
-    auto same_site_context = HTTP::Cookie::SameSiteContext::same_site();
-    if (source != HTTP::Cookie::Source::Http) {
-        partition_context = cookie_partition_context_for(*this, environment_id, url);
-        if (!partition_context.has_value())
-            return HTTP::Cookie::VersionedCookie {};
-        same_site_context = HTTP::Cookie::non_http_same_site_context(*partition_context);
-    }
+    auto partition_context = cookie_partition_context_for(*this, environment_id, url);
+    if (!partition_context.has_value())
+        return HTTP::Cookie::VersionedCookie {};
 
     HTTP::Cookie::VersionedCookie cookie;
-    cookie.cookie = client().session().cookie_jar->get_cookie(url, source, partition_context, same_site_context, &cookie.earliest_expiry);
-    if (source != HTTP::Cookie::Source::Http)
-        cookie.cookie_version = view().document_cookie_version(url);
+    cookie.cookie = client().session().cookie_jar->get_cookie(url, HTTP::Cookie::Source::NonHttp, partition_context, HTTP::Cookie::non_http_same_site_context(*partition_context), &cookie.earliest_expiry);
+    cookie.version = view().document_cookie_version(url);
     return cookie;
 }
 
