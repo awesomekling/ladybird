@@ -22,7 +22,7 @@
 //! - `session_history` has what script sees of the session history.
 //! - `images` has the decoded images, and the requests that got them.
 //! - `scripts` has the scripts whose code runs on, and `job_callbacks` what LibWeb keeps with the callbacks of jobs.
-//! - `modules` has the module map.
+//! - `modules` has the module map and the import map.
 //! - `leftovers` finds what is alive, but that nothing in the file leads to.
 //! - `callbacks` has the functions that scripts have given to the page to call them.
 //!

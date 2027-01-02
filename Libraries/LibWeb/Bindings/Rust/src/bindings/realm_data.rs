@@ -157,7 +157,7 @@ pub(crate) struct RealmData {
     pub(crate) cross_origin_property_descriptor_maps: RecordedCell<Option<Gc<WeakMap>>>,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-global-import-map
     #[gc(untraced)]
-    #[snapshot(refused = "an import map")]
+    #[snapshot(in_part = SavedModules::import_map)]
     pub(crate) import_map: RefCell<ImportMap>,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#resolved-module-set
     // NOTE: The resolved module set ensures that module specifier resolution returns the same result when called

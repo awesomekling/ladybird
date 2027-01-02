@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Import maps</title>
+        <script type="importmap">
+            {
+                "imports": {
+                    "counter": "../data/counter-module.js?mapped",
+                    "folder/": "../data/",
+                    "folder/hidden/": null
+                },
+                "scopes": { "../data/": { "counter": "../data/counter-module.js?mapped-in-scope" } },
+                "integrity": { "../data/counter-module.js?with-wrong-integrity": "sha384-AAAA" }
+            }
+        </script>
+    </head>
+    <body>
+        <script type="module">
+            import { address, increase } from "counter";
+            import * as resolving from "../data/module-that-resolves.js";
+
+            const { resolve } = import.meta;
+            resolve.expando = "of a function";
+            const nameOf = url => url.slice(url.lastIndexOf("/") + 1);
+            const attempt = (resolve, specifier) => {
+                try {
+                    return nameOf(resolve(specifier));
+                } catch (error) {
+                    return error.name;
+                }
+            };
+            const resolveAll = specifiers =>
+                specifiers.map(specifier => [attempt(resolve, specifier), attempt(resolving.resolve, specifier)]);
+            const specifiers = ["counter", "folder/a.js", "folder/hidden/a.js", "unknown"];
+            const namesOfLater = [
+                "counter",
+                "added",
+                "../data/counter-module.js?resolved-before",
+                "../data/counter-module.js?new",
+            ];
+
+            window.beforeSave = async () => {
+                increase();
+                await import("../data/counter-module.js?resolved-before");
+            };
+            window.rightBeforeSave = () => {
+                resolving.loadByTimer("./counter-module.js?resolved-before");
+            };
+            window.afterLoad = () => {
+                const before = resolveAll(specifiers);
+                // What a specifier has stood for stays as it was. A later import map only adds to that.
+                const map = document.createElement("script");
+                map.type = "importmap";
+                map.textContent = JSON.stringify({
+                    imports: {
+                        counter: "../data/counter-module.js?changed",
+                        added: "../data/counter-module.js?added",
+                        "../data/counter-module.js?resolved-before": "../data/counter-module.js?changed",
+                        "../data/counter-module.js?new": "../data/counter-module.js?mapped-later",
+                    },
+                });
+                document.head.append(map);
+                importAll();
+                return {
+                    "before another map": before,
+                    "function of import.meta": [
+                        import.meta.resolve === resolve,
+                        resolve.expando,
+                        resolve.name,
+                        resolve.length,
+                    ],
+                };
+            };
+            let imported;
+            const importAll = async () => {
+                imported = {
+                    "a mapped module": (await import("counter")).increase(),
+                    "one of a scope": (await resolving.load("counter")).address,
+                    "one with a wrong integrity": await import("../data/counter-module.js?with-wrong-integrity").catch(
+                        error => error.name
+                    ),
+                };
+            };
+            window.isReadyFor = step =>
+                step !== "later" || (imported !== undefined && window.addressByTimer !== undefined);
+            window.later = () => ({ ...imported, "after another map": resolveAll(namesOfLater), addressByTimer, runs });
+        </script>
+    </body>
+</html>

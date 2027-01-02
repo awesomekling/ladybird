@@ -1,0 +1,8 @@
+afterLoad, before another map: [["counter-module.js?mapped","counter-module.js?mapped-in-scope"],["a.js","a.js"],["TypeError","TypeError"],["TypeError","TypeError"]]
+afterLoad, function of import.meta: [true,"of a function","resolve",1]
+later, a mapped module: 2
+later, one of a scope: "counter-module.js?mapped-in-scope"
+later, one with a wrong integrity: "TypeError"
+later, after another map: [["counter-module.js?mapped","counter-module.js?mapped-in-scope"],["counter-module.js?added","counter-module.js?added"],["counter-module.js?resolved-before","counter-module.js?resolved-before"],["counter-module.js?mapped-later","counter-module.js?mapped-later"]]
+later, addressByTimer: "counter-module.js?resolved-before"
+later, runs: ["counter-module.js?mapped","counter-module.js?resolved-before","counter-module.js?mapped-in-scope"]

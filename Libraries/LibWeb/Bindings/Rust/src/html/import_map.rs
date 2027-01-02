@@ -34,7 +34,7 @@ use crate::html::fetching::resolve_a_url_like_module_specifier;
 /// A key of an ordered map, where a key that is code unit less than another is greater than it, so that iterating the
 /// map goes over its keys in descending order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DescendingKey(Utf16String);
+pub(crate) struct DescendingKey(pub(crate) Utf16String);
 
 impl DescendingKey {
     pub(crate) fn view(&self) -> Utf16View<'_> {
@@ -89,7 +89,7 @@ impl From<Utf16String> for DescendingKey {
 pub(crate) type ModuleSpecifierMap = BTreeMap<DescendingKey, Option<Url>>;
 
 /// https://html.spec.whatwg.org/multipage/webappapis.html#import-map
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ImportMap {
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-import-map-imports
     pub(crate) imports: ModuleSpecifierMap,
@@ -97,12 +97,6 @@ pub(crate) struct ImportMap {
     pub(crate) scopes: BTreeMap<DescendingKey, ModuleSpecifierMap>,
     /// https://html.spec.whatwg.org/multipage/webappapis.html#concept-import-map-integrity
     pub(crate) integrity: HashMap<Url, Utf16String>,
-}
-
-impl libsnapshot_rust::field::AtRest for ImportMap {
-    fn is_at_rest(&self) -> bool {
-        self.imports.is_empty() && self.scopes.is_empty() && self.integrity.is_empty()
-    }
 }
 
 /// The exception that parsing an import map string threw.
