@@ -674,7 +674,7 @@ static void document_was_created(DOM::Document& document)
     auto context = document.heap().allocate<ExtensionContext>(document, OptionalNone {});
     if (is_generated_background_page)
         context->hold_deliveries();
-    document.web_extension_contexts().append(context);
+    DOM::RustFFI::rust_dom_document_keep_web_extension_context(&document, context.ptr());
     contexts().ensure(document.id()).append(context);
 
     auto& settings = document.relevant_settings_object();
@@ -734,7 +734,7 @@ bool create_content_script_context(DOM::Document& document, String const& extens
     if (auto existing = find_context(document.id(), extension_uuid))
         return true;
     auto context = document.heap().allocate<ExtensionContext>(document, extension_uuid, extension_load_serial);
-    document.web_extension_contexts().append(context);
+    DOM::RustFFI::rust_dom_document_keep_web_extension_context(&document, context.ptr());
     contexts().ensure(document.id()).append(context);
 
     auto& settings = document.relevant_settings_object();

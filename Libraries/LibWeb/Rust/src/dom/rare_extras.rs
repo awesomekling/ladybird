@@ -43,6 +43,7 @@ use super::collection::CachedCollections;
 use super::collection::CollectionsByTagName;
 use super::collection::CollectionsOfNamedElements;
 use super::cssom_view::ElementScrollState;
+use super::document::WebExtensionContextsField;
 use super::element::ElementStyleExtras;
 use super::fullscreen::PendingFullscreenEventsField;
 use super::list_item_renumbering::ListItemRenumbersField;
@@ -274,6 +275,9 @@ pub(crate) struct RarerExtras {
     /// What the developer tools have a document paint over its boxes.
     #[snapshot(in_parts)]
     pub(crate) inspector_overlays: InspectorOverlaysField,
+    /// The WebExtension APIs of a document.
+    #[snapshot(refused = "a script of an extension")]
+    pub(super) web_extension_contexts: WebExtensionContextsField,
     /// What an element has scrolled to.
     #[snapshot(refused = "an element that has scrolled")]
     pub(crate) element_scroll: OnceCell<Box<ElementScrollState>>,
@@ -357,6 +361,7 @@ unsafe impl Trace for RareExtrasField {
                 rarer.navigable_container.trace(visitor);
                 rarer.manual_slot_assignment.trace(visitor);
                 rarer.view_transition.trace(visitor);
+                rarer.web_extension_contexts.trace(visitor);
             }
         }
     }

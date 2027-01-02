@@ -19,13 +19,15 @@ use crate::animations::animated_style_updates::needs_animated_style_update;
 use crate::css::style::non_author_sheets::document_origin_changed;
 use crate::dom::entry_node::EntryNode;
 use crate::html::offset_parent::flat_tree_parent_element;
+use core::cell::RefCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::rc::Rc;
 
 use ak::Utf16View;
-use libgc_api::ForeignCellRoot;
+use libgc_api::{ForeignCellRoot, Trace, Visitor};
+use libsnapshot_rust::field::AtRest;
 use liburl_rust::origin::{OpaqueOriginKind, Origin};
 use liburl_rust::url::{ExcludeFragment, UrlInput, UrlRef};
 use liburl_rust::{FfiOrigin, RustUrl, Url};
@@ -72,11 +74,13 @@ use super::qualified_name::is_valid_element_local_name;
 use super::qualified_name::validate_and_extract;
 use super::queries::flat_tree_parent;
 use super::queries::is_before;
+use super::rare_extras::ensure_rare_extras;
 use super::rooted_nodes::RootedNodes;
 use super::rooted_nodes::with_rooted_nodes;
 use super::strings::BorrowedString;
 use super::strings::FlyStringField;
 use super::top_layer::has_pending_top_layer_changes;
+use super::trace::WrappableMember;
 use super::tree::shadow_including_inclusive_descendants;
 use crate::css::css_enums::scroll_snap_strictness;
 use crate::css::css_pixels::CssPixelPoint;
@@ -1216,6 +1220,48 @@ pub(super) fn remove_render_blocking_element(main_thread: &mut MainThread<'_>, d
 pub(crate) fn request_rendering_update(document: NodeRef) {
     // SAFETY: The document is live.
     unsafe { web_dom_document_request_rendering_update(document) };
+}
+
+/// AD-HOC: The WebExtension APIs of a document, which it keeps for as long as it lives.
+#[derive(Default)]
+pub(super) struct WebExtensionContextsField(RefCell<Vec<WrappableMember>>);
+
+// SAFETY: Visits the contexts in place, in memory that the document owns, which only
+//         rust_dom_document_keep_web_extension_context() grows, never a finalizer or sweep callback.
+unsafe impl Trace for WebExtensionContextsField {
+    fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
+        // SAFETY: Tracing runs while the main thread, which alone writes the contexts, is stopped, and the main thread
+        //         never allocates a cell while it borrows them mutably.
+        let contexts = unsafe { self.0.try_borrow_unguarded() }
+            .expect("the contexts are not borrowed mutably during a collection");
+        // SAFETY: See above.
+        unsafe { visitor.visit_owned_slots(contexts) };
+    }
+}
+
+impl AtRest for WebExtensionContextsField {
+    fn is_at_rest(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+}
+
+/// # Safety
+///
+/// `context` must be the start of a live cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_dom_document_keep_web_extension_context(
+    document: EntryNode<'_>,
+    context: NonNull<c_void>,
+) {
+    let (mut main_thread, document) = document.enter();
+    let member = WrappableMember::null();
+    member.set(context);
+    ensure_rare_extras(&mut main_thread, document)
+        .ensure_rarer()
+        .web_extension_contexts
+        .0
+        .borrow_mut()
+        .push(member);
 }
 
 pub(super) fn set_caret_hit_test_debug_rect(

@@ -585,9 +585,6 @@ public:
     void set_container_document_origins(Optional<ContainerDocumentOrigins> origins) { m_container_document_origins = move(origins); }
     Optional<Vector<URL::Origin>> internal_ancestor_origin_objects_list() const;
 
-    // AD-HOC: The WebExtension APIs of the document, which it keeps for as long as it lives.
-    Vector<GC::Ref<GC::Cell>>& web_extension_contexts() { return m_web_extension_contexts; }
-
     // AD-HOC: The embedder lets the document read and write the system clipboard without the user's activation.
     void set_clipboard_access_granted_by_embedder(RustFFI::ClipboardAccessGrantedByEmbedder access) { m_document_core.clipboard_access_granted_by_embedder = access; }
 
@@ -676,8 +673,6 @@ private:
 
     GC::Ptr<GC::Function<void()>> m_steps_that_load_saved_page;
     bool m_waits_for_saved_page { false };
-
-    Vector<GC::Ref<GC::Cell>> m_web_extension_contexts;
 
     Optional<ContainerDocumentOrigins> m_container_document_origins;
 };

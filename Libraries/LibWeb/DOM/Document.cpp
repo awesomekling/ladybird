@@ -445,7 +445,6 @@ void Document::populate_with_html_head_and_body()
 void Document::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    visitor.visit(m_web_extension_contexts);
     visitor.visit(m_page);
     visitor.visit(m_inspected_node);
 
@@ -1701,8 +1700,6 @@ extern "C" char const* web_dom_document_what_no_file_has(Document&);
 // navigation to the loaded page gives its document the others, which have to do with the browser around the page.
 char const* web_dom_document_what_no_file_has(Document& document)
 {
-    if (!document.web_extension_contexts().is_empty())
-        return "a script of an extension";
     if (document.relevant_settings_object().active_service_worker.has_value())
         return "a page that a service worker controls";
     return nullptr;
