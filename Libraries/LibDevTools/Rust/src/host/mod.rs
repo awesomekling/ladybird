@@ -39,6 +39,8 @@ use crate::session::{Session, TAB_NOT_AVAILABLE};
 
 /// The ID of a view, which a client knows as the browser ID of the tab.
 pub type ViewId = u64;
+/// The ID of a page that has frames of a tab but does not show the tab, as they run in another process. It is never 0.
+pub type PageId = u64;
 /// A request that waits for its answer.
 pub type WaitId = u64;
 pub type SubscriptionId = u64;
@@ -58,14 +60,16 @@ pub struct TargetProcess {
 ///
 /// The host may call the server back during any of these calls.
 pub trait Host {
-    /// What the tab shows now, or nothing if there is no such tab, or nothing runs it.
-    fn target_process(&self, view: ViewId) -> Option<TargetProcess>;
+    /// What the tab shows now, or nothing if there is no such tab, or nothing runs it. With a page, this is about that
+    /// page, and there is nothing if the developer tools of the tab may not use it.
+    fn target_process(&self, view: ViewId, frame_page: Option<PageId>) -> Option<TargetProcess>;
 
     /// Carries out the call at once. An error is a message for the user.
     fn call(&self, call: HostCall, view: ViewId, arguments: &str) -> Result<String, String>;
 
-    /// Starts something that takes time. Its answer goes to `Server::complete()` once, now or later.
-    fn request(&self, request: HostRequest, view: ViewId, wait: WaitId, arguments: &str);
+    /// Starts something that takes time. Its answer goes to `Server::complete()` once, now or later. Only what
+    /// `HostRequest::can_ask_frame_page()` allows comes with a page.
+    fn request(&self, request: HostRequest, view: ViewId, frame_page: Option<PageId>, wait: WaitId, arguments: &str);
 
     /// Sends the events of the topic to `Server::event()`, until they are unsubscribed from. `StorageChanges` and
     /// `IndexedDatabaseChanges` can have many subscribers in a tab. For any other topic, a new subscriber takes the
@@ -268,6 +272,13 @@ pub enum HostRequest {
     CompleteConsoleInput,
 }
 
+impl HostRequest {
+    /// Whether a page that only has frames of the tab can be asked. It answers for the objects that they logged.
+    pub(crate) fn can_ask_frame_page(self) -> bool {
+        matches!(self, Self::AnswerRequest | Self::RetrieveDebuggerObjectProperties)
+    }
+}
+
 /// What the host tells of, without being asked each time.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -296,8 +307,10 @@ pub enum HostTopic {
     Sources,
     /// `DebuggerEvent`. The debugger is attached for as long as this lasts.
     Debugger,
-    /// `ConsoleOutput`.
+    /// `ConsoleOutput`. Output of the pages in `FramePages` comes only while there is a subscriber of that.
     ConsoleMessages,
+    /// Array of `FramePage`: all pages that have frames of the tab but do not show the tab.
+    FramePages,
     /// `NetworkEvent`, where the bytes of a body come beside the JSON.
     NetworkEvents,
 }
@@ -403,6 +416,8 @@ pub struct InspectedTab {
 
 struct TabState {
     id: ViewId,
+    /// The page to ask in place of the one that the tab shows.
+    frame_page: Option<PageId>,
     title: RefCell<String>,
     url: RefCell<String>,
     /// Counts the pages that the tab has shown, from 1.
@@ -415,11 +430,43 @@ impl InspectedTab {
             session,
             state: Rc::new(TabState {
                 id: description.id,
+                frame_page: None,
                 title: RefCell::new(description.title),
                 url: RefCell::new(description.url),
                 inner_window_id: Cell::new(1),
             }),
         }
+    }
+
+    /// The same tab, for a target that stands for a page with frames of it. The page can be asked about the objects
+    /// that the frames logged, and everything else is refused.
+    pub(crate) fn for_frame_page(&self, frame_page: PageId) -> Self {
+        Self {
+            session: self.session.clone(),
+            state: Rc::new(TabState {
+                id: self.id(),
+                frame_page: Some(frame_page),
+                title: RefCell::default(),
+                url: RefCell::default(),
+                inner_window_id: Cell::new(1),
+            }),
+        }
+    }
+
+    pub fn is_for_frame_page(&self) -> bool {
+        self.state.frame_page.is_some()
+    }
+
+    /// Whether the session may hear of the tab, or of the page with frames of it, now.
+    pub fn is_reachable(&self) -> bool {
+        self.session
+            .upgrade()
+            .is_some_and(|session| session.can_reach(self.id(), self.state.frame_page))
+    }
+
+    /// The session, for what goes to the page that the tab shows.
+    fn session_for_shown_page(&self) -> Option<Rc<Session>> {
+        self.session.upgrade().filter(|_| !self.is_for_frame_page())
     }
 
     pub fn id(&self) -> ViewId {
@@ -468,13 +515,13 @@ impl InspectedTab {
     }
 
     fn call<T: DeserializeOwned>(&self, call: HostCall, arguments: &Value) -> Result<T, String> {
-        let session = self.session.upgrade().ok_or(TAB_NOT_AVAILABLE)?;
+        let session = self.session_for_shown_page().ok_or(TAB_NOT_AVAILABLE)?;
         read_answer(&session.call_host(call, self.id(), arguments)?)
     }
 
     /// A call that has nothing to say, whether it worked or not.
     fn tell(&self, call: HostCall, arguments: &Value) {
-        if let Some(session) = self.session.upgrade() {
+        if let Some(session) = self.session_for_shown_page() {
             let _ = session.call_host(call, self.id(), arguments);
         }
     }
@@ -507,7 +554,13 @@ impl InspectedTab {
         on_answer: impl FnOnce(Result<&str, String>) + 'static,
     ) {
         match self.session.upgrade() {
-            Some(session) => session.request_from_host(request, self.id(), arguments, Box::new(on_answer)),
+            Some(session) => session.request_from_host(
+                request,
+                self.id(),
+                self.state.frame_page,
+                arguments,
+                Box::new(on_answer),
+            ),
             None => on_answer(Err(TAB_NOT_AVAILABLE.to_owned())),
         }
     }
@@ -528,7 +581,7 @@ impl InspectedTab {
         arguments: &Value,
         on_event: impl Fn(T, &[u8]) + 'static,
     ) -> Subscription {
-        let Some(session) = self.session.upgrade() else {
+        let Some(session) = self.session_for_shown_page() else {
             return Subscription::default();
         };
         let on_event = move |event: &str, bytes: &[u8]| {

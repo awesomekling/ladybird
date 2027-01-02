@@ -41,4 +41,5 @@ struct WebView::ConsoleGroupEnd {
 struct WebView::ConsoleOutput {
     UnixDateTime timestamp;
     Variant<WebView::ConsoleLog, WebView::ConsoleError, WebView::ConsoleTrace, WebView::ConsoleGroupEnd> output;
+    Optional<Web::HTML::CrossProcessId> navigable_id;
 }

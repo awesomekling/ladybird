@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::actor::{Actor, ActorContext};
 use crate::actors;
-use crate::host::{Host, HostCall, HostRequest, HostTopic, SubscriptionId, ViewId, WaitId};
+use crate::host::{Host, HostCall, HostRequest, HostTopic, PageId, SubscriptionId, ViewId, WaitId};
 use crate::json::{self, Object};
 use crate::packet::{Limits, PacketReader};
 use crate::reply::{Reply, Request, missing_parameter_packet, unknown_actor_packet};
@@ -64,6 +64,7 @@ type Task = Box<dyn FnOnce(&Rc<Session>)>;
 
 struct Wait {
     view: ViewId,
+    frame_page: Option<PageId>,
     on_answer: OnAnswer,
 }
 
@@ -412,6 +413,21 @@ impl Session {
         }
     }
 
+    /// The same for a page that has frames of the tab, which is asked anew each time. The session goes on without
+    /// a page that it may not reach.
+    fn host_for_page(&self, view: ViewId, frame_page: Option<PageId>) -> Option<Rc<dyn Host>> {
+        let host = self.host_for(view)?;
+        if frame_page.is_some() {
+            host.target_process(view, frame_page)
+                .filter(|process| !process.is_privileged)?;
+        }
+        Some(host)
+    }
+
+    pub(crate) fn can_reach(&self, view: ViewId, frame_page: Option<PageId>) -> bool {
+        self.host_for_page(view, frame_page).is_some()
+    }
+
     pub(crate) fn call_host(&self, call: HostCall, view: ViewId, arguments: &Value) -> Result<String, String> {
         let host = if call.only_takes_back() && self.scope().includes(view) {
             self.host.borrow().clone()
@@ -428,16 +444,27 @@ impl Session {
         self: &Rc<Self>,
         request: HostRequest,
         view: ViewId,
+        frame_page: Option<PageId>,
         arguments: &Value,
         on_answer: OnAnswer,
     ) {
-        let (Some(host), Some(server)) = (self.host_for(view), self.server.upgrade()) else {
+        let host = self
+            .host_for_page(view, frame_page)
+            .filter(|_| frame_page.is_none() || request.can_ask_frame_page());
+        let (Some(host), Some(server)) = (host, self.server.upgrade()) else {
             self.run(move |_| on_answer(Err(TAB_NOT_AVAILABLE.to_owned())));
             return;
         };
         let wait = server.next_host_id();
-        self.waits.borrow_mut().insert(wait, Wait { view, on_answer });
-        host.request(request, view, wait, &arguments.to_string());
+        self.waits.borrow_mut().insert(
+            wait,
+            Wait {
+                view,
+                frame_page,
+                on_answer,
+            },
+        );
+        host.request(request, view, frame_page, wait, &arguments.to_string());
     }
 
     pub(crate) fn is_waiting_for(&self, wait: WaitId) -> bool {
@@ -445,11 +472,17 @@ impl Session {
     }
 
     pub(crate) fn host_answered(self: &Rc<Self>, wait: WaitId, answer: Result<String, String>) {
-        let Some(Wait { view, on_answer }) = self.waits.borrow_mut().remove(&wait) else {
+        let wait = self.waits.borrow_mut().remove(&wait);
+        let Some(Wait {
+            view,
+            frame_page,
+            on_answer,
+        }) = wait
+        else {
             return;
         };
         self.run(move |session| {
-            if session.host_for(view).is_none() {
+            if !session.can_reach(view, frame_page) {
                 on_answer(Err(TAB_NOT_AVAILABLE.to_owned()));
                 return;
             }

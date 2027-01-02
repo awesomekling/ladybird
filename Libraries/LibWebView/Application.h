@@ -788,7 +788,9 @@ private:
     virtual Optional<String> extension_id_for_source(StringView) const override;
     virtual Vector<DevTools::TabDescription> tab_list() const override;
     virtual Vector<DevTools::CSSProperty> css_property_list() const override;
-    virtual Optional<TargetProcess> target_process(u64 view_id) const override;
+    virtual Optional<TargetProcess> target_process(u64 view_id, Optional<Web::PageId> frame_page) const override;
+    virtual void listen_for_frame_pages(u64 view_id, OnFramePages) const override;
+    virtual void stop_listening_for_frame_pages(u64 view_id) const override;
     virtual void navigate_tab(u64 view_id, String const&) const override;
     virtual void reload_tab(u64 view_id, bool) const override;
     virtual void traverse_the_history_by_delta(u64 view_id, int) const override;
@@ -834,7 +836,7 @@ private:
     virtual void clear_flexbox_highlight(u64 view_id, Web::UniqueNodeID) const override;
     virtual void highlight_grid(u64 view_id, Web::UniqueNodeID, JsonValue) const override;
     virtual void clear_grid_highlight(u64 view_id, Web::UniqueNodeID) const override;
-    virtual void answer_request(u64 view_id, String const&, OnRequestAnswered) const override;
+    virtual void answer_request(u64 view_id, Optional<Web::PageId> frame_page, String const&, OnRequestAnswered) const override;
     virtual void listen_for_dom_changes(u64 view_id, OnDOMChangesReceived) const override;
     virtual void stop_listening_for_dom_changes(u64 view_id) const override;
     virtual void get_dom_node_inner_html(u64 view_id, Web::UniqueNodeID, OnDOMNodeHTMLReceived) const override;
@@ -864,7 +866,7 @@ private:
     virtual void remove_debugger_breakpoint(u64 view_id, DebuggerBreakpointLocation, OnDebuggerBreakpointOperationComplete) const override;
     virtual void retrieve_debugger_environments(u64 view_id, u64 frame_id, OnDebuggerEnvironmentsReceived) const override;
     virtual void evaluate_javascript_in_debugger_frame(u64 view_id, u64 frame_id, String const&, OnDebuggerEvaluationComplete) const override;
-    virtual void retrieve_debugger_object_properties(u64 view_id, u64 object_id, DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const override;
+    virtual void retrieve_debugger_object_properties(u64 view_id, Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const override;
     virtual void retrieve_debugger_source_positions(u64 view_id, Web::HTML::ScriptRegistryIdentifier, OnDebuggerSourcePositionsReceived) const override;
     virtual void complete_console_input(u64 view_id, String const&, OnConsoleInputCompleted) const override;
     virtual void resolve_dom_node_url(u64 view_id, Optional<Web::UniqueNodeID>, String const&, OnResolvedURLReceived) const override;

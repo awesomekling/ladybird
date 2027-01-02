@@ -19,6 +19,7 @@ pub mod debugger_frame;
 pub mod device;
 pub mod environment;
 pub mod frame;
+pub mod frame_page;
 pub mod highlighter;
 pub mod indexed_db;
 pub mod inspector;

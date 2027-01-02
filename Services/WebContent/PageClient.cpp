@@ -2039,15 +2039,44 @@ void PageClient::page_did_finish_network_request(u64 request_id, u64 body_size, 
     client().async_did_finish_network_request(m_id, request_id, body_size, timing_info, network_error);
 }
 
+// The output that DevTools gets once it asks belongs to the documents that the page has.
+void PageClient::did_stop_hosting_navigable()
+{
+    if (page().local_roots().is_empty())
+        m_console_output_buffer = {};
+}
+
 // An object of a console result is in the top-level document's console, but a logged one is in the console of whichever
 // document logged it.
-ErrorOr<WebView::DebuggerObjectProperties> PageClient::console_object_properties(u64 object_id)
+GC::Ptr<Web::DOM::Document> PageClient::document_with_console_object(u64 object_id)
 {
     GC::Ptr<Web::DOM::Document> console_document;
     for_each_document_with_devtools_console([&](Web::DOM::Document& document) {
         if (!console_document && Web::HTML::devtools_console_has_object(document, object_id))
             console_document = document;
     });
+    return console_document;
+}
+
+GC::Ptr<Web::DOM::Document> PageClient::document_for_devtools_request(StringView request)
+{
+    if (auto document = page().local_top_level_document())
+        return document;
+
+    // NB: A page that only has frames of the tab answers for the objects that they logged, and not for their DOM.
+    auto json = JsonValue::from_string(request);
+    if (json.is_error() || !json.value().is_object())
+        return {};
+    auto const& object = json.value().as_object();
+    auto object_id = object.get_u64("objectId"sv);
+    if (object.get_string("type"sv) != "objectEntries"sv || !object_id.has_value())
+        return {};
+    return document_with_console_object(*object_id);
+}
+
+ErrorOr<WebView::DebuggerObjectProperties> PageClient::console_object_properties(u64 object_id)
+{
+    auto console_document = document_with_console_object(object_id);
     if (!console_document)
         return Error::from_string_literal("Unable to locate console object");
     return Web::HTML::devtools_console_object_properties(*console_document, object_id);

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::debugger::{DebuggerEvaluationResult, DebuggerValue};
-use super::{HostCall, HostRequest, HostTopic, InspectedTab, Subscription, time};
+use super::{HostCall, HostRequest, HostTopic, InspectedTab, PageId, Subscription, time};
 
 /// The name of a method of the console, which is its level as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,10 +55,30 @@ pub struct StackFrame {
 
 /// As `{ "timestamp": .., "output": { "type": "log", .. } }`, with the nanoseconds since the epoch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ConsoleOutput {
     #[serde(with = "time")]
     pub timestamp: UnixDateTime,
     pub output: ConsoleOutputType,
+    /// The ID of the frame that it is from, as the page says.
+    #[serde(default)]
+    pub navigable: Option<String>,
+    /// The page that it is from, if that is not the one that the tab shows.
+    #[serde(default)]
+    pub frame_page: Option<PageId>,
+}
+
+/// A page that has frames of the tab but does not show the tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FramePage {
+    pub page: PageId,
+    pub frames: Vec<Frame>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frame {
+    pub navigable: String,
+    pub url: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +119,12 @@ impl InspectedTab {
     /// Tells of what the page logs. Nothing comes before `start_sending_console_output()` says what should.
     pub fn listen_for_console_messages(&self, on_output: impl Fn(ConsoleOutput) + 'static) -> Subscription {
         self.subscribe(HostTopic::ConsoleMessages, &json!({}), on_output)
+    }
+
+    /// Tells of all pages that have frames of the tab but do not show the tab, and again after each change. Those pages
+    /// send their console output as well for as long as this lasts.
+    pub fn listen_for_frame_pages(&self, on_frame_pages: impl Fn(Vec<FramePage>) + 'static) -> Subscription {
+        self.subscribe(HostTopic::FramePages, &json!({}), on_frame_pages)
     }
 
     pub fn start_sending_console_output(&self, messages: bool, errors: bool) {

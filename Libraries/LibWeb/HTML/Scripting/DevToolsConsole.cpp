@@ -9,6 +9,7 @@
 #include <AK/Utf16String.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
+#include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/DevToolsConsole.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
@@ -187,6 +188,9 @@ static Vector<WebView::StackFrame> stack_frames_from_rust(DevToolsConsoleStackFr
 
 static void send_console_output(DOM::Document& document, WebView::ConsoleOutput console_output, ConsoleMessageDestination destination = ConsoleMessageDestination::BufferAndClient)
 {
+    if (auto navigable = document.navigable())
+        console_output.navigable_id = navigable->id();
+
     auto& client = document.page().client();
     if (destination != ConsoleMessageDestination::ClientOnly)
         client.buffer_console_output(console_output);

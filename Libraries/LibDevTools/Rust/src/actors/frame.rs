@@ -113,11 +113,15 @@ impl FrameActor {
     }
 
     fn start_listening(self: &Rc<Self>) {
-        let console_messages = self
-            .tab
-            .listen_for_console_messages(weak_callback(self, |frame, output| {
-                frame.on_console_message(output);
-            }));
+        let console_messages =
+            self.tab
+                .listen_for_console_messages(weak_callback(self, |frame, output: ConsoleOutput| {
+                    match (output.frame_page, frame.watcher.upgrade()) {
+                        (None, _) => frame.on_console_message(output),
+                        (Some(page), Some(watcher)) => watcher.on_console_message_in_frame_page(page, output),
+                        (Some(_), None) => {}
+                    }
+                }));
         drop(self.console_messages.replace(console_messages));
 
         // FIXME: We should adopt WebContent to inform us when style sheets are available or removed.
@@ -312,131 +316,11 @@ impl FrameActor {
     // --- Console
 
     fn on_console_message(&self, output: ConsoleOutput) {
-        let time_stamp = output.timestamp.milliseconds_since_epoch();
-        match output.output {
-            ConsoleOutputType::Log {
-                level,
-                arguments,
-                log_type,
-                location,
-                stacktrace,
-            } => {
-                let level = match log_type {
-                    ConsoleLogType::ConsoleApi => match level_name(level) {
-                        Some(level) => level,
-                        None => return,
-                    },
-                    ConsoleLogType::LogPoint => "logPoint",
-                    ConsoleLogType::LogPointError => "logPointError",
-                };
-                let mut message = json!({ "level": level }).into_object();
-                match location {
-                    Some(location) => message.extend(self.serialize_location(&location)),
-                    None => message.extend(evaluated_location()),
-                }
-                if let Some(stacktrace) = stacktrace {
-                    message.insert("stacktrace".to_owned(), serialize_stacktrace(&stacktrace));
-                }
-                message.insert("timeStamp".to_owned(), time_stamp.into());
-                // An object argument names the object by its ID, which needs an actor before the client can expand it.
-                let arguments: Vec<Value> = match self.thread.upgrade() {
-                    Some(thread) => arguments
-                        .into_iter()
-                        .map(|argument| thread.resolve_object_references(argument, DebuggerObjectScope::Console))
-                        .collect(),
-                    None => arguments,
-                };
-                message.insert("arguments".to_owned(), arguments.into());
-                self.send_console_message(message);
-            }
-            ConsoleOutputType::Trace { label, stack } => {
-                let arguments = if label.is_empty() { json!([]) } else { json!([label]) };
-                let mut message = json!({
-                    "level": "trace",
-                    "timeStamp": time_stamp,
-                    "arguments": arguments,
-                    "stacktrace": serialize_stacktrace(&stack),
-                })
-                .into_object();
-                message.extend(self.serialize_location(&stack.into_iter().next().unwrap_or_default()));
-                self.send_console_message(message);
-            }
-            ConsoleOutputType::GroupEnd => {
-                let mut message = json!({ "level": "groupEnd" }).into_object();
-                message.extend(evaluated_location());
-                message.insert("timeStamp".to_owned(), time_stamp.into());
-                message.insert("arguments".to_owned(), json!([]));
-                self.send_console_message(message);
-            }
-            ConsoleOutputType::Error {
-                name,
-                message,
-                trace,
-                inside_promise,
-            } => self.send_page_error(&name, &message, &trace, inside_promise, time_stamp),
-        }
-    }
-
-    fn send_console_message(&self, message: Object) {
-        self.context
-            .emit(resources_available("console-message", vec![message.into()]));
-    }
-
-    fn send_page_error(&self, name: &str, message: &str, trace: &[StackFrame], inside_promise: bool, time_stamp: i64) {
-        let mut preview = json!({ "kind": "Error", "message": message, "name": name });
-        if !trace.is_empty() {
-            preview["stack"] = stack_text(trace).into();
-        }
-
-        let mut page_error = Object::new();
-        let extension_location = trace.iter().find_map(|frame| {
-            let file = frame.file.as_deref()?;
-            Some((self.context.browser().extension_id_for_source(file)?, file, frame))
-        });
-        if let Some((id, file, frame)) = extension_location {
-            page_error.extend(
-                json!({
-                    "addonId": id,
-                    "sourceName": file,
-                    "lineNumber": frame.line.unwrap_or_default(),
-                    "columnNumber": frame.column.unwrap_or_default(),
-                })
-                .into_object(),
-            );
-        }
-        page_error.extend(
-            json!({
-                "error": true,
-                "exception": { "class": name, "isError": true, "preview": preview },
-                "hasException": !trace.is_empty(),
-                "isPromiseRejection": inside_promise,
-                "timeStamp": time_stamp,
-            })
-            .into_object(),
-        );
-        self.context.emit(resources_available(
-            "error-message",
-            vec![json!({ "pageError": page_error })],
-        ));
-    }
-
-    /// The members of a message that say where it comes from.
-    fn serialize_location(&self, location: &StackFrame) -> Object {
-        let mut members = Object::new();
-        if let Some(file) = &location.file
-            && let Some(id) = self.context.browser().extension_id_for_source(file)
+        if let Some((resource_type, resource)) = console_resource(&self.context, self.thread.upgrade().as_ref(), output)
         {
-            members.insert("addonId".to_owned(), id.into());
+            self.context
+                .emit(resources_available(resource_type, vec![resource.into()]));
         }
-        members.extend(
-            json!({
-                "filename": location.file.as_deref().unwrap_or("unknown"),
-                "lineNumber": location.line.unwrap_or_default(),
-                "columnNumber": location.column.unwrap_or_default(),
-            })
-            .into_object(),
-        );
-        members
     }
 
     // --- Network
@@ -586,6 +470,142 @@ impl Actor for FrameActor {
     fn closed(&self) {
         self.stop_listening();
     }
+}
+
+/// The resource that tells the client of console output, and its type. Objects in it get their actors from the thread.
+/// There is none for what does not show by itself.
+pub(super) fn console_resource(
+    context: &ActorContext,
+    thread: Option<&Rc<ThreadActor>>,
+    output: ConsoleOutput,
+) -> Option<(&'static str, Object)> {
+    let time_stamp = output.timestamp.milliseconds_since_epoch();
+    match output.output {
+        ConsoleOutputType::Log {
+            level,
+            arguments,
+            log_type,
+            location,
+            stacktrace,
+        } => {
+            let level = match log_type {
+                ConsoleLogType::ConsoleApi => level_name(level)?,
+                ConsoleLogType::LogPoint => "logPoint",
+                ConsoleLogType::LogPointError => "logPointError",
+            };
+            let mut message = json!({ "level": level }).into_object();
+            match location {
+                Some(location) => message.extend(serialize_location(context, &location)),
+                None => message.extend(evaluated_location()),
+            }
+            if let Some(stacktrace) = stacktrace {
+                message.insert("stacktrace".to_owned(), serialize_stacktrace(&stacktrace));
+            }
+            message.insert("timeStamp".to_owned(), time_stamp.into());
+            // An object argument names the object by its ID, which needs an actor before the client can expand it.
+            let arguments: Vec<Value> = match thread {
+                Some(thread) => arguments
+                    .into_iter()
+                    .map(|argument| thread.resolve_object_references(argument, DebuggerObjectScope::Console))
+                    .collect(),
+                None => arguments,
+            };
+            message.insert("arguments".to_owned(), arguments.into());
+            Some(("console-message", message))
+        }
+        ConsoleOutputType::Trace { label, stack } => {
+            let arguments = if label.is_empty() { json!([]) } else { json!([label]) };
+            let mut message = json!({
+                "level": "trace",
+                "timeStamp": time_stamp,
+                "arguments": arguments,
+                "stacktrace": serialize_stacktrace(&stack),
+            })
+            .into_object();
+            message.extend(serialize_location(
+                context,
+                &stack.into_iter().next().unwrap_or_default(),
+            ));
+            Some(("console-message", message))
+        }
+        ConsoleOutputType::GroupEnd => {
+            let mut message = json!({ "level": "groupEnd" }).into_object();
+            message.extend(evaluated_location());
+            message.insert("timeStamp".to_owned(), time_stamp.into());
+            message.insert("arguments".to_owned(), json!([]));
+            Some(("console-message", message))
+        }
+        ConsoleOutputType::Error {
+            name,
+            message,
+            trace,
+            inside_promise,
+        } => {
+            let error = page_error(context, &name, &message, &trace, inside_promise, time_stamp);
+            Some(("error-message", error))
+        }
+    }
+}
+
+fn page_error(
+    context: &ActorContext,
+    name: &str,
+    message: &str,
+    trace: &[StackFrame],
+    inside_promise: bool,
+    time_stamp: i64,
+) -> Object {
+    let mut preview = json!({ "kind": "Error", "message": message, "name": name });
+    if !trace.is_empty() {
+        preview["stack"] = stack_text(trace).into();
+    }
+
+    let mut page_error = Object::new();
+    let extension_location = trace.iter().find_map(|frame| {
+        let file = frame.file.as_deref()?;
+        Some((context.browser().extension_id_for_source(file)?, file, frame))
+    });
+    if let Some((id, file, frame)) = extension_location {
+        page_error.extend(
+            json!({
+                "addonId": id,
+                "sourceName": file,
+                "lineNumber": frame.line.unwrap_or_default(),
+                "columnNumber": frame.column.unwrap_or_default(),
+            })
+            .into_object(),
+        );
+    }
+    page_error.extend(
+        json!({
+            "error": true,
+            "exception": { "class": name, "isError": true, "preview": preview },
+            "hasException": !trace.is_empty(),
+            "isPromiseRejection": inside_promise,
+            "timeStamp": time_stamp,
+        })
+        .into_object(),
+    );
+    json!({ "pageError": page_error }).into_object()
+}
+
+/// The members of a message that say where it comes from.
+fn serialize_location(context: &ActorContext, location: &StackFrame) -> Object {
+    let mut members = Object::new();
+    if let Some(file) = &location.file
+        && let Some(id) = context.browser().extension_id_for_source(file)
+    {
+        members.insert("addonId".to_owned(), id.into());
+    }
+    members.extend(
+        json!({
+            "filename": location.file.as_deref().unwrap_or("unknown"),
+            "lineNumber": location.line.unwrap_or_default(),
+            "columnNumber": location.column.unwrap_or_default(),
+        })
+        .into_object(),
+    );
+    members
 }
 
 /// The level that the client knows a method of the console by, or nothing if it does not log by itself.

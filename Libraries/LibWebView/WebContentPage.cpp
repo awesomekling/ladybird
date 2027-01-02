@@ -1301,7 +1301,9 @@ void WebContentPage::did_output_js_console_message(ConsoleOutput console_output)
 {
     if (displays_tab()) {
         if (view().on_console_message)
-            view().on_console_message(move(console_output));
+            view().on_console_message(move(console_output), {});
+    } else {
+        view().did_output_console_message_in_frame({}, *this, move(console_output));
     }
 }
 

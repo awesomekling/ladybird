@@ -15,7 +15,7 @@ use std::rc::Rc;
 use ak::Span;
 use libcore_rust::core_event_loop::CoreEventLoop;
 
-use crate::host::{Host, HostCall, HostRequest, HostTopic, SubscriptionId, TargetProcess, ViewId, WaitId};
+use crate::host::{Host, HostCall, HostRequest, HostTopic, PageId, SubscriptionId, TargetProcess, ViewId, WaitId};
 use crate::packet::{self, Limits};
 use crate::rust_panic::abort_on_panic;
 use crate::scope::Scope;
@@ -31,10 +31,11 @@ pub type OnText = unsafe extern "C" fn(context: *mut c_void, text: Span<'_, u8>)
 #[derive(Clone, Copy)]
 pub struct DevToolsHost {
     pub context: *mut c_void,
-    /// Returns false if there is no such tab, or nothing runs it.
+    /// Returns false if there is no such tab, or nothing runs it. The frame page is 0 for the page that the tab shows.
     pub target_process: unsafe extern "C" fn(
         context: *mut c_void,
         view: ViewId,
+        frame_page: PageId,
         process_id: &mut i64,
         is_privileged: &mut bool,
     ) -> bool,
@@ -53,6 +54,7 @@ pub struct DevToolsHost {
         context: *mut c_void,
         request: HostRequest,
         view: ViewId,
+        frame_page: PageId,
         wait: WaitId,
         arguments: Span<'_, u8>,
     ),
@@ -70,11 +72,13 @@ pub struct DevToolsHost {
 struct CppHost(DevToolsHost);
 
 impl Host for CppHost {
-    fn target_process(&self, view: ViewId) -> Option<TargetProcess> {
+    fn target_process(&self, view: ViewId, frame_page: Option<PageId>) -> Option<TargetProcess> {
+        let frame_page = frame_page.unwrap_or(0);
         let mut process_id = 0;
         let mut is_privileged = false;
         // SAFETY: The functions take the context that they came with.
-        let exists = unsafe { (self.0.target_process)(self.0.context, view, &mut process_id, &mut is_privileged) };
+        let exists =
+            unsafe { (self.0.target_process)(self.0.context, view, frame_page, &mut process_id, &mut is_privileged) };
         exists.then_some(TargetProcess {
             process_id,
             is_privileged,
@@ -102,9 +106,10 @@ impl Host for CppHost {
         if succeeded { Ok(result) } else { Err(result) }
     }
 
-    fn request(&self, request: HostRequest, view: ViewId, wait: WaitId, arguments: &str) {
+    fn request(&self, request: HostRequest, view: ViewId, frame_page: Option<PageId>, wait: WaitId, arguments: &str) {
+        let arguments = Span::new(arguments.as_bytes());
         // SAFETY: As above.
-        unsafe { (self.0.request)(self.0.context, request, view, wait, Span::new(arguments.as_bytes())) };
+        unsafe { (self.0.request)(self.0.context, request, view, frame_page.unwrap_or(0), wait, arguments) };
     }
 
     fn subscribe(&self, topic: HostTopic, view: ViewId, subscription: SubscriptionId, arguments: &str) {
@@ -343,12 +348,13 @@ mod tests {
     unsafe extern "C" fn target_process(
         _context: *mut c_void,
         view: ViewId,
+        frame_page: PageId,
         process_id: &mut i64,
         is_privileged: &mut bool,
     ) -> bool {
         *process_id = 5;
         *is_privileged = true;
-        view == 1
+        view == 1 && frame_page != 3
     }
 
     unsafe extern "C" fn call(
@@ -375,11 +381,13 @@ mod tests {
         context: *mut c_void,
         request: HostRequest,
         view: ViewId,
+        frame_page: PageId,
         wait: WaitId,
         arguments: Span<'_, u8>,
     ) {
+        let arguments = text(arguments);
         // SAFETY: As above.
-        unsafe { log(context, format!("{request:?} {view} {wait} {}", text(arguments))) };
+        unsafe { log(context, format!("{request:?} {view} {frame_page} {wait} {arguments}")) };
     }
 
     unsafe extern "C" fn subscribe(
@@ -428,12 +436,15 @@ mod tests {
             process_id: 5,
             is_privileged: true,
         };
-        assert_eq!(host.target_process(1), Some(target));
-        assert_eq!(host.target_process(2), None);
+        assert_eq!(host.target_process(1, None), Some(target));
+        assert_eq!(host.target_process(1, Some(2)), Some(target));
+        assert_eq!(host.target_process(1, Some(3)), None);
+        assert_eq!(host.target_process(2, None), None);
         assert_eq!(host.call(HostCall::TabList, 0, "{}"), Ok("[]".to_owned()));
         assert_eq!(host.call(HostCall::SetCookie, 1, "{}"), Err("No".to_owned()));
         assert_eq!(host.call(HostCall::ReloadTab, 1, "{}"), Ok(String::new()));
-        host.request(HostRequest::InspectAccessibilityTree, 1, 7, "{}");
+        host.request(HostRequest::InspectAccessibilityTree, 1, None, 7, "{}");
+        host.request(HostRequest::AnswerRequest, 1, Some(2), 7, "{}");
         host.subscribe(HostTopic::Sources, 1, 8, "{}");
         host.unsubscribe(HostTopic::Sources, 1, 8);
         assert_eq!(
@@ -442,7 +453,8 @@ mod tests {
                 "TabList 0 {}",
                 "SetCookie 1 {}",
                 "ReloadTab 1 {}",
-                "InspectAccessibilityTree 1 7 {}",
+                "InspectAccessibilityTree 1 0 7 {}",
+                "AnswerRequest 1 2 7 {}",
                 "Sources 1 8 {}",
                 "not Sources 1 8",
             ]

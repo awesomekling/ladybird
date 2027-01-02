@@ -1287,8 +1287,10 @@ ErrorOr<NonnullRefPtr<WebContentPage>> CanonicalNavigable::obtain_page_to_host(C
     // NB: The page took the view's preferences before it hosted the WebUI, so it now takes the interface theme.
     if (document.web_ui_host().has_value())
         page->async_set_preferred_color_scheme(Application::the().interface_color_scheme());
-    if (!parent()) {
-        if (auto view = top_level_traversable().view(); view.has_value())
+    if (auto view = top_level_traversable().view(); view.has_value()) {
+        if (parent())
+            view->did_choose_page_to_host_frame({}, page);
+        else
             view->did_choose_page_to_display_document({}, page);
     }
     return page;
@@ -1977,6 +1979,9 @@ void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& ent
                 page->client().update_capture_permissions();
         }
     }
+
+    if (auto view = top_level_traversable().view(); view.has_value())
+        view->frames_did_change();
 
     // A navigation admitted after the operation, such as one admitted during a same-document traversal, is newer than it.
     auto ongoing_navigation_id = this->ongoing_navigation_id();

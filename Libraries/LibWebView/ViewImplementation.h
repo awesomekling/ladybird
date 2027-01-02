@@ -609,7 +609,7 @@ public:
     void report_website_issue();
 
     void inspect_dom_tree(Function<void(ErrorOr<JsonValue>)>);
-    void answer_devtools_request(String const& request, DevTools::DevToolsDelegate::OnRequestAnswered);
+    void answer_devtools_request(Optional<Web::PageId> frame_page, String const& request, DevTools::DevToolsDelegate::OnRequestAnswered);
     void inspect_storage(Web::StorageAPI::StorageEndpointType, DevTools::DevToolsDelegate::OnStorageItemsReceived);
     void inspect_accessibility_tree(DevTools::DevToolsDelegate::OnAccessibilityTreeInspectionComplete);
     void request_accessibility_tree();
@@ -643,7 +643,7 @@ public:
     void remove_debugger_breakpoint(DebuggerBreakpointLocation, DevTools::DevToolsDelegate::OnDebuggerBreakpointOperationComplete);
     void retrieve_debugger_environments(u64 frame_id, DevTools::DevToolsDelegate::OnDebuggerEnvironmentsReceived);
     void evaluate_javascript_in_debugger_frame(u64 frame_id, String const&, DevTools::DevToolsDelegate::OnDebuggerEvaluationComplete);
-    void retrieve_debugger_object_properties(u64 object_id, DebuggerObjectScope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived);
+    void retrieve_debugger_object_properties(Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived);
     void retrieve_debugger_source_positions(Web::HTML::ScriptRegistryIdentifier, DevTools::DevToolsDelegate::OnDebuggerSourcePositionsReceived);
     void resolve_dom_node_url(Optional<Web::UniqueNodeID> node_id, String const& url, DevTools::DevToolsDelegate::OnResolvedURLReceived);
     void complete_js_console_input(String const& input, DevTools::DevToolsDelegate::OnConsoleInputCompleted);
@@ -658,6 +658,15 @@ public:
 
     void listen_for_dom_changes(Function<void(String)>);
     void stop_listening_for_dom_changes();
+    // The page that displays the tab, or the given one that has frames of it. Nothing if DevTools may not use it.
+    RefPtr<WebContentPage> page_for_devtools(Optional<Web::PageId> frame_page) const;
+    void listen_for_frame_pages(DevTools::DevToolsDelegate::OnFramePages);
+    void stop_listening_for_frame_pages();
+    // A frame of the tab went away, or shows another document or URL.
+    void frames_did_change();
+    void did_choose_page_to_host_frame(Badge<CanonicalNavigable>, WebContentPage&);
+    void did_output_console_message_in_frame(Badge<WebContentPage>, WebContentPage&, ConsoleOutput);
+
     void did_connect_devtools_client();
     void did_disconnect_devtools_client();
     void start_sending_console_output(bool messages, bool errors);
@@ -761,7 +770,7 @@ public:
 
     // The tab plays audio while the AudioServer has recently heard any page of it.
     void update_audibility(Badge<WebContentPage>) { update_audibility(); }
-    void did_release_page(Badge<CanonicalTraversable>);
+    void did_release_page(Badge<CanonicalTraversable>, WebContentPage&);
     bool is_playing_audio() const { return m_tab_indicators.is_active(TabIndicator::PlayingAudio); }
 
     // The tab captures from a device while the helper that serves it holds a capture stream for any page of it.
@@ -930,7 +939,7 @@ public:
     Function<void(Web::HTML::ScriptRegistryDescription)> on_devtools_source_available;
     DevTools::DevToolsDelegate::OnDebuggerPaused on_debugger_paused;
     DevTools::DevToolsDelegate::OnDebuggerResumed on_debugger_resumed;
-    Function<void(ConsoleOutput)> on_console_message;
+    Function<void(ConsoleOutput, Optional<Web::PageId> frame_page)> on_console_message;
     Function<void(u64 request_id, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ByteBuffer, Optional<String>, String, bool, Web::Fetch::Infrastructure::RequestPriority)> on_network_request_started;
     Function<void(u64 request_id, u32 status_code, Optional<String> const&, Vector<HTTP::Header> const&, Requests::CacheState)> on_network_response_headers_received;
     Function<void(u64 request_id, ByteBuffer)> on_network_response_body_received;
@@ -1792,6 +1801,12 @@ protected:
     bool m_devtools_connected { false };
     bool m_devtools_takes_console_messages { false };
     bool m_devtools_takes_console_errors { false };
+
+    void for_each_frame_page_for_devtools(Function<void(WebContentPage&)> const&) const;
+    void send_devtools_state_to_page(WebContentPage&);
+    void send_frame_pages_to_devtools();
+    DevTools::DevToolsDelegate::OnFramePages m_on_frame_pages_for_devtools;
+    bool m_frame_pages_for_devtools_are_outdated { false };
 
     // NB: A view starts out hidden, until the UI shows it.
     Optional<MonotonicTime> m_hidden_since { MonotonicTime::now() };

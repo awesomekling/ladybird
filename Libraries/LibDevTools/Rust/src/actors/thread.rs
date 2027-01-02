@@ -164,6 +164,10 @@ impl ThreadActor {
     fn add_grip_fields(self: &Rc<Self>, grip: &mut Object, fields: Object, scope: DebuggerObjectScope) {
         let is_object_grip = grip.contains_key("actor");
         for (name, field) in fields {
+            // FIXME: Name the nodes of a page with frames of the tab, once the client can ask that page about its DOM.
+            if name == "contentDomReference" && self.tab.is_for_frame_page() {
+                continue;
+            }
             // NB: The page does not get to say which actor the client sends its requests to.
             if is_object_grip && matches!(name.as_str(), "objectId" | "class" | "actor") {
                 continue;
@@ -428,6 +432,11 @@ impl Actor for ThreadActor {
 
     fn handle(self: Rc<Self>, request: Request) {
         let Request { kind, data, reply } = request;
+        // FIXME: Let the client debug the frames of the tab that run in another process.
+        if self.tab.is_for_frame_page() {
+            reply.unrecognized(&kind);
+            return;
+        }
         match kind.as_str() {
             "attach" => {
                 if let Some(watcher) = self.watcher.upgrade() {

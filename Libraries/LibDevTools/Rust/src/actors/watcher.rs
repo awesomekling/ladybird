@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use libwebcommon_rust::json::Named;
 use serde_json::{Value, json};
@@ -18,6 +18,7 @@ use super::console::ConsoleActor;
 use super::cookies::CookiesActor;
 use super::css_properties::CssPropertiesActor;
 use super::frame::{FinishedNavigation, FrameActor, TargetActors};
+use super::frame_page::FramePageActor;
 use super::indexed_db::IndexedDbActor;
 use super::inspector::InspectorActor;
 use super::layers::LayersActor;
@@ -28,10 +29,11 @@ use super::target_configuration::TargetConfigurationActor;
 use super::thread::ThreadActor;
 use super::thread_configuration::ThreadConfigurationActor;
 use crate::actor::{Actor, ActorContext, ActorSlot, weak_callback};
+use crate::host::console::{ConsoleOutput, FramePage};
 use crate::host::debugger::{DebuggerBlackboxRange, DebuggerBlackboxingOperation, DebuggerEvent};
 use crate::host::sources::SourceIdentifier;
 use crate::host::storage::StorageEndpoint;
-use crate::host::{InspectedTab, Subscription};
+use crate::host::{InspectedTab, PageId, Subscription};
 use crate::json::Object;
 use crate::reply::{IntoObject, Reply, Request};
 
@@ -96,6 +98,10 @@ pub struct WatcherActor {
     blackboxed_sources: RefCell<BTreeMap<String, BlackboxState>>,
     sources: RefCell<Subscription>,
     debugger: RefCell<Subscription>,
+    /// The targets for the frames of the tab that run in another process, by the pages that have them.
+    frame_page_targets: RefCell<BTreeMap<PageId, Weak<FramePageActor>>>,
+    /// Lasts for as long as the client watches targets, if it takes those.
+    frame_pages: RefCell<Option<Subscription>>,
     /// Lasts for as long as the client watches targets.
     client: RefCell<Option<Subscription>>,
 }
@@ -121,6 +127,8 @@ impl WatcherActor {
             blackboxed_sources: RefCell::default(),
             sources: RefCell::default(),
             debugger: RefCell::default(),
+            frame_page_targets: RefCell::default(),
+            frame_pages: RefCell::default(),
             client: RefCell::default(),
         })
     }
@@ -183,6 +191,55 @@ impl WatcherActor {
         let target = self.target.get().unwrap_or_else(|| self.create_frame_target());
         reply.done();
         self.send_frame_target_available_message(&target);
+
+        // FIXME: Tell other clients of these too, once the targets have a DOM, which Firefox expects.
+        if self.context.browser().is_limited_to_one_tab() && self.frame_pages.borrow().is_none() {
+            let frame_pages = self.tab.listen_for_frame_pages(weak_callback(self, |watcher, pages| {
+                watcher.update_frame_page_targets(pages);
+            }));
+            self.frame_pages.replace(Some(frame_pages));
+        }
+    }
+
+    /// Ends the targets of the pages that are not there any more, and makes those of the new ones.
+    fn update_frame_page_targets(&self, pages: Vec<FramePage>) {
+        // NB: A navigation of the tab ends the targets here, before `switch_frame_target()` ends the one of the tab.
+        let mut targets = self.frame_page_targets.take();
+        targets.retain(|page, target| {
+            let is_current = pages.iter().any(|current| current.page == *page);
+            if !is_current && let Some(target) = target.upgrade() {
+                self.context.emit(json!({
+                    "type": "target-destroyed-form",
+                    "target": target.serialize_target(),
+                }));
+                target.context().unregister();
+            }
+            is_current
+        });
+        for FramePage { page, frames } in pages {
+            if let Some(target) = targets.get(&page).and_then(Weak::upgrade) {
+                target.set_frames(frames);
+                continue;
+            }
+            let tab = self.tab.for_frame_page(page);
+            if !tab.is_reachable() {
+                continue;
+            }
+            let target = FramePageActor::register(&self.context, tab, frames);
+            targets.insert(page, Rc::downgrade(&target));
+            self.context.emit(json!({
+                "type": "target-available-form",
+                "target": target.serialize_target(),
+            }));
+        }
+        self.frame_page_targets.replace(targets);
+    }
+
+    pub fn on_console_message_in_frame_page(&self, page: PageId, output: ConsoleOutput) {
+        let target = self.frame_page_targets.borrow().get(&page).and_then(Weak::upgrade);
+        if let Some(target) = target {
+            target.on_console_message(output);
+        }
     }
 
     fn create_frame_target(self: &Rc<Self>) -> Rc<FrameActor> {
@@ -493,6 +550,7 @@ impl Actor for WatcherActor {
     fn closed(&self) {
         drop(self.sources.take());
         drop(self.debugger.take());
+        drop(self.frame_pages.take());
         self.client.take();
     }
 }

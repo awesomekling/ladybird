@@ -131,6 +131,8 @@ struct ToJSON {
     static JsonValue from(URL::URL const& url) { return url.to_string(); }
     static JsonValue from(UnixDateTime time) { return time.nanoseconds_since_epoch(); }
     static JsonValue from(Web::UniqueNodeID id) { return id.value(); }
+    static JsonValue from(Web::PageId id) { return id.value(); }
+    static JsonValue from(Web::HTML::CrossProcessId id) { return MUST(String::formatted("{}", id)); }
     static JsonValue from(Integral auto value) { return value; }
     static JsonValue from(float value) { return isfinite(value) ? static_cast<double>(value) : 0.0; }
     static JsonValue from(Gfx::IntPoint point) { return object("x"sv, point.x(), "y"sv, point.y()); }
@@ -317,8 +319,11 @@ struct ToJSON {
             },
             [](ConsoleTrace const& it) { return object("type"sv, "trace"sv, "label"sv, it.label, "stack"sv, it.stack); },
             [](ConsoleGroupEnd const&) { return object("type"sv, "groupEnd"sv); });
-        return object("timestamp"sv, it.timestamp, "output"sv, move(output));
+        return object("timestamp"sv, it.timestamp, "output"sv, move(output), "navigable"sv, it.navigable_id);
     }
+
+    static JsonValue from(DevToolsDelegate::FramePage::Frame const& it) { return object("navigable"sv, it.navigable_id, "url"sv, it.url); }
+    static JsonValue from(DevToolsDelegate::FramePage const& it) { return object("page"sv, it.page_id, "frames"sv, it.frames); }
 
     static JsonValue from(DevToolsDelegate::ConsoleInputCompletion const& it) { return object("matches"sv, it.matches, "matchProp"sv, it.match_prop); }
 
@@ -590,13 +595,20 @@ private:
     FFI::WaitId m_wait { 0 };
 };
 
+static Optional<Web::PageId> frame_page_from_ffi(FFI::PageId page)
+{
+    if (page == 0)
+        return {};
+    return Web::PageId { page };
+}
+
 DevToolsHost::DevToolsHost(DevToolsDelegate& delegate)
     : m_delegate(delegate)
 {
     FFI::DevToolsHost const callbacks {
         .context = this,
-        .target_process = [](void* context, FFI::ViewId view, i64* process_id, bool* is_privileged) {
-            auto target = static_cast<DevToolsHost*>(context)->m_delegate.target_process(view);
+        .target_process = [](void* context, FFI::ViewId view, FFI::PageId frame_page, i64* process_id, bool* is_privileged) {
+            auto target = static_cast<DevToolsHost*>(context)->m_delegate.target_process(view, frame_page_from_ffi(frame_page));
             if (!target.has_value())
                 return false;
             *process_id = target->process_id;
@@ -607,7 +619,7 @@ DevToolsHost::DevToolsHost(DevToolsDelegate& delegate)
             auto text = value.is_error() ? MUST(String::formatted("{}", value.error())) : value.value().serialized();
             on_result(result, text.bytes());
             return !value.is_error(); },
-        .request = [](void* context, FFI::HostRequest request, FFI::ViewId view, FFI::WaitId wait, ReadonlyBytes arguments) { static_cast<DevToolsHost*>(context)->request(request, view, wait, Arguments { arguments }); },
+        .request = [](void* context, FFI::HostRequest request, FFI::ViewId view, FFI::PageId frame_page, FFI::WaitId wait, ReadonlyBytes arguments) { static_cast<DevToolsHost*>(context)->request(request, view, frame_page_from_ffi(frame_page), wait, Arguments { arguments }); },
         .subscribe = [](void* context, FFI::HostTopic topic, FFI::ViewId view, FFI::SubscriptionId subscription, ReadonlyBytes) { static_cast<DevToolsHost*>(context)->subscribe(topic, view, subscription); },
         .unsubscribe = [](void* context, FFI::HostTopic, FFI::ViewId, FFI::SubscriptionId subscription) { static_cast<DevToolsHost*>(context)->unsubscribe(subscription); },
     };
@@ -743,8 +755,11 @@ ErrorOr<JsonValue> DevToolsHost::call(FFI::HostCall call, FFI::ViewId view, Argu
     return JsonValue {};
 }
 
-void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, FFI::WaitId wait, Arguments const& arguments)
+void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, Optional<Web::PageId> frame_page, FFI::WaitId wait, Arguments const& arguments)
 {
+    // NB: The server asks the pages of frames for these alone. The others would go to the page that the tab shows.
+    VERIFY(!frame_page.has_value() || first_is_one_of(request, FFI::HostRequest::AnswerRequest, FFI::HostRequest::RetrieveDebuggerObjectProperties));
+
     Answer answer { *this, wait };
     auto node_id = [&] { return arguments.get<Web::UniqueNodeID>("nodeId"sv); };
     auto attributes = [&] { return arguments.get<Vector<Attribute>>("attributes"sv); };
@@ -771,7 +786,7 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, FFI::Wait
         break;
 
     case FFI::HostRequest::AnswerRequest:
-        m_delegate.answer_request(view, arguments.json(), [answer = move(answer)](ErrorOr<String> json) mutable {
+        m_delegate.answer_request(view, frame_page, arguments.json(), [answer = move(answer)](ErrorOr<String> json) mutable {
             if (json.is_error())
                 answer(move(json));
             else
@@ -869,7 +884,7 @@ void DevToolsHost::request(FFI::HostRequest request, FFI::ViewId view, FFI::Wait
         m_delegate.evaluate_javascript_in_debugger_frame(view, arguments.get<u64>("frameId"sv), arguments.get<String>("source"sv), move(answer));
         break;
     case FFI::HostRequest::RetrieveDebuggerObjectProperties:
-        m_delegate.retrieve_debugger_object_properties(view, arguments.get<u64>("objectId"sv), arguments.get<DebuggerObjectScope>("scope"sv), move(answer));
+        m_delegate.retrieve_debugger_object_properties(view, frame_page, arguments.get<u64>("objectId"sv), arguments.get<DebuggerObjectScope>("scope"sv), move(answer));
         break;
     case FFI::HostRequest::RetrieveDebuggerSourcePositions:
         m_delegate.retrieve_debugger_source_positions(view, arguments.as<Web::HTML::ScriptRegistryIdentifier>(), move(answer));
@@ -952,7 +967,14 @@ void DevToolsHost::subscribe(FFI::HostTopic topic, FFI::ViewId view, FFI::Subscr
             [send] { send(ToJSON::object("type"sv, "resumed"sv)); });
         break;
     case FFI::HostTopic::ConsoleMessages:
-        m_delegate.listen_for_console_messages(view, move(send));
+        m_delegate.listen_for_console_messages(view, [send](ConsoleOutput output, Optional<Web::PageId> frame_page) {
+            auto event = ToJSON::from(output);
+            event.as_object().set("framePage"sv, ToJSON::from(frame_page));
+            send(move(event));
+        });
+        break;
+    case FFI::HostTopic::FramePages:
+        m_delegate.listen_for_frame_pages(view, move(send));
         break;
     case FFI::HostTopic::NetworkEvents:
         m_delegate.listen_for_network_events(
@@ -1012,6 +1034,9 @@ void DevToolsHost::unsubscribe(FFI::SubscriptionId id)
         break;
     case FFI::HostTopic::ConsoleMessages:
         m_delegate.stop_listening_for_console_messages(view);
+        break;
+    case FFI::HostTopic::FramePages:
+        m_delegate.stop_listening_for_frame_pages(view);
         break;
     case FFI::HostTopic::NetworkEvents:
         m_delegate.stop_listening_for_network_events(view);

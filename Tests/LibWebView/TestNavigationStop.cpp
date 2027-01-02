@@ -413,7 +413,7 @@ TEST_CASE(a_browser_navigation_during_a_cross_site_handoff_preserves_the_interme
 
     // The old page sends its pagehide message before acknowledging the unload on the same connection.
     IGNORE_USE_IN_ESCAPING_LAMBDA bool requested_a = false;
-    view->on_console_message = [&](WebView::ConsoleOutput output) {
+    view->on_console_message = [&](WebView::ConsoleOutput output, auto) {
         auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
         if (requested_a || !log || log->arguments.size() != 1 || !log->arguments[0].is_string() || log->arguments[0].as_string() != "leaving A"sv)
             return;
@@ -520,7 +520,7 @@ TEST_CASE(a_navigation_waiting_for_a_handoff_keeps_its_revoked_blob)
     store.remove_entries_added_by({ url_in_store }, WeakPtr<WebView::WebContentClient> {});
 
     IGNORE_USE_IN_ESCAPING_LAMBDA bool started = false;
-    view->on_console_message = [&](WebView::ConsoleOutput output) {
+    view->on_console_message = [&](WebView::ConsoleOutput output, auto) {
         auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
         if (started || !log || log->arguments.size() != 1 || !log->arguments[0].is_string() || log->arguments[0].as_string() != "leaving A"sv)
             return;
@@ -553,7 +553,7 @@ TEST_CASE(a_stop_during_a_cross_site_handoff_cancels_a_waiting_browser_navigatio
     load_page(*view, a);
 
     IGNORE_USE_IN_ESCAPING_LAMBDA bool stopped = false;
-    view->on_console_message = [&](WebView::ConsoleOutput output) {
+    view->on_console_message = [&](WebView::ConsoleOutput output, auto) {
         auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
         if (stopped || !log || log->arguments.size() != 1 || !log->arguments[0].is_string() || log->arguments[0].as_string() != "leaving A"sv)
             return;
@@ -590,7 +590,7 @@ TEST_CASE(a_stop_during_a_cross_site_handoff_cancels_a_browser_navigation_starte
     load_page(*view, a);
 
     IGNORE_USE_IN_ESCAPING_LAMBDA bool stopped = false;
-    view->on_console_message = [&](WebView::ConsoleOutput output) {
+    view->on_console_message = [&](WebView::ConsoleOutput output, auto) {
         auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
         if (stopped || !log || log->arguments.size() != 1 || !log->arguments[0].is_string() || log->arguments[0].as_string() != "leaving A"sv)
             return;

@@ -524,7 +524,7 @@ void CanonicalTraversable::release_page_if_unused(NonnullRefPtr<WebContentPage> 
     if (auto* bidi = WebDriverBiDi::the())
         bidi->push_session_state_for_client(page->client());
     if (auto view = this->view(); view.has_value())
-        view->did_release_page({});
+        view->did_release_page({}, page);
     page->client().revoke_audio_playback(page->id());
     // A page left hosting none of the tab's documents goes on representing the tab to a process holding part of
     // another tab of its group, whose documents can hold the tab's WindowProxies.
@@ -705,6 +705,9 @@ void CanonicalTraversable::remove(CanonicalNavigable& navigable, Optional<Web::H
     if (host)
         release_page_if_unused(*host);
 
+    if (auto view = this->view(); view.has_value())
+        view->frames_did_change();
+
     // Whether a process may capture audio depends on the documents it hosts.
     for (auto const& page : { host, reporting_page }) {
         if (page && page->is_open())
@@ -757,6 +760,8 @@ void CanonicalTraversable::stand_in_for_lost_document(CanonicalNavigable& naviga
     auto reporting_page = navigable.reporting_page();
     navigable.hand_pending_webdriver_commands_to(*reporting_page);
     navigable.did_lose_active_document();
+    if (auto view = this->view(); view.has_value())
+        view->frames_did_change();
     if (auto state = navigable.replicated_state(); state.has_value())
         reporting_page->async_update_remote_navigable(navigable.id(), *state);
     // NB: The canonical session history can still lack the nested history of a newly created navigable.

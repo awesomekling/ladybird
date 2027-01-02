@@ -15,6 +15,7 @@
 #include <AK/Weakable.h>
 #include <LibDevTools/Forward.h>
 #include <LibDevTools/RustFFI.h>
+#include <LibWebCommon/Page/PageId.h>
 
 namespace DevTools {
 
@@ -46,7 +47,7 @@ private:
     };
 
     ErrorOr<JsonValue> call(FFI::HostCall, FFI::ViewId, Arguments const&);
-    void request(FFI::HostRequest, FFI::ViewId, FFI::WaitId, Arguments const&);
+    void request(FFI::HostRequest, FFI::ViewId, Optional<Web::PageId> frame_page, FFI::WaitId, Arguments const&);
     void subscribe(FFI::HostTopic, FFI::ViewId, FFI::SubscriptionId);
     void unsubscribe(FFI::SubscriptionId);
 

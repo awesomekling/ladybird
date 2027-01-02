@@ -725,7 +725,7 @@ public:
         return { { .id = tab_id, .title = tab_title, .url = tab_url } };
     }
 
-    virtual Optional<TargetProcess> target_process(DevTools::ViewID) const override
+    virtual Optional<TargetProcess> target_process(DevTools::ViewID, Optional<Web::PageId>) const override
     {
         return TargetProcess { .process_id = 1, .is_privileged = false };
     }
@@ -976,7 +976,7 @@ public:
         ++remove_indexed_database_change_listener_call_count;
     }
 
-    virtual void answer_request(DevTools::ViewID, String const& request, OnRequestAnswered callback) const override
+    virtual void answer_request(DevTools::ViewID, Optional<Web::PageId>, String const& request, OnRequestAnswered callback) const override
     {
         auto parsed_request = MUST(JsonValue::from_string(request));
         if (parsed_request.as_object().get_string("type"sv) == "root"sv)
@@ -1410,7 +1410,7 @@ public:
         on_complete(WebView::DebuggerEvaluationResult { .value = console_evaluation_result, .is_throw = false });
     }
 
-    virtual void retrieve_debugger_object_properties(DevTools::ViewID, u64 object_id, WebView::DebuggerObjectScope scope, OnDebuggerObjectPropertiesReceived on_complete) const override
+    virtual void retrieve_debugger_object_properties(DevTools::ViewID, Optional<Web::PageId>, u64 object_id, WebView::DebuggerObjectScope scope, OnDebuggerObjectPropertiesReceived on_complete) const override
     {
         ++retrieve_debugger_object_properties_call_count;
         if (defer_properties) {
@@ -1465,7 +1465,7 @@ public:
     virtual void listen_for_console_messages(DevTools::ViewID, OnConsoleMessage callback) const override
     {
         ++listen_for_console_messages_call_count;
-        on_console_message = move(callback);
+        on_console_message = [callback = move(callback)](WebView::ConsoleOutput output) { callback(move(output), {}); };
     }
 
     virtual void stop_listening_for_console_messages(DevTools::ViewID) const override { ++stop_listening_for_console_messages_call_count; }

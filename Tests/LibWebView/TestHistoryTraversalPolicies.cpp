@@ -51,7 +51,7 @@ public:
         s_browser->environment.restart_timeout();
         m_view->on_load_finish = [this](auto const&) { ++m_loads; };
         wait_for("the initial load"sv, [&] { return m_loads > 0; });
-        m_view->on_console_message = [this](WebView::ConsoleOutput output) {
+        m_view->on_console_message = [this](WebView::ConsoleOutput output, auto) {
             auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
             if (!log || log->arguments.size() != 2 || !log->arguments[0].is_string() || !log->arguments[1].is_string())
                 return;

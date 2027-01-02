@@ -330,6 +330,7 @@ void ConnectionFromClient::stop_hosting_navigable(Web::PageId page_id, Web::HTML
 {
     if (auto page = this->page(page_id); page.has_value()) {
         page->page().stop_hosting(navigable_id, move(replicated_state));
+        page->did_stop_hosting_navigable();
         page->page().client().request_frame();
     }
 }
@@ -1461,7 +1462,7 @@ void ConnectionFromClient::inspect_dom_tree(Web::PageId page_id, IPC::Reply<Stri
 void ConnectionFromClient::answer_devtools_request(Web::PageId page_id, String request, IPC::Reply<String> reply)
 {
     if (auto page = this->page(page_id); page.has_value()) {
-        if (auto document = page->page().local_top_level_document())
+        if (auto document = page->document_for_devtools_request(request))
             reply(Web::answer_devtools_request(*document, request));
     }
 }

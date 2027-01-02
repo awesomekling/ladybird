@@ -202,9 +202,14 @@ function placeOf({ url, line, column }) {
         : null;
 }
 
+const shortened = (name, limit) => (name.length > limit ? `${name.slice(0, limit - 1)}…` : name);
+
 function placeLabel({ name, line }, limit) {
-    return `${name.length > limit ? `${name.slice(0, limit - 1)}…` : name}:${line}`;
+    return `${shortened(name, limit)}:${line}`;
 }
+
+/** The name of a frame that runs in another process, by its address. */
+const nameOfFrame = url => URL.parse(url)?.host || nameOfURL(url) || "frame";
 
 /** Something in the console. It makes its rows when they are first needed, and keeps them until they change. */
 class Entry {
@@ -216,15 +221,17 @@ class Entry {
     objects = [];
     frames = [];
     place = null;
+    // The address of the frame that it is from, if that runs in another process than the page.
+    frameUrl = null;
     table = null;
     // The entry of the open group that this one is in.
     group = null;
     isGroup = false;
     isOpen = false;
     details = null;
-    // The objects that it got since, and the target that holds them.
+    // The target that has its objects, and holds those that it got since.
+    target = null;
     held = [];
-    holder = null;
     showsAll = false;
     canRepeat = false;
     count = 1;
@@ -264,6 +271,7 @@ class Entry {
             this.canRepeat &&
             previous?.canRepeat === true &&
             this.category === previous.category &&
+            this.frameUrl === previous.frameUrl &&
             this.group === previous.group &&
             this.place?.line === previous.place?.line &&
             this.place?.column === previous.place?.column &&
@@ -275,7 +283,7 @@ class Entry {
     }
 
     get searchText() {
-        this.#searchText ??= [this.text, this.place?.url ?? ""].join(" ").toLowerCase();
+        this.#searchText ??= [this.text, this.place?.url ?? "", this.frameUrl ?? ""].join(" ").toLowerCase();
         return this.#searchText;
     }
 
@@ -347,9 +355,8 @@ class ConsolePanel {
     #rows = [];
     #entriesOfResource = new Map();
     #pending = [];
-    #groups = [];
-    // How many open groups there are below the last one in the list.
-    #deeperGroupCount = 0;
+    // The open groups of each frame, and how many there are below the last one in the list.
+    #groupsOfFrame = new Map();
     #changed = new Set();
     #needsArrange = false;
     #hasRemoved = false;
@@ -512,8 +519,7 @@ class ConsolePanel {
         const keeps = this.#shell.settings.get(KEEP_SETTING) === true;
         // The messages of the page before may still wait for their entries.
         this.#pend(null, Date.now(), () => {
-            this.#groups = [];
-            this.#deeperGroupCount = 0;
+            this.#groupsOfFrame.clear();
             return keeps ? new Entry({ kind: "navigation", pieces: [["d", url]] }) : null;
         });
     }
@@ -538,16 +544,26 @@ class ConsolePanel {
         this.#task.schedule();
     }
 
+    // A frame does not end the groups of the page around it.
+    #groupsFor(resource) {
+        // Frames that run together have one target.
+        const frame = `${this.#shell.session.targetOf(resource)?.form.actor ?? ""} ${resource.frameId ?? ""}`;
+        let groups = this.#groupsOfFrame.get(frame);
+        if (!groups) this.#groupsOfFrame.set(frame, (groups = { open: [], deeperCount: 0 }));
+        return groups;
+    }
+
     #messageEntry(message) {
         const { level } = message;
+        const groups = this.#groupsFor(message);
         if (level === "groupEnd") {
-            if (this.#deeperGroupCount > 0) --this.#deeperGroupCount;
-            else this.#groups.pop();
+            if (groups.deeperCount > 0) --groups.deeperCount;
+            else groups.open.pop();
             return null;
         }
         const isGroup = level === "group" || level === "groupCollapsed";
-        const isTooDeep = isGroup && this.#groups.length >= MAXIMUM_GROUP_DEPTH;
-        if (isTooDeep) ++this.#deeperGroupCount;
+        const isTooDeep = isGroup && groups.open.length >= MAXIMUM_GROUP_DEPTH;
+        if (isTooDeep) ++groups.deeperCount;
         const values = Array.isArray(message.arguments) ? message.arguments : [];
         const table = level === "table" ? readTable(values[0]) : null;
         const pieces = values.flatMap((value, index) => [...(index ? [[null, " "]] : []), ...piecesOf(value)]);
@@ -566,7 +582,8 @@ class ConsolePanel {
             frames,
             table,
             place: placeOf({ url: message.filename, line: message.lineNumber, column: message.columnNumber }),
-            group: this.#groups.at(-1) ?? null,
+            frameUrl: message.frameUrl ?? null,
+            group: groups.open.at(-1) ?? null,
             isGroup: isGroup && !isTooDeep,
             isOpen: level === "group",
         });
@@ -575,12 +592,13 @@ class ConsolePanel {
             entry.isOpen = true;
             entry.details = this.#frameDetails(entry);
         }
-        if (entry.isGroup) this.#groups.push(entry);
+        if (entry.isGroup) groups.open.push(entry);
         else if (!table && !objects.length) entry.canRepeat = true;
         return entry;
     }
 
-    #errorEntry({ pageError }) {
+    #errorEntry(error) {
+        const { pageError, frameUrl = null } = error;
         const { name, message, stack } = pageError?.exception?.preview ?? {};
         const frames = framesOfStack(stack);
         const prefix = pageError?.isPromiseRejection ? "Uncaught (in promise) " : "Uncaught ";
@@ -590,7 +608,8 @@ class ConsolePanel {
             pieces: [[null, `${prefix}${content || "error"}`]],
             frames,
             place: frames.map(placeOf).find(Boolean) ?? null,
-            group: this.#groups.at(-1) ?? null,
+            frameUrl,
+            group: this.#groupsFor(error).open.at(-1) ?? null,
             canRepeat: true,
         });
     }
@@ -637,6 +656,7 @@ class ConsolePanel {
         for (const { resource, create } of pending) {
             let entry = create();
             if (!entry) continue;
+            if (resource) entry.target = this.#shell.session.targetOf(resource);
             const last = this.#entries.at(-1);
             if (entry.repeats(last)) {
                 entry = last;
@@ -719,9 +739,10 @@ class ConsolePanel {
             }
         }
         // A group that went has no end either. The ones around it are older.
-        const groups = this.#groups.filter(group => !group.isRemoved);
-        if (groups.length === 0) this.#deeperGroupCount = 0;
-        this.#groups = groups;
+        for (const [frame, groups] of this.#groupsOfFrame) {
+            groups.open = groups.open.filter(group => !group.isRemoved);
+            if (groups.open.length === 0) this.#groupsOfFrame.delete(frame);
+        }
 
         // What is in view stays where it is, so the rows go one run after the other, from the last one on.
         const rows = this.#rows;
@@ -738,7 +759,7 @@ class ConsolePanel {
 
     // The objects in a message go with its resource, but not those that were found in them.
     #releaseObjects(entry) {
-        entry.holder?.release(entry.held);
+        entry.target?.release(entry.held);
         entry.held = [];
     }
 
@@ -818,12 +839,29 @@ class ConsolePanel {
     #columnsFor(entry) {
         const room = this.#width - ROW_PADDING - entry.depth * INDENT;
         const columns = Math.floor(room / (this.#characterWidth || 7));
-        const aside = (entry.place ? this.#placeLabel(entry.place).length + 2 : 0) + (entry.count > 1 ? 7 : 0);
+        const aside =
+            (entry.frameUrl === null ? 0 : this.#frameLabel(entry.frameUrl).length + 2) +
+            (entry.place ? this.#placeLabel(entry.place).length + 2 : 0) +
+            (entry.count > 1 ? 7 : 0);
         return Math.max(MINIMUM_COLUMNS, columns - aside);
     }
 
+    get #labelLimit() {
+        return this.#width < 560 ? 14 : 28;
+    }
+
     #placeLabel(place) {
-        return placeLabel(place, this.#width < 560 ? 14 : 28);
+        return placeLabel(place, this.#labelLimit);
+    }
+
+    #frameLabel(url) {
+        return shortened(nameOfFrame(url), this.#labelLimit);
+    }
+
+    /** The place that a row can show in Sources, which has nothing of a frame that runs in another process. */
+    #sourceOf(row) {
+        if (!row || row.entry.frameUrl !== null) return null;
+        return row.kind === "frame" ? placeOf(row.frame) : row.entry.place;
     }
 
     #colored(input) {
@@ -972,14 +1010,15 @@ class ConsolePanel {
     #renderRow(target, index) {
         const row = this.#rows[index];
         const { entry } = row;
-        let [mark, twisty, content, count, place] = target.children;
+        let [mark, twisty, content, count, frame, place] = target.children;
         if (!content) {
             mark = element("span", { class: "mark" });
             twisty = element("span", { class: "twisty" }, icon("chevron"));
             content = element("span", { class: "content" });
             count = element("span", { class: "count" });
+            frame = element("span", { class: "from-frame" });
             place = element("span", { class: "place" });
-            target.append(mark, twisty, content, count, place);
+            target.append(mark, twisty, content, count, frame, place);
         }
         const isDetail = row instanceof Detail;
         const canOpen = isDetail ? row.canOpen : row.isFirst && entry.canOpen;
@@ -998,6 +1037,10 @@ class ConsolePanel {
             fill(mark, markName && icon(markName));
         }
         count.textContent = row.isFirst && entry.count > 1 ? (entry.count > 9999 ? "9999+" : String(entry.count)) : "";
+        const isFromFrame = entry.frameUrl !== null;
+        frame.textContent = row.isFirst && isFromFrame ? this.#frameLabel(entry.frameUrl) : "";
+        if (frame.textContent) frame.dataset.tooltip = `Frame ${entry.frameUrl}`.trim();
+        else delete frame.dataset.tooltip;
         const source = isDetail ? (row.kind === "frame" ? placeOf(row.frame) : null) : row.isFirst ? entry.place : null;
         place.textContent = source ? this.#placeLabel(source) : "";
         if (source) place.dataset.tooltip = `${source.url}:${source.line}`;
@@ -1014,6 +1057,7 @@ class ConsolePanel {
             canOpen ? "" : "leaf",
             canOpen && isOpen ? "open" : "",
             entry.isGroup ? "group" : "",
+            isFromFrame ? "in-frame" : "",
             !isDetail && this.#selected === entry ? "chosen" : "",
         ].join(" ");
     }
@@ -1118,13 +1162,11 @@ class ConsolePanel {
     }
 
     async #loadObject(entry, item, depth) {
-        const { target } = this.#shell;
+        const { target } = entry;
         try {
             const children = await loadProperties(target, item);
-            // The entry of another page than this target's has nothing to open, so there is one holder.
             const actors = actorsOfProperties(children);
             target.hold(actors);
-            entry.holder = target;
             entry.held.push(...actors);
             if (entry.isRemoved) this.#releaseObjects(entry);
             if (children.length === 0) return [new Detail(entry, "gone", depth, { text: "No properties" })];
@@ -1136,9 +1178,11 @@ class ConsolePanel {
 
     // The pointer and the keys
 
+    // The nodes of a frame that runs in another process have no reference, as Elements does not show them.
     #nodeAt(target) {
         const span = target instanceof Element ? target.closest(".value.node") : null;
-        return span ? (this.#gripOfSpan.get(span) ?? null) : null;
+        const grip = this.#gripOfSpan.get(span);
+        return grip?.contentDomReference ? grip : null;
     }
 
     async #hoverNode(grip) {
@@ -1168,7 +1212,7 @@ class ConsolePanel {
         const target = event.target;
         if (!row || !(target instanceof Element)) return;
         if (target.closest(".place")) {
-            const place = row.kind === "frame" ? placeOf(row.frame) : row.entry.place;
+            const place = this.#sourceOf(row);
             if (place) this.#shell.showSource({ ...place, column: Math.max(0, place.column - 1) });
             return;
         }
@@ -1214,7 +1258,7 @@ class ConsolePanel {
         const entry = row?.entry ?? null;
         const isProperty = row?.kind === "property" && "value" in row.item;
         const node = this.#nodeAt(event.target);
-        const place = row?.kind === "frame" ? placeOf(row.frame) : (entry?.place ?? null);
+        const place = this.#sourceOf(row);
         const selected = this.#selectedText;
         const copy = content => this.#shell.copy(content);
         showContextMenu(event, [

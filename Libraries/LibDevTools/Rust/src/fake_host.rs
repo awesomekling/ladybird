@@ -7,7 +7,7 @@
 //! A browser for tests, which answers what the test tells it to, and clients that talk to a server over it.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -18,7 +18,8 @@ use crate::actor::{Actor, ActorContext};
 use crate::actors::root::{self, RootActor};
 use crate::actors::tab::TabActor;
 use crate::host::{
-    Host, HostCall, HostRequest, HostTopic, InspectedTab, SubscriptionId, TabDescription, TargetProcess, ViewId, WaitId,
+    Host, HostCall, HostRequest, HostTopic, InspectedTab, PageId, SubscriptionId, TabDescription, TargetProcess,
+    ViewId, WaitId,
 };
 use crate::packet::Limits;
 use crate::scope::Scope;
@@ -39,11 +40,14 @@ pub(crate) struct FakeHost {
     pub tabs: RefCell<Vec<TabDescription>>,
     /// Tabs that are not in here are run by the process 100, without privileges.
     pub target_processes: RefCell<HashMap<ViewId, Option<TargetProcess>>>,
+    /// The pages with frames of a tab that the developer tools may use. Those that are not in here are refused.
+    pub frame_pages: RefCell<HashSet<(ViewId, PageId)>>,
     call_results: RefCell<HashMap<HostCall, Answer>>,
     request_answers: RefCell<HashMap<HostRequest, Answer>>,
     page: RefCell<Option<Page>>,
     calls: RefCell<Vec<(HostCall, ViewId, Value)>>,
     requests: RefCell<Vec<(HostRequest, ViewId, Value)>>,
+    requests_to_frame_pages: RefCell<Vec<(HostRequest, PageId, Value)>>,
     pending_requests: RefCell<VecDeque<(HostRequest, WaitId)>>,
     subscriptions: RefCell<BTreeMap<SubscriptionId, (HostTopic, ViewId)>>,
 }
@@ -103,6 +107,11 @@ impl FakeHost {
         self.requests.take()
     }
 
+    /// Those that go to a page with frames of a tab are here, and not in `take_requests()`.
+    pub fn take_requests_to_frame_pages(&self) -> Vec<(HostRequest, PageId, Value)> {
+        self.requests_to_frame_pages.take()
+    }
+
     pub fn is_subscribed(&self, topic: HostTopic) -> bool {
         self.subscriptions.borrow().values().any(|it| it.0 == topic)
     }
@@ -113,7 +122,17 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
-    fn target_process(&self, view: ViewId) -> Option<TargetProcess> {
+    fn target_process(&self, view: ViewId, frame_page: Option<PageId>) -> Option<TargetProcess> {
+        if let Some(page) = frame_page {
+            return self
+                .frame_pages
+                .borrow()
+                .contains(&(view, page))
+                .then_some(TargetProcess {
+                    process_id: 200,
+                    is_privileged: false,
+                });
+        }
         if let Some(target) = self.target_processes.borrow().get(&view) {
             return *target;
         }
@@ -149,7 +168,7 @@ impl Host for FakeHost {
         result.map_or(Ok(String::new()), |result| result.map(|result| result.to_string()))
     }
 
-    fn request(&self, request: HostRequest, view: ViewId, wait: WaitId, arguments: &str) {
+    fn request(&self, request: HostRequest, view: ViewId, frame_page: Option<PageId>, wait: WaitId, arguments: &str) {
         let arguments = serde_json::from_str(arguments).unwrap();
         let answer = self.request_answers.borrow().get(&request).cloned();
         if answer.is_none()
@@ -160,7 +179,13 @@ impl Host for FakeHost {
             self.server.borrow().upgrade().unwrap().complete(wait, Ok(answer));
             return;
         }
-        self.requests.borrow_mut().push((request, view, arguments));
+        match frame_page {
+            Some(page) => self
+                .requests_to_frame_pages
+                .borrow_mut()
+                .push((request, page, arguments)),
+            None => self.requests.borrow_mut().push((request, view, arguments)),
+        }
         match (answer, self.server.borrow().upgrade()) {
             (Some(answer), Some(server)) => server.complete(wait, answer.map(|answer| answer.to_string())),
             _ => self.pending_requests.borrow_mut().push_back((request, wait)),

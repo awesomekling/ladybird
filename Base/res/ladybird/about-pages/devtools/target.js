@@ -5,7 +5,8 @@
  */
 
 // The inspected tab. A navigation replaces the whole target with all of its actors, so everything a panel keeps about
-// the page hangs on a Target and ends with its signal.
+// the page hangs on a Target and ends with its signal. Frames that run in another process have targets of their own,
+// which only log to the console.
 
 import { gripActors } from "./grip.js";
 import { ProtocolError, isGone } from "./protocol.js";
@@ -127,11 +128,13 @@ export class Target {
      * properties have it.
      */
     hold(actors) {
+        if (this.signal.aborted) return;
         for (const actor of actors) this.#heldCounts.set(actor, (this.#heldCounts.get(actor) ?? 0) + 1);
     }
 
     /** Lets the server forget objects that nothing else holds. */
     release(actors) {
+        if (this.signal.aborted) return;
         for (const actor of actors) {
             const count = this.#heldCounts.get(actor) ?? 0;
             if (count > 1) this.#heldCounts.set(actor, count - 1);
@@ -197,6 +200,7 @@ const SESSION_ACTORS = {
 // What the page logged and loaded belongs to the document that did it, so it goes when the next one starts to load. The
 // rest names actors of the target, and goes with them.
 const LOG_TYPES = new Set(["console-message", "error-message", "evaluation", "network-event"]);
+const FRAME_TYPES = new Set(["console-message", "error-message"]);
 const WATCHED_FROM_THE_START = ["document-event", "console-message", "error-message", "network-event"];
 
 const MAXIMUM_RESOURCES = 10000;
@@ -304,8 +308,10 @@ export class TabSession {
     #evaluationResults = new Map();
     #nextResourceId = 1;
     #keptTypes = new Set();
+    #frameTargets = new Map();
+    #targetOfResource = new WeakMap();
 
-    /** The current target, which is null until the server named the first one. */
+    /** The current target, which is null until the server named the first one. It is never that of a frame. */
     target = null;
     /** The paused frame that evaluations run in, if any. The debugger's panel sets it. */
     frameActor = null;
@@ -329,6 +335,7 @@ export class TabSession {
     close() {
         this.#controller.abort(new DOMException("The session is over", "AbortError"));
         this.target?.end();
+        for (const target of this.#frameTargets.values()) target.end();
     }
 
     /**
@@ -392,6 +399,11 @@ export class TabSession {
 
     resource(type, resourceId) {
         return this.#store(type).byId.get(resourceId) ?? null;
+    }
+
+    /** The target that a resource came from, which has its objects. It can have ended. */
+    targetOf(resource) {
+        return this.#targetOfResource.get(resource) ?? null;
     }
 
     /** Says that a resource is no longer as the server described it, because these tools changed it. */
@@ -471,17 +483,18 @@ export class TabSession {
         this.#fronts.set("watcher", watcher);
         this.traits = traits ?? {};
         this.on(watcher, "target-available-form", ({ target }) => target && this.#setTarget(target));
-        this.on(
-            watcher,
-            "target-destroyed-form",
-            ({ target }) => this.target?.form.actor === target?.actor && this.target?.end()
-        );
+        this.on(watcher, "target-destroyed-form", ({ target }) => {
+            if (this.target?.form.actor === target?.actor) this.target?.end();
+            this.#frameTargets.get(target?.actor)?.end();
+            this.#frameTargets.delete(target?.actor);
+        });
         this.#listenForResources(watcher);
         await this.request("watcher", "watchTargets", { targetType: "frame" });
         for (const type of WATCHED_FROM_THE_START) this.#watch(type);
     }
 
     #setTarget(form) {
+        if (form.isTopLevelTarget === false) return this.#addFrameTarget(form);
         // The first target is announced again when the client asks for targets twice.
         if (this.target?.form.actor === form.actor) return;
         const previous = this.target;
@@ -493,7 +506,7 @@ export class TabSession {
 
         const target = new Target(this.#connection, form);
         this.target = target;
-        this.#listenForResources(form.actor, target.signal);
+        this.#listenForResources(form.actor, target);
         this.#connection.on(
             form.consoleActor,
             "evaluationResult",
@@ -511,6 +524,13 @@ export class TabSession {
         for (const callback of [...this.#targetCallbacks]) callback(target, previous);
     }
 
+    #addFrameTarget(form) {
+        if (this.#frameTargets.has(form.actor)) return;
+        const target = new Target(this.#connection, form);
+        this.#frameTargets.set(form.actor, target);
+        this.#listenForResources(form.actor, target);
+    }
+
     #evaluationResult(resultId, signal) {
         const result = this.#evaluationResults.get(resultId);
         if (result) {
@@ -526,7 +546,9 @@ export class TabSession {
         });
     }
 
-    #listenForResources(actor, signal = this.signal) {
+    // What the watcher tells of is for the tab, and has no target.
+    #listenForResources(actor, target = null) {
+        const signal = target?.signal ?? this.signal;
         const each = (packet, callback) => {
             if (!Array.isArray(packet.array)) return;
             for (const entry of packet.array) {
@@ -536,7 +558,7 @@ export class TabSession {
         this.#connection.on(
             actor,
             "resources-available-array",
-            packet => each(packet, (type, resources) => this.#available(type, resources)),
+            packet => each(packet, (type, resources) => this.#available(type, resources, target ?? this.target)),
             { signal }
         );
         this.#connection.on(
@@ -547,7 +569,9 @@ export class TabSession {
         );
     }
 
-    #available(type, resources) {
+    #available(type, resources, target) {
+        // Only the page of the tab itself can navigate the tab and pause it.
+        if (target !== this.target && !FRAME_TYPES.has(type)) return;
         if (type === "document-event") {
             for (const event of resources) this.#documentEvent(event);
         } else if (type === "thread-state") {
@@ -557,7 +581,7 @@ export class TabSession {
             this.#add(type, resources.slice(-1));
             return;
         }
-        this.#add(type, resources, type !== "document-event");
+        this.#add(type, resources, { keep: type !== "document-event", target });
     }
 
     #documentEvent(event) {
@@ -574,14 +598,15 @@ export class TabSession {
         return store;
     }
 
-    #add(type, resources, keep = true) {
+    #add(type, resources, { keep = true, target = this.target } = {}) {
         const store = this.#store(type);
         if (keep) {
             for (const resource of resources) {
                 resource.resourceId ??= `${type}-${this.#nextResourceId++}`;
                 store.byId.set(resource.resourceId, resource);
                 store.resources.push(resource);
-                this.target?.hold(gripsOfResource(type, resource));
+                this.#targetOfResource.set(resource, target);
+                target?.hold(gripsOfResource(type, resource));
             }
         }
         for (const listener of [...store.listeners]) listener.available?.(resources);
@@ -610,7 +635,7 @@ export class TabSession {
         const removed = store.resources.splice(0, count);
         for (const resource of removed) store.byId.delete(resource.resourceId);
         for (const listener of [...store.listeners]) listener.removed?.(removed);
-        if (release) for (const resource of removed) this.target?.release(gripsOfResource(type, resource));
+        if (release) for (const resource of removed) this.targetOf(resource)?.release(gripsOfResource(type, resource));
     }
 
     // Types that are asked for together go in one request.

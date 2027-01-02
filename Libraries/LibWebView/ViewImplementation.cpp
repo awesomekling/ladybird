@@ -3451,9 +3451,14 @@ void ViewImplementation::inspect_dom_tree(Function<void(ErrorOr<JsonValue>)> on_
     }));
 }
 
-void ViewImplementation::answer_devtools_request(String const& request, DevTools::DevToolsDelegate::OnRequestAnswered on_complete)
+void ViewImplementation::answer_devtools_request(Optional<Web::PageId> frame_page, String const& request, DevTools::DevToolsDelegate::OnRequestAnswered on_complete)
 {
-    page().async_answer_devtools_request(request, m_page_requests.track(IPC::settling(move(on_complete))));
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete(Error::from_string_literal("The frame is not available"));
+        return;
+    }
+    page->async_answer_devtools_request(request, m_page_requests.track(IPC::settling(move(on_complete))));
 }
 
 void ViewImplementation::inspect_storage(Web::StorageAPI::StorageEndpointType storage_endpoint, DevTools::DevToolsDelegate::OnStorageItemsReceived on_complete)
@@ -4364,9 +4369,14 @@ void ViewImplementation::evaluate_javascript_in_debugger_frame(u64 frame_id, Str
     }));
 }
 
-void ViewImplementation::retrieve_debugger_object_properties(u64 object_id, DebuggerObjectScope scope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived on_complete)
+void ViewImplementation::retrieve_debugger_object_properties(Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope scope, DevTools::DevToolsDelegate::OnDebuggerObjectPropertiesReceived on_complete)
 {
-    page().async_get_debugger_object_properties(object_id, scope, m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::GetDebuggerObjectPropertiesResponse> reply) {
+    auto page = page_for_devtools(frame_page);
+    if (!page) {
+        on_complete("The frame is not available"_string);
+        return;
+    }
+    page->async_get_debugger_object_properties(object_id, scope, m_debugger_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<Messages::WebContentServer::GetDebuggerObjectPropertiesResponse> reply) {
         if (reply.is_error())
             on_complete("WebContent process was replaced"_string);
         else if (reply.value().error().has_value())
@@ -4443,6 +4453,114 @@ void ViewImplementation::stop_listening_for_dom_changes()
     page().async_set_listen_for_dom_changes(false);
 }
 
+RefPtr<WebContentPage> ViewImplementation::page_for_devtools(Optional<Web::PageId> frame_page) const
+{
+    if (!has_traversable())
+        return nullptr;
+    if (!frame_page.has_value())
+        return traversable().display_page();
+
+    auto page = WebContentPage::page_with_id(*frame_page);
+    if (!page || !page->is_open() || &page->traversable() != &traversable())
+        return nullptr;
+    // NB: A page that hosts nothing of this tab only represents it to the process of another tab.
+    if (!page->displays_tab() && !traversable().page_hosts_any(*page))
+        return nullptr;
+    // NB: A website can have a frame of the browser or of an extension, which may do more than the website.
+    if (page_is_privileged(*page))
+        return nullptr;
+    return page;
+}
+
+void ViewImplementation::for_each_frame_page_for_devtools(Function<void(WebContentPage&)> const& callback) const
+{
+    if (!has_traversable())
+        return;
+    auto display_page = traversable().display_page();
+    traversable().for_each_hosting_page([&](WebContentPage& page) {
+        if (&page != display_page.ptr() && page_for_devtools(page.id()))
+            callback(page);
+    });
+}
+
+void ViewImplementation::listen_for_frame_pages(DevTools::DevToolsDelegate::OnFramePages on_frame_pages)
+{
+    m_on_frame_pages_for_devtools = move(on_frame_pages);
+    for_each_frame_page_for_devtools([&](WebContentPage& page) { send_devtools_state_to_page(page); });
+    frames_did_change();
+}
+
+void ViewImplementation::stop_listening_for_frame_pages()
+{
+    m_on_frame_pages_for_devtools = nullptr;
+    for_each_frame_page_for_devtools([](WebContentPage& page) { page.async_set_has_devtools_client(false); });
+}
+
+// NB: A page can remove or navigate many frames at once, which DevTools hears of together.
+void ViewImplementation::frames_did_change()
+{
+    if (!m_on_frame_pages_for_devtools || m_frame_pages_for_devtools_are_outdated)
+        return;
+    m_frame_pages_for_devtools_are_outdated = true;
+    Core::deferred_invoke([weak_this = make_weak_ptr()] {
+        if (weak_this)
+            weak_this->send_frame_pages_to_devtools();
+    });
+}
+
+void ViewImplementation::send_frame_pages_to_devtools()
+{
+    if (!exchange(m_frame_pages_for_devtools_are_outdated, false) || !m_on_frame_pages_for_devtools || !has_traversable())
+        return;
+
+    // A data: URL can be as long as the document it holds.
+    static constexpr size_t maximum_url_length = 2000;
+
+    auto display_page = traversable().display_page();
+    OrderedHashMap<Web::PageId, Vector<DevTools::DevToolsDelegate::FramePage::Frame>> frames_by_page;
+    traversable().for_each_in_subtree([&](CanonicalNavigable const& navigable) {
+        auto page = traversable().page_hosting(navigable);
+        if (!page || page == display_page)
+            return IterationDecision::Continue;
+        auto url = navigable.active_document_url().serialize();
+        if (url.byte_count() > maximum_url_length)
+            url = MUST(url.substring_from_byte_offset(0, maximum_url_length));
+        frames_by_page.ensure(page->id()).append({ .navigable_id = navigable.id(), .url = move(url) });
+        return IterationDecision::Continue;
+    });
+
+    Vector<DevTools::DevToolsDelegate::FramePage> frame_pages;
+    for (auto& [page_id, frames] : frames_by_page) {
+        if (page_for_devtools(page_id))
+            frame_pages.append({ .page_id = page_id, .frames = move(frames) });
+    }
+    m_on_frame_pages_for_devtools(move(frame_pages));
+}
+
+void ViewImplementation::did_choose_page_to_host_frame(Badge<CanonicalNavigable>, WebContentPage& page)
+{
+    // NB: The navigable does not name the page as its pending host yet, so page_for_devtools() would refuse it.
+    if (m_on_frame_pages_for_devtools && &page != traversable().display_page().ptr() && !page_is_privileged(page))
+        send_devtools_state_to_page(page);
+}
+
+void ViewImplementation::did_output_console_message_in_frame(Badge<WebContentPage>, WebContentPage& page, ConsoleOutput output)
+{
+    if (!m_on_frame_pages_for_devtools || !page_for_devtools(page.id()))
+        return;
+    send_frame_pages_to_devtools();
+    if (on_console_message)
+        on_console_message(move(output), page.id());
+}
+
+// A client that took the console's messages or errors takes those of this page too.
+void ViewImplementation::send_devtools_state_to_page(WebContentPage& page)
+{
+    page.async_set_has_devtools_client(m_devtools_connected);
+    if (m_devtools_takes_console_messages || m_devtools_takes_console_errors)
+        page.async_start_sending_console_output(m_devtools_takes_console_messages, m_devtools_takes_console_errors);
+}
+
 void ViewImplementation::did_connect_devtools_client()
 {
     m_devtools_connected = true;
@@ -4455,6 +4573,8 @@ void ViewImplementation::start_sending_console_output(bool messages, bool errors
     m_devtools_takes_console_messages |= messages;
     m_devtools_takes_console_errors |= errors;
     page().async_start_sending_console_output(messages, errors);
+    if (m_on_frame_pages_for_devtools)
+        for_each_frame_page_for_devtools([&](WebContentPage& page) { page.async_start_sending_console_output(messages, errors); });
 }
 
 void ViewImplementation::did_disconnect_devtools_client()
@@ -5266,8 +5386,12 @@ void ViewImplementation::reset_display_capture_choice_for_testing()
     m_open_display_capture_choice_for_testing.clear();
 }
 
-void ViewImplementation::did_release_page(Badge<CanonicalTraversable>)
+void ViewImplementation::did_release_page(Badge<CanonicalTraversable>, WebContentPage& page)
 {
+    // NB: The page can go on, representing the tab to the process of another one.
+    if (m_on_frame_pages_for_devtools)
+        page.async_set_has_devtools_client(false);
+
     update_audibility();
     for (auto device : CAPTURE_DEVICES)
         update_capture(device);
@@ -6080,13 +6204,10 @@ void ViewImplementation::display_page_changed(RefPtr<WebContentPage> previous_pa
     if (m_accessibility_tree_requested)
         page.async_request_accessibility_tree();
 
-    // DevTools inspects the page that displays the tab, and no other. A client that took the console's messages or
-    // errors takes those of this page too.
-    page.async_set_has_devtools_client(m_devtools_connected);
+    send_devtools_state_to_page(page);
     if (on_dom_changes_received)
         page.async_set_listen_for_dom_changes(true);
-    if (m_devtools_takes_console_messages || m_devtools_takes_console_errors)
-        page.async_start_sending_console_output(m_devtools_takes_console_messages, m_devtools_takes_console_errors);
+    frames_did_change();
     handle_resize();
     update_ui_overlays();
 

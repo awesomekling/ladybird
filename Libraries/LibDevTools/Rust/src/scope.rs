@@ -46,7 +46,7 @@ impl TargetWatch {
     pub(crate) fn new(scope: Scope, host: &dyn Host) -> Self {
         let last_target = match scope {
             Scope::AllTabs => None,
-            Scope::OneTab(view) => host.target_process(view),
+            Scope::OneTab(view) => host.target_process(view, None),
         };
         Self {
             scope,
@@ -65,7 +65,7 @@ impl TargetWatch {
         if self.scope == Scope::AllTabs {
             return Reach::Yes;
         }
-        let Some(target) = host.target_process(view) else {
+        let Some(target) = host.target_process(view, None) else {
             return Reach::No;
         };
         if self.last_target.get() != Some(target) {

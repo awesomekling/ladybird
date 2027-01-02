@@ -13,6 +13,7 @@
 #include <AK/Vector.h>
 #include <LibWebCommon/Export.h>
 #include <LibWebCommon/Forward.h>
+#include <LibWebCommon/HTML/CrossProcessId.h>
 
 namespace WebView {
 
@@ -78,6 +79,8 @@ struct WEBCOMMON_API ConsoleGroupEnd {
 struct WEBCOMMON_API ConsoleOutput {
     UnixDateTime timestamp;
     Variant<ConsoleLog, ConsoleError, ConsoleTrace, ConsoleGroupEnd> output;
+    // The navigable whose document the output is from.
+    Optional<Web::HTML::CrossProcessId> navigable_id {};
 };
 
 }

@@ -72,7 +72,7 @@ TEST_CASE(only_browser_ui_shows_a_dialog_for_an_unhandled_scheme)
     view->on_request_external_url_confirmation = [](auto const&, auto const&, auto const&, auto) { VERIFY_NOT_REACHED(); };
     IGNORE_USE_IN_ESCAPING_LAMBDA bool warned_for_frame = false;
     IGNORE_USE_IN_ESCAPING_LAMBDA bool warned_for_top = false;
-    view->on_console_message = [&](WebView::ConsoleOutput output) {
+    view->on_console_message = [&](WebView::ConsoleOutput output, auto) {
         auto const* log = output.output.get_pointer<WebView::ConsoleLog>();
         if (log && log->level == WebView::ConsoleLogLevel::Warn && log->arguments.size() == 1 && log->arguments[0].is_string()) {
             auto const& message = log->arguments[0].as_string();

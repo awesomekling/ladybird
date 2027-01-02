@@ -28,7 +28,9 @@
 #include <LibWebCommon/CSS/StyleSheetIdentifier.h>
 #include <LibWebCommon/Fetch/Infrastructure/HTTP/RequestPriority.h>
 #include <LibWebCommon/Forward.h>
+#include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/HTML/Scripting/ScriptRegistryTypes.h>
+#include <LibWebCommon/Page/PageId.h>
 #include <LibWebCommon/StorageAPI/StorageEndpoint.h>
 #include <LibWebCommon/WebView/DOMNodeProperties.h>
 #include <LibWebCommon/WebView/Debugger.h>
@@ -62,8 +64,23 @@ public:
         // Whether the process may do more than one for a website, such as that of an about: page.
         bool is_privileged { false };
     };
-    // Nothing if there is no such tab, or no process for it.
-    virtual Optional<TargetProcess> target_process(ViewID) const { return {}; }
+    // Nothing if there is no such tab, or no process for it. With the ID of a page, this is about that page, and
+    // there is nothing if the developer tools of the tab may not use it.
+    virtual Optional<TargetProcess> target_process(ViewID, Optional<Web::PageId>) const { return {}; }
+
+    // A page that has frames of the tab but does not display it, as they run in another process.
+    struct FramePage {
+        struct Frame {
+            Web::HTML::CrossProcessId navigable_id;
+            String url;
+        };
+        Web::PageId page_id;
+        Vector<Frame> frames;
+    };
+    // Gets all of them at first, and again after each change.
+    using OnFramePages = Function<void(Vector<FramePage>)>;
+    virtual void listen_for_frame_pages(ViewID, OnFramePages) const { }
+    virtual void stop_listening_for_frame_pages(ViewID) const { }
 
     virtual void navigate_tab(ViewID, String const&) const { }
     virtual void reload_tab(ViewID, bool bypass_cache) const { (void)bypass_cache; }
@@ -197,7 +214,7 @@ public:
     // A request about the DOM or the style rules of the page, and its answer, which are both JSON objects. The answer has
     // the member "error" alone where the request has none.
     using OnRequestAnswered = Function<void(ErrorOr<String>)>;
-    virtual void answer_request(ViewID, String const&, OnRequestAnswered) const { }
+    virtual void answer_request(ViewID, Optional<Web::PageId>, String const&, OnRequestAnswered) const { }
 
     // The changes to the DOM since the last ones, as a JSON array.
     using OnDOMChangesReceived = Function<void(String)>;
@@ -259,7 +276,7 @@ public:
     virtual void remove_debugger_breakpoint(ViewID, WebView::DebuggerBreakpointLocation, OnDebuggerBreakpointOperationComplete) const { }
     virtual void retrieve_debugger_environments(ViewID, u64, OnDebuggerEnvironmentsReceived) const { }
     virtual void evaluate_javascript_in_debugger_frame(ViewID, u64, String const&, OnDebuggerEvaluationComplete) const { }
-    virtual void retrieve_debugger_object_properties(ViewID, u64, WebView::DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const { }
+    virtual void retrieve_debugger_object_properties(ViewID, Optional<Web::PageId>, u64, WebView::DebuggerObjectScope, OnDebuggerObjectPropertiesReceived) const { }
     virtual void retrieve_debugger_source_positions(ViewID, Web::HTML::ScriptRegistryIdentifier, OnDebuggerSourcePositionsReceived) const { }
 
     using OnScriptEvaluationComplete = Function<void(ErrorOr<WebView::DebuggerValue>)>;
@@ -270,7 +287,7 @@ public:
     using OnConsoleInputEvaluated = Function<void(ErrorOr<WebView::DebuggerEvaluationResult>)>;
     virtual void evaluate_console_input(ViewID, String const&, OnConsoleInputEvaluated) const { }
 
-    using OnConsoleMessage = Function<void(WebView::ConsoleOutput)>;
+    using OnConsoleMessage = Function<void(WebView::ConsoleOutput, Optional<Web::PageId> frame_page)>;
     virtual void listen_for_console_messages(ViewID, OnConsoleMessage) const { }
     virtual void stop_listening_for_console_messages(ViewID) const { }
     virtual void start_sending_console_output(ViewID, bool, bool) const { }

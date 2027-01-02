@@ -5461,16 +5461,28 @@ Optional<Core::TimeZoneWatcher&> Application::time_zone_watcher()
     return {};
 }
 
-Optional<DevTools::DevToolsDelegate::TargetProcess> Application::target_process(u64 view_id) const
+Optional<DevTools::DevToolsDelegate::TargetProcess> Application::target_process(u64 view_id, Optional<Web::PageId> frame_page) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value() || !view->has_traversable())
         return {};
-    auto page = view->traversable().display_page();
+    auto page = view->page_for_devtools(frame_page);
     if (!page || !page->is_open())
         return {};
     auto const& key = page->client().isolation_key();
     return TargetProcess { .process_id = static_cast<i64>(page->client().child_id()), .is_privileged = key.has_value() && key->is_privileged() };
+}
+
+void Application::listen_for_frame_pages(u64 view_id, OnFramePages on_frame_pages) const
+{
+    if (auto view = ViewImplementation::find_view_by_id(view_id); view.has_value())
+        view->listen_for_frame_pages(move(on_frame_pages));
+}
+
+void Application::stop_listening_for_frame_pages(u64 view_id) const
+{
+    if (auto view = ViewImplementation::find_view_by_id(view_id); view.has_value())
+        view->stop_listening_for_frame_pages();
 }
 
 Optional<String> Application::extension_id_for_source(StringView source) const
@@ -5908,7 +5920,7 @@ void Application::clear_grid_highlight(u64 view_id, Web::UniqueNodeID node_id) c
         view->clear_grid_highlight(node_id);
 }
 
-void Application::answer_request(u64 view_id, String const& request, OnRequestAnswered on_complete) const
+void Application::answer_request(u64 view_id, Optional<Web::PageId> frame_page, String const& request, OnRequestAnswered on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
@@ -5916,7 +5928,7 @@ void Application::answer_request(u64 view_id, String const& request, OnRequestAn
         return;
     }
 
-    view->answer_devtools_request(request, move(on_complete));
+    view->answer_devtools_request(frame_page, request, move(on_complete));
 }
 
 void Application::listen_for_dom_changes(u64 view_id, OnDOMChangesReceived on_dom_changes_received) const
@@ -6165,14 +6177,14 @@ void Application::evaluate_javascript_in_debugger_frame(u64 view_id, u64 frame_i
     view->evaluate_javascript_in_debugger_frame(frame_id, source_text, move(on_complete));
 }
 
-void Application::retrieve_debugger_object_properties(u64 view_id, u64 object_id, DebuggerObjectScope scope, OnDebuggerObjectPropertiesReceived on_complete) const
+void Application::retrieve_debugger_object_properties(u64 view_id, Optional<Web::PageId> frame_page, u64 object_id, DebuggerObjectScope scope, OnDebuggerObjectPropertiesReceived on_complete) const
 {
     auto view = ViewImplementation::find_view_by_id(view_id);
     if (!view.has_value()) {
         on_complete("Unable to locate tab"_string);
         return;
     }
-    view->retrieve_debugger_object_properties(object_id, scope, move(on_complete));
+    view->retrieve_debugger_object_properties(frame_page, object_id, scope, move(on_complete));
 }
 
 void Application::set_debugger_breakpoint(u64 view_id, DebuggerBreakpointLocation location, DebuggerBreakpointOptions options, OnDebuggerBreakpointOperationComplete on_complete) const
