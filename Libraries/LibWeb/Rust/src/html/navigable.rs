@@ -1503,7 +1503,11 @@ impl LocalNavigableRef {
     /// Can run script.
     // AD-HOC: A navigation the Hub process held while another activated a document here does not replace one this
     //         process started meanwhile. The Hub process ends the held one when it hears of the newer one.
-    fn adopt_navigation_held_in_hub_process(self, main_thread: &mut MayRunScript<'_>, navigation_id: Utf16String) {
+    pub(crate) fn adopt_navigation_held_in_hub_process(
+        self,
+        main_thread: &mut MayRunScript<'_>,
+        navigation_id: Utf16String,
+    ) {
         if self.is_superseded_by_newer_navigation(&navigation_id) {
             return;
         }
@@ -1548,7 +1552,7 @@ impl LocalNavigableRef {
     }
 
     /// Can run script.
-    fn navigation_ended(self, main_thread: &mut MayRunScript<'_>, navigation_id: &Utf16String) {
+    pub(crate) fn navigation_ended(self, main_thread: &mut MayRunScript<'_>, navigation_id: &Utf16String) {
         let was_parked = self.take_navigation_parked_for_population(navigation_id).is_some();
         let was_ongoing = self.is_ongoing_navigation(navigation_id);
         if was_ongoing {
@@ -1561,7 +1565,11 @@ impl LocalNavigableRef {
     }
 
     /// The navigation keeps delaying load events while it is the ongoing navigation.
-    fn navigation_params_creation_started(self, main_thread: &mut MainThread<'_>, navigation_id: &Utf16String) {
+    pub(crate) fn navigation_params_creation_started(
+        self,
+        main_thread: &mut MainThread<'_>,
+        navigation_id: &Utf16String,
+    ) {
         let Some(parked) = self.take_navigation_parked_for_population(navigation_id) else {
             return;
         };
@@ -2272,21 +2280,6 @@ pub unsafe extern "C" fn rust_html_local_navigable_is_superseded_by_newer_naviga
 ///
 /// As for [`rust_html_local_navigable_stop_delaying_load_events_for_navigation`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_local_navigable_adopt_navigation_held_in_hub_process(
-    navigable: RawLocalNavigableRef,
-    navigation_id: usize,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, navigation_id) = unsafe { (may_run_script(), Utf16String::from_raw_borrowed(navigation_id)) };
-    navigable.adopt_navigation_held_in_hub_process(&mut main_thread, navigation_id);
-}
-
-/// Can run script.
-///
-/// # Safety
-///
-/// As for [`rust_html_local_navigable_stop_delaying_load_events_for_navigation`].
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_local_navigable_adopt_navigation_started_in_hub_process(
     navigable: RawLocalNavigableRef,
     navigation_id: usize,
@@ -2294,34 +2287,6 @@ pub unsafe extern "C" fn rust_html_local_navigable_adopt_navigation_started_in_h
     // SAFETY: Guaranteed by the caller.
     let (mut main_thread, navigation_id) = unsafe { (may_run_script(), Utf16String::from_raw_borrowed(navigation_id)) };
     navigable.adopt_navigation_started_in_hub_process(&mut main_thread, navigation_id);
-}
-
-/// Can run script.
-///
-/// # Safety
-///
-/// As for [`rust_html_local_navigable_stop_delaying_load_events_for_navigation`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_local_navigable_navigation_ended(
-    navigable: RawLocalNavigableRef,
-    navigation_id: usize,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, navigation_id) = unsafe { (may_run_script(), Utf16String::from_raw_borrowed(navigation_id)) };
-    navigable.navigation_ended(&mut main_thread, &navigation_id);
-}
-
-/// # Safety
-///
-/// As for [`rust_html_local_navigable_stop_delaying_load_events_for_navigation`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_local_navigable_navigation_params_creation_started(
-    navigable: RawLocalNavigableRef,
-    navigation_id: usize,
-) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, navigation_id) = unsafe { (main_thread(), Utf16String::from_raw_borrowed(navigation_id)) };
-    navigable.navigation_params_creation_started(&mut main_thread, &navigation_id);
 }
 
 /// # Safety

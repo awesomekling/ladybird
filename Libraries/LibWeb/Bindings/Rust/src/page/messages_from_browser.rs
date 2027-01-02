@@ -30,7 +30,6 @@ use crate::cookie_store::cookie_store::CookieStore;
 use crate::dom::document::{CppDocument, document_of};
 use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
-use crate::html::navigable::CppNavigable;
 use crate::html::window::Window;
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
@@ -137,10 +136,7 @@ impl web_content_server::Stub for PageStateRef {
     }
 
     fn queue_navigation_api_state_clear_task(&mut self, message: QueueNavigationApiStateClearTask) -> Handled {
-        if let Some(navigable) = self
-            .navigable_with_id(message.navigable_id)
-            .filter(CppNavigable::is_local)
-        {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
             navigable.queue_navigation_api_state_clear_task(Vm::of_this_thread());
         }
         Ok(())
@@ -161,6 +157,46 @@ impl web_content_server::Stub for PageStateRef {
                 dom_bindings::take_text_directive_user_activation(on_main_thread(Vm::of_this_thread()), document.cell())
             }),
         });
+        Ok(())
+    }
+
+    fn adopt_held_navigation(&mut self, message: AdoptHeldNavigation) -> Handled {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            let navigation_id = message.navigation_id.into();
+            dom_bindings::adopt_navigation_held_in_hub_process(cx, navigable.as_local_navigable_ref(), navigation_id);
+        }
+        Ok(())
+    }
+
+    fn navigation_ended(&mut self, message: NavigationEnded) -> Handled {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            let navigation_id = message.navigation_id.into();
+            dom_bindings::navigation_ended(cx, navigable.as_local_navigable_ref(), &navigation_id);
+        }
+        Ok(())
+    }
+
+    fn navigation_params_creation_started(&mut self, message: NavigationParamsCreationStarted) -> Handled {
+        if let Some(navigable) = self.hosted_navigable_with_id(message.navigable_id) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            let navigation_id = message.navigation_id.into();
+            dom_bindings::navigation_params_creation_started(cx, navigable.as_local_navigable_ref(), &navigation_id);
+        }
+        Ok(())
+    }
+
+    fn clear_pending_resource_timing_start_time_of_container(
+        &mut self,
+        message: ClearPendingResourceTimingStartTimeOfContainer,
+    ) -> Handled {
+        let navigable = self.navigable_with_id(message.navigable_id);
+        if let Some(container) = navigable.and_then(|navigable| navigable.container()) {
+            let cx = on_main_thread(Vm::of_this_thread());
+            let navigation_id = message.navigation_id.into();
+            dom_bindings::clear_pending_resource_timing_start_time(cx, container.cell(), &navigation_id);
+        }
         Ok(())
     }
 

@@ -44,7 +44,7 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_core::{DOCUMENT_OPEN_IFRAME_LOAD_IN_PROGRESS, DOCUMENT_OPEN_MUTE_IFRAME_LOAD};
 use crate::dom::node_ref::{NodeRef, RawNodeRef};
 use crate::dom::qualified_name::QualifiedNameImpl;
-use crate::dom::strings::{BorrowedString, units_equal};
+use crate::dom::strings::BorrowedString;
 use crate::html::navigable_container::destroy_the_child_navigable_left_from_removal;
 use crate::html::navigable_container::destroy_the_child_navigable_of_removed_container;
 use crate::stage::MainThread;
@@ -566,27 +566,10 @@ pub extern "C" fn rust_html_iframe_element_fullscreen_flag(iframe: EntryNode<'_>
     iframe_fullscreen_flag(iframe)
 }
 
-/// Sets the pending resource-timing start time of `iframe` to null if it is for the navigation whose id is
-/// `navigation_id`, the raw word of a string.
-///
-/// # Safety
-///
-/// `navigation_id` must be the raw word of a live string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_iframe_element_clear_pending_resource_timing_start_time(
-    iframe: EntryNode<'_>,
-    navigation_id: usize,
-) {
-    let (_, iframe) = iframe.enter();
-    // SAFETY: Guaranteed by the caller.
-    let navigation_id = unsafe { BorrowedString::from_raw(navigation_id) };
+/// Sets the pending resource-timing start time of `iframe` to null if it is for the navigation with the ID.
+pub(crate) fn clear_pending_resource_timing_start_time(iframe: NodeRef, navigation_id: &ak::Utf16String) {
     let core = iframe_core(&iframe);
-    if core
-        .pending_resource_timing_navigation_id
-        .borrow()
-        .as_ref()
-        .is_some_and(|pending| units_equal(BorrowedString::of(pending).units(), navigation_id.units()))
-    {
+    if core.pending_resource_timing_navigation_id.borrow().as_ref() == Some(navigation_id) {
         core.pending_resource_timing_start_time.set(None);
     }
 }

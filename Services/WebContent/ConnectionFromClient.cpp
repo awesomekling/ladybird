@@ -353,12 +353,6 @@ void ConnectionFromClient::set_ongoing_navigation(Web::PageId page_id, Web::HTML
         page->set_ongoing_navigation(navigable_id, move(navigation_id));
 }
 
-void ConnectionFromClient::adopt_held_navigation(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->adopt_held_navigation(navigable_id, move(navigation_id));
-}
-
 void ConnectionFromClient::navigate_to_a_fragment(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, URL::URL url, Web::HTML::HistoryHandlingBehavior history_handling, Web::HTML::UserNavigationInvolvement user_involvement, Utf16String navigation_id)
 {
     if (auto page = this->page(page_id); page.has_value())
@@ -372,24 +366,6 @@ void ConnectionFromClient::navigate_to_a_javascript_url(Web::PageId page_id, Web
         return;
     }
     async_did_fail_navigation_population(page_id, navigable_id, move(navigation_id), Web::HTML::ResponseBodyAdopted::No);
-}
-
-void ConnectionFromClient::navigation_ended(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->navigation_ended(navigable_id, navigation_id);
-}
-
-void ConnectionFromClient::navigation_params_creation_started(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->navigation_params_creation_started(navigable_id, navigation_id);
-}
-
-void ConnectionFromClient::clear_pending_resource_timing_start_time_of_container(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->clear_pending_resource_timing_start_time_of_container(navigable_id, navigation_id);
 }
 
 void ConnectionFromClient::deliver_posted_message(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::MessageDescriptor message)

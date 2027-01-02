@@ -213,11 +213,13 @@ impl PageState {
         Some(unsafe { CppNavigable::from_raw(navigable.as_ptr()) })
     }
 
+    pub(super) fn hosted_navigable_with_id(&self, id: CrossProcessId) -> Option<CppNavigable> {
+        self.navigable_with_id(id).filter(CppNavigable::is_local)
+    }
+
     /// The active document of the navigable, if this process hosts it.
     pub(super) fn active_document_of_hosted_navigable(&self, id: CrossProcessId) -> Option<CppDocument> {
-        self.navigable_with_id(id)
-            .filter(CppNavigable::is_local)?
-            .active_document()
+        self.hosted_navigable_with_id(id)?.active_document()
     }
 
     /// The active document of the top-level traversable, if this process hosts it.

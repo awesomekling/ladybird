@@ -1349,11 +1349,6 @@ bool LocalNavigable::is_superseded_by_newer_navigation(Utf16String const& naviga
     return DOM::RustFFI::rust_html_local_navigable_is_superseded_by_newer_navigation(const_cast<LocalNavigable*>(this), navigation_id.raw_identity());
 }
 
-void LocalNavigable::adopt_navigation_held_in_ui_process(Utf16String navigation_id)
-{
-    DOM::RustFFI::rust_html_local_navigable_adopt_navigation_held_in_hub_process(this, navigation_id.raw_identity());
-}
-
 void LocalNavigable::adopt_navigation_started_in_ui_process(Utf16String navigation_id)
 {
     DOM::RustFFI::rust_html_local_navigable_adopt_navigation_started_in_hub_process(this, navigation_id.raw_identity());
@@ -1392,16 +1387,6 @@ void LocalNavigable::deliver_posted_message_from_another_process(MessageDescript
 
     // 8. Queue a global task on the posted message task source given targetWindow to run the following steps:
     window->queue_posted_message(move(message.serialize_with_transfer_result), message.target_origin, message.source_origin, source);
-}
-
-void LocalNavigable::navigation_ended(Utf16String const& navigation_id)
-{
-    DOM::RustFFI::rust_html_local_navigable_navigation_ended(this, navigation_id.raw_identity());
-}
-
-void LocalNavigable::navigation_params_creation_started(Utf16String const& navigation_id)
-{
-    DOM::RustFFI::rust_html_local_navigable_navigation_params_creation_started(this, navigation_id.raw_identity());
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-fragid

@@ -335,39 +335,10 @@ void PageClient::populate_navigation(Web::HTML::NavigationPopulation population)
     navigable->continue_navigation_at_population(move(population));
 }
 
-void PageClient::navigation_ended(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
-{
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
-        navigable->navigation_ended(navigation_id);
-}
-
-void PageClient::navigation_params_creation_started(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
-{
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
-        navigable->navigation_params_creation_started(navigation_id);
-}
-
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching
-// Step 26, for a navigation that the UI process fetched.
-void PageClient::clear_pending_resource_timing_start_time_of_container(Web::HTML::CrossProcessId navigable_id, Utf16String const& navigation_id)
-{
-    auto navigable = page().navigable_with_id(navigable_id);
-    if (!navigable)
-        return;
-    if (auto* iframe = as_if<Web::HTML::HTMLIFrameElement>(navigable->container().ptr()))
-        Web::HTML::clear_pending_resource_timing_start_time(*iframe, navigation_id);
-}
-
 void PageClient::set_ongoing_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
 {
     if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
         navigable->adopt_navigation_started_in_ui_process(move(navigation_id));
-}
-
-void PageClient::adopt_held_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
-{
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr()))
-        navigable->adopt_navigation_held_in_ui_process(move(navigation_id));
 }
 
 void PageClient::navigate_to_a_fragment(Web::HTML::CrossProcessId navigable_id, URL::URL const& url, Web::HTML::HistoryHandlingBehavior history_handling, Web::HTML::UserNavigationInvolvement user_involvement, Utf16String navigation_id)
