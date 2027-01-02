@@ -93,13 +93,20 @@ impl NavigableScrolling {
             return;
         };
 
-        // FIXME: If the document has been scrolled by the user, return.
+        // FIXME: If the document has been scrolled by the user, return. Restoring again once the document has loaded
+        //        does, see forget_pending_restoration().
         let offset = cssom_view::clamp_to_viewport_scroll_range(on_main_thread(), document.node(), offset.into());
         self.store_scroll_offset(
             document.viewport_id(),
             offset,
             CompositorScrollRequest::ProgrammaticJumpEvenIfUnmoved,
         );
+    }
+
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#restore-scroll-position-data
+    /// The user agent may continue to attempt to restore the scroll positions until the user scrolls the document.
+    pub(super) fn forget_pending_restoration(&self) {
+        self.state.borrow_mut().pending_restoration = None;
     }
 
     /// Restores the persisted state that waited for `document` to load, if its entry still is the active one.

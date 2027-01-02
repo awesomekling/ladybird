@@ -1,0 +1,4 @@
+Reload from the top, and scroll with the wheel:
+scrollY once loaded: 50
+Reload from there:
+scrollY once loaded: 50

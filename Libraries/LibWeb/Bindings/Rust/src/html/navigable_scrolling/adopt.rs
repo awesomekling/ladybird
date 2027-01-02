@@ -198,6 +198,11 @@ impl NavigableScrolling {
                 device_pixels_per_css_pixel,
             );
             let has_in_flight_smooth_scroll = self.has_pending_async_scroll_operation_for(id);
+            // NB: The user may have scrolled the viewport away and back before this process heard of it, which leaves it where
+            //     this process has it. Smooth scrolls count as input before they move the box.
+            if user_input_scrolled_the_box && !has_in_flight_smooth_scroll && id == document.viewport_id() {
+                self.forget_pending_restoration();
+            }
 
             if id.kind == NodeKind::VisualViewport && id.node_id != document.id() {
                 continue;

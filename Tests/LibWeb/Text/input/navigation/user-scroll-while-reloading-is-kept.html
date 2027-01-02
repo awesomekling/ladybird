@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body {
+        margin: 0;
+    }
+
+    iframe {
+        display: block;
+        width: 200px;
+        height: 150px;
+        border: 0;
+    }
+</style>
+<iframe></iframe>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const image = await server.createEcho("GET", "/user-scroll-while-reloading.png", {
+            status: 200,
+            headers: { "Content-Type": "image/png", "Cache-Control": "no-store" },
+            body: "",
+            delay_ms: 1000,
+        });
+        const page = await server.createEcho("GET", "/user-scroll-while-reloading.html", {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+            body: `<!DOCTYPE html><body style="margin: 0; height: 1000px"><img src="${image}"></body>`,
+        });
+
+        const frame = document.querySelector("iframe");
+        const loaded = () => new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
+
+        async function waitFor(what, condition) {
+            if (!(await waitForCondition(condition))) throw new Error(`Waited in vain for ${what}`);
+        }
+
+        async function reload(action) {
+            const previousDocument = frame.contentDocument;
+            const reloaded = loaded();
+            frame.contentWindow.location.reload();
+            await waitFor("the page to load", () => frame.contentDocument !== previousDocument && frame.contentDocument.readyState === "interactive");
+            await action();
+            await reloaded;
+            await animationFrame();
+            println(`scrollY once loaded: ${frame.contentWindow.scrollY}`);
+        }
+
+        const firstLoad = loaded();
+        frame.src = page;
+        await firstLoad;
+
+        println("Reload from the top, and scroll with the wheel:");
+        await reload(async () => {
+            internals.wheel(100, 75, 0, 50);
+            await waitFor("the scroll", () => frame.contentWindow.scrollY === 50);
+        });
+
+        println("Reload from there:");
+        await reload(() => {});
+    });
+</script>

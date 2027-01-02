@@ -14,7 +14,7 @@ use libcompositing_rust::scrolling::USER_SCROLL_SETTLE_DELAY;
 
 use super::perform::ScrollOfScrollingBox;
 use super::{
-    Deadline, Document, NavigableScrolling, ScrollBehavior, ScrollBoxLookup, ScrollSequence, ScrollTrigger,
+    Deadline, Document, NavigableScrolling, NodeKind, ScrollBehavior, ScrollBoxLookup, ScrollSequence, ScrollTrigger,
     SnapPositionSelection, SnapSelectionStrategy, SnapSelectionStrategyType, StableId, UserScrollGesture,
     UserScrollGestureHold, UserScrollInput, subtract,
 };
@@ -52,6 +52,10 @@ impl NavigableScrolling {
     pub(super) fn note_scroll_sequence_moved(&self, id: StableId) {
         if let Some(index) = self.scroll_sequence_index(id) {
             self.mark_scroll_sequence_moved(index);
+        }
+        // NB: A smooth scroll of the user's moves the box only after its gesture began.
+        if id.kind == NodeKind::Viewport && self.user_scroll_gesture_for(id).is_some() {
+            self.forget_pending_restoration();
         }
     }
 
@@ -116,6 +120,9 @@ impl NavigableScrolling {
             gesture.awaits_layout_for_snapping = false;
             gesture.waited_for_layout_for_snapping = false;
             gesture.input_deadline = Some(MonotonicTime::now() + USER_SCROLL_SETTLE_DELAY);
+        }
+        if moved_box && id.kind == NodeKind::Viewport {
+            self.forget_pending_restoration();
         }
 
         if let Some(hold) = self.input.get().hold {
