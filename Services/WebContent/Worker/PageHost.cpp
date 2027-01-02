@@ -51,11 +51,6 @@ void PageHost::setup_palette()
     m_palette_impl = Gfx::PaletteImpl::create_with_anonymous_buffer(buffer);
 }
 
-IPC::ConnectionBase* PageHost::worker_connection_to_browser()
-{
-    return &m_client;
-}
-
 bool PageHost::is_connection_open() const
 {
     return m_client.is_open();

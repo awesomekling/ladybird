@@ -38,6 +38,7 @@ use super::text_services::TextReplacement;
 use super::translation::TranslationUnit;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
+use crate::browser::{ConnectionToBrowser, connection_to_browser};
 use crate::clipboard::system_clipboard::{Item, Representation};
 use crate::dom::document::CppDocument;
 use crate::fetch::infrastructure::http::response_view::CppResponseView;
@@ -68,10 +69,6 @@ unsafe extern "C" {
         connection: &mut MaybeUninit<FfiConnection>,
     ) -> bool;
     fn web_page_client_test_connection(page_client: *mut c_void, connection: &mut MaybeUninit<FfiConnection>) -> bool;
-    fn web_page_client_worker_connection_to_browser(
-        page_client: *mut c_void,
-        connection: &mut MaybeUninit<FfiConnection>,
-    ) -> bool;
     fn web_page_client_request_from_browser(
         page_client: *mut c_void,
         request: Span<'_, u8>,
@@ -231,11 +228,6 @@ impl CppPageClient {
         self.connection(web_page_client_connection_to_browser)
     }
 
-    /// The connection to the Browser, if this is the client of the page of a worker.
-    fn worker_connection_to_browser(&self) -> Option<CppConnection> {
-        self.connection(web_page_client_worker_connection_to_browser)
-    }
-
     /// The connection that the Browser makes when it runs tests. What the page sent the Browser before arrives first.
     pub(crate) fn test_connection(&self) -> Option<CppConnection> {
         self.connection(web_page_client_test_connection)
@@ -261,7 +253,7 @@ impl CppPageClient {
     ) -> Vec<HTTP_Cookie_Cookie> {
         let environment_id = environment.id().into();
         let url = WireUrl::from_serialization(url.as_str());
-        let cookies = if let Some(connection) = self.worker_connection_to_browser() {
+        let cookies = if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
             let request = web_worker_client::messages::DidRequestAllCookiesCookiestore { environment_id, url };
             connection.send_sync(request).map(|response| response.cookies)
         } else {
@@ -286,7 +278,7 @@ impl CppPageClient {
         let environment_id = environment.id().into();
         let url = WireUrl::from_serialization(url.as_str());
         let cookie = cookie.into();
-        if let Some(connection) = self.worker_connection_to_browser() {
+        if let Some(ConnectionToBrowser::OfWorker(connection)) = connection_to_browser() {
             connection.send_sync(web_worker_client::messages::DidSetCookie {
                 environment_id,
                 url,

@@ -34,7 +34,6 @@ public:
     virtual Web::Page& page() override;
     virtual Web::Page const& page() const override;
     virtual bool is_connection_open() const override;
-    virtual IPC::ConnectionBase* worker_connection_to_browser() override;
     virtual Gfx::Palette palette() const override;
     virtual Web::DevicePixelRect screen_rect() const override;
     virtual double zoom_level() const override;

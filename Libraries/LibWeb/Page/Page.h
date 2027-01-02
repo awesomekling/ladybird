@@ -645,8 +645,6 @@ public:
     // and that of the tests, which the Browser only makes when it runs them.
     virtual IPC::ConnectionBase* connection_to_browser() { return nullptr; }
     virtual IPC::ConnectionBase* test_connection() { return nullptr; }
-    // The same if this is the client of the page of a worker.
-    virtual IPC::ConnectionBase* worker_connection_to_browser() { return nullptr; }
     // Sends a request that Rust encoded, whose callback gets the response, or an error once the page or the Browser is
     // gone. The request ends with the scope if there is one, and with the page if not.
     virtual void request_from_browser(IPC::MessageBuffer&, [[maybe_unused]] i32 response_message_id, IPC::ReplyScope*, Function<void(IPC::ReplyOr<IPC::FfiRawMessage>)>) { }
