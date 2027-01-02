@@ -1422,12 +1422,6 @@ FlatPtr web_internals_dump_display_list_for_changes(HTML::Window& window, bool r
     return document.dump_display_list({ .raw_node_indices = raw_node_indices, .jsonl = true }).into_raw();
 }
 
-void web_internals_lend_json(FlatPtr text, void* context, WebDriver::JSONNodeSteps steps)
-{
-    if (auto value = JsonValue::from_string(Utf16String::from_raw(text).to_utf8()); !value.is_error())
-        WebDriver::lend_json_nodes(value.value(), context, steps);
-}
-
 void web_internals_deliver_audio_frames(MediaCapture::MediaStreamTrack& track, u32 sample_rate, ReadonlySpan<float> samples, u32 channels)
 {
     if (!can_deliver_audio_frames(track, sample_rate, samples.size(), channels))

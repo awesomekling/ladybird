@@ -18,6 +18,7 @@ use libjs_rust::api::{
     ShouldThrowExceptions, Trace, Utf16View, Value, Visitor, Vm, call,
 };
 use libweb_rust::dom::node_class::NodeClassId;
+use serde_json::Value as SerdeJsonValue;
 
 use crate::bindings::conversions::window_proxy_of_realm;
 use crate::bindings::conversions::{window_proxy_cell, window_proxy_from_object};
@@ -723,60 +724,8 @@ fn is_collection(value: Gc<Object>) -> bool {
         || is_node_list(value)
 }
 
-/// A JSON value that C++ lends converted to a JS value in the realm, whose objects have the prototype, given the nodes
-/// of the value.
-pub(crate) fn js_value_of_json_nodes(
-    vm: &Vm,
-    realm: Gc<Realm>,
-    nodes: &[JsonNode<'_>],
-    prototype: Option<Gc<Object>>,
-) -> Value {
-    json_value_to_js_value(vm, realm, &mut nodes.iter(), prototype)
-}
-
-/// A JSON value that C++ lends converted to a JS value in the realm, whose objects have the prototype, given the nodes
-/// of the value at their front, which this takes off the front along with every node of its items.
-fn json_value_to_js_value(
-    vm: &Vm,
-    realm: Gc<Realm>,
-    nodes: &mut core::slice::Iter<'_, JsonNode<'_>>,
-    prototype: Option<Gc<Object>>,
-) -> Value {
-    let node = nodes.next().expect("C++ lends every item");
-    match node.kind {
-        NODE_NULL => Value::NULL,
-        NODE_BOOLEAN => Value::from_bool(node.boolean),
-        NODE_NUMBER | NODE_INTEGER => Value::from_f64(node.number),
-        NODE_STRING => Value::from_utf16_string(vm, utf16_string_of_utf8(node.string)),
-        NODE_ARRAY => {
-            let array = Array::create(vm, realm, 0, None).expect("ArrayCreate(0) does not throw");
-            for index in 0..node.length {
-                let item = json_value_to_js_value(vm, realm, nodes, prototype);
-                array
-                    .upcast::<Object>()
-                    .create_data_property_or_throw(vm, &PropertyKey::from_number(u64::from(index)), item)
-                    .expect("CreateDataPropertyOrThrow does not throw on a new array");
-            }
-            Value::from_object(array)
-        }
-        kind => {
-            assert_eq!(kind, NODE_OBJECT);
-            let object = Object::create(vm, realm, prototype);
-            for _ in 0..node.length {
-                let key = nodes.as_slice().first().expect("C++ lends every property").key;
-                let key = PropertyKey::from_utf16_string(&utf16_string_of_utf8(key));
-                let value = json_value_to_js_value(vm, realm, nodes, prototype);
-                object
-                    .create_data_property_or_throw(vm, &key, value)
-                    .expect("CreateDataPropertyOrThrow does not throw on a new ordinary object");
-            }
-            Value::from_object(object)
-        }
-    }
-}
-
-/// A JSON value converted to a JS value in the realm.
-fn json_to_js_value(vm: &Vm, realm: Gc<Realm>, json: &Json) -> Value {
+/// A JSON value converted to a JS value in the realm, whose objects have the prototype.
+pub(crate) fn json_to_js_value(vm: &Vm, realm: Gc<Realm>, json: &Json, prototype: Option<Gc<Object>>) -> Value {
     match json {
         Json::Null => Value::NULL,
         Json::Boolean(boolean) => Value::from_bool(*boolean),
@@ -786,7 +735,7 @@ fn json_to_js_value(vm: &Vm, realm: Gc<Realm>, json: &Json) -> Value {
         Json::Array(items) => {
             let array = Array::create(vm, realm, 0, None).expect("ArrayCreate(0) does not throw");
             for (index, item) in items.iter().enumerate() {
-                let item = json_to_js_value(vm, realm, item);
+                let item = json_to_js_value(vm, realm, item, prototype);
                 array
                     .upcast::<Object>()
                     .create_data_property_or_throw(vm, &PropertyKey::from_number(index as u64), item)
@@ -795,10 +744,10 @@ fn json_to_js_value(vm: &Vm, realm: Gc<Realm>, json: &Json) -> Value {
             Value::from_object(array)
         }
         Json::Object(members) => {
-            let object = Object::create(vm, realm, Some(realm.intrinsics().object_prototype(vm)));
+            let object = Object::create(vm, realm, prototype);
             for (key, value) in &members.0 {
                 let key = PropertyKey::from_utf16_string(&utf16_string_of_utf8(Span::new(key)));
-                let value = json_to_js_value(vm, realm, value);
+                let value = json_to_js_value(vm, realm, value, prototype);
                 object
                     .create_data_property_or_throw(vm, &key, value)
                     .expect("CreateDataPropertyOrThrow does not throw on a new ordinary object");
@@ -822,7 +771,8 @@ pub(super) fn json_deserialize_script_arguments(
     with_temporary_execution_context(realm, || {
         let deserialized_arguments = MarkedVec::with_capacity(vm, arguments.len());
         for argument in arguments {
-            let argument = json_to_js_value(vm, realm, argument);
+            let prototype = realm.intrinsics().object_prototype(vm);
+            let argument = json_to_js_value(vm, realm, argument, Some(prototype));
             deserialized_arguments.push(session.json_deserialize(realm, argument)?);
         }
         Ok(SCRIPT_ARGUMENTS_CLASS.allocate(vm, |_| ScriptArguments {
@@ -845,12 +795,8 @@ pub extern "C" fn web_webdriver_json_deserialize_into_custom_event(
     let realm = CppEnvironmentSettingsObject::from_lent(settings).realm();
     let mut session = Session::new(vm, CppBrowsingContext::from_lent(browsing_context));
     with_temporary_execution_context(realm, || {
-        let detail = js_value_of_json_nodes(
-            vm,
-            realm,
-            nodes.as_slice(),
-            Some(realm.intrinsics().object_prototype(vm)),
-        );
+        let detail = Json::of_nodes(&mut nodes.as_slice().iter());
+        let detail = json_to_js_value(vm, realm, &detail, Some(realm.intrinsics().object_prototype(vm)));
         let detail = match session.json_deserialize(realm, detail) {
             Ok(detail) => detail,
             Err(failure) => {
@@ -928,6 +874,27 @@ impl JsonObject {
         match self.get(key) {
             Some(Json::Object(object)) => Some(object),
             _ => None,
+        }
+    }
+}
+
+impl From<SerdeJsonValue> for Json {
+    fn from(json: SerdeJsonValue) -> Self {
+        match json {
+            SerdeJsonValue::Null => Self::Null,
+            SerdeJsonValue::Bool(boolean) => Self::Boolean(boolean),
+            SerdeJsonValue::Number(number) => match number.as_i64() {
+                Some(integer) => Self::Integer(integer),
+                None => Self::Number(number.as_f64().expect("a JSON number is a double")),
+            },
+            SerdeJsonValue::String(string) => Self::String(string.into_bytes()),
+            SerdeJsonValue::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
+            SerdeJsonValue::Object(members) => {
+                let members = members.into_iter();
+                Self::Object(JsonObject(
+                    members.map(|(key, value)| (key.into_bytes(), value.into())).collect(),
+                ))
+            }
         }
     }
 }

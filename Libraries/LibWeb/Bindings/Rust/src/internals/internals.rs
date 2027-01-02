@@ -136,8 +136,8 @@ use crate::webdriver::action_objects::ActionsOptions;
 use crate::webdriver::element_references::get_or_create_a_reference;
 use crate::webdriver::input_commands::{Completion, perform_actions, release_actions};
 use crate::webdriver::json::{
-    ErrorSlot, Json, JsonBuilder, JsonCloneSteps, JsonNode, JsonNodeSteps, JsonObject, js_value_of_json_nodes,
-    json_clone_steps, json_node_steps,
+    ErrorSlot, Json, JsonBuilder, JsonCloneSteps, JsonNode, JsonNodeSteps, JsonObject, json_clone_steps,
+    json_node_steps, json_to_js_value,
 };
 use crate::xhr::xml_http_request::XMLHttpRequest;
 use libweb_rust::dom::collection::has_valid_cache;
@@ -148,6 +148,7 @@ use libweb_rust::web_animations::{
     self, TimelineDescription, TimelineRecordRef, associated_animations, pseudo_element_name,
 };
 use libweb_rust::{AnimationRecordRef, domurl};
+use serde_json::Value as SerdeJsonValue;
 
 /// Laid out as SpellingMenuActionForTesting.
 #[repr(u8)]
@@ -466,8 +467,6 @@ unsafe extern "C" {
         raw_node_indices: bool,
         document_id: &mut i64,
     ) -> usize;
-    /// Lends the JSON value that the text is to the steps, unless it is none.
-    fn web_internals_lend_json(text: usize, context: *mut c_void, steps: JsonNodeSteps);
     fn web_internals_deliver_audio_frames(
         track: *mut c_void,
         sample_rate: u32,
@@ -511,7 +510,7 @@ fn lent_report<R>(
     let realm = cx.realm();
     let mut report = None;
     let mut steps = |nodes: &[JsonNode<'_>]| {
-        let value = js_value_of_json_nodes(vm, realm, nodes, prototype);
+        let value = json_to_js_value(vm, realm, &Json::of_nodes(&mut nodes.iter()), prototype);
         if !node_keys.is_empty() && value.is_object() {
             replace_node_ids(cx, value.as_object(), node_keys);
         }
@@ -520,13 +519,6 @@ fn lent_report<R>(
     let (context, steps) = json_node_steps(&mut steps);
     let result = lend(context, steps);
     (report, result)
-}
-
-/// The report that the given C++ function lends, as a script reads it: made of objects without a prototype, with the
-/// result of the function.
-fn report<R>(cx: &BrandedCallContext<'_>, lend: impl FnOnce(*mut c_void, JsonNodeSteps) -> R) -> (Gc<Object>, R) {
-    let (report, result) = report_value(cx, None, &[], lend);
-    (report.as_object(), result)
 }
 
 /// The value of a property of an object of a report, which reading does not run script.
@@ -559,12 +551,8 @@ fn of_world_of_call<'w>(cx: &BrandedCallContext<'w>, report: Gc<Object>) -> worl
 
 /// The scrolling state that the JSON is, as a script reads it.
 fn scrolling_state_of_json(cx: &BrandedCallContext<'_>, json: &str) -> Gc<Object> {
-    let json = Utf16String::from_utf8(json);
-    // SAFETY: The text is lent for the call, which the steps outlive.
-    let (report, ()) = report(cx, |context, steps| unsafe {
-        web_internals_lend_json(json.raw_identity(), context, steps);
-    });
-    report
+    let json: SerdeJsonValue = serde_json::from_str(json).expect("the scrolling state is JSON");
+    json_to_js_value(cx.vm(), cx.realm(), &json.into(), None).as_object()
 }
 
 /// A scrolling state report as a script reads it, with the document that its documentID names, if it is still around.
@@ -5024,12 +5012,7 @@ impl Internals {
         actions: Utf16String,
     ) -> WebIdlResult<()> {
         let vm = cx.vm();
-        let mut parameters = None;
-        let mut take_in = |nodes: &[JsonNode<'_>]| parameters = Some(Json::of_nodes(&mut nodes.iter()));
-        let (context, steps) = json_node_steps(&mut take_in);
-        // SAFETY: The actions are lent for the call, which the context outlives.
-        unsafe { web_internals_lend_json(actions.raw_identity(), context, steps) };
-        let Some(parameters) = parameters else {
+        let Ok(parameters) = serde_json::from_str::<SerdeJsonValue>(&actions.to_utf8()) else {
             promise.reject(vm, Utf16String::from_utf8("Invalid action JSON"));
             return Ok(());
         };
@@ -5038,7 +5021,7 @@ impl Internals {
         unsafe { web_internals_synchronize_compositor(this.window.as_ptr()) };
         let options = ActionsOptions::WebElementOrigins;
         Self::run_actions(this, cx, promise, |page, browsing_context, completion| {
-            perform_actions(vm, page, browsing_context, &parameters, options, completion);
+            perform_actions(vm, page, browsing_context, &parameters.into(), options, completion);
         });
         Ok(())
     }
