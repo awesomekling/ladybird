@@ -443,6 +443,12 @@ impl InspectedTab {
         self.state.url.replace(description.url);
     }
 
+    /// What the host says about the tab now.
+    pub(crate) fn current_description(&self) -> Option<TabDescription> {
+        let tabs = Browser::new(self.session.clone()).tab_list().ok()?;
+        tabs.into_iter().find(|tab| tab.id == self.id())
+    }
+
     /// The tab shows another page now.
     pub fn navigate_to(&self, url: String, title: String) {
         self.state.url.replace(url);

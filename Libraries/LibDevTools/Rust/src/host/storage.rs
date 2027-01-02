@@ -14,7 +14,7 @@ use libhttp_rust::cookie::{SameSite, domain_matches};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 
-use super::{Browser, HostCall, HostRequest, HostTopic, InspectedTab, Subscription, time};
+use super::{HostCall, HostRequest, HostTopic, InspectedTab, Subscription, time};
 use crate::json::Object;
 use crate::session::TAB_NOT_AVAILABLE;
 use crate::storage_helpers::{storage_host_for_url, storage_host_name};
@@ -107,11 +107,7 @@ impl InspectedTab {
     ///
     /// NB: This asks the host, as `url()` may still be that of the page before.
     pub fn storage_host(&self) -> Option<String> {
-        Browser::new(self.session.clone())
-            .tab_list()
-            .ok()?
-            .iter()
-            .find(|tab| tab.id == self.id())
+        self.current_description()
             .and_then(|tab| storage_host_for_url(&tab.url))
     }
 

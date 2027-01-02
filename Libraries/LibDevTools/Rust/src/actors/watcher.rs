@@ -174,6 +174,12 @@ impl WatcherActor {
             let client = self.tab.connect_client();
             self.client.replace(Some(client));
         }
+        // NB: Without a target, nothing listened for the navigations since the client listed the tabs.
+        if self.target.get().is_none()
+            && let Some(description) = self.tab.current_description()
+        {
+            self.tab.set_description(description);
+        }
         let target = self.target.get().unwrap_or_else(|| self.create_frame_target());
         reply.done();
         self.send_frame_target_available_message(&target);
@@ -618,6 +624,13 @@ mod tests {
             .iter()
             .filter_map(|packet| packet["array"][0][0].as_str().or(packet["type"].as_str()))
             .collect()
+    }
+
+    #[test]
+    fn a_target_has_the_url_that_the_tab_has_when_it_is_watched() {
+        let fixture = Fixture::new();
+        fixture.bench.host.set_url(TAB, "https://example.com/next");
+        assert_eq!(fixture.watch_targets()["url"], "https://example.com/next");
     }
 
     #[test]
