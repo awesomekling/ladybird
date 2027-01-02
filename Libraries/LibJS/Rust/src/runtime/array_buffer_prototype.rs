@@ -10,7 +10,7 @@ use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::abstract_operations::{clamp_relative_index, construct, species_constructor};
 use crate::runtime::array_buffer::{
-    ArrayBuffer, PreserveResizability, array_buffer_copy_and_detach, create_byte_data_block,
+    ArrayBuffer, PreserveResizability, array_buffer_copy_and_detach, clone_array_buffer, create_byte_data_block,
 };
 use crate::runtime::completion::ThrowCompletionOr;
 use crate::runtime::error::ErrorKind;
@@ -249,11 +249,18 @@ impl ArrayBufferPrototype {
         let new_length = (final_ - first).max(0.0);
 
         // 15. Let ctor be ? SpeciesConstructor(O, %ArrayBuffer%).
-        let constructor = species_constructor(
-            vm,
-            &array_buffer_object,
-            realm.intrinsics().array_buffer_constructor(vm),
-        )?;
+        let default_constructor = realm.intrinsics().array_buffer_constructor(vm);
+        let constructor = species_constructor(vm, &array_buffer_object, default_constructor)?;
+
+        // OPTIMIZATION: With the intrinsic constructor we can clone the range directly.
+        //               Argument conversion and species lookup may have detached or shrunk the buffer.
+        if constructor == default_constructor
+            && !array_buffer_object.is_detached()
+            && final_ <= array_buffer_object.byte_length() as f64
+        {
+            let result = clone_array_buffer(vm, array_buffer_object, first as usize, new_length as usize)?;
+            return Ok(Value::from_object(result));
+        }
 
         // 16. Let new be ? Construct(ctor, « 𝔽(newLen) »).
         let new_array_buffer = construct(vm, constructor, &[Value::from_f64(new_length)], None)?;

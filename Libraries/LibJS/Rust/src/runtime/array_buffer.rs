@@ -2438,8 +2438,7 @@ pub fn clone_array_buffer(
     assert!(!source_buffer.is_detached());
 
     // 2. Let targetBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, srcLength).
-    let target_buffer =
-        allocate_array_buffer(vm, realm.intrinsics().array_buffer_constructor(vm), source_length, None)?;
+    let target_buffer = ArrayBuffer::create(vm, realm, source_length, Shared::No)?;
 
     // 3. Let srcBlock be srcBuffer.[[ArrayBufferData]].
     // 4. Let targetBlock be targetBuffer.[[ArrayBufferData]].
