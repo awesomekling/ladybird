@@ -1,0 +1,23 @@
+Harness status: OK
+
+Found 18 tests
+
+18 Pass
+Pass	Assign string to SVGScriptElement.href.baseVal.
+Pass	Assign TrustedScriptURL to SVGScriptElement.href.baseVal.
+Pass	Assign string to non-attached SVGScriptElement.href via setAttribute.
+Pass	Assign TrustedScriptURL to non-attached SVGScriptElement.href via setAttribute.
+Pass	Assign string to attached SVGScriptElement.href via setAttribute.
+Pass	Assign TrustedScriptURL to attached SVGScriptElement.href via setAttribute.
+Pass	Assign string to SVGScriptElement.className.baseVal.
+Pass	Assign TrustedScriptURL to SVGScriptElement.className.baseVal.
+Pass	Assign string to SVGUseElement.href.baseVal.
+Pass	Assign TrustedScriptURL to SVGUseElement.href.baseVal.
+Pass	Setup default policy
+Pass	Assign string to SVGScriptElement.href.baseVal  w/ default policy.
+Pass	Assign string to non-attached SVGScriptElement.href via setAttribute w/ default policy.
+Pass	Assign string to attached SVGScriptElement.href via setAttribute w/ default policy.
+Pass	Assign string to SVGScriptElement.className.baseVal w/ default policy.
+Pass	Assign TrustedScriptURL to SVGScriptElement.className.baseVal w/ default policy.
+Pass	Assign string to SVGUseElement.href.baseVal w/ default policy.
+Pass	Assign TrustedScriptURL to SVGUseElement.href.baseVal w/ default policy.

@@ -1,0 +1,4 @@
+string: TypeError
+xlink:href: about:blank#initial
+xlink:href: about:blank#trusted
+href: null

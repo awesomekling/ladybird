@@ -1,7 +1,6 @@
 // https://svgwg.org/svg2-draft/types.html#InterfaceSVGAnimatedString
 [Exposed=Window, ImplementedIn=Rust]
 interface SVGAnimatedString {
-    // FIXME: baseVal should be (DOMString or TrustedScriptURL).
-    attribute DOMString baseVal;
+    attribute (DOMString or TrustedScriptURL) baseVal;
     readonly attribute DOMString animVal;
 };

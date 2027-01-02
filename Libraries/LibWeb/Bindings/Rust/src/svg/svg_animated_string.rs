@@ -8,6 +8,7 @@
 
 use ak::{Utf16FlyString, Utf16String};
 use libjs_rust::api::Trace;
+use libweb_rust::dom::node_class::NodeClassId;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::dom_node::DomNode;
@@ -15,6 +16,27 @@ use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::element::CppElement;
 use crate::svg::reflection::reflected_object;
+use crate::trusted_types::trusted_script_url::TrustedScriptURL;
+use crate::trusted_types::trusted_type_policy::{
+    TrustedType, TrustedTypeName, TrustedTypeOrString, get_trusted_type_compliant_string_for_script,
+};
+
+/// (DOMString or TrustedScriptURL), the value that baseVal takes and returns.
+pub(crate) enum DOMStringOrTrustedScriptURL {
+    DOMString(Utf16String),
+    TrustedScriptURL(Ref<TrustedScriptURL>),
+}
+
+impl From<DOMStringOrTrustedScriptURL> for TrustedTypeOrString {
+    fn from(value: DOMStringOrTrustedScriptURL) -> Self {
+        match value {
+            DOMStringOrTrustedScriptURL::DOMString(value) => Self::String(value),
+            DOMStringOrTrustedScriptURL::TrustedScriptURL(value) => {
+                Self::TrustedType(TrustedType::TrustedScriptURL(value))
+            }
+        }
+    }
+}
 
 /// The deprecated attribute that an SVGAnimatedString additionally reflects: ‘xlink:href’, the only one there is.
 #[derive(Clone)]
@@ -95,30 +117,53 @@ impl SVGAnimatedString {
     }
 
     // https://svgwg.org/svg2-draft/types.html#__svg__SVGAnimatedString__baseVal
-    pub(crate) fn base_val(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(self.value())
+    pub(crate) fn base_val(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<DOMStringOrTrustedScriptURL> {
+        Ok(DOMStringOrTrustedScriptURL::DOMString(self.value()))
     }
 
     // https://svgwg.org/svg2-draft/types.html#__svg__SVGAnimatedString__baseVal
-    pub(crate) fn set_base_val(&self, _: &BrandedCallContext<'_>, base_val: Utf16String) -> WebIdlResult<()> {
-        // 1. If the reflected attribute is not present, the SVGAnimatedString object is defined to additionally
-        //    reflect a second, deprecated attribute, and that deprecated attribute is present, then set that
-        //    deprecated attribute to the specified value.
+    pub(crate) fn set_base_val(
+        &self,
+        cx: &BrandedCallContext<'_>,
+        base_val: DOMStringOrTrustedScriptURL,
+    ) -> WebIdlResult<()> {
+        let base_val = TrustedTypeOrString::from(base_val);
+
+        // 1. If the reflected attribute’s element is an SVGScriptElement, let value be the result of executing the Get
+        //    Trusted Type compliant string algorithm, with TrustedScriptURL, reflected attribute’s Document’s relevant
+        //    global object, 'SVGScriptElement href', and 'script'.
+        // AD-HOC: Only the href of the element is a script URL, not its className, which the steps would check too.
+        let element: DomNode = self.element.cell().into();
+        let value = if element.class_id() == NodeClassId::SVGScriptElement
+            && self.reflected_attribute == ak::fly_string!("href")
+        {
+            get_trusted_type_compliant_string_for_script(
+                &element,
+                cx,
+                TrustedTypeName::TrustedScriptURL,
+                base_val,
+                "SVGScriptElement href",
+            )?
+        }
+        // 2. Otherwise, let value be the specified value.
+        else {
+            base_val.stringified()
+        };
+
+        // 3. If the reflected attribute is not present, the SVGAnimatedString object is defined to additionally reflect
+        //    a second, deprecated attribute, and that deprecated attribute is present, then set that deprecated
+        //    attribute to value.
         if self.reflected_attribute_value().is_none()
             && let Some(attribute) = &self.deprecated_reflected_attribute
             && attribute.value(&self.element).is_some()
         {
-            self.element.set_attribute_value_ns(
-                &attribute.local_name,
-                base_val,
-                &attribute.prefix,
-                &attribute.namespace,
-            );
+            self.element
+                .set_attribute_value_ns(&attribute.local_name, value, &attribute.prefix, &attribute.namespace);
             return Ok(());
         }
 
-        // 2. Otherwise, set the reflected attribute to the specified value.
-        self.element.set_attribute_value(&self.reflected_attribute, base_val);
+        // 4. Otherwise, set the reflected attribute to value.
+        self.element.set_attribute_value(&self.reflected_attribute, value);
         Ok(())
     }
 

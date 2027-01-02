@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+        const policy = trustedTypes.createPolicy("policy", { createScriptURL: url => url });
+        const script = document.createElementNS("http://www.w3.org/2000/svg", "script");
+        script.setAttributeNS(XLINK_NAMESPACE, "xlink:href", policy.createScriptURL("about:blank#initial"));
+
+        try {
+            script.href.baseVal = "about:blank#string";
+            println("string: set");
+        } catch (error) {
+            println(`string: ${error.name}`);
+        }
+        println(`xlink:href: ${script.getAttributeNS(XLINK_NAMESPACE, "href")}`);
+
+        script.href.baseVal = policy.createScriptURL("about:blank#trusted");
+        println(`xlink:href: ${script.getAttributeNS(XLINK_NAMESPACE, "href")}`);
+        println(`href: ${script.getAttribute("href")}`);
+    });
+</script>
