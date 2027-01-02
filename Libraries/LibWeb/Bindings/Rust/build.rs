@@ -51,6 +51,7 @@ fn generate_webgl_command_recording(libraries: &Path, out_dir: &Path) {
 fn generate_ipc_modules(libraries: &Path, out_dir: &Path) {
     let definitions = [
         "Libraries/LibWebCommon/Gamepad/GamepadSnapshot",
+        "Libraries/LibWebCommon/HTML/SelectItem",
         "Libraries/LibWebCommon/NotificationsAPI/NotificationData",
         "Libraries/LibWebCommon/WebAuthentication/AuthenticatorMessages",
         "Libraries/LibWebCommon/WebView/Attribute",

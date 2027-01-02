@@ -6,15 +6,21 @@
 
 //! What the page, which shows the pickers of input and select elements, asks of the elements and tells them.
 
-use crate::css::css_pixels::CssPixels;
+use crate::css::css_pixels::{CssPixelRect, CssPixels};
 use crate::css::style::style_computer::DEFAULT_USER_FONT_SIZE;
-use crate::dom::bindings::{OnMainThread, main_thread_and_node, may_run_script_and_node};
+use crate::dom::bindings::{InterfaceObjectRef, OnMainThread, main_thread_and_node, may_run_script_and_node};
+use crate::dom::cssom_view::element_bounding_client_rect;
 use crate::dom::element::as_element;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
+use crate::html::content_viewport::map_rect_to_page;
+pub use crate::html::input_activation::FileFilter;
+use crate::html::navigable_container::node_navigable;
+use crate::html::presentational_hints::attribute;
 use crate::html::{
-    color_well, data_list_suggestions, date_time_fields, input_interaction, input_state, select_rendering,
+    color_well, data_list_suggestions, date_time_fields, file_input, input_activation, input_interaction, input_state,
+    select_rendering,
 };
 use crate::page;
 
@@ -24,6 +30,27 @@ pub fn color(cx: impl OnMainThread, input: &NodeCell) -> u32 {
     let (_, input) = main_thread_and_node(cx, input);
     let [red, green, blue, alpha] = color_well::value_as_color(input);
     u32::from_be_bytes([alpha, red, green, blue])
+}
+
+/// Which files the file picker of the input element offers.
+pub fn accepted_file_types(cx: impl OnMainThread, input: &NodeCell) -> FileFilter {
+    let (main_thread, input) = main_thread_and_node(cx, input);
+    input_activation::accepted_file_types(&main_thread, input)
+}
+
+/// The values of the min and max attributes of the input element, or empty strings.
+pub fn min_and_max(cx: impl OnMainThread, input: &NodeCell) -> [ak::Utf16String; 2] {
+    let (main_thread, input) = main_thread_and_node(cx, input);
+    [ak::fly_string_raw!("min"), ak::fly_string_raw!("max")].map(|name| {
+        attribute(as_element(&main_thread, input), name).map_or_else(Default::default, |value| value.to_utf16_string())
+    })
+}
+
+/// Where the page shows the element: its bounding client rect, in the visual viewport of the local root.
+pub fn rect_on_page(cx: impl OnMainThread, element: &NodeCell) -> CssPixelRect {
+    let rect = element_bounding_client_rect(cx, element);
+    let (main_thread, element) = main_thread_and_node(cx, element);
+    node_navigable(element.document()).map_or(rect, |navigable| map_rect_to_page(&main_thread, navigable, rect))
 }
 
 /// The font size that a picker below the element shows its items in.
@@ -55,6 +82,12 @@ pub fn did_dismiss_color_picker(cx: impl OnMainThread, input: &NodeCell, value_b
 pub fn date_picker_closed(cx: impl OnMainThread, input: &NodeCell, value: Option<ak::Utf16String>) {
     let (mut main_thread, input) = may_run_script_and_node(cx, input);
     date_time_fields::date_picker_closed(&mut main_thread, input, value);
+}
+
+/// The user closed the file picker, having picked the files, a FileList, or dismissed it. Runs script.
+pub fn file_picker_closed(cx: impl OnMainThread, input: &NodeCell, files: Option<InterfaceObjectRef>) {
+    let (mut main_thread, input) = may_run_script_and_node(cx, input);
+    file_input::file_picker_closed(&mut main_thread, input, files);
 }
 
 /// The picker of the input element closed without an answer.

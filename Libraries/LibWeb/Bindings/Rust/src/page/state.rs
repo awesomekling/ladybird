@@ -260,3 +260,9 @@ pub extern "C" fn web_page_state_create(
     state.active_media_session.set_page(page.vm(), state);
     state.as_non_null().cast()
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn web_page_did_close(page: PageStateRef) {
+    page.cancel_active_geolocation_request();
+    page.cancel_picker_requests();
+}

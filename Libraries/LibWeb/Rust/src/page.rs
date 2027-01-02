@@ -23,7 +23,6 @@ pub enum InputPicker {
 }
 
 /// What an item of the drop-down box of a select or an input element is.
-#[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectPickerItemKind {
     /// An option, whose id is one past its index in the picker options of its select element.
@@ -39,7 +38,6 @@ pub enum SelectPickerItemKind {
 }
 
 /// An item of the drop-down box of a select or an input element.
-#[repr(C)]
 pub struct SelectPickerItem {
     pub kind: SelectPickerItemKind,
     pub selected: bool,

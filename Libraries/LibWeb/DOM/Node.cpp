@@ -426,47 +426,6 @@ public:
     }
 };
 
-extern "C" void web_page_client_request_select_dropdown(Node*, ReadonlySpan<RustFFI::SelectPickerItem>, CSSPixelRect const& element_rect, i32 item_font_size_raw, u64 request_id, double* anchor);
-
-void web_page_client_request_select_dropdown(Node* node, ReadonlySpan<RustFFI::SelectPickerItem> picker_items, CSSPixelRect const& element_rect, i32 item_font_size_raw, u64 request_id, double* anchor)
-{
-    auto& element = as<HTML::HTMLElement>(*node);
-    Vector<HTML::SelectItem> items;
-    Optional<HTML::SelectItemOptionGroup> group;
-    for (auto const& item : picker_items) {
-        auto label = item.label;
-        auto value = item.value;
-        switch (item.kind) {
-        case RustFFI::SelectPickerItemKind::Option: {
-            HTML::SelectItemOption option { item.id, item.selected, item.disabled, move(label), move(value) };
-            if (group.has_value())
-                group->items.append(move(option));
-            else
-                items.append(move(option));
-            break;
-        }
-        case RustFFI::SelectPickerItemKind::GroupStart:
-            group = HTML::SelectItemOptionGroup { move(label), {} };
-            break;
-        case RustFFI::SelectPickerItemKind::GroupEnd:
-            items.append(group.release_value());
-            break;
-        case RustFFI::SelectPickerItemKind::Separator:
-            items.append(HTML::SelectItemSeparator {});
-            break;
-        case RustFFI::SelectPickerItemKind::DataListSuggestion:
-            items.append(HTML::DataListSuggestion { item.id, move(value), move(label), item.selected });
-            break;
-        }
-    }
-
-    auto rect = element.document().page().request_select_dropdown(element, move(items), element_rect, CSSPixels::from_raw(item_font_size_raw), request_id);
-    anchor[0] = rect.x().to_double();
-    anchor[1] = rect.y().to_double();
-    anchor[2] = rect.width().to_double();
-    anchor[3] = rect.height().to_double();
-}
-
 static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     .tell_pointers_of_removal = RustDOMHooks::tell_pointers_of_removal,
     .document_element_leaves = RustDOMHooks::document_element_leaves,

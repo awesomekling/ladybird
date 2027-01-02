@@ -29,7 +29,6 @@ set(SOURCES
     HTML/CrossOrigin/OpenerPolicyEnforcement.cpp
     HTML/DocumentLoading.cpp
     HTML/EmbedderPolicy.cpp
-    HTML/FileFilter.cpp
     HTML/NavigationPopulationRequest.cpp
     HTML/NavigationSourceSnapshot.cpp
     HTML/PolicyContainers.cpp
@@ -41,7 +40,6 @@ set(SOURCES
     HTML/Scripting/EnvironmentId.cpp
     HTML/Scripting/SerializedEnvironmentSettingsObject.cpp
     HTML/SelectedFile.cpp
-    HTML/SelectItem.cpp
     HTML/SerializationRecords.cpp
     HTML/SessionHistoryEntryDescriptor.cpp
     HTML/URLLength.cpp
@@ -136,7 +134,7 @@ compile_ipc(HTML/ResourceRequestSettings.ipc HTML/ResourceRequestSettingsCodecs.
 compile_ipc(HTML/SameDocumentNavigationEntry.ipc HTML/SameDocumentNavigationEntryCodecs.h)
 compile_ipc(HTML/Scripting/ScriptRegistryTypes.ipc HTML/Scripting/ScriptRegistryTypesCodecs.h)
 compile_ipc(HTML/Scripting/SerializedEnvironmentSettingsObject.ipc HTML/Scripting/SerializedEnvironmentSettingsObjectCodecs.h)
-compile_ipc(HTML/SelectItem.ipc HTML/SelectItemCodecs.h)
+compile_ipc(HTML/SelectItem.ipc HTML/SelectItem.h)
 compile_ipc(HTML/SerializedPolicyContainer.ipc HTML/SerializedPolicyContainerCodecs.h)
 compile_ipc(HTML/SessionHistoryEntryDescriptor.ipc HTML/SessionHistoryEntryDescriptorCodecs.h)
 compile_ipc(HTML/SessionHistoryEntryIdentity.ipc HTML/SessionHistoryEntryIdentityCodecs.h)

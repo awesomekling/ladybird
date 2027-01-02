@@ -93,6 +93,11 @@ impl PageState {
         id
     }
 
+    /// The page closes, so nothing waits for the position that it has asked for.
+    pub(super) fn cancel_active_geolocation_request(&self) {
+        self.geolocation.active_request.take();
+    }
+
     pub(crate) fn cancel_geolocation_position_request(page: PageStateRef, vm: &Vm, id: u64) {
         let removed = page.geolocation.pending.borrow_mut(vm).remove(&id);
         let Some(PendingRequest { is_watch, .. }) = removed else {
@@ -227,10 +232,4 @@ pub(super) fn set_emulated_position_data(page: PageStateRef, data: Option<Geoloc
         Some(Ok(coordinates)) => EmulatedPositionData::Coordinates(allocate(vm, |_| coordinates)),
     };
     page.set_emulated_position_data(vm, data);
-}
-
-/// The page closes, so nothing waits for the position that it has asked for.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_page_cancel_geolocation_position_request(page: PageStateRef) {
-    page.geolocation.active_request.take();
 }
