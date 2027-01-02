@@ -48,8 +48,7 @@ impl<T: ?Sized> Eq for Gc<T> {}
 /// Hashes the identity of the cell, which stays the same wherever the collector moves it.
 impl<T: ?Sized> core::hash::Hash for Gc<T> {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        // SAFETY: A Gc points at a live cell.
-        state.write_u32(unsafe { crate::layout_forward::cell_identity_hash(self.0.as_ptr().cast()) });
+        state.write_u32(self.identity_hash());
     }
 }
 
@@ -85,7 +84,7 @@ pub enum CellState {
 #[repr(C, packed)]
 pub struct CellHeader {
     pub unused: [u8; 8],
-    /// The state of the cell's identity hash, which LibGC keeps here, see `cell_identity_hash()`.
+    /// The state of the cell's identity hash, which LibGC keeps here, see `Gc::identity_hash()`.
     pub identity_hash_state: Cell<u8>,
     pub state: Cell<CellState>,
     pub kind: CellKind,

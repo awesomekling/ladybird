@@ -190,7 +190,7 @@ impl WeakMapPrototype {
 
         // 4. For each Record { [[Key]], [[Value]] } p of M.[[WeakMapData]], do
         //     a. If p.[[Key]] is not empty and SameValue(p.[[Key]], key) is true, return true.
-        if weak_map.weak_map_has(key.as_cell()) {
+        if weak_map.weak_map_get(key.as_cell()).is_some() {
             return Ok(Value::TRUE);
         }
 

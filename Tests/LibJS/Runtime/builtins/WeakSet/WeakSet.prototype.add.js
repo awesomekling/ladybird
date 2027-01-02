@@ -16,25 +16,16 @@ test("invalid values", () => {
     });
 });
 
-test.xfail("automatic removal of garbage-collected values", () => {
-    const weakSet = new WeakSet();
-    const objectItem = { a: 1 };
+const liveKey = Symbol("key");
+const set = new WeakSet();
+set.add({});
+set.add(Symbol("key"));
+set.add(liveKey);
 
-    expect(weakSet.add(objectItem)).toBe(weakSet);
-    expect(getWeakSetSize(weakSet)).toBe(1);
-
-    markAsGarbage("objectItem");
-    gc();
-
-    expect(getWeakSetSize(weakSet)).toBe(0);
-
-    const symbolItem = Symbol("foo");
-
-    expect(weakSet.add(symbolItem)).toBe(weakSet);
-    expect(getWeakSetSize(weakSet)).toBe(1);
-
-    markAsGarbage("symbolItem");
-    gc();
-
-    expect(getWeakSetSize(weakSet)).toBe(0);
+runAfterMovingCollection(() => {
+    test("only the live key is still in the set after collection", () => {
+        expect(getWeakSetSize(set)).toBe(1);
+        expect(set.has(liveKey)).toBeTrue();
+        expect(set.delete(liveKey)).toBeTrue();
+    });
 });

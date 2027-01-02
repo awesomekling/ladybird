@@ -23,27 +23,18 @@ test("invalid values", () => {
     });
 });
 
-test.xfail("automatic removal of garbage-collected values", () => {
-    const weakMap = new WeakMap();
-    const objectKey = { e: 3 };
+const liveKey = Symbol("key");
+const map = new WeakMap();
+map.set({}, 1);
+map.set(Symbol("key"), 2);
+map.set(liveKey, 3);
 
-    expect(weakMap.set(objectKey, 1)).toBe(weakMap);
-    expect(getWeakMapSize(weakMap)).toBe(1);
-
-    markAsGarbage("objectKey");
-    gc();
-
-    expect(getWeakMapSize(weakMap)).toBe(0);
-
-    const symbolKey = Symbol("foo");
-
-    expect(weakMap.set(symbolKey, "bar")).toBe(weakMap);
-    expect(getWeakMapSize(weakMap)).toBe(1);
-
-    markAsGarbage("symbolKey");
-    gc();
-
-    expect(getWeakMapSize(weakMap)).toBe(0);
+runAfterMovingCollection(() => {
+    test("only the live key is still in the map after collection", () => {
+        expect(getWeakMapSize(map)).toBe(1);
+        expect(map.get(liveKey)).toBe(3);
+        expect(map.delete(liveKey)).toBeTrue();
+    });
 });
 
 test("a value stays alive while its key is reachable through another entry", () => {

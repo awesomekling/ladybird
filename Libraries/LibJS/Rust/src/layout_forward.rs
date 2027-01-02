@@ -9,7 +9,9 @@
 use core::cell::Cell;
 use core::ffi::c_void;
 
-use libgc_api::layout::{CELL_IDENTITY_HASH_STATE_OFFSET, IDENTITY_HASH_HASHED, IDENTITY_HASH_MOVED};
+use libgc_api::layout::{IDENTITY_HASH_HASHED, IDENTITY_HASH_MOVED};
+
+use crate::layout::cell::CellHeader;
 
 pub use crate::gc::class::Class;
 pub use crate::gc::foreign::ForeignCellSlot;
@@ -115,26 +117,34 @@ pub fn initialize_heap_region_base() {
     });
 }
 
-/// The identity hash of the cell at `cell`, which stays the same while the cell lives, wherever the collector moves it.
-/// This is the fast path of LibGC's gc_cell_identity_hash(), which it calls only for cells that moved since they were
-/// first hashed.
-///
-/// # Safety
-///
-/// `cell` must be a live cell of a heap of this thread.
-#[inline(always)]
-pub unsafe fn cell_identity_hash(cell: *const c_void) -> u32 {
-    // SAFETY: The caller passes a live cell, whose header has the state byte, which only this thread touches.
-    let state = unsafe { &*cell.byte_add(CELL_IDENTITY_HASH_STATE_OFFSET).cast::<Cell<u8>>() };
-    let bits = state.get();
-    if bits & IDENTITY_HASH_MOVED == 0 {
-        if bits & IDENTITY_HASH_HASHED == 0 {
-            state.set(bits | IDENTITY_HASH_HASHED);
-        }
-        return (cell.addr() >> gc_member::COMPRESSED_POINTER_SHIFT) as u32;
+impl<T: ?Sized> crate::layout::cell::Gc<T> {
+    #[inline]
+    fn identity_hash_state(&self) -> &Cell<u8> {
+        // SAFETY: Every Gc points to a live cell with this state byte in its header.
+        unsafe { &(*self.as_ptr().cast::<CellHeader>()).identity_hash_state }
     }
-    // SAFETY: The caller passes a live cell.
-    unsafe { libgc_api::capi::gc_cell_identity_hash(cell) }
+
+    /// Whether this cell has ever been hashed by identity, even if it has since moved.
+    #[inline]
+    pub(crate) fn has_identity_hash(self) -> bool {
+        self.identity_hash_state().get() & IDENTITY_HASH_HASHED != 0
+    }
+
+    /// The fast path of LibGC's gc_cell_identity_hash(). Only cells that have moved since
+    /// they were first hashed need to look up their original hash in the heap's side table.
+    #[inline(always)]
+    pub fn identity_hash(self) -> u32 {
+        let state = self.identity_hash_state();
+        let bits = state.get();
+        if bits & IDENTITY_HASH_MOVED == 0 {
+            if bits & IDENTITY_HASH_HASHED == 0 {
+                state.set(bits | IDENTITY_HASH_HASHED);
+            }
+            return (self.as_ptr().addr() >> gc_member::COMPRESSED_POINTER_SHIFT) as u32;
+        }
+        // SAFETY: A Gc points to a live cell.
+        unsafe { libgc_api::capi::gc_cell_identity_hash(self.as_ptr().cast()) }
+    }
 }
 
 const _: () = assert!(gc_member::COMPRESSED_POINTER_RANGE == crate::build_configuration::HEAP_REGION_OFFSET_MASK + 1);

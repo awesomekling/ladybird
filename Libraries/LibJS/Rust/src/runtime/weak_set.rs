@@ -107,8 +107,11 @@ impl WeakSet {
         vm.register_weak_container(WeakContainer::new(self.as_gc(), Self::remove_dead_cells));
     }
 
+    #[inline]
     pub fn weak_set_has(&self, value: Gc<CellHeader>) -> bool {
-        self.values.borrow().0.contains(&value)
+        let values = self.values.borrow();
+        // OPTIMIZATION: An unhashed cell cannot be in the table, as for WeakMap.
+        value.has_identity_hash() && values.0.contains(&value)
     }
 
     pub fn weak_set_add(&self, vm: &Vm, value: Gc<CellHeader>) {
@@ -121,7 +124,7 @@ impl WeakSet {
     }
 
     pub fn weak_set_remove(&self, vm: &Vm, value: Gc<CellHeader>) -> bool {
-        self.values.borrow_mut(vm).0.remove(&value)
+        value.has_identity_hash() && self.values.borrow_mut(vm).0.remove(&value)
     }
 
     pub fn weak_set_size(&self) -> usize {

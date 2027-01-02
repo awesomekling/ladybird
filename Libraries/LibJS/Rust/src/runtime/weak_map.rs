@@ -117,12 +117,14 @@ impl WeakMap {
         vm.register_weak_container(WeakContainer::new(self.as_gc(), Self::remove_dead_cells));
     }
 
+    #[inline]
     pub fn weak_map_get(&self, key: Gc<CellHeader>) -> Option<Value> {
-        self.values.borrow().0.get(&key).copied()
-    }
-
-    pub fn weak_map_has(&self, key: Gc<CellHeader>) -> bool {
-        self.values.borrow().0.contains_key(&key)
+        let values = self.values.borrow();
+        // OPTIMIZATION: Inserting a key hashes it. An unhashed cell cannot be in the table.
+        if !key.has_identity_hash() {
+            return None;
+        }
+        values.0.get(&key).copied()
     }
 
     pub fn weak_map_set(&self, vm: &Vm, key: Gc<CellHeader>, value: Value) {
@@ -135,7 +137,7 @@ impl WeakMap {
     }
 
     pub fn weak_map_remove(&self, vm: &Vm, key: Gc<CellHeader>) -> bool {
-        self.values.borrow_mut(vm).0.remove(&key).is_some()
+        key.has_identity_hash() && self.values.borrow_mut(vm).0.remove(&key).is_some()
     }
 
     pub fn weak_map_size(&self) -> usize {

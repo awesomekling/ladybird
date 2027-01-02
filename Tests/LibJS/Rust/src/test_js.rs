@@ -159,9 +159,7 @@ fn identity_hash_of(vm: &Vm) -> ThrowCompletionOr<Value> {
     if !value.is_cell() {
         return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&value]);
     }
-    // SAFETY: The value holds a live cell.
-    let hash = unsafe { libjs_rust::layout_forward::cell_identity_hash(value.as_cell().as_ptr().cast()) };
-    Ok(Value::from_f64(f64::from(hash)))
+    Ok(Value::from_f64(f64::from(value.as_cell().identity_hash())))
 }
 
 static GET_HOOK: JSHostObjectHooks = JSHostObjectHooks {

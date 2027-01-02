@@ -54,13 +54,11 @@ pub struct Utf16StringDataHeader {
     pub flags: u32,
 }
 
-/// The crate's tests never dereference cells, so they hash the compressed address, as cells that never moved do.
-///
-/// # Safety
-///
-/// None, unlike the real one.
-pub unsafe fn cell_identity_hash(cell: *const core::ffi::c_void) -> u32 {
-    (cell.addr() >> 3) as u32
+impl<T: ?Sized> crate::layout::cell::Gc<T> {
+    /// The crate's tests never dereference cells, so they hash the compressed address, as cells that never moved do.
+    pub fn identity_hash(self) -> u32 {
+        (self.as_ptr().addr() >> gc_member::COMPRESSED_POINTER_SHIFT) as u32
+    }
 }
 
 /// The compressed cell pointers of LibGC, which the tests take from libgc_api. The build script only lays out the members
