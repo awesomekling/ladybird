@@ -1694,6 +1694,10 @@ pub(crate) fn execute_script(main_thread: &mut MayRunScript<'_>, element: NodeRe
         _ => unreachable!("the result of a script element is one of its type"),
     }
 
+    // NB: A script runs once, so its element need not keep alive what only the script can reach, such as the variables of
+    //     a module.
+    core.set_result(ScriptResult::Uninitialized);
+
     // 7. Decrement the ignore-destructive-writes counter of document, if it was incremented in the earlier step.
     if incremented_destructive_writes_counter {
         let counter = &ensure_document_scripts(main_thread, document).ignore_destructive_writes_counter;
