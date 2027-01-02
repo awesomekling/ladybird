@@ -21,7 +21,7 @@ use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::object::MayInterfereWithIndexedPropertyAccess;
 use crate::runtime::realm::Realm;
-use crate::runtime::value_traits::ValueTraitsKey;
+use crate::runtime::value::same_value;
 use crate::snapshot::{RealmLoader, expect};
 
 /// What a keyed collection keeps with each of its keys: a Map keeps a value, and a Set keeps nothing.
@@ -107,6 +107,16 @@ impl IndexedPosition {
         self.position as usize
     }
 
+    fn matches<V: StoredValue>(self, hash: u64, entries: &[StoredEntry<V>], key: Value) -> bool {
+        // NB: hashbrown only checked seven bits. Compare the rest of the saved
+        //     hash before loading the key or comparing string contents.
+        if self.hash != hash as u32 {
+            return false;
+        }
+        let stored = entries[self.position()].key;
+        stored.0 == key.0 || same_value(stored, key)
+    }
+
     fn hash(self) -> u64 {
         Self::spread(self.hash)
     }
@@ -127,16 +137,40 @@ struct Indices {
 }
 
 impl Indices {
+    // OPTIMIZATION: Keep the variable-length inputs out of the probe loop so
+    //               hashing a single word needs only registers.
+    #[inline(always)]
     fn hash(&self, key: Value) -> u64 {
-        IndexedPosition::spread(self.hasher.hash_one(ValueTraitsKey(key)) as u32)
+        assert!(!key.is_empty());
+        let hash = if !key.is_cell() {
+            // NaNs already have the same bits. Value::from_f64() canonicalizes them.
+            self.hasher.hash_one(key.0)
+        } else if key.is_string() || key.is_bigint() {
+            self.hash_by_value(key)
+        } else {
+            // NB: A cell may move, so it is hashed by its identity, not its address.
+            self.hasher.hash_one(key.as_cell())
+        };
+        IndexedPosition::spread(hash as u32)
+    }
+
+    fn hash_by_value(&self, key: Value) -> u64 {
+        if key.is_string() {
+            let string = key.as_string();
+            return match string.short_string_word() {
+                Some(word) => self.hasher.hash_one(word),
+                None => self.hasher.hash_one(string.utf16_string_view()),
+            };
+        }
+        self.hasher.hash_one(key.as_bigint().big_integer())
     }
 
     /// On a miss, return the hash so the caller can insert the key without hashing it again.
+    #[inline(always)]
     fn find<V: StoredValue>(&self, entries: &[StoredEntry<V>], key: Value) -> Result<usize, u64> {
         let hash = self.hash(key);
-        let key = ValueTraitsKey(key);
         self.positions
-            .find(hash, |indexed| ValueTraitsKey(entries[indexed.position()].key) == key)
+            .find(hash, |indexed| indexed.matches(hash, entries, key))
             .map(|indexed| indexed.position())
             .ok_or(hash)
     }
@@ -147,12 +181,10 @@ impl Indices {
     }
 
     fn remove<V: StoredValue>(&mut self, entries: &[StoredEntry<V>], key: Value) -> Option<usize> {
-        let key = ValueTraitsKey(key);
+        let hash = self.hash(key);
         let entry = self
             .positions
-            .find_entry(self.hash(key.0), |indexed| {
-                ValueTraitsKey(entries[indexed.position()].key) == key
-            })
+            .find_entry(hash, |indexed| indexed.matches(hash, entries, key))
             .ok()?;
         Some(entry.remove().0.position())
     }
@@ -215,9 +247,6 @@ impl<V: StoredValue> Storage<V> {
 
     /// Changes the storage of a collection, and tells the heap how much the memory of the storage changed.
     pub(crate) fn modify<R>(storage: &GcRefCell<Self>, vm: &Vm, modify: impl FnOnce(&mut Self) -> R) -> R {
-        // SAFETY: The storage is part of the Map or Set. Both its references and its external memory
-        //         can change here, before the next collection.
-        unsafe { libgc_api::member::remember(storage) };
         let mut storage = storage.borrow_mut(vm);
         let old_size = storage.external_memory_size();
         let result = modify(&mut storage);
@@ -270,7 +299,7 @@ impl<V: StoredValue> Storage<V> {
     pub(crate) fn remove(&mut self, key: Value) -> bool {
         let index = match &mut self.indices {
             Some(indices) => indices.remove(&self.entries, key),
-            None => self.index_of(key),
+            None => self.find_linear(key),
         };
         let Some(index) = index else {
             return false;
@@ -291,13 +320,13 @@ impl<V: StoredValue> Storage<V> {
         true
     }
 
+    #[inline(always)]
     pub(crate) fn get(&self, key: Value) -> Option<V> {
-        let index = self.index_of(key)?;
+        let index = match &self.indices {
+            Some(indices) => indices.find(&self.entries, key).ok()?,
+            None => self.find_linear(key)?,
+        };
         Some(self.entries[index].value)
-    }
-
-    pub(crate) fn contains(&self, key: Value) -> bool {
-        self.index_of(key).is_some()
     }
 
     #[inline(always)]
@@ -311,7 +340,7 @@ impl<V: StoredValue> Storage<V> {
                 Err(hash) => indices.insert(hash, self.entries.len()),
             }
         } else {
-            if let Some(index) = self.index_of(key) {
+            if let Some(index) = self.find_linear(key) {
                 self.entries[index].value = value;
                 return;
             }
@@ -335,26 +364,33 @@ impl<V: StoredValue> Storage<V> {
         });
     }
 
-    fn index_of(&self, key: Value) -> Option<usize> {
-        let key = ValueTraitsKey(key);
-        match &self.indices {
-            Some(indices) => indices.find(&self.entries, key.0).ok(),
-            None => {
-                // NB: The key of a removed entry is the empty value, so an empty key would find a removed entry.
-                assert!(!key.0.is_empty());
+    #[inline(always)]
+    fn find_linear(&self, key: Value) -> Option<usize> {
+        // NB: The key of a removed entry is the empty value, so an empty key would find a removed entry.
+        assert!(!key.is_empty());
 
-                // Most keys are found by identity. Only strings and BigInts can be the same value with different
-                // bits: every NaN is the canonical NaN.
-                if let Some(index) = self.entries.iter().position(|entry| entry.key.0 == key.0.0) {
-                    return Some(index);
-                }
-                if !(key.0.is_string() || key.0.is_bigint()) {
-                    return None;
-                }
-                self.entries
-                    .iter()
-                    .position(|entry| !entry.is_removed() && ValueTraitsKey(entry.key) == key)
-            }
+        // OPTIMIZATION: Look for an identical key first. Only strings and
+        //               BigInts can be the same value with different bits.
+        if let Some(index) = self.entries.iter().position(|entry| entry.key.0 == key.0) {
+            return Some(index);
+        }
+        if !(key.is_string() || key.is_bigint()) {
+            return None;
+        }
+        self.find_by_value(key)
+    }
+
+    fn find_by_value(&self, key: Value) -> Option<usize> {
+        if key.is_string() {
+            let string = key.as_string();
+            self.entries
+                .iter()
+                .position(|entry| entry.key.is_string() && *entry.key.as_string() == *string)
+        } else {
+            let bigint = key.as_bigint();
+            self.entries
+                .iter()
+                .position(|entry| entry.key.is_bigint() && entry.key.as_bigint().big_integer() == bigint.big_integer())
         }
     }
 
@@ -590,13 +626,14 @@ impl Map {
     }
 
     // 24.1.3.6 Map.prototype.get ( key ), https://tc39.es/ecma262/#sec-map.prototype.get
+    #[inline]
     pub fn map_get(&self, key: Value) -> Option<Value> {
         self.storage.borrow().get(key)
     }
 
     // 24.1.3.7 Map.prototype.has ( key ), https://tc39.es/ecma262/#sec-map.prototype.has
     pub fn map_has(&self, key: Value) -> bool {
-        self.storage.borrow().contains(key)
+        self.map_get(key).is_some()
     }
 
     // 24.1.3.9 Map.prototype.set ( key, value ), https://tc39.es/ecma262/#sec-map.prototype.set

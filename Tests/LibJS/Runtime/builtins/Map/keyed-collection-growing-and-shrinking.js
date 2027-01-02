@@ -144,6 +144,29 @@ test("an iterator finds its place again when the collection grows and shrinks", 
     expect([...set]).toEqual([30, 31, 32]);
 });
 
+test("equal BigInts find the same entry before and after the index is built", () => {
+    const digits = "123456789012345678901234567890";
+    const map = new Map([
+        [0, "removed"],
+        [digits, "string"],
+        [BigInt(digits), "bigint"],
+    ]);
+    map.delete(0);
+
+    for (const size of [2, 32]) {
+        for (let i = map.size; i < size; ++i) map.set(i, null);
+        const key = 12345678901234567890123456789n * 10n;
+        expect(map.get(key)).toBe("bigint");
+        expect(map.has(key + 1n)).toBeFalse();
+        map.set(key, "updated");
+        expect(map.size).toBe(size);
+        expect(map.get(BigInt(digits))).toBe("updated");
+        expect(map.get(digits)).toBe("string");
+        expect(map.delete(BigInt(digits))).toBeTrue();
+        map.set(BigInt(digits), "bigint");
+    }
+});
+
 test("a substring of a UTF-16 string and a Latin-1 key find the same entry", () => {
     const map = new Map();
     const set = new Set();

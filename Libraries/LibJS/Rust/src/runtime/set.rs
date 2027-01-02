@@ -84,8 +84,9 @@ impl Set {
         Storage::modify(&self.storage, vm, |storage| storage.remove(value))
     }
 
+    #[inline]
     pub fn set_has(&self, key: Value) -> bool {
-        self.storage.borrow().contains(key)
+        self.storage.borrow().get(key).is_some()
     }
 
     pub fn set_add(&self, vm: &Vm, key: Value) {
