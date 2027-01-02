@@ -1,0 +1,5 @@
+afterLoad, url: [true,"#fragment"]
+afterLoad, index: -1
+afterLoad, sameDocument: false
+afterLoad, getState(): {"of":"the second document"}
+afterLoad, is the one that the activation came from: true

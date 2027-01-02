@@ -1,0 +1,26 @@
+<!doctype html>
+<script>
+    const heard = [];
+    addEventListener("popstate", ({ state }) => heard.push(state));
+
+    function beforeSave() {
+        history.replaceState({ step: 1 }, "");
+        history.state.step = 2;
+        history.state.next = () => ++history.state.step;
+    }
+
+    function afterLoad() {
+        const found = { next: history.state.next(), step: history.state.step };
+        history.pushState(null, "");
+        history.back();
+        return found;
+    }
+
+    function isReadyFor(step) {
+        return step !== "later" || heard.length > 0;
+    }
+
+    function later() {
+        return { heard, state: history.state };
+    }
+</script>

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
-use libsnapshot_rust::SnapshotInParts;
+use libsnapshot_rust::Snapshot;
 use liburl_rust::url::ExcludeFragment;
 use libweb_rust::dom::node_directory::unique_id_of;
 use libweb_rust::html::session_history_entry::SessionHistoryEntry;
@@ -26,19 +26,25 @@ use crate::bindings::global_object::CppWindow;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::{self, BrandedCallContext, ToWorldValue, on_main_thread};
 use crate::html::structured_serialize::structured_deserialize_for_storage;
+use crate::snapshot::session_history::SavedSessionHistoryEntry;
+use crate::snapshot::window::window_of_loaded_page;
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigationhistoryentry
-#[derive(Trace, SnapshotInParts)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct NavigationHistoryEntry {
-    #[snapshot(in_parts)]
+    #[snapshot("event target")]
     event_target: CppEventTarget,
-    #[snapshot(made_again = "with the window")]
+    #[snapshot(made_again = "with the window", init = window_of_loaded_page(loader))]
     window: CppWindow,
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#nhe-she
     #[gc(untraced = "a session history entry holds no cells")]
-    #[snapshot(made_again = "by the navigation to the loaded page")]
+    #[snapshot("session history entry", with = SavedSessionHistoryEntry)]
     session_history_entry: Rc<SessionHistoryEntry>,
+}
+
+pub(crate) fn hides_url_from_other_documents(policy: ReferrerPolicy) -> bool {
+    matches!(policy, ReferrerPolicy::NoReferrer | ReferrerPolicy::Origin)
 }
 
 impl Wrappable for NavigationHistoryEntry {
@@ -87,10 +93,7 @@ impl NavigationHistoryEntry {
         //    is "no-referrer" or "origin", then return null.
         let document_state = she.document_state().expect("the entry has a document state");
         if she.document_id() != Some(unique_id_of(on_main_thread(cx.vm()), document.cell()))
-            && matches!(
-                document_state.request_referrer_policy(),
-                ReferrerPolicy::NoReferrer | ReferrerPolicy::Origin
-            )
+            && hides_url_from_other_documents(document_state.request_referrer_policy())
         {
             return Ok(None);
         }

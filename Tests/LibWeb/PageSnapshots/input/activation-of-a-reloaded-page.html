@@ -1,0 +1,43 @@
+<!doctype html>
+<script>
+    let heldActivation, heldEntry;
+    let isReloading = false;
+
+    function isReadyFor(step) {
+        if (step !== "beforeSave" || navigation.activation?.navigationType === "reload") return true;
+        if (!isReloading) {
+            isReloading = true;
+            location.reload();
+        }
+        return false;
+    }
+
+    function beforeSave() {
+        heldActivation = navigation.activation;
+        heldEntry = heldActivation.entry;
+        heldEntry.note = "added by script";
+    }
+
+    function describeActivation() {
+        const { from, entry, navigationType } = navigation.activation;
+        return {
+            "is the held one": navigation.activation === heldActivation,
+            "has the held entry": entry === heldEntry,
+            "from is entry": from === entry,
+            "entry is current": entry === navigation.currentEntry,
+            "entry is in the list": entry.index !== -1,
+            "note of the entry": entry.note,
+            navigationType,
+        };
+    }
+
+    function afterLoad() {
+        const found = describeActivation();
+        history.replaceState(null, "", "?replaced");
+        return found;
+    }
+
+    function later() {
+        return describeActivation();
+    }
+</script>

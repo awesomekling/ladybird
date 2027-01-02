@@ -1,0 +1,14 @@
+afterLoad, history: [1,"manual"]
+afterLoad, state: [true,2,true]
+afterLoad, query: "?second"
+afterLoad, name: "named by script"
+afterLoad, entries: [true,["?first","?second"]]
+afterLoad, currentEntry: [true,{"of":"the entry"}]
+afterLoad, held entry: [true,true,"added by script"]
+afterLoad, canGo: [true,false]
+afterLoad, activation: [true,-1,true]
+later, heard: [["traverse"],["popstate",{"step":1}]]
+later, query: "?first"
+later, state: {"step":1}
+later, canGoForward: true
+later, heardDispose: true

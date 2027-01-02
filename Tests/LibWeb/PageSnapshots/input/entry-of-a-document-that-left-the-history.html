@@ -1,0 +1,42 @@
+<!doctype html>
+<script>
+    const isSecondDocument = new URLSearchParams(location.search).has("second");
+    let entryOfSecondDocument;
+    let isLeaving = false;
+
+    function isReadyFor(step) {
+        if (step !== "beforeSave" || navigation.activation?.navigationType === "traverse") return true;
+        if (!isLeaving) leaveForOtherDocument();
+        return false;
+    }
+
+    function leaveForOtherDocument() {
+        isLeaving = true;
+        if (isSecondDocument) {
+            navigation.updateCurrentEntry({ state: { of: "the second document" } });
+            history.back();
+        } else {
+            const second = new URL(location.href);
+            second.searchParams.set("second", "");
+            location.href = second.href + "#fragment";
+        }
+    }
+
+    function beforeSave() {
+        entryOfSecondDocument = navigation.entries().at(-1);
+        // The browser forgets what came after the entry that the page is at.
+        history.pushState(null, "");
+    }
+
+    function afterLoad() {
+        const { url, index, sameDocument } = entryOfSecondDocument;
+        const { searchParams, hash } = new URL(url);
+        return {
+            url: [searchParams.has("second"), hash],
+            index,
+            sameDocument,
+            "getState()": entryOfSecondDocument.getState(),
+            "is the one that the activation came from": navigation.activation.from === entryOfSecondDocument,
+        };
+    }
+</script>

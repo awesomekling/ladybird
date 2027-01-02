@@ -9,7 +9,7 @@
 use core::cell::Cell;
 
 use libjs_rust::api::{RecordedCell, Trace, Vm};
-use libsnapshot_rust::SnapshotInParts;
+use libsnapshot_rust::Snapshot;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
@@ -18,17 +18,17 @@ use crate::html::navigation_history_entry::NavigationHistoryEntry;
 use crate::html::navigation_type::NavigationType;
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigationactivation
-#[derive(Trace, SnapshotInParts)]
+#[derive(Snapshot, Trace)]
 pub(crate) struct NavigationActivation {
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#nav-activation-old-entry
-    #[snapshot(in_parts)]
+    #[snapshot("from")]
     from: RecordedCell<Option<Ref<NavigationHistoryEntry>>>,
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#nav-activation-new-entry
-    #[snapshot(in_parts)]
+    #[snapshot("entry")]
     entry: RecordedCell<Ref<NavigationHistoryEntry>>,
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#nav-activation-navigation-type
     #[gc(untraced = "an enum holds no cells")]
-    #[snapshot(made_again = "by the navigation to the loaded page")]
+    #[snapshot("navigation type")]
     navigation_type: Cell<NavigationType>,
 }
 

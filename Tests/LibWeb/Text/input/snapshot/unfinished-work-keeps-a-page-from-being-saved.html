@@ -52,6 +52,17 @@
             observer.observe({ entryTypes: ["mark"] });
             return () => observer.disconnect();
         },
+        "a navigation that a script handles": () => {
+            const { promise, resolve } = Promise.withResolvers();
+            navigation.addEventListener("navigate", event => event.intercept({ handler: () => promise }), {
+                once: true,
+            });
+            const { finished } = navigation.navigate("#handled");
+            return async () => {
+                resolve();
+                await finished;
+            };
+        },
         "a view transition": async () => {
             const { promise, resolve } = Promise.withResolvers();
             const transition = document.startViewTransition(() => promise);

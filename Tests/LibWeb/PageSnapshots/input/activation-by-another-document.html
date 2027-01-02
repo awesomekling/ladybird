@@ -1,0 +1,39 @@
+<!doctype html>
+<a id="link" referrerpolicy="no-referrer">Second document</a>
+<script>
+    const documentNumber = Number(new URLSearchParams(location.search).get("document") ?? 1);
+    let isLeaving = false;
+
+    function isReadyFor(step) {
+        if (step !== "beforeSave" || documentNumber === 3) return true;
+        if (!isLeaving) leaveForNextDocument();
+        return false;
+    }
+
+    function leaveForNextDocument() {
+        isLeaving = true;
+        const next = new URL(location.href);
+        next.searchParams.set("document", documentNumber + 1);
+        if (documentNumber === 1) {
+            // The entry of the second document hides its URL from other documents, as it was requested without a referrer.
+            link.href = next.href;
+            link.click();
+        } else {
+            navigation.updateCurrentEntry({ state: { of: "the second document" } });
+            location.replace(next.href);
+        }
+    }
+
+    function afterLoad() {
+        const { from, entry, navigationType } = navigation.activation;
+        return {
+            "from.url": from.url,
+            "from.index": from.index,
+            "from.sameDocument": from.sameDocument,
+            "from.getState()": from.getState(),
+            "from differs from entry": from !== entry,
+            "entry is current": entry === navigation.currentEntry,
+            navigationType,
+        };
+    }
+</script>

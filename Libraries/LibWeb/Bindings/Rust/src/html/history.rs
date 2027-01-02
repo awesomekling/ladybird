@@ -36,6 +36,7 @@ use crate::html::navigation::{
 };
 use crate::html::navigation_type::NavigationType;
 use crate::html::scripts::about_blank;
+use crate::snapshot::session_history::SavedSessionHistory;
 use crate::webidl::callback_type::{NativeEventListener, add_native_event_listener};
 
 unsafe extern "C" {
@@ -84,7 +85,7 @@ pub(crate) struct History {
     length: Cell<u64>,
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-history-state
-    #[snapshot(refused = "history.state")]
+    #[snapshot(in_part = SavedSessionHistory::state)]
     state: RecordedCell<StoredValue>,
 }
 

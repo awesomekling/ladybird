@@ -66,8 +66,6 @@ const OF_A_DOCUMENT_OR_A_WINDOW: &[&str] = &[
     "Internals",
     "LargestContentfulPaint",
     "MapOfPreloadedResources",
-    "NavigationActivation",
-    "NavigationHistoryEntry",
     "PerformanceNavigationTiming",
     "PerformancePaintTiming",
     "PerformanceResourceTiming",

@@ -1,0 +1,70 @@
+<!doctype html>
+<script>
+    const lengthAtStart = history.length;
+    const heard = [];
+    let heldEntry, keys, state, activationBefore;
+    let heardDispose = false;
+    addEventListener("popstate", ({ state }) => heard.push(["popstate", state]));
+    navigation.addEventListener("currententrychange", ({ navigationType }) => heard.push([navigationType]));
+
+    // The entry that the page began with is no longer in the list, and the one that replaced it has its key.
+    function describeActivation() {
+        const { entry, from, navigationType } = navigation.activation;
+        return [entry.id, entry.key, entry.url, entry.index, from?.id, navigationType];
+    }
+
+    function beforeSave() {
+        history.replaceState({ step: 1 }, "", "?first");
+        history.pushState({ step: 2, when: new Date(0) }, "", "?second");
+        state = history.state;
+        history.scrollRestoration = "manual";
+        navigation.updateCurrentEntry({ state: { of: "the entry" } });
+        window.name = "named by script";
+        heldEntry = navigation.currentEntry;
+        heldEntry.note = "added by script";
+        heldEntry.addEventListener("dispose", () => (heardDispose = true));
+        keys = navigation.entries().map(({ key }) => key);
+        activationBefore = describeActivation();
+    }
+
+    function afterLoad() {
+        heard.length = 0;
+        const entries = navigation.entries();
+        const current = navigation.currentEntry;
+        const found = {
+            history: [history.length - lengthAtStart, history.scrollRestoration],
+            state: [history.state === state, history.state.step, history.state.when.getTime() === 0],
+            query: location.search,
+            name: window.name,
+            entries: [
+                entries.map(({ key }) => key).join() === keys.join(),
+                entries.slice(-2).map(({ url }) => new URL(url).search),
+            ],
+            currentEntry: [current.key === keys.at(-1), current.getState()],
+            "held entry": [current === heldEntry, entries.at(-1) === heldEntry, current.note],
+            canGo: [navigation.canGoBack, navigation.canGoForward],
+            activation: [
+                describeActivation().join() === activationBefore.join(),
+                navigation.activation.entry.index,
+                navigation.activation.entry.key === entries.at(-2).key,
+            ],
+        };
+        history.back();
+        return found;
+    }
+
+    function isReadyFor(step) {
+        return step !== "later" || heard.some(([type]) => type === "popstate");
+    }
+
+    function later() {
+        const found = {
+            heard: heard.slice(),
+            query: location.search,
+            state: history.state,
+            canGoForward: navigation.canGoForward,
+        };
+        history.pushState(null, "", "?third");
+        return { ...found, heardDispose };
+    }
+</script>

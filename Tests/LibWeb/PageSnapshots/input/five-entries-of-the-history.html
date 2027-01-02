@@ -1,0 +1,92 @@
+<!doctype html>
+<style>
+    #field,
+    #link,
+    p {
+        box-sizing: border-box;
+        display: block;
+        height: 20px;
+    }
+    p {
+        margin: 1500px 0;
+    }
+</style>
+<a id="link" href="#target">Link</a>
+<script>
+    const lengthAtStart = history.length;
+    const eventOnce = type => new Promise(resolve => addEventListener(type, resolve, { once: true }));
+    const heard = [];
+    const seen = {};
+    let entriesBefore;
+    let isWalkOver = false;
+
+    for (const type of ["popstate", "hashchange"]) addEventListener(type, () => heard.push(`${type} at ${scrollY}`));
+    navigation.addEventListener("currententrychange", ({ navigationType }) => heard.push(navigationType));
+    navigation.addEventListener("navigate", event => {
+        if (event.info === "intercept") event.intercept({ focusReset: "manual", scroll: "manual" });
+    });
+
+    async function beforeSave() {
+        history.replaceState({ step: 1 }, "", "?first");
+        history.pushState({ step: 2, when: new Date(0) }, "", "?second");
+        history.scrollRestoration = "manual";
+        link.click();
+        await eventOnce("hashchange");
+        history.scrollRestoration = "auto";
+        navigation.updateCurrentEntry({ state: { of: "the fragment" } });
+        location.hash = "words:~:text=Words to find";
+        await eventOnce("hashchange");
+        await navigation.navigate("?fifth", { state: { of: "the navigation" }, info: "intercept" }).finished;
+        navigation.traverseTo(navigation.entries().at(-3).key);
+        await eventOnce("hashchange");
+        entriesBefore = navigation.entries();
+    }
+
+    function afterLoad() {
+        const entries = navigation.entries().map((entry, position) => {
+            const { url, index, sameDocument } = entry;
+            const { search, hash } = new URL(url);
+            return [entry === entriesBefore[position], search + hash, index, sameDocument, entry.getState()];
+        });
+        walk().then(() => (isWalkOver = true));
+        return { "as many": entries.length === entriesBefore.length, entries };
+    }
+
+    async function walk() {
+        // NB: A page that has these, or that was scrolled, is not saved.
+        link.insertAdjacentHTML("beforebegin", '<input id="field" />');
+        link.insertAdjacentHTML("afterend", '<p id="target">Target</p><p>Words to find</p>');
+        field.onblur = () => heard.push("blur");
+        field.focus({ preventScroll: true });
+        heard.length = 0;
+        scrollTo(0, 200);
+
+        for (const [step, delta] of [-1, -1, 2, 1, 1, -3, 1].entries()) {
+            const hashBefore = location.hash;
+            history.go(delta);
+            await eventOnce("popstate");
+            if (location.hash !== hashBefore) await eventOnce("hashchange");
+
+            const entry = navigation.currentEntry;
+            seen[`step ${step}`] = {
+                url: location.search + location.hash,
+                state: history.state,
+                length: history.length - lengthAtStart,
+                scroll: [scrollY, history.scrollRestoration],
+                "field has focus": document.activeElement === field,
+                entry: [entry.index - navigation.entries().length, entry.getState()],
+                heard: heard.splice(0),
+            };
+            if (location.search === "?first") scrollTo(0, 100);
+            if (location.search === "?fifth") scrollTo(0, 300);
+        }
+    }
+
+    function isReadyFor(step) {
+        return step !== "later" || isWalkOver;
+    }
+
+    function later() {
+        return seen;
+    }
+</script>

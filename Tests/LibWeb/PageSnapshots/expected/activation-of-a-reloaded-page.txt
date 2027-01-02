@@ -1,0 +1,14 @@
+afterLoad, is the held one: true
+afterLoad, has the held entry: true
+afterLoad, from is entry: true
+afterLoad, entry is current: true
+afterLoad, entry is in the list: true
+afterLoad, note of the entry: "added by script"
+afterLoad, navigationType: "reload"
+later, is the held one: true
+later, has the held entry: true
+later, from is entry: true
+later, entry is current: false
+later, entry is in the list: false
+later, note of the entry: "added by script"
+later, navigationType: "reload"

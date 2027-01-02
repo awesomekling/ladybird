@@ -185,6 +185,12 @@ impl SessionHistoryEntry {
         self.navigation_api_id.to_utf16_string()
     }
 
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#she-navigation-api-id
+    pub fn set_navigation_api_id(&self, navigation_api_id: Utf16String) {
+        // SAFETY: The field holds a string, whose code units nothing borrows.
+        drop(unsafe { self.navigation_api_id.replace(navigation_api_id) });
+    }
+
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#she-scroll-restoration-mode
     pub fn scroll_restoration_mode(&self) -> ScrollRestorationMode {
         self.scroll_restoration_mode.get()

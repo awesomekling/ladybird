@@ -1,0 +1,9 @@
+afterLoad, as many: true
+afterLoad, entries: [[true,"?first",0,true,null],[true,"?second",1,true,null],[true,"?second#target",2,true,{"of":"the fragment"}],[true,"?second#words",3,true,{"of":"the fragment"}],[true,"?fifth",4,true,{"of":"the navigation"}]]
+later, step 0: {"url":"?second","state":{"step":2,"when":"1970-01-01T00:00:00.000Z"},"length":4,"scroll":[200,"manual"],"field has focus":true,"entry":[-4,null],"heard":["traverse","popstate at 200","hashchange at 200"]}
+later, step 1: {"url":"?first","state":{"step":1},"length":4,"scroll":[200,"auto"],"field has focus":true,"entry":[-5,null],"heard":["traverse","popstate at 200"]}
+later, step 2: {"url":"?second#target","state":null,"length":4,"scroll":[200,"auto"],"field has focus":true,"entry":[-3,{"of":"the fragment"}],"heard":["traverse","popstate at 0","hashchange at 200"]}
+later, step 3: {"url":"?second#words","state":null,"length":4,"scroll":[0,"auto"],"field has focus":false,"entry":[-2,{"of":"the fragment"}],"heard":["blur","traverse","popstate at 1548","hashchange at 0"]}
+later, step 4: {"url":"?fifth","state":null,"length":4,"scroll":[0,"auto"],"field has focus":false,"entry":[-1,{"of":"the navigation"}],"heard":["traverse","popstate at 0","hashchange at 0"]}
+later, step 5: {"url":"?second","state":{"step":2,"when":"1970-01-01T00:00:00.000Z"},"length":4,"scroll":[0,"manual"],"field has focus":false,"entry":[-4,null],"heard":["traverse","popstate at 0"]}
+later, step 6: {"url":"?second#target","state":null,"length":4,"scroll":[200,"auto"],"field has focus":false,"entry":[-3,{"of":"the fragment"}],"heard":["traverse","popstate at 0","hashchange at 200"]}

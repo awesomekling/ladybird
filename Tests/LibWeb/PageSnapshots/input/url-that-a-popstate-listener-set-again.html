@@ -1,0 +1,28 @@
+<!doctype html>
+<a id="link" href="#target">Link</a>
+<script>
+    const lengthAtStart = history.length;
+    const heard = [];
+    const describe = () => [location.hash, history.state, history.length - lengthAtStart];
+
+    function beforeSave() {
+        history.replaceState("first", "");
+        addEventListener("popstate", () => history.replaceState("set again", "", location.href), { once: true });
+        link.click();
+    }
+
+    function afterLoad() {
+        const found = describe();
+        addEventListener("popstate", ({ state }) => heard.push(state));
+        history.back();
+        return found;
+    }
+
+    function isReadyFor(step) {
+        return step !== "later" || heard.length > 0;
+    }
+
+    function later() {
+        return { heard, described: describe() };
+    }
+</script>

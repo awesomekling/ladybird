@@ -16,6 +16,7 @@ use libweb_rust::html::window::WindowPrefix;
 use super::listeners::SavedListeners;
 use super::objects_of_window::event_targets;
 use super::performance_timeline::SavedPerformanceTimeline;
+use super::session_history::SavedSessionHistory;
 use super::timers::SavedTimers;
 use super::waiting_callbacks::{SavedAnimationFrameCallbacks, SavedIdleCallbacks};
 use super::{PageLoader, PageWriter, SavedCell, kind_of};
@@ -35,6 +36,10 @@ use crate::trusted_types::trusted_type_policy_factory::TrustedTypePolicyFactory;
 
 pub(super) fn window_of(realm: Gc<Realm>) -> CppWindow {
     window_from_global_object(realm.global_object()).expect("the realm of a page has a window")
+}
+
+pub(crate) fn window_of_loaded_page(loader: &Loader<'_>) -> CppWindow {
+    window_of(PageLoader::of(loader).realm)
 }
 
 pub(super) fn cell_of(realm: Gc<Realm>) -> Gc<CellHeader> {
@@ -71,6 +76,8 @@ pub(crate) struct SavedWindow {
     pub(crate) supported_entry_types: StoredValue,
     #[snapshot("trustedTypes")]
     pub(crate) trusted_types: Option<Ref<TrustedTypePolicyFactory>>,
+    #[snapshot("session history")]
+    pub(crate) session_history: SavedSessionHistory,
 }
 
 impl SavedCell for SavedWindow {
@@ -117,6 +124,7 @@ impl SavedCell for SavedWindow {
                 .get()
                 .map_or(StoredValue::NULL, |types| Value::from_object(types).into()),
             trusted_types: objects.and_then(|objects| objects.trusted_types.get()),
+            session_history: SavedSessionHistory::of(page),
         }
     }
 
@@ -150,6 +158,7 @@ impl SavedCell for SavedWindow {
                 .trusted_types
                 .set(self.trusted_types);
         }
+        self.session_history.restore(page);
         Ok(())
     }
 }

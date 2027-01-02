@@ -69,6 +69,7 @@ use crate::html::navigation_precommit_controller::NavigationPrecommitController;
 use crate::html::navigation_transition::NavigationTransition;
 use crate::html::navigation_type::NavigationType;
 use crate::html::structured_serialize::structured_serialize_for_storage;
+use crate::snapshot::session_history::SavedSessionHistory;
 use crate::snapshot::window::SavedWindow;
 use crate::webidl::quota_exceeded_error;
 use crate::xhr::form_data::FormData;
@@ -219,7 +220,7 @@ pub(crate) struct Navigation {
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-entry-list
     // Each Navigation has an associated entry list, a list of NavigationHistoryEntry objects, initially empty.
-    #[snapshot(in_parts)]
+    #[snapshot(in_part = SavedSessionHistory::entries)]
     entry_list: GcRefCell<Vec<Ref<NavigationHistoryEntry>>>,
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-current-entry-index
@@ -235,7 +236,7 @@ pub(crate) struct Navigation {
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-activation
     // Each Navigation has an associated activation, which is null or a NavigationActivation object, initially null.
-    #[snapshot(in_parts)]
+    #[snapshot(in_part = SavedSessionHistory::activation)]
     activation: RecordedCell<Option<Ref<NavigationActivation>>>,
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#ongoing-navigate-event
@@ -365,6 +366,10 @@ impl Navigation {
         self.window.associated_document()
     }
 
+    pub(crate) fn entry_list(&self) -> &GcRefCell<Vec<Ref<NavigationHistoryEntry>>> {
+        &self.entry_list
+    }
+
     pub(crate) fn entry_at(&self, index: i64) -> Ref<NavigationHistoryEntry> {
         let index = usize::try_from(index).expect("an entry index is not negative");
         self.entry_list.borrow()[index]
@@ -380,8 +385,8 @@ impl Navigation {
     }
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#navigation-activation
-    pub(crate) fn set_activation(&self, activation: Ref<NavigationActivation>) {
-        self.activation.set(Some(activation));
+    pub(crate) fn set_activation(&self, activation: Option<Ref<NavigationActivation>>) {
+        self.activation.set(activation);
     }
 
     pub(crate) fn suppress_normal_scroll_restoration_during_ongoing_navigation(&self) -> bool {

@@ -1,0 +1,7 @@
+afterLoad, from.url: null
+afterLoad, from.index: -1
+afterLoad, from.sameDocument: false
+afterLoad, from.getState(): {"of":"the second document"}
+afterLoad, from differs from entry: true
+afterLoad, entry is current: true
+afterLoad, navigationType: "replace"

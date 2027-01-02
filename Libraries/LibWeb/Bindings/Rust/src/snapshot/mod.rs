@@ -19,6 +19,7 @@
 //! - `window` has the window, `objects_of_window` the objects that it has one of, and `timers` its timers.
 //! - `performance_timeline` has the performance entries of the window.
 //! - `waiting_callbacks` has the callbacks that wait for a frame or for an idle period.
+//! - `session_history` has what script sees of the session history.
 //! - `scripts` has the scripts whose code runs on, and `job_callbacks` what LibWeb keeps with the callbacks of jobs.
 //! - `leftovers` finds what is alive, but that nothing in the file leads to.
 //! - `callbacks` has the functions that scripts have given to the page to call them.
@@ -51,6 +52,7 @@ mod page_file;
 pub(crate) mod performance_timeline;
 mod policies;
 pub(crate) mod scripts;
+pub(crate) mod session_history;
 pub(crate) mod timers;
 pub(crate) mod waiting_callbacks;
 pub(crate) mod window;

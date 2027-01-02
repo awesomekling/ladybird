@@ -312,12 +312,12 @@ pub(crate) fn update_document_for_history_step_application(
             .expect("a navigation with entries has a current entry");
         match navigation.activation_of() {
             Some(activation) => activation.set(old_entry, current_entry, navigation_type),
-            None => navigation.set_activation(NavigationActivation::create(
+            None => navigation.set_activation(Some(NavigationActivation::create(
                 vm,
                 old_entry,
                 current_entry,
                 navigation_type,
-            )),
+            ))),
         }
     }
 

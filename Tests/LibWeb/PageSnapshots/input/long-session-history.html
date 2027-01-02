@@ -1,0 +1,33 @@
+<!doctype html>
+<script>
+    const describeEntry = ({ id, key, url }) => [id, key, url].join();
+    const whereThePageIs = () => [new URL(navigation.currentEntry.url).search, history.state];
+    let entryBefore;
+    let wentBack = false;
+
+    async function beforeSave() {
+        entryBefore = describeEntry(navigation.activation.entry);
+        for (let step = 1; step <= 60; ++step) history.pushState(step, "", `?${step}`);
+        // The browser takes the traversal once it has heard of all the entries.
+        await navigation.back().finished;
+        await navigation.forward().finished;
+    }
+
+    function afterLoad() {
+        const { entry } = navigation.activation;
+        const found = {
+            "began with": [describeEntry(entry) === entryBefore, entry.index, entry.sameDocument],
+            "is at": whereThePageIs(),
+        };
+        navigation.back().finished.then(() => (wentBack = true));
+        return found;
+    }
+
+    function isReadyFor(step) {
+        return step !== "later" || wentBack;
+    }
+
+    function later() {
+        return { "is at": whereThePageIs() };
+    }
+</script>

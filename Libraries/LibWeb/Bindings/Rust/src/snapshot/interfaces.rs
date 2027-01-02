@@ -51,6 +51,8 @@ use crate::html::dom_parser::DOMParser;
 use crate::html::error_event::ErrorEvent;
 use crate::html::hash_change_event::HashChangeEvent;
 use crate::html::message_event::MessageEvent;
+use crate::html::navigation_activation::NavigationActivation;
+use crate::html::navigation_history_entry::NavigationHistoryEntry;
 use crate::html::page_transition_event::PageTransitionEvent;
 use crate::html::pop_state_event::PopStateEvent;
 use crate::html::promise_rejection_event::PromiseRejectionEvent;
@@ -121,6 +123,8 @@ static INTERFACES: &[SavedInterface] = &[
     interface::<LargestContentfulPaint>(),
     interface::<MediaQueryList>(),
     interface::<MutationObserver>(),
+    interface::<NavigationActivation>(),
+    interface::<NavigationHistoryEntry>(),
     interface::<NodeList>(),
     interface::<PerformanceEventTiming>(),
     interface::<PerformanceMark>(),
