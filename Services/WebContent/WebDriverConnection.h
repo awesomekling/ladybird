@@ -64,10 +64,6 @@ private:
     Web::WebDriver::Response add_cookie(JsonValue payload);
     Web::WebDriver::Response delete_cookie(String name);
     Web::WebDriver::Response delete_all_cookies();
-    Web::WebDriver::Response dismiss_alert();
-    Web::WebDriver::Response accept_alert();
-    Web::WebDriver::Response get_alert_text();
-    Web::WebDriver::Response send_alert_text(JsonValue payload);
     Web::WebDriver::Response take_screenshot(Optional<Compositing::ScreenshotRequestId>);
     Web::WebDriver::Response take_element_screenshot(String element_id, Optional<Compositing::ScreenshotRequestId>);
     Web::WebDriver::Response print_page(JsonValue payload);

@@ -315,14 +315,6 @@ void WebDriverConnection::run_command(u64 command_id, Optional<Web::HTML::CrossP
             return asynchronous(delete_cookie(argument(0)));
         if (name == "delete_all_cookies"sv)
             return asynchronous(delete_all_cookies());
-        if (name == "dismiss_alert"sv)
-            return asynchronous(dismiss_alert());
-        if (name == "accept_alert"sv)
-            return asynchronous(accept_alert());
-        if (name == "get_alert_text"sv)
-            return synchronous(get_alert_text());
-        if (name == "send_alert_text"sv)
-            return synchronous(send_alert_text(move(payload)));
         if (name == "take_screenshot"sv)
             return asynchronous(take_screenshot(screenshot_request_id));
         if (name == "take_element_screenshot"sv)
@@ -983,109 +975,6 @@ Web::WebDriver::Response WebDriverConnection::delete_all_cookies()
         connection->driver_execution_complete(JsonValue {});
     }));
 
-    return JsonValue {};
-}
-
-// 16.1 Dismiss Alert, https://w3c.github.io/webdriver/#dismiss-alert
-Web::WebDriver::Response WebDriverConnection::dismiss_alert()
-{
-    // 1. If the current top-level browsing context is no longer open, return error with error code no such window.
-    TRY(ensure_current_top_level_browsing_context_is_open());
-
-    // 2. If there is no current user prompt, return error with error code no such alert.
-    if (!current_browsing_context().page().has_pending_dialog())
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchAlert, "No user dialog is currently open"sv);
-
-    // 3. Dismiss the current user prompt.
-    current_browsing_context().page().dismiss_dialog(GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr()), [](auto& connection) {
-        if (!connection)
-            return;
-        connection->driver_execution_complete(JsonValue {});
-    }));
-
-    // 4. Return success with data null.
-    return JsonValue {};
-}
-
-// 16.2 Accept Alert, https://w3c.github.io/webdriver/#accept-alert
-Web::WebDriver::Response WebDriverConnection::accept_alert()
-{
-    // 1. If the current top-level browsing context is no longer open, return error with error code no such window.
-    TRY(ensure_current_top_level_browsing_context_is_open());
-
-    // 2. If there is no current user prompt, return error with error code no such alert.
-    if (!current_browsing_context().page().has_pending_dialog())
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchAlert, "No user dialog is currently open"sv);
-
-    // 3. Accept the current user prompt.
-    current_browsing_context().page().accept_dialog(GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr()), [](auto& connection) {
-        if (!connection)
-            return;
-        connection->driver_execution_complete(JsonValue {});
-    }));
-
-    // 4. Return success with data null.
-    return JsonValue {};
-}
-
-// 16.3 Get Alert Text, https://w3c.github.io/webdriver/#get-alert-text
-Web::WebDriver::Response WebDriverConnection::get_alert_text()
-{
-    // 1. If the current top-level browsing context is no longer open, return error with error code no such window.
-    TRY(ensure_current_top_level_browsing_context_is_open());
-
-    // 2. If there is no current user prompt, return error with error code no such alert.
-    if (!current_browsing_context().page().has_pending_dialog())
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchAlert, "No user dialog is currently open"sv);
-
-    // 3. Let message be the text message associated with the current user prompt, or otherwise be null.
-    auto const& message = current_browsing_context().page().pending_dialog_text();
-
-    // 4. Return success with data message.
-    if (message.has_value())
-        return JsonValue { message->to_utf8() };
-    return JsonValue {};
-}
-
-// 16.4 Send Alert Text, https://w3c.github.io/webdriver/#send-alert-text
-Web::WebDriver::Response WebDriverConnection::send_alert_text(JsonValue payload)
-{
-    // 1. Let text be the result of getting the property "text" from parameters.
-    // 2. If text is not a String, return error with error code invalid argument.
-    auto text = TRY(Web::WebDriver::get_property(payload, "text"sv));
-
-    // 3. If the current top-level browsing context is no longer open, return error with error code no such window.
-    TRY(ensure_current_top_level_browsing_context_is_open());
-
-    // 4. If there is no current user prompt, return error with error code no such alert.
-    if (!current_browsing_context().page().has_pending_dialog())
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchAlert, "No user dialog is currently open"sv);
-
-    // 5. Run the substeps of the first matching current user prompt:
-    switch (current_browsing_context().page().pending_dialog()) {
-    // -> alert
-    // -> confirm
-    case Web::Page::PendingDialog::Alert:
-    case Web::Page::PendingDialog::Confirm:
-        // Return error with error code element not interactable.
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::ElementNotInteractable, "Only prompt dialogs may receive text"sv);
-
-    // -> prompt
-    case Web::Page::PendingDialog::Prompt:
-        // Do nothing.
-        break;
-
-    // -> Otherwise
-    case Web::Page::PendingDialog::BeforeUnload:
-    case Web::Page::PendingDialog::None:
-        // Return error with error code unsupported operation.
-        return Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::UnsupportedOperation, "Unknown dialog type"sv);
-    }
-
-    // 6. Perform user agent dependent steps to set the value of current user prompt’s text field to text.
-    current_browsing_context().page().client().page_did_request_set_prompt_text(Utf16String::from_utf8(text));
-
-    // 7. Return success with data null.
     return JsonValue {};
 }
 

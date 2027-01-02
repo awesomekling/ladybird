@@ -95,6 +95,7 @@ pub(crate) enum ErrorCode {
     ElementClickIntercepted,
     InvalidElementState,
     ScriptTimeoutError,
+    NoSuchAlert,
 }
 
 /// An error of an algorithm, https://w3c.github.io/webdriver/#dfn-error

@@ -86,7 +86,7 @@ impl WaitingSteps for CppSteps {
 
 impl PageState {
     /// The dialog that blocks the tab, and its message.
-    fn pending_dialog(&self) -> Option<(PendingDialog, Utf16String)> {
+    pub(crate) fn pending_dialog(&self) -> Option<(PendingDialog, Utf16String)> {
         let own = self
             .dialogs
             .own
@@ -106,6 +106,19 @@ impl PageState {
         let steps = self.dialogs.steps_after_closed.borrow_mut(vm).take();
         if let Some(steps) = steps {
             steps.run(vm);
+        }
+    }
+
+    /// Accepts or dismisses the dialog that blocks the tab, and runs the steps once it closed.
+    pub(crate) fn close_pending_dialog(&self, vm: &Vm, accept: bool, steps: OnceSteps) {
+        *self.dialogs.steps_after_closed.borrow_mut(vm) = Some(steps);
+        let page_id = self.client.id();
+        match self.pending_dialog() {
+            None => {}
+            Some((kind, _)) if accept || kind == PendingDialog::Alert => {
+                self.client.post_to_browser(DidRequestAcceptDialog { page_id });
+            }
+            Some(_) => self.client.post_to_browser(DidRequestDismissDialog { page_id }),
         }
     }
 
@@ -247,15 +260,7 @@ pub extern "C" fn web_page_close_dialog(page: PageStateRef, accept: bool, steps:
     let vm = Vm::of_this_thread();
     // SAFETY: C++ lends live steps.
     let steps = OnceSteps::new(vm, CppSteps(unsafe { CppCell::from_raw(steps) }));
-    *page.dialogs.steps_after_closed.borrow_mut(vm) = Some(steps);
-    let page_id = page.client.id();
-    match page.pending_dialog() {
-        None => {}
-        Some((kind, _)) if accept || kind == PendingDialog::Alert => {
-            page.client.post_to_browser(DidRequestAcceptDialog { page_id });
-        }
-        Some(_) => page.client.post_to_browser(DidRequestDismissDialog { page_id }),
-    }
+    page.close_pending_dialog(vm, accept, steps);
 }
 
 /// Nothing answers a dialog of a closed tab anymore, and the process's event loop stays paused while it is open.

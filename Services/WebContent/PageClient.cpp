@@ -1178,11 +1178,6 @@ void PageClient::page_did_open_dialog()
         m_webdriver->page_did_open_dialog({});
 }
 
-void PageClient::page_did_request_set_prompt_text(Utf16String const& text)
-{
-    client().async_did_request_set_prompt_text(m_id, text);
-}
-
 Vector<HTTP::Cookie::Cookie> PageClient::page_did_request_all_cookies_webdriver(URL::URL const& url, Optional<HTTP::Cookie::PartitionContext> const& partition_context)
 {
     return client().did_request_all_cookies_webdriver(url, partition_context);

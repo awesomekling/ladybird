@@ -42,6 +42,7 @@ use crate::webdriver::json::{
     ErrorCode, Json, JsonBuilder, JsonNode, JsonObject, ScriptArguments, Session, WebDriverError,
 };
 use crate::webdriver::properties::{get_property, object_of};
+use crate::webdriver::user_prompts::{UserPromptEndpoint, perform_on_user_prompt};
 
 unsafe extern "C" {
     /// Handles any user prompts of the page of the browsing context, and then runs the steps given the cell, or the
@@ -80,6 +81,7 @@ enum Endpoint {
     GetTitle,
     PerformActions(Json),
     ReleaseActions,
+    OnUserPrompt(UserPromptEndpoint),
     /// A command that starts by getting the known element that the reference names.
     OfElement(Vec<u8>, ElementEndpoint),
 }
@@ -283,6 +285,19 @@ impl Endpoint {
             b"execute_script" => execute_script(false),
             // https://w3c.github.io/webdriver/#dfn-execute-async-script
             b"execute_async_script" => execute_script(true),
+            // https://w3c.github.io/webdriver/#dismiss-alert
+            b"dismiss_alert" => Ok(Self::OnUserPrompt(UserPromptEndpoint::Dismiss)),
+            // https://w3c.github.io/webdriver/#accept-alert
+            b"accept_alert" => Ok(Self::OnUserPrompt(UserPromptEndpoint::Accept)),
+            // https://w3c.github.io/webdriver/#get-alert-text
+            b"get_alert_text" => Ok(Self::OnUserPrompt(UserPromptEndpoint::GetText)),
+            // https://w3c.github.io/webdriver/#send-alert-text
+            b"send_alert_text" => {
+                // 1. Let text be the result of getting the property "text" from parameters.
+                // 2. If text is not a String, return error with error code invalid argument.
+                let text = get_property::<&[u8]>(object_of(&parameters)?, "text")?;
+                Ok(Self::OnUserPrompt(UserPromptEndpoint::SendText(text.to_vec())))
+            }
             // https://w3c.github.io/webdriver/#perform-actions
             b"perform_actions" => Ok(Self::PerformActions(parameters)),
             // https://w3c.github.io/webdriver/#release-actions
@@ -412,6 +427,7 @@ impl PendingCommand {
                 );
                 Ok(None)
             }
+            Endpoint::OnUserPrompt(endpoint) => perform_on_user_prompt(vm, command, endpoint),
             Endpoint::OfElement(reference, endpoint) => {
                 // 3. Let element be the result of trying to get a known element with session and URL variables[element
                 //    id].
@@ -676,7 +692,9 @@ pub extern "C" fn web_webdriver_run_command(
     // 1. If session's current browsing context is no longer open, return error with error code no such window.
     let endpoint = endpoint.and_then(|endpoint| {
         match endpoint {
-            Endpoint::GetCurrentUrl | Endpoint::GetTitle => top_level_document(&browsing_context),
+            Endpoint::GetCurrentUrl | Endpoint::GetTitle | Endpoint::OnUserPrompt(_) => {
+                top_level_document(&browsing_context)
+            }
             _ => active_document(&browsing_context),
         }?;
         Ok(endpoint)
@@ -688,7 +706,7 @@ pub extern "C" fn web_webdriver_run_command(
         Err(error) => return complete_command(&on_complete, |_| Err(error)),
     };
 
-    let handles_user_prompts = !matches!(endpoint, Endpoint::ConsumeUserActivation);
+    let handles_user_prompts = !matches!(endpoint, Endpoint::ConsumeUserActivation | Endpoint::OnUserPrompt(_));
     let command = Command {
         page,
         browsing_context,

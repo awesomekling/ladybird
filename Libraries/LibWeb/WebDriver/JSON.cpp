@@ -211,6 +211,7 @@ static constexpr Array rust_error_codes {
     ErrorCode::ElementClickIntercepted,
     ErrorCode::InvalidElementState,
     ErrorCode::ScriptTimeoutError,
+    ErrorCode::NoSuchAlert,
 };
 
 extern "C" {

@@ -18,3 +18,4 @@ pub(crate) mod input_commands;
 pub(crate) mod input_state;
 pub(crate) mod json;
 pub(crate) mod properties;
+pub(crate) mod user_prompts;
