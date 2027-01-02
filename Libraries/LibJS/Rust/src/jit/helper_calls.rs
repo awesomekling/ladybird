@@ -2176,11 +2176,11 @@ extern "C" fn weak_map_set(vm: &Vm, weak_map_value: u64, key: u64, value: u64) -
 
 /// `weak_map.delete(key)`, declining for an incompatible receiver.
 #[jit_abi]
-extern "C" fn weak_map_delete(vm: &Vm, weak_map_value: u64, key: u64) -> ValueResult {
+extern "C" fn weak_map_delete(_vm: &Vm, weak_map_value: u64, key: u64) -> ValueResult {
     let Some(weak_map) = this_object::<WeakMap>(weak_map_value) else {
         return ValueResult::DECLINED;
     };
-    let removed = weak_key(Value::from_bits(key)).is_some_and(|key| weak_map.weak_map_remove(vm, key));
+    let removed = weak_key(Value::from_bits(key)).is_some_and(|key| weak_map.weak_map_remove(key));
     ValueResult(Value::from_bool(removed).0)
 }
 
@@ -2210,11 +2210,11 @@ extern "C" fn weak_set_add(vm: &Vm, weak_set_value: u64, value: u64) -> ValueRes
 
 /// `weak_set.delete(value)`, declining for an incompatible receiver.
 #[jit_abi]
-extern "C" fn weak_set_delete(vm: &Vm, weak_set_value: u64, value: u64) -> ValueResult {
+extern "C" fn weak_set_delete(_vm: &Vm, weak_set_value: u64, value: u64) -> ValueResult {
     let Some(weak_set) = this_object::<WeakSet>(weak_set_value) else {
         return ValueResult::DECLINED;
     };
-    let removed = weak_key(Value::from_bits(value)).is_some_and(|value| weak_set.weak_set_remove(vm, value));
+    let removed = weak_key(Value::from_bits(value)).is_some_and(|value| weak_set.weak_set_remove(value));
     ValueResult(Value::from_bool(removed).0)
 }
 

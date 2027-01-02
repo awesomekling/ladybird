@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use hashbrown::HashMap;
 use libgc_api::Trace;
 use libsnapshot_rust::{Field, Loader, Refusal, Snapshot, SnapshotField, Wire, Writer};
 
@@ -12,7 +11,7 @@ use crate::gc::class::{ExternalMemorySize, Finalize, GcCell, define_cell};
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::sweep::Sweep;
 use crate::gc::visitor::Visitor;
-use crate::gc::weak_container::WeakContainer;
+use crate::gc::weak_container::{WeakContainer, WeakKeyMap};
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::{CellHeader, Gc};
 use crate::layout::object::Object;
@@ -23,15 +22,10 @@ use crate::runtime::realm::Realm;
 use crate::runtime::shape::Shape;
 use crate::snapshot::{RealmLoader, expect, weak};
 
-/// The entries of a WeakMap. This stores cell pointers instead of object pointers to aide with sweeping. The keys are
-/// weak: the VM's sweep callback removes the entries whose key died.
-#[derive(Default)]
-struct WeakMapValues(HashMap<Gc<CellHeader>, Value, foldhash::fast::RandomState>);
-
 // SAFETY: Visits every value as reachable only while its key is. The keys are held weakly, and removed in
 //         remove_dead_cells() once they die, together with their values, which then also hands the slots of the
 //         surviving entries to a collection that moves cells.
-unsafe impl Trace for WeakMapValues {
+unsafe impl Trace for WeakKeyMap<Value> {
     fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         for (&key, value) in &self.0 {
             // SAFETY: See above.
@@ -40,7 +34,7 @@ unsafe impl Trace for WeakMapValues {
     }
 }
 
-impl SnapshotField for WeakMapValues {
+impl SnapshotField for WeakKeyMap<Value> {
     fn wire() -> Wire {
         Wire::list(Wire::Record(vec![
             Field::new("[[Key]]", Value::wire()),
@@ -58,7 +52,7 @@ impl SnapshotField for WeakMapValues {
     }
 
     fn read(loader: &mut Loader<'_>) -> Result<Self, Refusal> {
-        let mut values = Self::default();
+        let mut values = Self(Default::default());
         for _ in 0..loader.read_count()? {
             let (key, value) = (weak::read_key(loader)?, Value::read(loader)?);
             expect(values.0.insert(key, value).is_none(), "a collection has a key twice")?;
@@ -73,7 +67,7 @@ impl SnapshotField for WeakMapValues {
 pub struct WeakMap {
     base: Object,
     #[snapshot("[[WeakMapData]]")]
-    values: GcRefCell<WeakMapValues>,
+    values: GcRefCell<WeakKeyMap<Value>>,
 }
 
 define_cell!(
@@ -92,7 +86,7 @@ impl ExternalMemorySize for WeakMap {
 
 impl Finalize for WeakMap {
     fn finalize(&self) {
-        drop(self.values.replace(WeakMapValues::default()));
+        drop(self.values.replace(WeakKeyMap(Default::default())));
     }
 }
 
@@ -108,7 +102,7 @@ impl WeakMap {
     pub(super) fn create_with_shape(vm: &Vm, shape: Gc<Shape>) -> Gc<Self> {
         let map = allocate_object(vm, |_| Self {
             base: Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No),
-            values: GcRefCell::new(WeakMapValues::default()),
+            values: GcRefCell::new(WeakKeyMap(Default::default())),
         });
         map.register(vm);
         map
@@ -120,12 +114,7 @@ impl WeakMap {
 
     #[inline]
     pub fn weak_map_get(&self, key: Gc<CellHeader>) -> Option<Value> {
-        let values = self.values.borrow();
-        // OPTIMIZATION: Inserting a key hashes it. An unhashed cell cannot be in the table.
-        if !key.has_identity_hash() {
-            return None;
-        }
-        values.0.get(&key).copied()
+        self.values.get(key)
     }
 
     /// Returns None for keys that cannot be held weakly.
@@ -140,16 +129,11 @@ impl WeakMap {
     }
 
     pub fn weak_map_set(&self, vm: &Vm, key: Gc<CellHeader>, value: Value) {
-        let mut values = self.values.borrow_mut(vm);
-        let old_size = values.0.allocation_size();
-        values.0.insert(key, value);
-        let new_size = values.0.allocation_size();
-        drop(values);
-        vm.heap().account_external_memory_change(old_size, new_size);
+        self.values.insert(vm, key, value);
     }
 
-    pub fn weak_map_remove(&self, vm: &Vm, key: Gc<CellHeader>) -> bool {
-        key.has_identity_hash() && self.values.borrow_mut(vm).0.remove(&key).is_some()
+    pub fn weak_map_remove(&self, key: Gc<CellHeader>) -> bool {
+        self.values.remove(key)
     }
 
     pub fn weak_map_size(&self) -> usize {

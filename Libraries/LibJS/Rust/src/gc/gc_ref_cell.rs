@@ -11,7 +11,9 @@ use std::collections::VecDeque;
 use super::defer_gc::DeferGc;
 use super::sweep::Sweep;
 use super::visitor::{EdgeStores, Trace, Visitor};
+use super::weak_container::WeakKeyMap;
 use crate::interpreter::vm::Vm;
+use crate::layout::cell::{CellHeader, Gc};
 
 /// Interior mutability for the compound state of a cell, which a collection reads. A mutable borrow defers collections
 /// for as long as it lives, so a collection never finds the state borrowed: allocating meanwhile only grows the heap.
@@ -88,6 +90,41 @@ impl<T> GcRefCell<Vec<T>> {
 
     pub fn pop(&self) -> Option<T> {
         self.0.borrow_mut().pop()
+    }
+}
+
+impl<V: Copy> GcRefCell<WeakKeyMap<V>> {
+    #[inline]
+    pub(crate) fn get(&self, key: Gc<CellHeader>) -> Option<V> {
+        let entries = self.borrow();
+        // OPTIMIZATION: Inserting a key hashes it. An unhashed cell cannot be in the table.
+        if !key.has_identity_hash() {
+            return None;
+        }
+        entries.0.get(&key).copied()
+    }
+
+    pub(crate) fn insert(&self, vm: &Vm, key: Gc<CellHeader>, value: V) {
+        // NB: Hashing and comparing cell identities and copying values cannot trigger a collection.
+        self.record_store();
+        let mut values = self.0.borrow_mut();
+        let entries = &mut values.0;
+        if entries.len() < entries.capacity() {
+            entries.insert(key, value);
+            return;
+        }
+
+        // OPTIMIZATION: HashMap::insert would grow a full table even when replacing a value.
+        let old_size = entries.allocation_size();
+        entries.entry(key).insert(value);
+        let new_size = entries.allocation_size();
+        drop(values);
+        vm.heap().account_external_memory_change(old_size, new_size);
+    }
+
+    pub(crate) fn remove(&self, key: Gc<CellHeader>) -> bool {
+        // NB: Removing an entry cannot add an edge to a young cell.
+        key.has_identity_hash() && self.0.borrow_mut().0.remove(&key).is_some()
     }
 }
 
