@@ -815,6 +815,12 @@ impl PrimitiveString {
             return Self::create_from_latin1(vm, &characters[..code_unit_length]);
         }
 
+        // A resolved string has no children to slice. Only a fragment
+        // small enough to fit in an AK string's storage word can still
+        // avoid keeping the source alive.
+        if code_unit_length >= size_of::<usize>() && string.has_deferred_kind(DeferredKind::None) {
+            return Self::create_substring_view(vm, string, code_unit_offset, code_unit_length);
+        }
         Self::create_from_part_of_string(vm, string, code_unit_offset, code_unit_length)
     }
 
@@ -907,6 +913,10 @@ impl PrimitiveString {
             return Self::create_from_builder(vm, builder);
         }
 
+        Self::create_substring_view(vm, string, code_unit_offset, code_unit_length)
+    }
+
+    fn create_substring_view(vm: &Vm, string: Gc<Self>, code_unit_offset: usize, code_unit_length: usize) -> Gc<Self> {
         // NB: Large substrings share the source storage, including when a
         //     later operation needs a contiguous view of the repetition.
         vm.heap()
