@@ -18,8 +18,9 @@ use super::state::PageState;
 use crate::dom::document::document_of;
 use crate::ipc_types::web_content_client::messages::{
     DidChangePictureInPicturePlayerControlsVisibility, DidChangeScreenWakeLockState, DidChangeThemeColor,
-    DidChangeTitle, DidEnterTooltipArea, DidFocusWebAuthenticationField, DidLeaveTooltipArea,
-    DidSetTextFragmentIndicationVisibility, DidUpdateEditingHistoryState,
+    DidChangeTitle, DidCompletelyFinishLoading, DidDispatchDomContentLoaded,
+    DidDispatchDomContentLoadedForServiceWorkerJobs, DidEnterTooltipArea, DidFocusWebAuthenticationField,
+    DidLeaveTooltipArea, DidSetTextFragmentIndicationVisibility, DidUpdateEditingHistoryState,
 };
 
 /// WebView::MAX_PAGE_TITLE_LENGTH, the most code units of a title that the Browser takes.
@@ -78,6 +79,30 @@ pub(super) fn tell_user_interface(document: &NodeCell, notice: Notice) {
         Notice::NoAdvisoryInformation => client.post_to_browser(DidLeaveTooltipArea { page_id }),
         Notice::TextFragmentIndicationVisibility(visible) => {
             client.post_to_browser(DidSetTextFragmentIndicationVisibility { page_id, visible });
+        }
+        Notice::DomContentLoaded => {
+            if let Some(navigable) = document.navigable() {
+                client.post_to_browser(DidDispatchDomContentLoaded {
+                    page_id,
+                    navigable_id: navigable.id(),
+                    document_id: document.cross_process_id(),
+                });
+            }
+        }
+        Notice::CompletelyFinishedLoading => {
+            if let Some(navigable) = document.navigable() {
+                client.post_to_browser(DidCompletelyFinishLoading {
+                    page_id,
+                    navigable_id: navigable.id(),
+                    document_id: document.cross_process_id(),
+                });
+            }
+        }
+        Notice::ReleasesServiceWorkerJobs => {
+            client.post_to_browser(DidDispatchDomContentLoadedForServiceWorkerJobs {
+                page_id,
+                environment_id: document.relevant_settings_object().id().into(),
+            });
         }
         Notice::PictureInPicturePlayerControlsVisibility(shown) => {
             client.post_to_browser(DidChangePictureInPicturePlayerControlsVisibility { page_id, shown });

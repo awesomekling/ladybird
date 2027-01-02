@@ -13,6 +13,7 @@
 //! Making documents active, and completely finishing their loading.
 
 use crate::html::title::report_title_to_page;
+use crate::page::{Notice, tell_user_interface};
 use libhttp_rust::cache::CacheMode;
 
 use super::document_lifecycle::DocumentLifecycleOperation as Operation;
@@ -77,7 +78,7 @@ pub(crate) fn make_active(main_thread: &mut MayRunScript<'_>, document: NodeRef)
     }
 
     // 4. Set window's relevant settings object's execution ready flag.
-    run(main_thread, document, Operation::SetExecutionReadyFlag);
+    (document_lifecycle::hooks(main_thread).set_execution_ready_flag)(document.cell());
 
     let core = document.document_core();
     if core.needs_to_call_page_did_load().replace(false) {
@@ -144,7 +145,7 @@ pub(crate) fn completely_finish_loading(main_thread: &mut MayRunScript<'_>, docu
     }
 
     (document_lifecycle::hooks(main_thread).did_completely_finish_loading)(document.cell());
-    run(main_thread, document, Operation::ReportCompletelyFinishedLoading);
+    tell_user_interface(main_thread, document, Notice::CompletelyFinishedLoading);
     run(main_thread, document, Operation::TellObserversDocumentCompletelyLoaded);
 }
 

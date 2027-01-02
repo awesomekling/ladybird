@@ -56,6 +56,7 @@ use crate::html::parser::HtmlParser;
 use crate::html::script;
 use crate::html::window::fire_a_page_transition_event;
 use crate::html::window_hooks;
+use crate::page::{Notice, tell_user_interface};
 use crate::stage::MayRunScript;
 use crate::stage::script_calls;
 
@@ -92,7 +93,6 @@ enum Operation {
     NotifyOfReadiness,
     LogDOMContentLoadedStatsEvent,
     QueueIdleContentScripts,
-    ReleaseServiceWorkerJobs,
     InvokeWebDriverBiDiDOMContentLoaded,
     LogLoadStatsEvent,
     InvokeWebDriverBiDiLoadComplete,
@@ -296,7 +296,7 @@ pub(crate) fn release_service_worker_jobs(main_thread: &mut MayRunScript<'_>, do
         .document_core()
         .has_service_worker_jobs_waiting_for_dom_content_loaded()
     {
-        run(main_thread, document, Operation::ReleaseServiceWorkerJobs);
+        tell_user_interface(main_thread, node_of(document), Notice::ReleasesServiceWorkerJobs);
     }
 }
 
@@ -625,6 +625,8 @@ impl EndState {
         // NB: The initial about:blank document of a navigable is not loaded by a navigation.
         if !has_loading_flag(document, DocumentLoadingFlag::IsInitialAboutBlank) {
             run(main_thread, document, Operation::InvokeWebDriverBiDiDOMContentLoaded);
+            // AD-HOC: The browser tells extensions that the document fired DOMContentLoaded.
+            tell_user_interface(main_thread, node_of(document), Notice::DomContentLoaded);
         }
 
         // NB: Only advance the state after this task has run, so that anything the DOMContentLoaded event handlers did

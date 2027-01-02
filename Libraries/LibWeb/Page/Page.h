@@ -666,8 +666,6 @@ public:
     virtual void page_did_create_child_frame(HTML::CrossProcessId, DOM::Document const&, HTML::CrossProcessId, HTML::ReplicatedContainerState const&, HTML::HostedNavigableState const&, HTML::PendingSessionHistoryEntryDescriptor const&, HTML::CrossProcessId, HTML::CrossProcessId) { }
     virtual void page_did_change_hosted_navigable_state([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::HostedNavigableState const& state) { }
     virtual void page_did_set_opener_browsing_context([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Optional<HTML::CrossProcessId> opener_navigable_id) { }
-    virtual void page_did_completely_finish_loading([[maybe_unused]] HTML::CrossProcessId navigable_id, DOM::Document const&) { }
-    virtual void page_did_dispatch_dom_content_loaded([[maybe_unused]] HTML::CrossProcessId navigable_id, DOM::Document const&) { }
     virtual void page_did_change_navigable_container_state([[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] HTML::ReplicatedContainerState const& state) { }
     virtual void page_did_update_child_frame_viewport(HTML::CrossProcessId, [[maybe_unused]] DevicePixelRect viewport_rect, [[maybe_unused]] DevicePixelRect viewport_intersection, [[maybe_unused]] double zoom) { }
     virtual void page_did_update_frame_stats_displayed(HTML::CrossProcessId, bool) { }
@@ -857,9 +855,6 @@ public:
     virtual void page_did_schedule_service_worker_job([[maybe_unused]] ServiceWorker::ServiceWorkerJobRequest const& request, Function<void(IPC::ReplyOr<ServiceWorker::ServiceWorkerJobResult>)>) { }
     virtual void page_did_request_service_worker_registration([[maybe_unused]] HTML::EnvironmentId const& environment_id, [[maybe_unused]] URL::URL const& client_url, Function<void(IPC::ReplyOr<Vector<ServiceWorker::ServiceWorkerRegistrationSnapshot>>)>) { }
     virtual void page_did_request_service_worker_registrations([[maybe_unused]] HTML::EnvironmentId const& environment_id, Function<void(IPC::ReplyOr<Vector<ServiceWorker::ServiceWorkerRegistrationSnapshot>>)>) { }
-    virtual void page_did_dispatch_dom_content_loaded_for_service_worker_jobs([[maybe_unused]] HTML::EnvironmentId const& environment_id) { }
-    // https://html.spec.whatwg.org/multipage/webappapis.html#concept-environment-execution-ready-flag
-    virtual void page_did_set_execution_ready_flag([[maybe_unused]] HTML::EnvironmentId const& environment_id) { }
     virtual void page_did_request_service_worker_ready([[maybe_unused]] HTML::EnvironmentId const& environment_id, [[maybe_unused]] URL::URL const& creation_url, Function<void(IPC::ReplyOr<ServiceWorker::ServiceWorkerRegistrationSnapshot>)>) { }
     virtual void page_did_call_service_worker_skip_waiting(Function<void()> on_finish) { on_finish(); }
     virtual void page_did_import_service_worker_script([[maybe_unused]] ServiceWorker::ServiceWorkerScriptResource const& script) { }

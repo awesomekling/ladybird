@@ -48,7 +48,6 @@ enum class TheEndOperation : u8 {
     NotifyOfReadiness,
     LogDOMContentLoadedStatsEvent,
     QueueIdleContentScripts,
-    ReleaseServiceWorkerJobs,
     InvokeWebDriverBiDiDOMContentLoaded,
     LogLoadStatsEvent,
     InvokeWebDriverBiDiLoadComplete,
@@ -121,15 +120,9 @@ void web_html_the_end_run(DOM::Document& document, TheEndOperation operation)
     case TheEndOperation::QueueIdleContentScripts:
         WebExtensions::queue_idle_content_scripts(document);
         return;
-    case TheEndOperation::ReleaseServiceWorkerJobs:
-        document.page().client().page_did_dispatch_dom_content_loaded_for_service_worker_jobs(relevant_settings_object(document).id());
-        return;
     case TheEndOperation::InvokeWebDriverBiDiDOMContentLoaded:
         // NB: The browsing context's active document's node navigable is the navigable the steps report on.
         invoke_webdriver_bidi_navigation_event(document, "browsingContext.domContentLoaded"sv);
-        // AD-HOC: The browser tells extensions that the document fired DOMContentLoaded.
-        if (auto navigable = document.navigable())
-            navigable->page().client().page_did_dispatch_dom_content_loaded(navigable->id(), document);
         return;
     case TheEndOperation::LogLoadStatsEvent:
         log_document_stats_event(document, "load"sv);

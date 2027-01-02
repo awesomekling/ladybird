@@ -368,16 +368,6 @@ void PageClient::page_did_set_opener_browsing_context(Web::HTML::CrossProcessId 
     client().async_did_set_opener_browsing_context(m_id, navigable_id, opener_navigable_id);
 }
 
-void PageClient::page_did_dispatch_dom_content_loaded(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
-{
-    client().async_did_dispatch_dom_content_loaded(m_id, navigable_id, document.id());
-}
-
-void PageClient::page_did_completely_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
-{
-    client().async_did_completely_finish_loading(m_id, navigable_id, document.id());
-}
-
 void PageClient::page_did_change_navigable_container_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::ReplicatedContainerState const& state)
 {
     client().async_did_change_navigable_container_state(m_id, navigable_id, state);
@@ -1485,16 +1475,6 @@ void PageClient::page_did_request_service_worker_registration(Web::HTML::Environ
 void PageClient::page_did_request_service_worker_registrations(Web::HTML::EnvironmentId const& environment_id, Function<void(IPC::ReplyOr<Vector<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>>)> on_reply)
 {
     client().async_did_request_service_worker_registrations(m_id, environment_id, move(on_reply));
-}
-
-void PageClient::page_did_set_execution_ready_flag(Web::HTML::EnvironmentId const& environment_id)
-{
-    client().async_did_set_execution_ready_flag(m_id, environment_id);
-}
-
-void PageClient::page_did_dispatch_dom_content_loaded_for_service_worker_jobs(Web::HTML::EnvironmentId const& environment_id)
-{
-    client().async_did_dispatch_dom_content_loaded_for_service_worker_jobs(m_id, environment_id);
 }
 
 void PageClient::page_did_request_service_worker_ready(Web::HTML::EnvironmentId const& environment_id, URL::URL const& creation_url, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerRegistrationSnapshot>)> on_reply)

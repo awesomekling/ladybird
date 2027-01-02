@@ -1017,14 +1017,6 @@ void Document::run_lifecycle_operation(RustFFI::DocumentLifecycleOperation opera
         else
             page().client().page_did_change_active_document_in_child_navigable(*this);
         return;
-    case SetExecutionReadyFlag: {
-        auto& settings = HTML::relevant_settings_object(*this);
-        if (!settings.execution_ready()) {
-            settings.set_execution_ready(true);
-            page().client().page_did_set_execution_ready_flag(settings.id());
-        }
-        return;
-    }
     case ReportDeferredFinishedLoading:
         navigable()->page().client().page_did_finish_loading(navigable()->id(), id());
         return;
@@ -1034,9 +1026,6 @@ void Document::run_lifecycle_operation(RustFFI::DocumentLifecycleOperation opera
         return;
     case ReportHostedNavigableState:
         navigable()->page().client().page_did_change_hosted_navigable_state(navigable()->id(), navigable()->hosted_state());
-        return;
-    case ReportCompletelyFinishedLoading:
-        navigable()->page().client().page_did_completely_finish_loading(navigable()->id(), *this);
         return;
     case TellObserversDocumentCompletelyLoaded:
         notify_each_document_observer([&](auto const& document_observer) {
