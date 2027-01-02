@@ -20,8 +20,6 @@ use libjs_rust::api::{
     Array, EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, IntegrityLevel, MarkedVec, Must, Object,
     Realm, Trace, Value, Vm,
 };
-use liburl_rust::FfiOrigin;
-use liburl_rust::origin::Origin;
 use liburl_rust::url::{BasicParseOptions, ExcludeFragment, Url, basic_parse};
 
 use crate::bindings::conversions::UsvString;
@@ -57,14 +55,6 @@ use crate::trusted_types::trusted_type_policy::{
 };
 
 unsafe extern "C" {
-    /// Calls the function with the API base URL and the origin of the realm's settings object, which it lends for the
-    /// call.
-    fn web_service_worker_service_worker_client(
-        settings_object: *mut c_void,
-        ctx: *mut c_void,
-        on_client: unsafe extern "C" fn(*mut c_void, ak::Span<'_, u8>, *const FfiOrigin),
-    );
-
     /// Calls the function with the active service worker of the realm's settings object, if it has one, which it lends
     /// for the call.
     fn web_service_worker_active_service_worker(
@@ -86,7 +76,6 @@ unsafe extern "C" {
         has_registration_id: bool,
         registration_id: u64,
     );
-
 }
 
 // https://w3c.github.io/ServiceWorker/#dictdef-registrationoptions
@@ -115,33 +104,6 @@ impl Wrappable for ServiceWorkerContainer {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {
         self.event_target.as_cpp_parent()
     }
-}
-
-/// What the methods of a container read of its service worker client.
-pub(crate) struct ServiceWorkerClient {
-    pub(crate) api_base_url: Url,
-    pub(crate) origin: Origin,
-}
-
-// https://w3c.github.io/ServiceWorker/#serviceworkercontainer-service-worker-client
-pub(crate) fn service_worker_client(realm: Gc<Realm>) -> ServiceWorkerClient {
-    unsafe extern "C" fn on_client(ctx: *mut c_void, api_base_url: ak::Span<'_, u8>, origin: *const FfiOrigin) {
-        let api_base_url = core::str::from_utf8(api_base_url.as_slice()).expect("LibWeb lends a serialized URL");
-        // SAFETY: ctx is the client below, and LibWeb lends the origin for the call.
-        unsafe {
-            *ctx.cast::<Option<ServiceWorkerClient>>() = Some(ServiceWorkerClient {
-                api_base_url: basic_parse(api_base_url, BasicParseOptions::new())
-                    .expect("LibWeb lends a serialized URL"),
-                origin: (*origin).to_origin(),
-            });
-        }
-    }
-
-    let mut client: Option<ServiceWorkerClient> = None;
-    let settings_object = settings_object_of_realm(Vm::of_this_thread(), realm);
-    // SAFETY: The settings object is live, and the client outlives the call.
-    unsafe { web_service_worker_service_worker_client(settings_object.as_ptr(), (&raw mut client).cast(), on_client) };
-    client.expect("LibWeb lends the service worker client")
 }
 
 // https://url.spec.whatwg.org/#concept-url-parser
@@ -429,15 +391,17 @@ impl ServiceWorkerContainer {
         };
 
         // 3. Let client be this's service worker client.
-        let client = service_worker_client(self.realm);
+        let client = settings_object_of_realm(cx.vm(), self.realm);
 
         // 4. Let scriptURL be the result of parsing scriptURL with this's relevant settings object's API base URL.
-        let script_url = parse_with_base(&script_url, &client.api_base_url);
+        let script_url = parse_with_base(&script_url, &client.api_base_url());
 
         // 5. Let scopeURL be null.
         // 6. If options["scope"] exists, set scopeURL to the result of parsing options["scope"] with this's relevant
         //    settings object's API base URL.
-        let scope_url = options.scope.map(|scope| parse_with_base(&scope, &client.api_base_url));
+        let scope_url = options
+            .scope
+            .map(|scope| parse_with_base(&scope, &client.api_base_url()));
 
         // 7. Invoke Start Register with scopeURL, scriptURL, p, client, client's creation URL, options["type"], and
         //    options["updateViaCache"].
@@ -470,14 +434,14 @@ impl ServiceWorkerContainer {
         };
 
         // 1. Let client be this's service worker client.
-        let client = service_worker_client(self.realm);
+        let client = settings_object_of_realm(cx.vm(), self.realm);
 
         // 2. Let storage key be the result of running obtain a storage key given client.
         // NB: The Hub obtains the storage key, with which it runs step 8.1.
 
         // 3. Let clientURL be the result of parsing clientURL with this's relevant settings object's API base URL.
         // 4. If clientURL is failure, return a promise rejected with a TypeError.
-        let Some(mut client_url) = parse_with_base(&client_url, &client.api_base_url) else {
+        let Some(mut client_url) = parse_with_base(&client_url, &client.api_base_url()) else {
             return reject(Exception::type_error("clientURL is not a valid URL"));
         };
 
@@ -486,7 +450,7 @@ impl ServiceWorkerContainer {
 
         // 6. If clientURL's origin is not same origin with client's origin, then return a promise rejected with a
         //    "SecurityError" DOMException.
-        if !client_url.origin().is_same_origin(&client.origin) {
+        if !client_url.origin().is_same_origin(&client.origin()) {
             return reject(Exception::dom(
                 "SecurityError",
                 "clientURL is not the same origin as the client's origin",

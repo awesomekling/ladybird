@@ -32,7 +32,6 @@ namespace Web::ServiceWorker {
 
 extern "C" {
 
-void web_service_worker_service_worker_client(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_client)(void*, ReadonlyBytes, URL::FFI::FfiOrigin const*));
 void web_service_worker_active_service_worker(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_service_worker)(void*, ReadonlyBytes service_worker));
 void web_service_worker_schedule_job(HTML::EnvironmentSettingsObject* settings_object, GC::Cell& callback, u8 job_type, ReadonlyBytes scope_url, ReadonlyBytes script_url, u8 worker_type, u8 update_via_cache, bool has_registration_id, u64 registration_id);
 void web_service_worker_post_message_to_service_worker(HTML::EnvironmentSettingsObject* settings_object, u64 service_worker_id, HTML::SerializedTransferRecord* record);
@@ -59,15 +58,6 @@ u64 web_rust_service_worker_id(ServiceWorker const*);
 static Page& page_of(HTML::EnvironmentSettingsObject& settings)
 {
     return settings.page();
-}
-
-void web_service_worker_service_worker_client(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_client)(void*, ReadonlyBytes, URL::FFI::FfiOrigin const*))
-{
-    auto& settings = *settings_object;
-    auto api_base_url = settings.api_base_url().serialize();
-    URL::RustIntegration::lend_origin_to_ffi(settings.origin(), [&](URL::FFI::FfiOrigin const& origin) {
-        on_client(ctx, api_base_url.bytes(), &origin);
-    });
 }
 
 void web_service_worker_active_service_worker(HTML::EnvironmentSettingsObject* settings_object, void* ctx, void (*on_service_worker)(void*, ReadonlyBytes service_worker))

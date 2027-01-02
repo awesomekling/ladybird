@@ -24,7 +24,7 @@ use crate::ipc_types::web_worker_client::messages::DidRequestServiceWorkerClient
 use crate::service_worker::ServiceWorkerJobError;
 use crate::service_worker::client::{Client, ServiceWorkerClientSnapshot};
 use crate::service_worker::service_worker_container::{
-    PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind, parse_with_base, service_worker_client,
+    PendingRequestRef, RequestToAnswer, ServiceWorkerRequestKind, parse_with_base,
 };
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#matches-about:blank
@@ -119,7 +119,7 @@ impl WindowClient {
         let realm = self.client.realm();
 
         // 1. Let url be the result of parsing url with this's relevant settings object's API base URL.
-        let url = parse_with_base(&url, &service_worker_client(realm).api_base_url);
+        let url = parse_with_base(&url, &settings_object_of_realm(vm, realm).api_base_url());
 
         // 2. If url is failure, return a promise rejected with a TypeError.
         let Some(url) = url else {
