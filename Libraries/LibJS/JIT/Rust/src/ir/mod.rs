@@ -1529,12 +1529,11 @@ define_ops! {
         LoadElementOrEmpty,
         /// Like an ordinary `LoadElementAt`, exiting unless the index is below both the length and the capacity.
         LoadElementChecked,
-        /// Stores the tagged input 2 as the element of the object at the
-        /// `Repr::Pointer` input 0 at the `Repr::Int32` index input 1, which is
-        /// its number of elements and below their capacity, and counts the
-        /// element. The node's value is the new number of elements, as a
-        /// `Repr::Int32`.
-        AppendElement,
+        /// Appends the tagged inputs from 2 on to the object at the
+        /// `Repr::Pointer` input 0, starting at its number of elements,
+        /// the `Repr::Int32` input 1. The storage must have room for them
+        /// all. The result is the new number of elements as a `Repr::Int32`.
+        AppendElements,
         /// Takes the last element of the object at the `Repr::Pointer` input 0,
         /// whose dense elements number one more than the `Repr::Int32` input 1,
         /// which is below their capacity: stores the empty value in its place

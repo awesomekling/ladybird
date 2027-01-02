@@ -250,20 +250,27 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.bind(done);
     }
 
-    /// `AppendElement`: stores the value at the index of the object's
-    /// number of elements, below their capacity, and counts it, which makes
-    /// the new number the output.
-    pub(in crate::codegen) fn emit_append_element_node(&mut self, node: NodeId) {
+    /// `AppendElements`: the caller checked that the values fit, so load
+    /// the storage and update the length once for all of them.
+    pub(in crate::codegen) fn emit_append_elements(&mut self, node: NodeId) {
         let (object, index) = (self.input(node, 0), self.input(node, 1));
         let (elements, output) = (self.temp(node, 0), self.output(node));
         let layout = self.runtime.layout;
         let size = StoreAddress::without_cells(Address::new(object, layout.object_indexed_array_like_size as i32));
-        self.masm.add32_imm(output, index, 1);
+        let inputs = self.graph.node(node).inputs.len();
+        let count = inputs - 2;
+        self.masm.add32_imm(output, index, count as i32);
         self.masm.store32(&size, output);
         self.masm
             .load64(elements, &Address::new(object, layout.object_indexed_elements as i32));
-        let slot = M::address_with_extended_index32(elements, index, Scale::Eight, 0);
-        self.store_input_in_cell(&slot, node, 2);
+        let mut slot = M::address_with_extended_index32(elements, index, Scale::Eight, 0);
+        if count > 1 {
+            slot = self.masm.address_for_displacements(&slot, elements);
+        }
+        for i in 2..inputs {
+            self.store_input_in_cell(&slot, node, i);
+            slot.displacement += 8;
+        }
     }
 
     /// `PopElement`: loads the element at the index of the object's new

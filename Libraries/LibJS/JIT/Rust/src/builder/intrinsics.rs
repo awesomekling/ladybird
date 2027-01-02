@@ -1066,8 +1066,15 @@ impl<'a> GraphBuilder<'a, '_> {
         } else {
             length
         };
-        for &value in &values {
-            new_length = self.emit(Op::AppendElement, &[array, new_length, value], Some(Repr::Int32));
+        // The array, old length, storage and result each need a register.
+        // Leave room for all inputs even with the smaller register set in stress mode.
+        const VALUES_PER_APPEND: usize = 4;
+        let mut inputs = [array; 2 + VALUES_PER_APPEND];
+        for chunk in values.chunks(VALUES_PER_APPEND) {
+            let inputs = &mut inputs[..2 + chunk.len()];
+            inputs[1] = new_length;
+            inputs[2..].copy_from_slice(chunk);
+            new_length = self.emit(Op::AppendElements, inputs, Some(Repr::Int32));
         }
         self.release_node_list(values);
         let new_length = self.emit(Op::BoxInt32, &[new_length], Some(Repr::Tagged));

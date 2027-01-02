@@ -180,7 +180,7 @@ jit.compile(append);
 // CHECK: CheckAppendableArray
 // CHECK: LoadElementsCapacity
 // CHECK-NEXT: BranchIndexInBounds
-// CHECK: AppendElement
+// CHECK: AppendElements
 // CHECK-COUNT-0: StoreElementAt
 
 const appended = [1];
