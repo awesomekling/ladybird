@@ -71,7 +71,7 @@ pub union StringStorage {
     rope: ManuallyDrop<RopeParts>,
     substring: ManuallyDrop<SubstringParts>,
     repeated: ManuallyDrop<Member<PrimitiveString>>,
-    inline: u64,
+    inline_hash: ManuallyDrop<Cell<u64>>,
 }
 
 const _: () = {
@@ -253,6 +253,27 @@ impl PrimitiveString {
     fn fly_string_cache_slot<'a>(vm: &'a Vm, string: &Utf16FlyString) -> &'a Cell<Option<Gc<Self>>> {
         let hash = (string.raw_identity() as u64).wrapping_mul(FLY_STRING_HASH_MULTIPLIER);
         &vm.fly_string_cache()[(hash >> FLY_STRING_HASH_SHIFT) as usize]
+    }
+
+    /// Input to the per-collection hash. An inline string has no parts, so the storage
+    /// word can hold its hash until the string resolves. A zero hash just gets recomputed.
+    pub(super) fn collection_word(&self) -> u64 {
+        if let Some(word) = self.short_string_word() {
+            return word;
+        }
+        static HASHER: std::sync::LazyLock<foldhash::fast::RandomState> = std::sync::LazyLock::new(Default::default);
+        match self.deferred_kind() {
+            DeferredKind::Inline | DeferredKind::InlineLatin1 | DeferredKind::InlineUtf16 => {
+                // SAFETY: Only inline strings have this field. Taking a view of
+                //         their characters cannot resolve them or run user code.
+                let slot = unsafe { &(*self.storage.get()).inline_hash };
+                if slot.get() == 0 {
+                    slot.set(HASHER.hash_one(InlineString::view(self)));
+                }
+                slot.get()
+            }
+            _ => HASHER.hash_one(self.utf16_string_view()),
+        }
     }
 
     /// Get the same inline word for equal keys, including strings whose
@@ -919,7 +940,12 @@ impl PrimitiveString {
                     kind,
                     DeferredKind::Inline | DeferredKind::InlineLatin1 | DeferredKind::InlineUtf16
                 ));
-                (kind, StringStorage { inline: 0 })
+                (
+                    kind,
+                    StringStorage {
+                        inline_hash: ManuallyDrop::new(Cell::new(0)),
+                    },
+                )
             }
         };
         Self {

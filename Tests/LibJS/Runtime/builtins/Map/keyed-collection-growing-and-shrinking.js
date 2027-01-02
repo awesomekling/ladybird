@@ -191,3 +191,26 @@ test("a substring of a UTF-16 string and a Latin-1 key find the same entry", () 
     expect(map.size).toBe(32);
     expect(set.size).toBe(32);
 });
+
+test("string keys keep their hash when used as property names", () => {
+    const map = new Map();
+    const set = new Set();
+    for (let i = 0; i < 32; ++i) {
+        const key = "field-" + i + "-name";
+        map.set(key, i);
+        set.add(key);
+    }
+
+    gc();
+    for (const [key, index] of map) {
+        const copy = ["field", index, "name"].join("-");
+        expect(set.has(key)).toBeTrue();
+        expect(map.get(copy)).toBe(index);
+        expect({ [key]: index }[copy]).toBe(index);
+        expect(map.get(key)).toBe(index);
+        expect(set.delete(copy)).toBeTrue();
+        expect(map.delete(key)).toBeTrue();
+    }
+    expect(map.size).toBe(0);
+    expect(set.size).toBe(0);
+});

@@ -166,11 +166,7 @@ impl Indices {
     #[inline(never)]
     fn hash_by_value(&self, key: Value) -> u64 {
         if key.is_string() {
-            let string = key.as_string();
-            return match string.short_string_word() {
-                Some(word) => self.hasher.hash_one(word),
-                None => self.hasher.hash_one(string.utf16_string_view()),
-            };
+            return self.hasher.hash_one(key.as_string().collection_word());
         }
         self.hasher.hash_one(key.as_bigint().big_integer())
     }
