@@ -177,6 +177,12 @@ pub extern "C" fn web_webidl_reject_promise_with_abort_error(promise: *mut c_voi
     reject_promise_with_exception(Vm::of_this_thread(), promise, Exception::Dom("AbortError", message));
 }
 
+/// Runs steps of C++, a GC::Function<void()>.
+pub(crate) fn run_cpp_steps(steps: &CppCell) {
+    // SAFETY: The cell is a live GC::Function<void()>.
+    unsafe { web_webidl_run_fulfillment_steps(steps.as_ptr()) };
+}
+
 /// The GC::Function<void()>s of C++ that a reaction performs upon fulfillment and upon rejection of a promise.
 #[derive(Trace)]
 struct CppSettlementSteps {
@@ -195,8 +201,7 @@ fn run_settlement_steps_upon_fulfillment(
     steps: Gc<EmbedderCell<CppSettlementSteps>>,
     _: Value,
 ) -> WebIdlResult<Value> {
-    // SAFETY: The steps are a live GC::Function<void()>.
-    unsafe { web_webidl_run_fulfillment_steps(steps.on_fulfilled.as_ptr()) };
+    run_cpp_steps(&steps.on_fulfilled);
     Ok(Value::UNDEFINED)
 }
 
@@ -205,8 +210,7 @@ fn run_settlement_steps_upon_rejection(
     steps: Gc<EmbedderCell<CppSettlementSteps>>,
     _: Value,
 ) -> WebIdlResult<Value> {
-    // SAFETY: The steps are a live GC::Function<void()>.
-    unsafe { web_webidl_run_fulfillment_steps(steps.on_rejected.as_ptr()) };
+    run_cpp_steps(&steps.on_rejected);
     Ok(Value::UNDEFINED)
 }
 

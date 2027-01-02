@@ -345,19 +345,10 @@ public:
 
     void did_receive_network_activity(u64 devtools_request_id, Fetch::Engine::Event::TransportActivity const&);
 
-    void did_request_alert(HTML::CrossProcessId document_id, Utf16String const& message);
-
-    bool did_request_before_unload(HTML::CrossProcessId check_id, String const& source, HTML::EventLoop&);
-
-    bool did_request_confirm(HTML::CrossProcessId document_id, Utf16String const& message);
-
-    Optional<Utf16String> did_request_prompt(HTML::CrossProcessId document_id, Utf16String const& message, Utf16String const& default_);
-
     using PendingDialog = Web::PendingDialog;
-    void did_open_dialog_in_another_process(PendingDialog, Utf16String const& message);
     bool has_pending_dialog() const { return pending_dialog() != PendingDialog::None; }
-    PendingDialog pending_dialog() const { return shown_dialog().kind; }
-    Optional<Utf16String> pending_dialog_text() const { return shown_dialog().message.is_empty() ? Optional<Utf16String> {} : shown_dialog().message; }
+    PendingDialog pending_dialog() const;
+    Optional<Utf16String> pending_dialog_text() const;
     void dismiss_dialog(GC::Ref<GC::Function<void()>> on_dialog_closed);
     void accept_dialog(GC::Ref<GC::Function<void()>> on_dialog_closed);
 
@@ -489,9 +480,6 @@ private:
 
     void discard_provisional_navigable_of(HTML::RemoteNavigable&);
 
-    void spin_event_loop_until_own_dialog_closed(HTML::EventLoop&);
-    void own_dialog_closed();
-    void run_steps_after_dialog_closed();
     void finish_discarding();
     Vector<GC::Root<DOM::Document>> fully_active_hosted_documents() const;
 
@@ -575,18 +563,6 @@ private:
 
     DevicePixelPoint m_window_position {};
     DevicePixelSize m_window_size {};
-
-    struct ShownDialog {
-        PendingDialog kind { PendingDialog::None };
-        Utf16String message {};
-    };
-    ShownDialog const& shown_dialog() const { return m_own_dialog.kind != PendingDialog::None ? m_own_dialog : m_dialog_of_another_process; }
-    // The page waits for the reply to its own dialog.
-    ShownDialog m_own_dialog;
-    ShownDialog m_dialog_of_another_process;
-    bool m_dialog_accepted { false };
-    Optional<Utf16String> m_prompt_response;
-    GC::Ptr<GC::Function<void()>> m_on_pending_dialog_closed;
 
     Vector<UniqueNodeID> m_canvas_elements;
     Vector<GC::Ref<HTML::OffscreenCanvas>> m_offscreen_canvases_pending_placeholder_commit;
@@ -716,13 +692,8 @@ public:
     virtual void page_did_request_media_context_menu([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, CSSPixelPoint, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers, Page::MediaContextMenu const&, Optional<HTML::PreparedNavigationDescriptor>, [[maybe_unused]] HTML::ResourceRequestSettings const&, String) { }
     virtual void page_did_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
     virtual void page_did_middle_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
-    virtual void page_did_request_alert(HTML::CrossProcessId, Utf16String const&, GC::Ref<GC::Function<void()>> callback) { callback->function()(); }
-    virtual void page_did_request_before_unload(HTML::CrossProcessId, String const&, GC::Ref<GC::Function<void(bool)>> callback) { callback->function()(true); }
-    virtual void page_did_request_confirm(HTML::CrossProcessId, Utf16String const&, GC::Ref<GC::Function<void(bool)>> callback) { callback->function()(false); }
-    virtual void page_did_request_prompt(HTML::CrossProcessId, Utf16String const&, Utf16String const&, GC::Ref<GC::Function<void(Optional<Utf16String>)>> callback) { callback->function()({}); }
+    virtual void page_did_open_dialog() { }
     virtual void page_did_request_set_prompt_text(Utf16String const&) { }
-    virtual void page_did_request_accept_dialog() { }
-    virtual void page_did_request_dismiss_dialog() { }
     virtual Vector<HTTP::Cookie::Cookie> page_did_request_all_cookies_webdriver(URL::URL const&, Optional<HTTP::Cookie::PartitionContext> const& = {}) { return {}; }
     virtual Optional<HTTP::Cookie::Cookie> page_did_request_named_cookie(URL::URL const&, String const&) { return {}; }
     virtual void page_did_set_cookie_webdriver(URL::URL const&, HTTP::Cookie::ParsedCookie const&) { }

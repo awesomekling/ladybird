@@ -1794,6 +1794,7 @@ void web_html_flush_rendering_pending();
 
 // Called by Bindings/Rust/src/page/debugger.rs.
 void web_html_pause_main_thread_event_loop_until(bool (*condition)());
+void web_html_run_animation_frame_steps(GC::Function<void(double)>&, double now);
 // Called by Bindings/Rust/src/html/debug_output.rs.
 void web_html_write_debug_line(u8 const* line, size_t length);
 }
@@ -1841,6 +1842,11 @@ void web_html_pause_main_thread_event_loop_until(bool (*condition)())
 {
     auto pause_handle = main_thread_event_loop().pause();
     Core::EventLoop::current().spin_until([condition] { return condition(); });
+}
+
+void web_html_run_animation_frame_steps(GC::Function<void(double)>& steps, double now)
+{
+    steps.function()(now);
 }
 
 void web_html_write_debug_line(u8 const* line, size_t length)

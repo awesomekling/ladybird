@@ -223,7 +223,6 @@ private:
     virtual void reset_zoom(Web::PageId page_id) override;
 
 
-    virtual void did_open_dialog_in_another_process(Web::PageId page_id, Web::Page::PendingDialog dialog, Utf16String message) override;
 
     virtual void copy_context_menu_image(Web::PageId page_id) override;
 

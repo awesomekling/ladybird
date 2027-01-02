@@ -93,6 +93,8 @@ unsafe extern "C" {
     );
     fn web_page_client_request_frame(page_client: *mut c_void);
     fn web_page_client_is_headless(page_client: *mut c_void) -> bool;
+    /// Tells the WebDriver session of the page, if it has one, that a dialog blocks the page.
+    fn web_page_client_page_did_open_dialog(page_client: *mut c_void);
     fn web_page_client_has_active_devtools_client(page_client: *mut c_void) -> bool;
     fn web_page_client_received_message_from_web_ui(
         page_client: *mut c_void,
@@ -352,6 +354,11 @@ impl CppPageClient {
                 destroy_on_reply::<Request::Response>,
             );
         }
+    }
+
+    pub(super) fn page_did_open_dialog(&self) {
+        // SAFETY: The page client is live.
+        unsafe { web_page_client_page_did_open_dialog(self.0.as_ptr()) };
     }
 
     pub(crate) fn allocate_cross_process_id(&self) -> CrossProcessId {

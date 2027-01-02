@@ -1794,12 +1794,6 @@ void ConnectionFromClient::reset_zoom(Web::PageId page_id)
         page->page().local_traversable()->reset_zoom();
 }
 
-void ConnectionFromClient::did_open_dialog_in_another_process(Web::PageId page_id, Web::Page::PendingDialog dialog, Utf16String message)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->page().did_open_dialog_in_another_process(dialog, message);
-}
-
 void ConnectionFromClient::copy_context_menu_image(Web::PageId page_id)
 {
     if (auto page = this->page(page_id); page.has_value())

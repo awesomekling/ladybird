@@ -9,6 +9,7 @@
 pub(crate) mod accessibility;
 pub(crate) mod console;
 pub(crate) mod debugger;
+pub(crate) mod dialogs;
 pub(crate) mod dictionary_lookup;
 pub(crate) mod document_cookie;
 pub(crate) mod editing_commands;

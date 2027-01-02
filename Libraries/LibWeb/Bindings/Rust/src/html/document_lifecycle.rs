@@ -33,7 +33,7 @@ use crate::html::navigable::CppNavigable;
 use crate::ipc_types::web_content_client::messages::{DidSetExecutionReadyFlag, RequestNavigableDocumentAbort};
 use crate::media_session::active_media_session;
 use crate::page::state::PageState;
-use crate::page::{find_in_page, inspector, notifications, translation};
+use crate::page::{dialogs, find_in_page, inspector, notifications, translation};
 use crate::web_sockets::web_socket::WebSocket;
 use crate::{indexed_db, picture_in_picture, pointer_lock, resize_observer, web_locks, web_rtc};
 
@@ -57,6 +57,7 @@ pub(crate) const HOOKS: DocumentLifecycleHooks = DocumentLifecycleHooks {
             });
         }
     },
+    confirm_unload: ScriptHook::new(dialogs::confirm_unload),
     did_completely_finish_loading: |document| {
         let vm = Vm::of_this_thread();
         translation::did_completely_load_document(vm, &document_of(vm, document));

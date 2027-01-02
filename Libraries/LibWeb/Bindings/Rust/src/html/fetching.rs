@@ -94,6 +94,7 @@ unsafe extern "C" {
         settings_object: *mut c_void,
         cell: *mut c_void,
         condition: unsafe extern "C" fn(*mut c_void) -> bool,
+        update_the_rendering: UpdateTheRendering,
     );
 
     /// A copy of the policy container of the settings object without the Content Security Policy and the integrity
@@ -1240,7 +1241,7 @@ pub(crate) fn fetch_a_classic_worker_imported_script(
     );
 
     // 5. Pause until response is not null.
-    pause_until_over(settings_object, fetch);
+    pause_until_over(settings_object, fetch, UpdateTheRendering::No);
     let body_bytes = fetch.body_bytes.take();
 
     // NB: The event loop gives up on an aborted script before the response comes.
@@ -1313,16 +1314,36 @@ pub(crate) trait Awaited: EmbedderValue {
     fn is_over(&self) -> bool;
 }
 
+/// Whether pausing updates the rendering.
+// AD-HOC: A blocked send() doesn't update the rendering when pausing: That runs author callbacks (e.g., rAF callbacks),
+//         which must not run inside it — itself possibly invoked from within a microtask.
+/// NB: Laid out as HTML::EventLoop::UpdateTheRendering.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub(crate) enum UpdateTheRendering {
+    No,
+    Yes,
+}
+
 /// Pauses the responsible event loop of the settings object until what the cell holds is over,
 /// https://html.spec.whatwg.org/multipage/webappapis.html#pause
-pub(crate) fn pause_until_over<T: Awaited>(settings_object: &CppEnvironmentSettingsObject, cell: Gc<EmbedderCell<T>>) {
+pub(crate) fn pause_until_over<T: Awaited>(
+    settings_object: &CppEnvironmentSettingsObject,
+    cell: Gc<EmbedderCell<T>>,
+    update_the_rendering: UpdateTheRendering,
+) {
     unsafe extern "C" fn is_over<T: Awaited>(cell: *mut c_void) -> bool {
         // SAFETY: The event loop lends the condition the cell of pause_until_over(), which it keeps alive for the wait.
         unsafe { Gc::from_non_null(NonNull::new_unchecked(cell.cast::<EmbedderCell<T>>())) }.is_over()
     }
     // SAFETY: The settings object and the cell are live.
     unsafe {
-        web_html_pause_until(settings_object.as_ptr(), cell.as_ptr().cast(), is_over::<T>);
+        web_html_pause_until(
+            settings_object.as_ptr(),
+            cell.as_ptr().cast(),
+            is_over::<T>,
+            update_the_rendering,
+        );
     }
 }
 

@@ -275,6 +275,7 @@ mod ipc_types {
         BlackboxingOperation as WebView_DebuggerBlackboxingOperation,
         DebuggerPauseReason as WebView_DebuggerPauseReason, DebuggerResumeMode as WebView_DebuggerResumeMode,
     };
+    use crate::page::dialogs::PendingDialog as Web_PendingDialog;
     use crate::page::media_context_menu::MediaContextMenuAction as Web_MediaContextMenuAction;
     use crate::page::notices::ScreenWakeLockState as Web_ScreenWakeLockState;
     use crate::page::pickers::ColorPickerUpdateState as Web_HTML_ColorPickerUpdateState;

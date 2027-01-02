@@ -17,6 +17,7 @@ use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
 use super::accessibility::AccessibilityUpdates;
 use super::console::Console;
+use super::dialogs::Dialogs;
 use super::find_in_page::FindInPage;
 use super::fullscreen::Fullscreen;
 use super::geolocation::GeolocationRequests;
@@ -67,6 +68,7 @@ pub(crate) struct PageState {
     /// The versions of the cookies of each domain that a document of the tab read, see `document_cookie`.
     #[gc(untraced)]
     pub(super) cookie_versions: RefCell<Option<SharedMemoryMapping>>,
+    pub(super) dialogs: Dialogs,
     #[gc(untraced)]
     did_start_using_gamepads: Cell<bool>,
     /// The find-in-page session, once the page was searched.
@@ -203,6 +205,7 @@ pub extern "C" fn web_page_state_create(
         client: CppPageClient::from_lent(client),
         console: Console::default(),
         cookie_versions: RefCell::default(),
+        dialogs: Dialogs::default(),
         did_start_using_gamepads: Cell::default(),
         find_in_page: GcRefCell::default(),
         fullscreen: Fullscreen::default(),

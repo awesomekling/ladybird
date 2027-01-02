@@ -181,7 +181,6 @@ void Page::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_history_executor);
     visitor.visit(m_client);
     visitor.visit(m_state);
-    visitor.visit(m_on_pending_dialog_closed);
     visitor.visit(m_offscreen_canvases_pending_placeholder_commit);
 }
 
@@ -1162,11 +1161,7 @@ void Page::discard()
 
     m_history_executor->abandon_history_operations_of_discarded_page();
 
-    // Nothing answers a dialog of a closed tab anymore, and the process's event loop stays paused while it is open.
-    if (has_pending_dialog()) {
-        m_dialog_of_another_process = {};
-        own_dialog_closed();
-    }
+    web_page_abandon_dialogs(m_state);
 
     // A tab closed while this page still displayed a document of it: the document goes without the unload the UI
     // process runs otherwise, as the documents of a top-level traversable being destroyed do.
@@ -1247,120 +1242,25 @@ void Page::did_receive_network_activity(u64 devtools_request_id, Fetch::Engine::
         });
 }
 
-void Page::spin_event_loop_until_own_dialog_closed(HTML::EventLoop& event_loop)
+Page::PendingDialog Page::pending_dialog() const
 {
-    auto pause_handle = event_loop.pause();
-    Web::Platform::EventLoopPlugin::the().spin_until(GC::create_function(heap(), GC::captures(*this), [](Page& page) {
-        return page.m_own_dialog.kind == PendingDialog::None || page.has_been_discarded() || !page.client().is_connection_open();
-    }));
+    return web_page_pending_dialog(m_state);
 }
 
-void Page::own_dialog_closed()
+Optional<Utf16String> Page::pending_dialog_text() const
 {
-    m_own_dialog = {};
-    run_steps_after_dialog_closed();
-}
-
-void Page::did_request_alert(HTML::CrossProcessId document_id, Utf16String const& message)
-{
-    if (has_pending_dialog())
-        return;
-    m_own_dialog = { PendingDialog::Alert, message };
-    m_client->page_did_request_alert(document_id, message, GC::create_function(heap(), GC::captures(*this), [](Page& page) {
-        page.own_dialog_closed();
-    }));
-    spin_event_loop_until_own_dialog_closed(Web::HTML::current_settings_object().responsible_event_loop());
-}
-
-bool Page::did_request_before_unload(HTML::CrossProcessId check_id, String const& source, HTML::EventLoop& event_loop)
-{
-    // NB: The prompt takes the place of a dialog that another process of the tab shows, as the user is leaving.
-    if (m_own_dialog.kind != PendingDialog::None)
-        return true;
-    m_own_dialog = { PendingDialog::BeforeUnload, {} };
-    m_dialog_accepted = true;
-    m_client->page_did_request_before_unload(check_id, source, GC::create_function(heap(), GC::captures(*this), [](Page& page, bool accepted) {
-        page.m_dialog_accepted = accepted;
-        page.own_dialog_closed();
-    }));
-    spin_event_loop_until_own_dialog_closed(event_loop);
-    return m_dialog_accepted;
-}
-
-bool Page::did_request_confirm(HTML::CrossProcessId document_id, Utf16String const& message)
-{
-    if (has_pending_dialog())
-        return false;
-    m_own_dialog = { PendingDialog::Confirm, message };
-    m_dialog_accepted = false;
-    m_client->page_did_request_confirm(document_id, message, GC::create_function(heap(), GC::captures(*this), [](Page& page, bool accepted) {
-        page.m_dialog_accepted = accepted;
-        page.own_dialog_closed();
-    }));
-    spin_event_loop_until_own_dialog_closed(Web::HTML::current_settings_object().responsible_event_loop());
-    return m_dialog_accepted;
-}
-
-Optional<Utf16String> Page::did_request_prompt(HTML::CrossProcessId document_id, Utf16String const& message, Utf16String const& default_)
-{
-    if (has_pending_dialog())
-        return {};
-    m_own_dialog = { PendingDialog::Prompt, message };
-    m_prompt_response = {};
-    m_client->page_did_request_prompt(document_id, message, default_, GC::create_function(heap(), GC::captures(*this), [](Page& page, Optional<Utf16String> response) {
-        page.m_prompt_response = move(response);
-        page.own_dialog_closed();
-    }));
-    spin_event_loop_until_own_dialog_closed(Web::HTML::current_settings_object().responsible_event_loop());
-    return move(m_prompt_response);
-}
-
-// NB: A dialog blocks the whole tab, so every page of the tab holds the one a document of any of them opened.
-void Page::did_open_dialog_in_another_process(PendingDialog dialog, Utf16String const& message)
-{
-    m_dialog_of_another_process = { dialog, message };
-    if (!has_pending_dialog())
-        run_steps_after_dialog_closed();
+    auto text = Utf16String::adopt_raw(web_page_pending_dialog_text(m_state));
+    return text.is_empty() ? Optional<Utf16String> {} : text;
 }
 
 void Page::dismiss_dialog(GC::Ref<GC::Function<void()>> on_dialog_closed)
 {
-    m_on_pending_dialog_closed = on_dialog_closed;
-
-    switch (pending_dialog()) {
-    case PendingDialog::None:
-        break;
-    case PendingDialog::Alert:
-        m_client->page_did_request_accept_dialog();
-        break;
-    case PendingDialog::BeforeUnload:
-    case PendingDialog::Confirm:
-    case PendingDialog::Prompt:
-        m_client->page_did_request_dismiss_dialog();
-        break;
-    }
+    web_page_close_dialog(m_state, false, on_dialog_closed);
 }
 
 void Page::accept_dialog(GC::Ref<GC::Function<void()>> on_dialog_closed)
 {
-    m_on_pending_dialog_closed = on_dialog_closed;
-
-    switch (pending_dialog()) {
-    case PendingDialog::None:
-        break;
-    case PendingDialog::Alert:
-    case PendingDialog::BeforeUnload:
-    case PendingDialog::Confirm:
-    case PendingDialog::Prompt:
-        m_client->page_did_request_accept_dialog();
-        break;
-    }
-}
-
-void Page::run_steps_after_dialog_closed()
-{
-    if (auto on_closed = exchange(m_on_pending_dialog_closed, nullptr))
-        on_closed->function()();
+    web_page_close_dialog(m_state, true, on_dialog_closed);
 }
 
 void Page::did_close()
@@ -1729,6 +1629,7 @@ void web_page_prepare_canvas_contexts_for_compositing(Page&);
 
 // Called by Bindings/Rust/src/page/page_client.rs.
 u64 web_page_client_id(PageClient const&);
+void web_page_client_page_did_open_dialog(PageClient&);
 void web_page_client_allocate_cross_process_id(PageClient&, HTML::CrossProcessId&);
 bool web_page_client_connection_to_browser(PageClient&, IPC::FfiConnection* connection);
 bool web_page_client_test_connection(PageClient&, IPC::FfiConnection* connection);
@@ -1795,6 +1696,11 @@ void web_page_window_size(Page const& page, Gfx::IntSize& size)
 void web_page_prepare_canvas_contexts_for_compositing(Page& page)
 {
     page.prepare_canvas_contexts_for_compositing();
+}
+
+void web_page_client_page_did_open_dialog(PageClient& page_client)
+{
+    page_client.page_did_open_dialog();
 }
 
 u64 web_page_client_id(PageClient const& page_client)

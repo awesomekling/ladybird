@@ -105,6 +105,7 @@ use crate::html::window_proxy;
 use crate::html::window_proxy::web_html_global_this_window_proxy_of_window;
 use crate::media_capture::media_devices::MediaDevices;
 use crate::navigation_timing::performance_navigation_timing::queue_navigation_timing_entry;
+use crate::page::dialogs;
 use crate::page::state::{PageState, PageStateRef};
 use crate::request_idle_callback::idle_callbacks;
 use crate::request_idle_callback::idle_request::IdleRequestOptions;
@@ -1332,17 +1333,6 @@ pub(crate) use crate::html::window_or_worker_global_scope::{
     set_interval, set_timeout, structured_clone_member as structured_clone, trusted_types_member as trusted_types,
 };
 
-unsafe extern "C" {
-    fn web_html_window_page_did_request_alert(window: *mut c_void, message: usize);
-    fn web_html_window_page_did_request_confirm(window: *mut c_void, message: usize) -> bool;
-    fn web_html_window_page_did_request_prompt(
-        window: *mut c_void,
-        message: usize,
-        default: usize,
-        result: *mut usize,
-    ) -> bool;
-}
-
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-history
 pub(crate) fn history(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdlResult<Ref<History>> {
     // The history getter steps are to return this's associated Document's history object.
@@ -1851,8 +1841,7 @@ pub(crate) fn alert_with_message(
     }
 
     // FIXME: Make the remaining steps fully spec compliant.
-    // SAFETY: The Window is live, and the message is lent for the call.
-    unsafe { web_html_window_page_did_request_alert(window_cell(this), message.raw_identity()) };
+    dialogs::alert(&window_state(this).associated_document(), message);
     Ok(())
 }
 
@@ -1864,8 +1853,7 @@ pub(crate) fn confirm(this: &DomEventTarget, _: &BrandedCallContext<'_>, message
     }
 
     // FIXME: Make the remaining steps fully spec compliant.
-    // SAFETY: The Window is live, and the message is lent for the call.
-    Ok(unsafe { web_html_window_page_did_request_confirm(window_cell(this), message.raw_identity()) })
+    Ok(dialogs::confirm(&window_state(this).associated_document(), message))
 }
 
 /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-prompt
@@ -1881,18 +1869,11 @@ pub(crate) fn prompt(
     }
 
     // FIXME: Make the remaining steps fully spec compliant.
-    let mut result = 0;
-    // SAFETY: The Window is live, and the strings are lent for the call.
-    let answered = unsafe {
-        web_html_window_page_did_request_prompt(
-            window_cell(this),
-            message.raw_identity(),
-            default.raw_identity(),
-            &raw mut result,
-        )
-    };
-    // SAFETY: LibWeb writes an owned string where the prompt was answered.
-    Ok(answered.then(|| unsafe { Utf16String::from_raw_owned(result) }))
+    Ok(dialogs::prompt(
+        &window_state(this).associated_document(),
+        message,
+        &default,
+    ))
 }
 
 /// https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#dom-print

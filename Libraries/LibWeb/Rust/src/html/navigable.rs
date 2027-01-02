@@ -669,7 +669,7 @@ impl NavigableRef {
         self.parent().is_none()
     }
 
-    pub(crate) fn active_document_url(self) -> Option<Url> {
+    pub fn active_document_url(self) -> Option<Url> {
         match self.as_local() {
             Some(navigable) => navigable
                 .active_document()
