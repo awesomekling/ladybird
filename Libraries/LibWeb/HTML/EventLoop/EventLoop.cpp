@@ -40,7 +40,6 @@
 #include <LibWeb/Page/PageState.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/StyleEngineRustFFI.h>
 #include <LibWebCommon/Page/QueuedInputEvent.h>
@@ -608,7 +607,7 @@ void EventLoop::process_input_events() const
                     // NB: The event of a lock that ended before the UI heard of it is not where the pointer is. The
                     //     release of a button is the exception: the page would otherwise keep a press that never ends.
                     //     The UI sends it from where the pointer was locked, which is where the cursor shows again.
-                    if (mouse_event.locked_pointer_movement.has_value() && mouse_event.type != Web::MouseEvent::Type::MouseUp && !PointerLock::pointer_lock_target(page))
+                    if (mouse_event.locked_pointer_movement.has_value() && mouse_event.type != Web::MouseEvent::Type::MouseUp && !web_page_pointer_is_locked(page.state()))
                         return EventResult::Dropped;
                     // NB: The UI measures how far a locked pointer moves, as it keeps the cursor from the edge of the
                     //     screen.

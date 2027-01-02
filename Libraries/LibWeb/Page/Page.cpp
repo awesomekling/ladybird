@@ -54,7 +54,6 @@
 #include <LibWeb/Page/PageState.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/SVG/SVGDecodedImageData.h>
 #include <LibWeb/ServiceWorker/ServiceWorkerGlobalScope.h>
 #include <LibWeb/StyleEngineRustFFI.h>
@@ -570,9 +569,11 @@ ChromeMetrics Page::chrome_metrics() const
 //     that target the target of the pointer's events. So the events of a locked pointer take the path of any other.
 Page::MousePointer Page::mouse_pointer(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position)
 {
-    if (auto locked_pointer = PointerLock::locked_pointer(*this); locked_pointer.has_value()) {
-        if (auto navigable = locked_pointer->target->document().navigable())
-            return { navigable->event_handler(), locked_pointer->visual_viewport_position, locked_pointer->screen_position };
+    CSSPixelPoint locked_position;
+    CSSPixelPoint locked_screen_position;
+    if (auto* document = web_page_locked_pointer(m_state, locked_position, locked_screen_position)) {
+        if (auto navigable = document->navigable())
+            return { navigable->event_handler(), locked_position, locked_screen_position };
     }
     return { root.event_handler(), device_to_css_point(position), device_to_css_point(screen_position) };
 }
@@ -655,20 +656,6 @@ void Page::end_middle_button_scroll_for_press(u64 input_event_id)
         return;
     if (auto scrolling = m_middle_button_scrolling_navigable; scrolling && !scrolling->has_been_destroyed())
         scrolling->event_handler().end_middle_button_scroll_for_press({});
-}
-
-// NB: A pointer capture ends as the pointer is locked, as if the page released it.
-void Page::did_lock_pointer(DOM::Document& document)
-{
-    if (auto navigable = document.navigable())
-        navigable->event_handler().release_mouse(MouseRelease::PointerLock);
-}
-
-// NB: The hover catches up with where the pointer rests, which it did not follow while the pointer was locked.
-void Page::did_unlock_pointer(DOM::Document& document)
-{
-    if (auto navigable = document.navigable())
-        navigable->local_root()->event_handler().note_hover_may_be_stale_after_pointer_lock({});
 }
 
 EventResult Page::handle_mousemove(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned buttons, unsigned modifiers, Optional<RemoteInputEventTarget>* remote_target)

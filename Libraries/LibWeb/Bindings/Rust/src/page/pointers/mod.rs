@@ -435,6 +435,36 @@ fn pointers_of_document(document: DomNode) -> Option<PointersRef> {
     Some(unsafe { Gc::from_non_null(pointers.cast()) })
 }
 
+/// The cell of the pointers of the local root that `document` is in, which hears of each move of the mouse.
+fn pointers_of_local_root_of(document: DomNode) -> Option<PointersRef> {
+    let navigable = CppDocument::from(document.downcast()?).navigable()?;
+    pointers_of_document(DomNode::from(navigable.local_root().active_document()?.cell()))
+}
+
+/// Where the mouse was seen last, in the visual viewport of `document` and on the screen, or zero where it was not.
+pub(crate) fn last_mouse_positions(document: DomNode) -> (FfiCssPixelPoint, FfiCssPixelPoint) {
+    let here = pointers_of_document(document).and_then(|pointers| pointers.mouse_position.last.get());
+    // NB: Every navigable hears of the screen position, but the root of the process hears of each move.
+    let on_screen = pointers_of_local_root_of(document).map(|pointers| pointers.mouse_position.screen.get());
+    (here.unwrap_or_default(), on_screen.unwrap_or_default())
+}
+
+/// Lets go of what the mouse has captured in `document`, which ends the capture with the next event.
+pub(crate) fn forget_mouse_capture_of_document(vm: &Vm, document: DomNode) {
+    if let Some(pointers) = pointers_of_document(document) {
+        pointers.mouse.end_media_controls_slider_drag(vm);
+        pointers.mouse.slider_drag.replace(None);
+        pointers.mouse.pending_capture_target.set(None);
+    }
+}
+
+/// Has the hover catch up with where the mouse rests in the local root that `document` is in.
+pub(crate) fn note_hover_may_be_stale_around(document: DomNode) {
+    if let Some(pointers) = pointers_of_local_root_of(document) {
+        pointers.note_hover_may_be_stale();
+    }
+}
+
 /// The cells of the pointers of the navigables of the page of `document` that this process hosts.
 fn pointers_of_page(vm: &Vm, document: DomNode) -> MarkedVec<'_, PointersRef> {
     unsafe extern "C" fn append(context: *mut c_void, pointers: NonNull<c_void>) {

@@ -580,7 +580,7 @@ impl CppPageClient {
         self.post_to_browser(DidChangePictureInPictureVideoSize { page_id, video_size });
     }
 
-    pub(crate) fn page_did_release_pointer_lock(&self, released_by_document: bool) {
+    pub(crate) fn did_release_pointer_lock(&self, released_by_document: bool) {
         self.post_to_browser(DidReleasePointerLock {
             page_id: self.id(),
             released_by_document,

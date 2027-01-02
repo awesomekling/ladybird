@@ -292,7 +292,7 @@ impl Pointers {
         // https://w3c.github.io/pointerlock/#dfn-pointer-lock-state
         // There will be no dispatching of events that require the concept of a mouse cursor: namely, mouseenter,
         // mouseleave, mouseover, mouseout, drag, and drop.
-        if crate::pointer_lock::pointer_lock_target(context.page_id).is_some() {
+        if self.pointer_lock_target().is_some() {
             return;
         }
         let Some(document) = self.active_document.get() else {

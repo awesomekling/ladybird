@@ -56,6 +56,10 @@ void web_page_copy_png_image(GC::ForeignCell&, ReadonlyBytes png);
 // Defined in Bindings/Rust/src/page/editing_commands.rs.
 void web_page_update_input_method_state(GC::ForeignCell&);
 
+// Defined in Bindings/Rust/src/pointer_lock/mod.rs.
+bool web_page_pointer_is_locked(GC::ForeignCell&);
+DOM::Document* web_page_locked_pointer(GC::ForeignCell&, CSSPixelPoint& visual_viewport_position, CSSPixelPoint& screen_position);
+
 // Defined in Bindings/Rust/src/page/messages_from_browser.rs.
 void web_page_handle_message_from_browser(GC::ForeignCell&, IPC::FfiRawMessage);
 

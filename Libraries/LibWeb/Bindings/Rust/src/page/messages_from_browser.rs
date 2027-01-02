@@ -33,6 +33,7 @@ use crate::media_session::active_media_session;
 use crate::media_session::media_session::MediaSessionActionDetails;
 use crate::notifications_api::notification::Notification;
 use crate::picture_in_picture::picture_in_picture_controller;
+use crate::pointer_lock;
 
 type Handled = Result<(), Misbehavior>;
 
@@ -64,6 +65,11 @@ impl web_content_server::Stub for PageStateRef {
         {
             CookieStore::process_cookie_changes(CookieStore::of_window(vm, &window), vm, message.cookies);
         }
+        Ok(())
+    }
+
+    fn take_pointer_lock(&mut self, _: TakePointerLock) -> Handled {
+        pointer_lock::lose_pointer_lock(Vm::of_this_thread(), *self);
         Ok(())
     }
 

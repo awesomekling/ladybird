@@ -155,7 +155,6 @@ set(SOURCES
     Page/RenderingStats.cpp
     Painting/PaintingRustBridge.cpp
     PermissionsAPI/Permissions.cpp
-    PointerLock/PointerLock.cpp
     Platform/EventLoopPlugin.cpp
     Platform/FontPlugin.cpp
     Platform/ImageDecoder.cpp

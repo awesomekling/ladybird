@@ -25,7 +25,6 @@ namespace Web {
 
 // The page that the mouse is on and the input event being handled.
 struct MouseContext {
-    u64 page_id;
     void* page_client;
     DOM::RustFFI::PageHoverLink const* hover_link;
     Layout::RustFFI::FfiPageCursor page_cursor;
@@ -183,7 +182,6 @@ enum class PressEvent : u8 {
 };
 
 enum class MouseRelease : u8 {
-    PointerLock,
     PressEndedElsewhere,
     PrimaryButtonReleasedElsewhere,
     MiddleButtonScrollEnds,

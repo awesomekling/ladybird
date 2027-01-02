@@ -37,6 +37,8 @@ pub struct PointersHooks {
     /// Forgets that media controls keep the press of the key from the page, and answers whether they did, in any
     /// navigable of the page that this process hosts.
     pub take_key_kept_by_media_controls: fn(EventHandlerRef, key: u32) -> bool,
+    /// Exits pointer lock if the pointer-lock target of the page of `document` is no longer connected.
+    pub run_pointer_lock_removing_steps: fn(document: &NodeCell),
     /// Scrolls the active document as the key does where nothing else takes it, which keeps the gesture of each box it
     /// scrolls in progress until the key is released.
     pub scroll_for_key: ScriptHook<fn(EventHandlerRef, document: &NodeCell, key: u32, KeyScroll)>,

@@ -18,7 +18,7 @@ use super::{
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::world::on_main_thread;
 use crate::bindings::{Exception, WebIdlResult};
-use crate::pointer_lock::{page_id_of_document, pointer_lock_target};
+use crate::page::state::PageState;
 use crate::ui_events::platform_event::{PointerType, create_platform_pointer_event};
 use crate::ui_events::pointer_event::MOUSE_POINTER_ID;
 
@@ -178,7 +178,11 @@ pub(crate) fn set_pointer_capture(vm: &Vm, element: DomNode, pointer_id: i32) ->
 
     // 4. If this method is invoked while the element's node document has a locked element, throw an "InvalidStateError"
     //    DOMException.
-    if pointer_lock_target(page_id_of_document(document)).is_some_and(|locked| node_document(vm, locked) == document) {
+    if PageState::of_document_node(document)
+        .pointer_lock
+        .target()
+        .is_some_and(|locked| node_document(vm, locked) == document)
+    {
         return Err(Exception::dom(
             "InvalidStateError",
             "Cannot set pointer capture while the pointer is locked",

@@ -179,7 +179,7 @@ endpoint WebContentServer routed by Web::PageId page_id
     set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen) =|
     [RustReceiver] deny_fullscreen_window(Web::PageId page_id) =|
     end_middle_button_scroll_for_press(Web::PageId page_id, u64 input_event_id) =|
-    take_pointer_lock(Web::PageId page_id) =|
+    [RustReceiver] take_pointer_lock(Web::PageId page_id) =|
 
     key_event(Web::PageId page_id, Web::KeyEvent event, u64 dispatch_id, bool wait_for_keyboard_scroll) =|
     dispatch_key_event_without_scrolling(Web::PageId page_id, u64 dispatch_id) =|

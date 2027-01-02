@@ -342,8 +342,6 @@ public:
     u64 middle_button_scroll_input_event_id() const { return m_middle_button_scroll_input_event_id; }
     void end_middle_button_scroll_for_press(u64 input_event_id);
 
-    void did_lock_pointer(DOM::Document&);
-    void did_unlock_pointer(DOM::Document&);
     // How far the locked pointer moved with the mouse event that is handled now.
     CSSPixelPoint& locked_pointer_movement(Badge<HTML::EventLoop>) { return m_locked_pointer_movement; }
     CSSPixelPoint locked_pointer_movement() const { return m_locked_pointer_movement; }

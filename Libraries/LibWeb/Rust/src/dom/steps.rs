@@ -42,8 +42,6 @@
 //! - What runs the steps also enqueues custom element reactions for connected elements, see insert.rs and remove.rs, and
 //!   cancels the animations of elements the style engine tracked, which are connected.
 
-use core::ptr::NonNull;
-
 use super::element_core::ELEMENT_CHILD_STYLE_USES_TREE_COUNTING_FUNCTION;
 use super::element_core::ELEMENT_HAS_CONTENT_EDITABLE_STATE;
 use super::element_core::ELEMENT_IS_CUSTOM;
@@ -52,7 +50,6 @@ use super::element_core::ELEMENT_IS_INERT;
 use super::element_core::ELEMENT_MAY_HAVE_SYNTHETIC_PSEUDO_ELEMENTS;
 use super::element_core::ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY;
 use super::hooks::IsSubtreeRoot;
-use super::node::NodeCell;
 use super::node_class::NODE_CLASS_HAS_ADOPTING_STEPS;
 use super::node_class::NODE_CLASS_HAS_CHILDREN_CHANGED_STEPS;
 use super::node_class::NODE_CLASS_HAS_INSERTION_STEPS;
@@ -70,10 +67,12 @@ use super::subtree_insertion_scope::is_outside_forms_and_fieldsets;
 use crate::html::custom_element_registry::look_up_a_custom_element_registry;
 use crate::html::directionality::has_auto_directionality;
 use crate::html::inertness::nearest_html_element_is_inert;
+use crate::html::key_input_hooks::pointers_hooks;
 use crate::html::radio_button_group;
 use crate::html::text_control::INPUT_PICKER_IS_OPEN;
 use crate::html::text_control::text_control_core;
 use crate::stage::MainThread;
+use crate::stage::TreeChange;
 
 /// Whether the node's class has no insertion or removing steps beyond those of every node, which is so for the nodes
 /// that are no element, document, DocumentFragment or Attr.
@@ -326,11 +325,6 @@ pub(super) fn note_connected_auto_directionality(main_thread: &MainThread<'_>, n
     }
 }
 
-unsafe extern "C" {
-    // None of these runs script, or updates style or layout.
-    pub(super) fn web_dom_element_run_pointer_lock_removing_steps(element: NonNull<NodeCell>);
-}
-
 /// Whether `node` is a button or input with no previous form owner or radio group to update.
 /// A control keeps its previous form owner and parser-inserted flag in rare data.
 #[inline]
@@ -502,6 +496,7 @@ pub(super) fn removing_steps_do_nothing(node: NodeRef, parent: NodeRef, parent_r
 /// https://dom.spec.whatwg.org/#concept-node-remove-ext
 #[inline]
 pub(super) fn try_finish_element_removing_steps(
+    tree: &mut TreeChange<'_, '_>,
     node: NodeRef,
     is_subtree_root: IsSubtreeRoot,
     form_control_left: &mut bool,
@@ -550,8 +545,7 @@ pub(super) fn try_finish_element_removing_steps(
     if is_subtree_root == IsSubtreeRoot::Yes {
         // The pointer lock target may have left with this element. Check after disconnecting
         // the whole subtree, before invalidating an ancestor's form control state.
-        // SAFETY: The subtree root is a live HTML element.
-        unsafe { web_dom_element_run_pointer_lock_removing_steps(node.cell().into()) };
+        (pointers_hooks(tree).run_pointer_lock_removing_steps)(node.document().cell());
     }
     // Even an unowned control can have contributed to an ancestor fieldset's validity.
     *form_control_left |= is_control && document.has_form_or_fieldset_element();

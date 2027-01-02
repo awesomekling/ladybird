@@ -6,27 +6,21 @@
 
 //! Pointer Lock, https://w3c.github.io/pointerlock/
 //!
-//! The user agent's pointer lock state lives here, by the id of the page it locks the pointer of. The C++ code of
-//! LibWeb tells it of the input and tree changes that it follows, see Libraries/LibWeb/PointerLock/PointerLock.h.
-//!
 //! NB: The chrome decides who holds the pointer: a page asks it for the lock and enters the pointer lock state only once
 //!     the chrome grants it. The chrome takes the lock away as the user lets go of the pointer, and hears of each lock
 //!     that the page ends itself.
 
-mod exports;
 #[cfg_attr(
     not(web_idl_bindings),
     allow(dead_code, reason = "only the generated bindings use the dictionaries")
 )]
 pub(crate) mod pointer_lock_element_extensions;
 
-use core::cell::Cell;
 use core::ffi::c_void;
-use core::ptr::NonNull;
-use libipc_rust::wire::{Decode, Encode};
-use std::collections::HashMap;
 
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, Realm, Trace, Vm};
+use libcompositing_rust::css_pixels::FfiCssPixelPoint;
+use libipc_rust::wire::{Decode, Encode};
+use libjs_rust::api::{CellRoot, Gc, GcRefCell, MarkedVec, Realm, Trace, Vm};
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::bindings::OnMainThread;
 
@@ -41,20 +35,8 @@ use crate::bindings::world::{self, StoredPromise};
 use crate::dom::document::CppDocument;
 use crate::dom::event::Event;
 use crate::dom::node::node_of;
-
-unsafe extern "C" {
-    fn gc_root_create(cell: *mut c_void) -> *mut c_void;
-    fn web_pointer_lock_page_id(document: *mut c_void) -> u64;
-    fn web_pointer_lock_mouse_position(
-        document: *mut c_void,
-        visual_viewport_x: &mut f64,
-        visual_viewport_y: &mut f64,
-        screen_x: &mut f64,
-        screen_y: &mut f64,
-    );
-    fn web_pointer_lock_did_lock(document: *mut c_void);
-    fn web_pointer_lock_did_unlock(document: *mut c_void);
-}
+use crate::page::pointers::{forget_mouse_capture_of_document, last_mouse_positions, note_hover_may_be_stale_around};
+use crate::page::state::{PageState, PageStateRef};
 
 /// https://w3c.github.io/pointerlock/#dfn-pointer-lock-state
 #[derive(Clone, Trace)]
@@ -67,10 +49,12 @@ struct PointerLockState {
     ///
     /// When pointer lock is enabled clientX, clientY, screenX, and screenY must hold constant values as if the pointer
     /// did not move at all once pointer lock was entered.
-    cursor_position: (f64, f64),
+    #[gc(untraced)]
+    cursor_position: FfiCssPixelPoint,
     /// Where the pointer was in the viewport of the target's document as the pointer was locked, which clientX and
     /// clientY keep reporting.
-    cursor_visual_viewport_position: (f64, f64),
+    #[gc(untraced)]
+    cursor_visual_viewport_position: FfiCssPixelPoint,
 }
 
 /// https://w3c.github.io/pointerlock/#dfn-lock-requests, of which a page has one at a time, which the chrome has yet to
@@ -83,61 +67,45 @@ struct PendingLockRequest {
     promises: Vec<StoredPromise>,
 }
 
-#[derive(Trace)]
-struct PointerLocks {
-    /// The pointer lock state of each page whose pointer is locked, by the id of the page.
-    locks: GcRefCell<HashMap<u64, PointerLockState>>,
-    /// The lock request of each page whose request the chrome has yet to answer, by the id of the page. A page has
-    /// either a pending request or a lock, never both.
-    pending_requests: GcRefCell<HashMap<u64, PendingLockRequest>>,
+/// The pointer lock of a page, which has either a pending request or a lock, never both.
+#[derive(Default, Trace)]
+pub(crate) struct PointerLock {
+    state: GcRefCell<Option<PointerLockState>>,
+    /// The lock request that the chrome has yet to answer.
+    pending_request: GcRefCell<Option<PendingLockRequest>>,
 }
 
-static POINTER_LOCKS_CLASS: EmbedderClass<PointerLocks> = EmbedderClass::new("PointerLocks");
-
-impl EmbedderValue for PointerLocks {
-    const CLASS: &'static EmbedderClass<Self> = &POINTER_LOCKS_CLASS;
-}
-
-type PointerLocksRef = Gc<EmbedderCell<PointerLocks>>;
-
-thread_local! {
-    // NB: Keeping the root here lets the leak checker see it as reachable.
-    static POINTER_LOCKS: Cell<Option<(PointerLocksRef, NonNull<c_void>)>> = const { Cell::new(None) };
-}
-
-fn pointer_locks(vm: &Vm) -> PointerLocksRef {
-    if let Some((locks, _)) = POINTER_LOCKS.get() {
-        return locks;
+impl PointerLock {
+    /// https://w3c.github.io/pointerlock/#dfn-pointer-lock-target
+    pub(crate) fn target(&self) -> Option<DomNode> {
+        self.state.borrow().as_ref().map(|state| state.target)
     }
-    let locks = POINTER_LOCKS_CLASS.allocate(vm, |_| PointerLocks {
-        locks: GcRefCell::new(HashMap::new()),
-        pending_requests: GcRefCell::new(HashMap::new()),
-    });
-    // NB: The state lives as long as the thread, which roots its cell.
-    // SAFETY: The cell is a live cell of the heap.
-    let root = NonNull::new(unsafe { gc_root_create(locks.as_ptr().cast()) }).expect("a root is allocated");
-    POINTER_LOCKS.set(Some((locks, root)));
-    locks
+
+    fn pending_request_document(&self) -> Option<DomNode> {
+        self.pending_request.borrow().as_ref().map(|request| request.document)
+    }
 }
 
-fn pointer_lock_state(page_id: u64) -> Option<PointerLockState> {
-    let (locks, _) = POINTER_LOCKS.get()?;
-    locks.locks.borrow().get(&page_id).cloned()
+/// Whether the pointer is locked, for the C++ code that handles input.
+#[unsafe(no_mangle)]
+pub extern "C" fn web_page_pointer_is_locked(page: PageStateRef) -> bool {
+    page.pointer_lock.state.borrow().is_some()
 }
 
-/// https://w3c.github.io/pointerlock/#dfn-pointer-lock-target
-pub(crate) fn pointer_lock_target(page_id: u64) -> Option<DomNode> {
-    let (locks, _) = POINTER_LOCKS.get()?;
-    locks.locks.borrow().get(&page_id).map(|state| state.target)
-}
-
-fn pending_request_document(page_id: u64) -> Option<DomNode> {
-    let (locks, _) = POINTER_LOCKS.get()?;
-    locks
-        .pending_requests
-        .borrow()
-        .get(&page_id)
-        .map(|request| request.document)
+/// The document of the pointer-lock target, with the position that the events of the locked pointer keep reporting, or
+/// null if the pointer is not locked.
+#[unsafe(no_mangle)]
+pub extern "C" fn web_page_locked_pointer(
+    page: PageStateRef,
+    visual_viewport_position: &mut FfiCssPixelPoint,
+    screen_position: &mut FfiCssPixelPoint,
+) -> *mut c_void {
+    let Some(state) = page.pointer_lock.state.borrow().clone() else {
+        return core::ptr::null_mut();
+    };
+    *visual_viewport_position = state.cursor_visual_viewport_position;
+    *screen_position = state.cursor_position;
+    node_document(state.target, on_main_thread(Vm::of_this_thread())).as_ptr()
 }
 
 fn node_document(node: DomNode, cx: impl OnMainThread) -> DomNode {
@@ -150,11 +118,6 @@ fn shadow_including_root(node: DomNode, cx: impl OnMainThread) -> DomNode {
 
 fn is_connected(node: DomNode, cx: impl OnMainThread) -> bool {
     dom_bindings::is_connected(cx, node.cell())
-}
-
-pub(crate) fn page_id_of_document(document: DomNode) -> u64 {
-    // SAFETY: The node is a live document.
-    unsafe { web_pointer_lock_page_id(document.as_ptr()) }
 }
 
 fn fire_a_pointer_lock_event(document: DomNode, event_name: &str) {
@@ -298,8 +261,8 @@ pub(crate) fn request_pointer_lock(vm: &Vm, element: DomNode, promise: StoredPro
     // 6. Enqueue the following steps to the lock requests queue:
     // NB: The user agent's pointer lock state lives on the main thread, so the steps run here, in the order the
     //     requests come in.
-    let page_id = page_id_of_document(document);
-    let current_target = pointer_lock_target(page_id);
+    let page = PageState::of_document(&cpp_document);
+    let current_target = page.pointer_lock.target();
 
     // 1. If the user agent's pointer-lock target is an element whose shadow-including root is not equal to this's
     //    shadow-including root, then:
@@ -309,7 +272,7 @@ pub(crate) fn request_pointer_lock(vm: &Vm, element: DomNode, promise: StoredPro
     let root = shadow_including_root(element, cx);
     if current_target
         .map(|node| shadow_including_root(node, cx))
-        .or_else(|| pending_request_document(page_id))
+        .or_else(|| page.pointer_lock.pending_request_document())
         .is_some_and(|locked_root| locked_root != root)
     {
         // 1. Queue an element task on the user interaction task source, given this, to perform the following steps:
@@ -323,7 +286,7 @@ pub(crate) fn request_pointer_lock(vm: &Vm, element: DomNode, promise: StoredPro
     // NB: The pointer-lock options are always the default ones, see step 5.
     if current_target.is_some() {
         // 1. Set pointer-lock target to this.
-        if let Some(state) = pointer_locks(vm).locks.borrow_mut(vm).get_mut(&page_id) {
+        if let Some(state) = &mut *page.pointer_lock.state.borrow_mut(vm) {
             state.target = element;
         }
 
@@ -337,24 +300,21 @@ pub(crate) fn request_pointer_lock(vm: &Vm, element: DomNode, promise: StoredPro
     //    lock request and handle response upon fulfillment:
     // NB: A request that comes in while the chrome has yet to answer another one of the document gets the same answer,
     //     for the element that asked last.
-    if let Some(request) = pointer_locks(vm).pending_requests.borrow_mut(vm).get_mut(&page_id) {
+    if let Some(request) = &mut *page.pointer_lock.pending_request.borrow_mut(vm) {
         request.target = element;
         request.promises.push(promise);
         return;
     }
-    pointer_locks(vm).pending_requests.borrow_mut(vm).insert(
-        page_id,
-        PendingLockRequest {
-            target: element,
-            document,
-            promises: vec![promise],
-        },
-    );
-    let document = CppDocument::from(document.downcast().expect("it is a document"));
-    let client = document.page().client();
-    client.request_pointer_lock(&document, has_transient_activation, move |response| {
-        handle_lock_request_response(Vm::of_this_thread(), page_id, response);
-    });
+    page.pointer_lock.pending_request.replace(Some(PendingLockRequest {
+        target: element,
+        document,
+        promises: vec![promise],
+    }));
+    let root = CellRoot::new(page);
+    page.client
+        .request_pointer_lock(&cpp_document, has_transient_activation, move |response| {
+            handle_lock_request_response(Vm::of_this_thread(), root.cell(), response);
+        });
 
     // 7. Return promise.
 }
@@ -374,28 +334,17 @@ pub(crate) enum PointerLockResponse {
 }
 
 /// Handles the chrome's response to the page's lock request, continuing step 6.3 of requestPointerLock().
-fn handle_lock_request_response(vm: &Vm, page_id: u64, response: PointerLockResponse) {
+fn handle_lock_request_response(vm: &Vm, page: PageStateRef, response: PointerLockResponse) {
     let cx = on_main_thread(vm);
-    // NB: A page has one lock request at a time, so the response is to that one. Its promises stay in the table, which
-    //     the collector traces, until each has its task.
-    let Some((locks, _)) = POINTER_LOCKS.get() else {
+    // NB: A page has one lock request at a time, so the response is to that one.
+    let promises = MarkedVec::new(vm);
+    let Some((element, request_document)) = page.pointer_lock.pending_request.borrow().as_ref().map(|request| {
+        promises.extend_from_slice(&request.promises);
+        (request.target, request.document)
+    }) else {
         return;
     };
-    let Some((element, request_document, promise_count)) = locks
-        .pending_requests
-        .borrow()
-        .get(&page_id)
-        .map(|request| (request.target, request.document, request.promises.len()))
-    else {
-        return;
-    };
-    let promise_at = |index: usize| {
-        locks
-            .pending_requests
-            .borrow()
-            .get(&page_id)
-            .map(|request| request.promises[index])
-    };
+    page.pointer_lock.pending_request.replace(None);
     let document = node_document(element, cx);
 
     // NB: An element that left its document while the chrome answered locks nothing, and neither does one that is in
@@ -408,7 +357,7 @@ fn handle_lock_request_response(vm: &Vm, page_id: u64, response: PointerLockResp
         && document == request_document;
     if response != PointerLockResponse::Granted || !element_can_lock {
         if response == PointerLockResponse::Granted {
-            tell_of_release(request_document, false);
+            page.client.did_release_pointer_lock(false);
         }
         // 1. If the lock request failed:
         //    1. Queue an element task on the user interaction task source, given this, to perform the following steps:
@@ -421,10 +370,9 @@ fn handle_lock_request_response(vm: &Vm, page_id: u64, response: PointerLockResp
             PointerLockResponse::DeniedAsLockedByAnotherDocument => LockRequestError::InvalidState,
             _ => LockRequestError::LockRequestFailed,
         };
-        for promise in (0..promise_count).filter_map(promise_at) {
+        for promise in (0..).map_while(|index| promises.get(index)) {
             queue_a_task_to_fail(vm, element, promise, error);
         }
-        forget_pending_request(vm, page_id);
         return;
     }
 
@@ -433,43 +381,22 @@ fn handle_lock_request_response(vm: &Vm, page_id: u64, response: PointerLockResp
     //       1. Set the user agent's pointer-lock target to this.
     //       2. Set the user agent's cursor position to the current system mouse location.
     //       3. Set the pointer-lock options to options.
-    let (mut visual_viewport_x, mut visual_viewport_y, mut screen_x, mut screen_y) = (0.0, 0.0, 0.0, 0.0);
-    // SAFETY: The node is a live document, whose node navigable is not null as it is fully active.
-    unsafe {
-        web_pointer_lock_mouse_position(
-            document.as_ptr(),
-            &mut visual_viewport_x,
-            &mut visual_viewport_y,
-            &mut screen_x,
-            &mut screen_y,
-        );
-    }
-    pointer_locks(vm).locks.borrow_mut(vm).insert(
-        page_id,
-        PointerLockState {
-            target: element,
-            realm: realm_of_node_document(element.cell()),
-            cursor_position: (screen_x, screen_y),
-            cursor_visual_viewport_position: (visual_viewport_x, visual_viewport_y),
-        },
-    );
+    let (cursor_visual_viewport_position, cursor_position) = last_mouse_positions(document);
+    page.pointer_lock.state.replace(Some(PointerLockState {
+        target: element,
+        realm: realm_of_node_document(element.cell()),
+        cursor_position,
+        cursor_visual_viewport_position,
+    }));
     //    2. Queue an element task on the user interaction task source, given this, to perform the following steps:
     //       1. Fire an event named pointerlockchange at this's node document.
     //       2. Resolve the promise.
-    for promise in (0..promise_count).filter_map(promise_at) {
+    for promise in (0..).map_while(|index| promises.get(index)) {
         queue_a_task_to_succeed(vm, element, promise);
     }
-    forget_pending_request(vm, page_id);
 
-    // NB: A pointer capture ends as the pointer is locked.
-    // SAFETY: The node is a live document.
-    unsafe { web_pointer_lock_did_lock(document.as_ptr()) };
-}
-
-fn forget_pending_request(vm: &Vm, page_id: u64) {
-    if let Some((locks, _)) = POINTER_LOCKS.get() {
-        locks.pending_requests.borrow_mut(vm).remove(&page_id);
-    }
+    // NB: A pointer capture ends as the pointer is locked, as if the page released it.
+    forget_mouse_capture_of_document(vm, document);
 }
 
 /// How the pointer lock of a page ends, which the chrome hears of unless it ended the lock itself.
@@ -484,12 +411,9 @@ enum LockEnd {
 }
 
 /// https://w3c.github.io/pointerlock/#dfn-exit-pointer-lock, given the user agent's pointer-lock target.
-fn exit_pointer_lock(vm: &Vm, page_id: u64, end: LockEnd) {
+fn exit_pointer_lock(vm: &Vm, page: PageStateRef, end: LockEnd) {
     let cx = on_main_thread(vm);
-    let Some(state) = POINTER_LOCKS
-        .get()
-        .and_then(|(locks, _)| locks.locks.borrow_mut(vm).remove(&page_id))
-    else {
+    let Some(state) = page.pointer_lock.state.replace(None) else {
         return;
     };
     let document = node_document(state.target, cx);
@@ -497,11 +421,10 @@ fn exit_pointer_lock(vm: &Vm, page_id: u64, end: LockEnd) {
     // 1. The system mouse cursor must be displayed again and positioned at cursor position.
     // NB: The chrome shows the cursor again as it lets go of the pointer.
     if end != LockEnd::Lost {
-        tell_of_release(document, end == LockEnd::ReleasedByDocument);
+        page.client.did_release_pointer_lock(end == LockEnd::ReleasedByDocument);
     }
     // NB: The hover catches up with where the pointer rests, which it did not follow while the pointer was locked.
-    // SAFETY: The node is a live document.
-    unsafe { web_pointer_lock_did_unlock(document.as_ptr()) };
+    note_hover_may_be_stale_around(document);
 
     // 2. Queue an element task on the user interaction task source to fire an event named pointerlockchange at the
     //    given element's node document.
@@ -516,16 +439,16 @@ fn exit_pointer_lock(vm: &Vm, page_id: u64, end: LockEnd) {
     );
 
     // 3. Exit the pointer lock state by setting pointer-lock target, pointer-lock options, and cursor position to null.
-    // NB: The state left the table above.
+    // NB: The state was taken above.
 }
 
 /// https://w3c.github.io/pointerlock/#dom-document-exitpointerlock
 pub(crate) fn exit_pointer_lock_of_document(vm: &Vm, document: DomNode) {
     let cx = on_main_thread(vm);
-    let page_id = page_id_of_document(document);
+    let page = PageState::of_document_node(document);
 
     // 1. If the user agent's pointer-lock target is null, then return.
-    let Some(target) = pointer_lock_target(page_id) else {
+    let Some(target) = page.pointer_lock.target() else {
         return;
     };
 
@@ -535,60 +458,56 @@ pub(crate) fn exit_pointer_lock_of_document(vm: &Vm, document: DomNode) {
     }
 
     // 3. Exit pointer lock with the user agent's pointer-lock target.
-    exit_pointer_lock(vm, page_id, LockEnd::ReleasedByDocument);
+    exit_pointer_lock(vm, page, LockEnd::ReleasedByDocument);
 }
 
 /// https://w3c.github.io/pointerlock/#dom-documentorshadowroot-pointerlockelement
 pub(crate) fn pointer_lock_element(document_or_shadow_root: DomNode, cx: impl OnMainThread) -> Option<DomNode> {
     // Returns null if lock is pending or if pointer is unlocked.
     // NB: A page whose lock request is pending has no pointer-lock target yet.
-    let target = pointer_lock_target(page_id_of_document(node_document(document_or_shadow_root, cx)))?;
+    let target = PageState::of_document_node(node_document(document_or_shadow_root, cx))
+        .pointer_lock
+        .target()?;
     dom_bindings::pointer_lock_element(cx, document_or_shadow_root.cell(), target.cell()).map(node_of)
 }
 
 /// Pointer lock must be exited if the pointer-lock target becomes disconnected.
 ///
 /// NB: The target of a pending request is looked at as the chrome answers, see handle_lock_request_response().
-fn removing_steps(vm: &Vm, page_id: u64) {
-    let cx = on_main_thread(vm);
-    if pointer_lock_target(page_id).is_some_and(|target| !is_connected(target, cx)) {
-        exit_pointer_lock(vm, page_id, LockEnd::Released);
+pub(crate) fn removing_steps(vm: &Vm, document: DomNode) {
+    let page = PageState::of_document_node(document);
+    let target = page.pointer_lock.target();
+    if target.is_some_and(|target| !is_connected(target, on_main_thread(vm))) {
+        exit_pointer_lock(vm, page, LockEnd::Released);
     }
 }
 
 /// The pointer-lock target of an unloaded document is no longer on the screen.
 ///
 /// NB: Nor does an unloaded document keep its pending lock request. The chrome hears that it let go of it.
-pub(crate) fn unloading_cleanup_steps(vm: &Vm, page_id: u64, document: DomNode) {
+pub(crate) fn unloading_cleanup_steps(vm: &Vm, document: DomNode) {
     let cx = on_main_thread(vm);
-    if pending_request_document(page_id) == Some(document) {
-        forget_pending_request(vm, page_id);
-        tell_of_release(document, false);
+    let page = PageState::of_document_node(document);
+    if page.pointer_lock.pending_request_document() == Some(document) {
+        page.pointer_lock.pending_request.replace(None);
+        page.client.did_release_pointer_lock(false);
     }
-    if pointer_lock_target(page_id).is_some_and(|target| node_document(target, cx) == document) {
-        exit_pointer_lock(vm, page_id, LockEnd::Released);
+    if page
+        .pointer_lock
+        .target()
+        .is_some_and(|target| node_document(target, cx) == document)
+    {
+        exit_pointer_lock(vm, page, LockEnd::Released);
     }
 }
 
-/// NB: A document that lost its navigable still tells of the end of its lock, so the chrome lets go of the pointer.
-fn tell_of_release(document: DomNode, released_by_document: bool) {
-    let document = document.downcast().expect("it is a document");
-    let client = CppDocument::from(document).page().client();
-    client.page_did_release_pointer_lock(released_by_document);
-}
-
-/// The page ends its pointer lock as it closes, and forgets its pending lock request, so that neither keeps a node of
-/// the page alive.
-fn release_pointer_lock(vm: &Vm, page_id: u64) {
-    // NB: The chrome hears that the page let go of the lock it asked for.
-    if let Some(document) = pending_request_document(page_id) {
-        forget_pending_request(vm, page_id);
-        tell_of_release(document, false);
+/// The chrome took the pointer lock of the page away, as the user let go of the pointer.
+pub(crate) fn lose_pointer_lock(vm: &Vm, page: PageStateRef) {
+    // NB: The activation that the user gave before taking the lock away does not lock the pointer again.
+    if let Some(target) = page.pointer_lock.target()
+        && let Some(window) = window_from_global_object(realm_of_node_document(target.cell()).global_object())
+    {
+        window.consume_user_activation();
     }
-    exit_pointer_lock(vm, page_id, LockEnd::Released);
-}
-
-/// The chrome took the pointer lock of the page away.
-fn lose_pointer_lock(vm: &Vm, page_id: u64) {
-    exit_pointer_lock(vm, page_id, LockEnd::Lost);
+    exit_pointer_lock(vm, page, LockEnd::Lost);
 }

@@ -340,7 +340,7 @@ impl Pointers {
             // SAFETY: The document is live.
             let display_list_is_outdated = unsafe { web_page_compositor_display_list_is_outdated(document.cell()) };
             // NB: The wheel event of a locked pointer goes to the pointer-lock target first, which may cancel its scroll.
-            let routing = if display_list_is_outdated || self.pointer_lock_target(vm, context.page_id).is_some() {
+            let routing = if display_list_is_outdated || self.pointer_lock_target_here(vm).is_some() {
                 WheelEventRouting::AfterDispatch
             } else {
                 WheelEventRouting::BeforeDispatch
@@ -414,7 +414,7 @@ impl Pointers {
         let mut target = latched.or_else(hit_and_latch).unwrap_or_default();
         // NB: The wheel events of a locked pointer go to the pointer-lock target, as its other events do. A target without
         //     a box of its own gets them by way of the box under the pointer, see dispatch_wheel_event().
-        let pointer_lock_target = self.pointer_lock_target(vm, context.page_id);
+        let pointer_lock_target = self.pointer_lock_target_here(vm);
         if let Some(locked) = pointer_lock_target {
             let slot = pointer_input::box_of_element(cx, locked.cell()).or(target.slot);
             target = HitTarget {
@@ -479,7 +479,7 @@ impl Pointers {
 
         let mut dispatch_result = EventResult::Accepted;
         if target.node.is_some() && moves_along_an_axis {
-            dispatch_result = self.dispatch_wheel_event(vm, context.page_id, slot, &input);
+            dispatch_result = self.dispatch_wheel_event(vm, slot, &input);
             match dispatch_result {
                 EventResult::Accepted => trace.record(InputRoutingDecision::DispatchedWheelEvent, target.node),
                 EventResult::Cancelled => trace.record(InputRoutingDecision::PageCanceledWheelEvent, target.node),
@@ -525,7 +525,7 @@ impl Pointers {
         // the scrollers around the target that it knows.
         let scroll_chain_start = pointer_input::update_layout(cx, document.cell())
             .then(|| {
-                self.pointer_lock_target(vm, context.page_id)
+                self.pointer_lock_target_here(vm)
                     .and_then(|target| pointer_input::box_of_element(cx, target.cell()))
                     .or_else(|| latch.validated(vm, document)?.slot)
                     .or_else(|| hit_and_latch()?.slot)
@@ -582,7 +582,7 @@ impl Pointers {
     }
 
     /// Dispatches the wheel event of the input, which goes to the box in `hit`. Runs script.
-    fn dispatch_wheel_event(&self, vm: &Vm, page_id: u64, hit: NodeSlotId, input: &WheelInput) -> EventResult {
+    fn dispatch_wheel_event(&self, vm: &Vm, hit: NodeSlotId, input: &WheelInput) -> EventResult {
         let cx = on_main_thread(vm);
         let Some(document) = self.fully_active_document() else {
             return EventResult::Dropped;
@@ -593,7 +593,7 @@ impl Pointers {
         // NB: The pointer-lock target gets the wheel events of a locked pointer, also when it has no box that the event
         //     could be aimed at, see handle_wheel().
         let target = self
-            .pointer_lock_target(vm, page_id)
+            .pointer_lock_target_here(vm)
             // SAFETY: The target of a hit is live.
             .unwrap_or_else(|| unsafe { dom_node(node) });
 
@@ -651,6 +651,6 @@ impl Pointers {
             modifiers: input.modifiers | KEY_MODIFIER_CTRL,
             ..*input
         };
-        self.dispatch_wheel_event(vm, context.page_id, slot, &input)
+        self.dispatch_wheel_event(vm, slot, &input)
     }
 }

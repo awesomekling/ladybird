@@ -28,7 +28,6 @@
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/PageState.h>
-#include <LibWeb/PointerLock/PointerLock.h>
 #include <LibWeb/UIEvents/MouseEvent.h>
 #include <LibWebCommon/UIEvents/MouseButton.h>
 
@@ -77,7 +76,6 @@ MouseContext EventHandler::mouse_context() const
 {
     auto& page = m_navigable->page();
     return {
-        .page_id = page.client().id().value(),
         .page_client = &page.client(),
         .hover_link = &page.hover_link(),
         .page_cursor = ffi_page_cursor(page.cursor()),
@@ -254,8 +252,8 @@ bool EventHandler::update_hover_where_the_pointer_rests(HTML::HoverUpdatePoint h
     // There will be no dispatching of events that require the concept of a mouse cursor: namely, mouseenter,
     // mouseleave, mouseover, mouseout, drag, and drop.
     // NB: Nor does a cursor or a hovered link follow what moves under a locked pointer. The hover catches up once the
-    //     lock ends, see Page::did_unlock_pointer().
-    if (PointerLock::pointer_lock_target(m_navigable->page())) {
+    //     lock ends, see Bindings/Rust/src/pointer_lock/.
+    if (web_page_pointer_is_locked(m_navigable->page().state())) {
         m_hover_may_be_stale = false;
         return false;
     }
@@ -677,7 +675,7 @@ void EventHandler::show_context_menu(ContextMenu const& menu, unsigned modifiers
 bool Layout::RustFFI::web_page_hover_plan_inputs(DOM::Node* document, FfiHoverPlanInputs* inputs)
 {
     auto& page = document->document().page();
-    if (PointerLock::pointer_lock_target(page))
+    if (web_page_pointer_is_locked(page.state()))
         return false;
     inputs->device_pixels_per_css_pixel = document->document().device_pixels_per_css_pixel();
     inputs->chrome_metrics = page.chrome_metrics();

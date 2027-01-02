@@ -69,7 +69,6 @@ use super::pseudo_element::synthetic_pseudo_elements;
 use super::qualified_name::QualifiedNameImpl;
 use super::rare_extras::ensure_rare_extras;
 use super::rare_extras::rare_extras;
-use super::steps::web_dom_element_run_pointer_lock_removing_steps;
 use super::strings::BorrowedString;
 use super::strings::FlyStringField;
 use super::strings::StringField;
@@ -112,6 +111,7 @@ use crate::html::hover_link;
 use crate::html::html_element;
 use crate::html::html_element::input_method_context_changed;
 use crate::html::hyperlink::creates_a_hyperlink;
+use crate::html::key_input_hooks::pointers_hooks;
 use crate::html::microsyntaxes::{table_cell_column_span, table_cell_row_span};
 use crate::html::option::update_selection_label;
 use crate::html::presentational_hints::attribute_in_no_namespace;
@@ -649,8 +649,7 @@ pub(super) fn removing_steps(
     // loses focus.
     // NB: The target is this element or one in the subtree that left with it.
     if is_subtree_root == IsSubtreeRoot::Yes && was_connected {
-        // SAFETY: The element is live.
-        unsafe { web_dom_element_run_pointer_lock_removing_steps(removed_node.cell().into()) };
+        (pointers_hooks(tree).run_pointer_lock_removing_steps)(document.cell());
     }
 
     if has_installed_style || synthetic_pseudo_elements(removed_node).next().is_some() {
