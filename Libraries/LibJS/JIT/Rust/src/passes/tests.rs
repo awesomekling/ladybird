@@ -116,6 +116,38 @@ fn object_checks_reach_single_predecessor_blocks_but_not_joins() {
 }
 
 #[test]
+fn only_the_true_edge_of_a_prototype_test_proves_the_value_is_an_object() {
+    let (mut graph, value) = diamond();
+    let prototype = graph.add(Op::LoadSlot { slot: 4 }, &[], Some(Repr::Tagged));
+    let test = graph.add(Op::HasInPrototypeChain, &[value, prototype], Some(Repr::Bool));
+    graph.blocks[0].body.extend([prototype, test]);
+    let branch = graph.control_id(BlockId(0));
+    graph.nodes[branch.index()].op = Op::Branch {
+        condition: BranchCondition::Bool,
+        if_true: BlockId(1),
+        if_false: BlockId(2),
+    };
+    graph.nodes[branch.index()].inputs[0] = test;
+
+    let mut check = |block: usize| {
+        let id = graph.add(Op::CheckObject, &[value], Some(Repr::Tagged));
+        graph.blocks[block].body.push(id);
+        id
+    };
+    let yes = check(1);
+    let no = check(2);
+    let join = check(3);
+    let usage = graph.add(Op::EmptyToUndefined, &[yes], Some(Repr::Tagged));
+    graph.blocks[1].body.push(usage);
+
+    super::edit::remove_refinements(&mut graph, crate::test_zone());
+    assert!(!graph.blocks[1].body.contains(&yes));
+    assert_eq!(graph.node(usage).inputs[0], value);
+    assert!(graph.blocks[2].body.contains(&no));
+    assert!(graph.blocks[3].body.contains(&join));
+}
+
+#[test]
 fn verifier_accepts_a_valid_graph() {
     let (graph, _) = diamond();
     verify(&graph).unwrap();
