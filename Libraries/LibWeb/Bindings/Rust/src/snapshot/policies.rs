@@ -44,8 +44,8 @@ pub(super) fn refuse_policies_of_meta_elements(document: &CppDocument, writer: &
     });
 }
 
-/// Refuses the page if a policy would block or report the style attribute of `element` as the element joins its tree
-/// again. The page has had that, and script can have changed the style since, which is not blocked.
+/// Refuses the page if the style attribute of `element` violates a policy. The loaded element takes its style from the
+/// attribute without another check, so it would get a style that was blocked.
 pub(super) fn refuse_style_attribute_that_violates_a_policy(element: &NodeCell, writer: &mut Writer<'_>) {
     // SAFETY: The caller has a live element.
     let element = unsafe { CppElement::from_raw(core::ptr::from_ref(element).cast_mut().cast()) };

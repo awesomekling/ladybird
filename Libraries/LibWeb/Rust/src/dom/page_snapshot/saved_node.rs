@@ -72,6 +72,10 @@ pub struct SavedElement {
     pub attributes: Vec<SavedAttribute>,
     #[snapshot("inline style")]
     pub inline_style: Option<SavedInlineStyle>,
+    /// Whether a policy that the page gets before the element is inserted can block its style attribute, which was not
+    /// checked yet.
+    #[snapshot("style attribute that awaits a check")]
+    pub style_attribute_awaits_check: bool,
     #[snapshot("link")]
     pub link: Option<SavedLinkElement>,
     #[snapshot("script")]
@@ -337,6 +341,8 @@ impl SavedElement {
         Some(Self {
             attributes: attributes.collect(),
             inline_style: SavedInlineStyle::of(&mut main_thread, element),
+            style_attribute_awaits_check: core
+                .has_state_flag(ELEMENT_STATE_STYLE_ATTRIBUTE_AWAITS_CONTENT_SECURITY_POLICY_CHECK),
             link: SavedLinkElement::of(element),
             script: SavedScriptElement::of(element),
             style_sheet: SavedStyleSheet::of(element),
@@ -419,7 +425,7 @@ pub(in crate::dom) enum ElementStateFlags {
     MarkedOnFocusWithinChain = ELEMENT_STATE_MARKED_ON_FOCUS_WITHIN_CHAIN,
     #[snapshot(waits_for = "a parser that runs")]
     OpenInParser = ELEMENT_STATE_OPEN_IN_PARSER,
-    #[snapshot(made_again = "as the attributes are appended, and the bindings refuse what fails the check")]
+    #[snapshot(in_part = SavedElement::style_attribute_awaits_check)]
     StyleAttributeAwaitsContentSecurityPolicyCheck = ELEMENT_STATE_STYLE_ATTRIBUTE_AWAITS_CONTENT_SECURITY_POLICY_CHECK,
     #[snapshot(made_again = "as the page is laid out")]
     ProximityToTheViewportIsDetermined = ELEMENT_STATE_PROXIMITY_TO_THE_VIEWPORT_IS_DETERMINED,
