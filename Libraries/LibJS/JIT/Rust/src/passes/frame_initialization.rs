@@ -144,7 +144,9 @@ fn need(node: &Node, layout: &FrameLayout) -> Need {
         //     needs the constants too.
         Op::Suspend { .. } => Need::Initialized,
         op => {
-            let properties = op.properties();
+            // We only need three flags. Let the compiler discard the other
+            // properties when it looks up the op (see Op::info()).
+            let properties = op.info().properties();
             if properties.is_call || properties.can_lazy_exit {
                 Need::Initialized
             } else if properties.allocates {
@@ -209,18 +211,21 @@ pub fn run(graph: &mut Graph, layout: &FrameLayout, work: &Zone) {
                 .enumerate()
                 .chain(graph.blocks[block].control.iter().map(|control| (body.len(), control)));
             for (index, node) in nodes {
+                // Once initialized, the frame satisfies every remaining
+                // node in this block.
+                if current.initialized == Holds::Yes {
+                    break;
+                }
                 let need = need(graph.node(*node), layout);
                 if let Need::InitializedForSlowPath = need {
-                    if current.initialized != Holds::Yes {
-                        slow_paths.push(*node);
-                        // NB: The slow path is out of line, so it may or
-                        //     may not have initialized (and published) the
-                        //     frame after the node.
-                        current = State {
-                            published: current.published.merge(Holds::Yes),
-                            initialized: Holds::Maybe,
-                        };
-                    }
+                    slow_paths.push(*node);
+                    // NB: The slow path is out of line, so it may or
+                    //     may not have initialized (and published) the
+                    //     frame after the node.
+                    current = State {
+                        published: current.published.merge(Holds::Yes),
+                        initialized: Holds::Maybe,
+                    };
                     continue;
                 }
                 let (op, after) = current.satisfy(&need);
@@ -239,9 +244,8 @@ pub fn run(graph: &mut Graph, layout: &FrameLayout, work: &Zone) {
         }
     }
 
-    // Insert from the back so earlier indices stay valid. A place gets one
-    // initialization at most.
-    insertions.sort_unstable_by_key(|(block, index, _)| (*block, *index));
+    // The walk recorded insertions in order within each block.
+    // Insert from the back so earlier indices stay valid.
     for (block, index, op) in insertions.into_iter().rev() {
         let node = graph.add(op, &[], None);
         graph.blocks[block].body.insert(index, node);
