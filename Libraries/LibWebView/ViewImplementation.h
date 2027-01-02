@@ -467,6 +467,7 @@ public:
     Optional<u64> keep_state_for_discarding(u64 generation);
     void restore_state_of_discarded_tab(u64 discarded_tab_state_id);
     static void forget_state_of_discarded_tab(u64 discarded_tab_state_id);
+    static void forget_pages_of_discarded_tabs();
 
     // A view whose windows and tabs the application keeps tells it of each change to its session history.
     void set_reports_session_history(bool);
@@ -792,6 +793,7 @@ public:
     // Whether the tab was asked to close since it was last shown.
     bool was_asked_to_close() const { return m_was_asked_to_close; }
     void end_extension_discard();
+    void end_discard_that_holds_page_still();
 
     bool tab_indicator_visible(TabIndicator indicator) const { return m_tab_indicators.is_visible(indicator); }
     Vector<TabIndicator> visible_tab_indicators() const { return m_tab_indicators.visible_indicators(); }
@@ -1112,6 +1114,7 @@ protected:
     void set_title(Utf16String);
     void set_favicon(Optional<Gfx::Bitmap const&>, Optional<URL::URL const&> icon_url = {}, Web::HTML::FaviconChangeCause = Web::HTML::FaviconChangeCause::Page);
     bool shows_background_activity() const;
+    void save_page_for_discard();
     void save_history_for_discard();
     void did_save_history_for_discard();
     void run_after_queued_history_steps(Function<void()>);
@@ -1814,6 +1817,7 @@ protected:
     Vector<Web::HTML::CrossProcessId> m_documents_to_discard;
     size_t m_pending_history_saves { 0 };
     bool m_history_save_failed { false };
+    bool m_discard_waits_for_page_to_be_saved { false };
     RefPtr<Core::Timer> m_discard_timer;
 };
 

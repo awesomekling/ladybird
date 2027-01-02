@@ -1187,7 +1187,9 @@ void ViewImplementation::end_discard_request()
     ++m_discard_generation;
     if (m_discard_timer)
         m_discard_timer->stop();
-    m_discard_requested = false;
+    if (exchange(m_discard_requested, false) && !m_document_discarded)
+        m_page_keeper->let_page_go_on();
+    m_discard_waits_for_page_to_be_saved = false;
     m_documents_to_discard.clear();
     if (auto on_complete = move(m_on_extension_discard_complete))
         on_complete();
@@ -1197,6 +1199,13 @@ void ViewImplementation::end_discard_request()
 void ViewImplementation::end_extension_discard()
 {
     if (m_on_extension_discard_complete)
+        end_discard_request();
+}
+
+// A navigation or a close has to run script in the page, and would wait for as long as the page stands still.
+void ViewImplementation::end_discard_that_holds_page_still()
+{
+    if (m_discard_requested && m_page_keeper->may_hold_page_still())
         end_discard_request();
 }
 
@@ -1228,7 +1237,33 @@ void ViewImplementation::request_discard(DiscardReason reason)
         if (Application::web_content_options().is_test_mode == IsTestMode::Yes && ExtensionTabs::request_discard_for_testing(*this, m_discard_generation))
             return;
     }
-    save_history_for_discard();
+    save_page_for_discard();
+}
+
+// The system can be waiting for the memory of the tab, so a page that takes longer is not saved.
+static constexpr auto longest_time_to_save_page = AK::Duration::from_seconds(5);
+
+void ViewImplementation::save_page_for_discard()
+{
+    if (Application::browser_options().enable_page_snapshots == EnablePageSnapshots::No || ResponsivenessWatch::is_unresponsive(page().client()))
+        return save_history_for_discard();
+
+    if (m_discard_reason != DiscardReason::Extension) {
+        m_discard_timer->restart(longest_time_to_save_page);
+        // NB: Once that time is over, the tab is unloaded without asking its pages for anything more.
+        traversable().for_each_hosting_page([](WebContentPage& page) { page.async_save_session_history_entry_states([](auto const&) { }); });
+    }
+    m_discard_waits_for_page_to_be_saved = true;
+    m_page_keeper->save([this, generation = m_discard_generation](Optional<String> why_not_saved) {
+        if (generation != m_discard_generation)
+            return;
+        m_discard_waits_for_page_to_be_saved = false;
+        if (why_not_saved.has_value())
+            dbgln("A tab is unloaded without its page being saved: {}", *why_not_saved);
+        if (m_discard_reason != DiscardReason::Extension)
+            m_discard_timer->restart(time_to_save_session_history_entry_states);
+        save_history_for_discard();
+    });
 }
 
 void ViewImplementation::save_history_for_discard()
@@ -1327,6 +1362,9 @@ void ViewImplementation::finish_discard_request()
     // NB: The user may have come back to the tab in the meantime.
     if (!m_discard_requested || traversable().system_visibility_state() != Web::HTML::VisibilityState::Hidden)
         return;
+
+    if (exchange(m_discard_waits_for_page_to_be_saved, false))
+        dbgln("A tab is unloaded without its page being saved: it took too long");
 
     if (m_discard_reason != DiscardReason::Extension)
         return did_request_discard(m_discard_generation);
@@ -1824,6 +1862,8 @@ void ViewImplementation::reload(BypassCache bypass_cache, Optional<Web::HTML::Cr
         proxy->retry();
     handle_lost_web_content_process();
     m_history_visit_transition_for_next_load = HistoryVisitTransition::Reload;
+    if (m_document_discarded)
+        m_page_keeper->forget_page();
 
     // A load stopped before its document was activated is loaded again, rather than the document it was to replace.
     if (m_last_stopped_navigation.has_value()) {
@@ -1880,6 +1920,8 @@ void ViewImplementation::reload_for_webdriver_bidi(BypassCache bypass_cache, Utf
 
     // NB: BiDi reloads the active document, rather than retrying a stopped or failed navigation.
     m_last_stopped_navigation.clear();
+    if (m_document_discarded)
+        m_page_keeper->forget_page();
     if (!prepare_for_navigation()) {
         if (auto* webdriver_bidi = WebDriverBiDi::the())
             webdriver_bidi->reload_did_not_apply(traversable(), navigation_id);
@@ -5630,6 +5672,7 @@ void ViewImplementation::set_loading_state(bool is_loading)
     if (is_loading) {
         // Don't unload a page that took the place of the one the extension asked about.
         end_extension_discard();
+        end_discard_that_holds_page_still();
         m_finished_loading_time.clear();
     } else {
         m_finished_loading_time = MonotonicTime::now();
@@ -6566,6 +6609,7 @@ struct DiscardedTabState {
     Web::HTML::MuteState mute_state { Web::HTML::MuteState::Unmuted };
     Optional<String> last_mute_extension_id;
     bool auto_discardable { true };
+    RefPtr<SavedPage> saved_page;
 };
 
 }
@@ -6695,7 +6739,7 @@ Optional<u64> ViewImplementation::keep_state_for_discarding(u64 generation)
     if (m_discard_reason == DiscardReason::Extension) {
         // Ignore repeated UI answers, including a refusal while the pages are saving.
         ++m_discard_generation;
-        save_history_for_discard();
+        save_page_for_discard();
         return {};
     }
     return commit_discard();
@@ -6739,6 +6783,7 @@ Optional<u64> ViewImplementation::commit_discard()
         .mute_state = m_mute_state,
         .last_mute_extension_id = m_last_mute_extension_id,
         .auto_discardable = m_auto_discardable,
+        .saved_page = m_page_keeper->take_page(),
     };
     // View IDs are never reused. Keeping the state under this ID also lets the UI find a
     // successor tab while it has no view.
@@ -6767,14 +6812,31 @@ void ViewImplementation::restore_state_of_discarded_tab(u64 discarded_tab_state_
     m_mute_state = state->mute_state;
     m_last_mute_extension_id = move(state->last_mute_extension_id);
     m_auto_discardable = state->auto_discardable;
+    m_page_keeper->keep_page(move(state->saved_page));
     ExtensionTabs::release_tab_links(discarded_tab_state_id, view_id());
     apply_page_mute_state();
 }
 
 void ViewImplementation::forget_state_of_discarded_tab(u64 discarded_tab_state_id)
 {
-    if (discarded_tab_states().remove(discarded_tab_state_id))
-        ExtensionTabs::release_tab_links(discarded_tab_state_id, {});
+    auto state = discarded_tab_states().take(discarded_tab_state_id);
+    if (!state.has_value())
+        return;
+    // NB: The UI can have kept the tab after all, whose page goes on once the UI declines the discard.
+    if (auto view = find_view_by_id(discarded_tab_state_id); view.has_value() && state->saved_page)
+        view->m_page_keeper->keep_page(move(state->saved_page));
+    ExtensionTabs::release_tab_links(discarded_tab_state_id, {});
+}
+
+void ViewImplementation::forget_pages_of_discarded_tabs()
+{
+    for_each_view([](ViewImplementation& view) {
+        if (view.m_document_discarded)
+            view.m_page_keeper->forget_page();
+        return IterationDecision::Continue;
+    });
+    for (auto& [_, state] : discarded_tab_states())
+        state.saved_page = nullptr;
 }
 
 static constexpr auto longest_unload_of_closed_tab = AK::Duration::from_seconds(5);
@@ -6999,6 +7061,9 @@ void ViewImplementation::handle_web_content_process_crash(WebContentCrashReason 
     set_loading_state(false);
     traversable().clear_ongoing_navigation();
     traversable().clear_active_document_load();
+    // NB: The page keeper says no more of a page whose process is gone.
+    if (m_discard_waits_for_page_to_be_saved)
+        end_discard_request();
 
     discard_webdriver_input_commands(true);
     auto pending_crash_commands = move(m_webdriver_commands_awaiting_crash);
@@ -7149,6 +7214,7 @@ void ViewImplementation::retry_navigation(NavigationToRetry retry, Web::Bindings
 bool ViewImplementation::ensure_page_to_load_in()
 {
     end_extension_discard();
+    end_discard_that_holds_page_still();
     auto has_page = ensure_open_page();
     m_crash_count = 0;
     return has_page;
@@ -8318,6 +8384,7 @@ void ViewImplementation::request_close()
         resume_debugger(DebuggerResumeMode::Continue);
         set_debugger_paused(false);
     }
+    end_discard_that_holds_page_still();
 
     if (needs_beforeunload_check()) {
         end_extension_discard();
@@ -8339,6 +8406,7 @@ void ViewImplementation::request_close()
 void ViewImplementation::force_close()
 {
     end_extension_discard();
+    end_discard_that_holds_page_still();
     m_was_asked_to_close = true;
     did_change_activity();
     traversable().close_top_level_traversable(false);
@@ -8350,6 +8418,7 @@ void ViewImplementation::request_close_preflight(Function<void(bool)> on_complet
         resume_debugger(DebuggerResumeMode::Continue);
         set_debugger_paused(false);
     }
+    end_discard_that_holds_page_still();
 
     auto request_id = m_next_close_preflight_request_id++;
     auto page_id = page().id();
@@ -8368,6 +8437,7 @@ Function<void()> ViewImplementation::prepare_for_close_without_prompting()
         resume_debugger(DebuggerResumeMode::Continue);
         set_debugger_paused(false);
     }
+    end_discard_that_holds_page_still();
 
     did_change_activity();
     page().set_detached_close_pending(true);
@@ -8385,6 +8455,7 @@ void ViewImplementation::prepare_for_immediate_close()
         resume_debugger(DebuggerResumeMode::Continue);
         set_debugger_paused(false);
     }
+    end_discard_that_holds_page_still();
 
     page().set_detached_close_pending(true);
 }

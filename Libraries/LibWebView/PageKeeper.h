@@ -48,6 +48,10 @@ public:
 
     RefPtr<SavedPage> const& saved_page() const { return m_page; }
     RefPtr<SavedPage> page_to_load_for(Web::HTML::PendingSessionHistoryEntryDescriptor const&);
+    // A tab can have another view once it is loaded again.
+    RefPtr<SavedPage> take_page();
+    void keep_page(RefPtr<SavedPage>);
+    void forget_page();
     void did_change_active_document();
 
     // From when a renderer gets the file until it has loaded the page, the tab has nothing else to show. So if the

@@ -304,11 +304,26 @@ RefPtr<SavedPage> PageKeeper::page_to_load_for(Web::HTML::PendingSessionHistoryE
     return m_page;
 }
 
-void PageKeeper::did_change_active_document()
+RefPtr<SavedPage> PageKeeper::take_page()
+{
+    return move(m_page);
+}
+
+void PageKeeper::keep_page(RefPtr<SavedPage> page)
+{
+    m_page = move(page);
+}
+
+void PageKeeper::forget_page()
 {
     m_page = nullptr;
     if (!m_view.traversable().active_document().is_of_saved_page())
         m_page_coming_back.clear();
+}
+
+void PageKeeper::did_change_active_document()
+{
+    forget_page();
     // NB: The process of the page can end without an answer.
     m_requests.cancel_all();
 }

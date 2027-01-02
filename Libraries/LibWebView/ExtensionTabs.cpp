@@ -1759,6 +1759,7 @@ private:
     void start()
     {
         m_view->end_extension_discard();
+        m_view->end_discard_that_holds_page_still();
         auto& traversable = m_view->traversable();
         // NB: A tab that shows a dialog, or whose pages are asked whether they may unload by a check that can prompt,
         //     stays open, as the user decides about it already. Only a page that reported a beforeunload handler can

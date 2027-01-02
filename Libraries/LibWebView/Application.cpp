@@ -602,6 +602,7 @@ void BrowserArguments::add_options(Core::ArgsParser& args_parser)
     args_parser.add_option(disable_sandbox, "Disable helper process sandboxing", "disable-sandbox");
     args_parser.add_option(disable_zygote, "Start every renderer from its executable, and none as a copy of the zygote", "disable-zygote");
     args_parser.add_option(force_video_decoder_server, "Also decode video that has no hardware decoder in the VideoDecoderServer", "force-video-decoder-server");
+    args_parser.add_option(enable_page_snapshots, "Save the page of a tab that is unloaded, so that it comes back as it was (experimental)", "enable-page-snapshots");
     args_parser.add_option(Core::ArgsParser::Option {
         .argument_mode = Core::ArgsParser::OptionArgumentMode::Required,
         .help_string = "Path to a content blocker list. May be specified multiple times.",
@@ -759,6 +760,7 @@ ErrorOr<void> BrowserArguments::build_options(BrowserOptions& browser_options, R
         .disable_sandbox = disable_sandbox ? DisableSandbox::Yes : DisableSandbox::No,
         .disable_zygote = disable_zygote ? DisableZygote::Yes : DisableZygote::No,
         .force_video_decoder_server = force_video_decoder_server ? ForceVideoDecoderServer::Yes : ForceVideoDecoderServer::No,
+        .enable_page_snapshots = enable_page_snapshots ? EnablePageSnapshots::Yes : EnablePageSnapshots::No,
     };
 
     if (web_content_memory_limit_in_mebibytes.has_value()) {
@@ -4702,6 +4704,9 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
 {
     RefPtr<Core::Promise<Empty>> cache_clear;
     bool failed = false;
+
+    if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes || options.delete_site_data == ClearBrowsingDataOptions::Delete::Yes)
+        ViewImplementation::forget_pages_of_discarded_tabs();
 
     if (options.delete_cached_files == ClearBrowsingDataOptions::Delete::Yes)
         cache_clear = m_request_server_manager->clear_cache(options.since, { .all_private_sessions = true });

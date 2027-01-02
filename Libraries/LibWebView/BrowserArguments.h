@@ -60,6 +60,7 @@ struct WEBVIEW_API BrowserArguments {
     bool disable_sandbox { false };
     bool disable_zygote { false };
     bool force_video_decoder_server { false };
+    bool enable_page_snapshots { false };
     Vector<ByteString> content_blocker_list_paths;
     Optional<StringView> resource_substitution_map_path;
     bool enable_autoplay { false };
