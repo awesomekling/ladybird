@@ -1,0 +1,11 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+        for (const text of ["calc(1px + 50%)", "calc(1px + 2em + 3%)"]) {
+            rect.x.baseVal.valueAsString = text;
+            println(`${text}: ${rect.x.baseVal.valueAsString}, x="${rect.getAttribute("x")}"`);
+        }
+    });
+</script>

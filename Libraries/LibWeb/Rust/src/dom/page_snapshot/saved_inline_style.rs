@@ -93,7 +93,7 @@ impl SavedInlineStyle {
 impl SavedDeclaration {
     fn new(property: Utf16String, value: &StyleValueData, is_important: bool) -> Self {
         let mut text = TextSink::new();
-        serialize_style_value(&mut text, value, SerializationMode::NormalForReparse);
+        serialize_style_value(&mut text, value, SerializationMode::AsWritten);
         let text = text.into_utf16_string();
         // NB: A custom property can be empty, and no text at all parses as no value.
         let value = if text.is_empty() {

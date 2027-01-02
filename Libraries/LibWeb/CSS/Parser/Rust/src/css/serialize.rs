@@ -50,22 +50,26 @@ pub enum SerializationMode {
     Normal,
     ResolvedValue,
     ResolvedValueForReparse,
-    /// Normal serialization for text that is parsed back into the value it came from: numbers keep their exact value,
-    /// and values that mean the same but were written differently keep different texts.
+    /// Normal serialization whose numbers keep their exact value, for text parsed back into the value it came from.
     NormalForReparse,
+    /// Like NormalForReparse, but values that mean the same and were written differently have different texts.
+    AsWritten,
 }
 
 impl SerializationMode {
     pub(crate) fn keeps_written_form(self) -> bool {
-        self == Self::NormalForReparse
+        self == Self::AsWritten
     }
 
     pub(crate) fn is_resolved(self) -> bool {
-        !matches!(self, Self::Normal | Self::NormalForReparse)
+        !matches!(self, Self::Normal | Self::NormalForReparse | Self::AsWritten)
     }
 
     fn preserves_numeric_value(self) -> bool {
-        matches!(self, Self::ResolvedValueForReparse | Self::NormalForReparse)
+        matches!(
+            self,
+            Self::ResolvedValueForReparse | Self::NormalForReparse | Self::AsWritten
+        )
     }
 }
 
@@ -730,6 +734,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                 None => None,
             };
             if let Some(angle_sink) = &angle_sink
+                && !mode.keeps_written_form()
                 && *font_style == font_style_keyword::OBLIQUE
                 && sink_is_ascii_str(angle_sink, "0deg")
             {
@@ -738,7 +743,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
             }
             sink.push_ascii(font_style_keyword::NAMES[*font_style as usize]);
             if let Some(angle_sink) = &angle_sink
-                && !sink_is_ascii_str(angle_sink, "14deg")
+                && (mode.keeps_written_form() || !sink_is_ascii_str(angle_sink, "14deg"))
             {
                 sink.push_ascii(" ");
                 sink.push_sink(angle_sink);
@@ -1258,7 +1263,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
             });
             let has_from_angle = from_angle.is_some();
             let position = position.data();
-            let has_at_position = !position_is_center(position, mode);
+            let has_at_position = mode.keeps_written_form() || !position_is_center(position, mode);
             if let Some(from_angle) = from_angle {
                 sink.push_ascii("from ");
                 serialize_style_value(sink, from_angle, mode);
@@ -1344,7 +1349,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
             };
             let has_shape = *ending_shape == 0 && size_is_extent;
             let position = position.data();
-            let has_at_position = !position_is_center(position, mode);
+            let has_at_position = mode.keeps_written_form() || !position_is_center(position, mode);
             if has_shape {
                 sink.push_ascii("circle");
                 if has_size {
@@ -1566,6 +1571,8 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                             sink.push_ascii("x ");
                         } else if name == "rotateY" {
                             sink.push_ascii("y ");
+                        } else if name == "rotateZ" && mode.keeps_written_form() {
+                            sink.push_ascii("z ");
                         }
                         let angle = entry_data(0).expect("Transformation style values retain their required angle");
                         return serialize_style_value(sink, angle, mode);
@@ -1574,7 +1581,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                         // INTEROP: All three engines preserve calculated axes in specified values, even when
                         //          the result would be parallel to a coordinate axis.
                         let axis = |index: usize| match entry_data(index)? {
-                            StyleValueData::Number { value } => Some(*value),
+                            StyleValueData::Number { value } if !mode.keeps_written_form() => Some(*value),
                             value if mode.is_resolved() => {
                                 crate::css::calc::resolve_calculated_number_without_context(value)
                             }
@@ -1659,7 +1666,7 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                 sink.push_sink(&x);
                 // https://drafts.csswg.org/css-transforms-2/#individual-transform-serialization
                 // As usual, if the third value is 1, the default, then it is omitted when serializing.
-                let z = entry_data(2).filter(|value| resolve(value) != Some(1.0));
+                let z = entry_data(2).filter(|value| mode.keeps_written_form() || resolve(value) != Some(1.0));
                 // If the third value is omitted and the second value is the same as the first (the default),
                 // then the second value is also omitted when serializing.
                 if distinct_calculations || !x.content_equals(&y) || z.is_some() {
@@ -1677,14 +1684,15 @@ pub fn serialize_style_value(sink: &mut TextSink, value: &StyleValueData, mode: 
                     let value = entry_data(index)?;
                     let mut resolved = TextSink::new();
                     serialize_style_value(&mut resolved, value, mode);
-                    if sink_is_ascii_str(&resolved, "0px") {
+                    if !mode.keeps_written_form() && sink_is_ascii_str(&resolved, "0px") {
                         return None;
                     }
                     Some(resolved)
                 };
                 let (x, y) = (resolve(0), resolve(1));
                 let z = if entries.len() == 3
-                    && !matches!(entry_data(2), Some(StyleValueData::Length { value, .. }) if *value == 0.0)
+                    && (mode.keeps_written_form()
+                        || !matches!(entry_data(2), Some(StyleValueData::Length { value, .. }) if *value == 0.0))
                 {
                     resolve(2)
                 } else {
@@ -2195,7 +2203,7 @@ fn interpolation_method_is_default(method: &StyleValueData, color_syntax: u8) ->
     matches!(method, StyleValueData::ColorInterpolationMethod { is_polar: false, color_space, .. } if *color_space == default_space)
 }
 
-/// Serializes a gradient's interpolation method when it differs from the syntax default, or for text to parse again.
+/// Serializes a gradient's interpolation method when it differs from the syntax default, or to keep what was written.
 /// Returns whether anything was emitted.
 fn serialize_gradient_interpolation_method(
     sink: &mut TextSink,
@@ -2433,11 +2441,11 @@ fn serialize_color_as_written(
     };
     let channels = [&color.channel_0, &color.channel_1, &color.channel_2];
     sink.push_separated(channels, separator, |sink, channel| {
-        serialize_style_value(sink, channel.data(), SerializationMode::NormalForReparse);
+        serialize_style_value(sink, channel.data(), SerializationMode::AsWritten);
     });
     if let Some(alpha) = color.alpha.optional_data() {
         sink.push_ascii(alpha_separator);
-        serialize_style_value(sink, alpha, SerializationMode::NormalForReparse);
+        serialize_style_value(sink, alpha, SerializationMode::AsWritten);
     }
     sink.push_ascii(")");
 }
