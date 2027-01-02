@@ -88,7 +88,7 @@ use crate::html::animation_frame_callbacks::has_animation_frame_callbacks;
 use crate::html::autoplay::{AutoplayPolicy, set_autoplay_policy};
 use crate::html::console_input_completion;
 use crate::html::decoded_image_data::{animated_facts_for_testing, data_from_ref};
-use crate::html::devtools_object_table::{DebuggerObjectProperties, LoggedObjects, OwnedObjectTable, PropertiesError};
+use crate::html::devtools_object_table::{DebuggerValueType, LoggedObjects, OwnedObjectTable};
 use crate::html::favicon::active_favicon;
 use crate::html::message_port::MessagePort;
 use crate::html::navigable::CppBrowsingContext;
@@ -98,12 +98,13 @@ use crate::html::shared_resource_request::for_each_shared_resource_request_of;
 use crate::html::timers::{GlobalTimersRef, timers_of, timers_of_window_if_any, unsafe_shared_current_time};
 use crate::html::visibility_state::VisibilityState;
 use crate::html::window_proxy::{window_in_this_process, window_proxy_core};
-use crate::infra::json::utf16_string_of_utf8;
+use crate::infra::json::{SerdeJsonValue, utf16_string_of_utf8};
 use crate::internals::byte_stream::stream_of_bytes;
 use crate::internals::encoded_video_player;
 use crate::internals::internal_animation_timeline::InternalAnimationTimeline;
 use crate::internals::internal_gamepad::InternalGamepad;
 use crate::internals::session_history;
+use crate::ipc_types::WebView_DebuggerObjectProperties as DebuggerObjectProperties;
 use crate::ipc_types::web_content_client::messages::*;
 use crate::ipc_types::web_content_test_client::messages::*;
 use crate::ipc_types::{web_content_client, web_content_test_client};
@@ -304,8 +305,6 @@ unsafe extern "C" {
         steps: JsonNodeSteps,
     );
 
-    /// A reference to the text of the JSON value that the steps append.
-    fn web_internals_json_text(context: *mut c_void, steps: JsonCloneSteps) -> usize;
     fn web_internals_did_receive_reference_test_metadata(
         window: *mut c_void,
         context: *mut c_void,
@@ -325,14 +324,6 @@ unsafe extern "C" {
         delta_y: f64,
         route: &mut InputTraceRecord,
     );
-    /// A reference to the text of what DevTools lists when an object is expanded, which the steps list: the names of
-    /// its own properties, and if asked for, the class of its prototype.
-    fn web_internals_devtools_properties_text(
-        context: *mut c_void,
-        steps: DevToolsPropertiesSteps,
-        with_prototype: bool,
-    ) -> usize;
-
     fn web_internals_pinch(window: *mut c_void, x: f64, y: f64, scale_delta: f64, modifiers: u16);
     fn web_internals_pinch_through_ui_process(
         window: *mut c_void,
@@ -376,11 +367,6 @@ unsafe extern "C" {
     fn web_internals_dump_gc_graph() -> usize;
     fn web_internals_heap_census() -> usize;
     fn web_internals_flush_session_history_traversal_queue(window: *mut c_void) -> *mut c_void;
-    fn web_internals_debugger_sources(
-        document: *mut c_void,
-        sources: *mut c_void,
-        append: unsafe extern "C" fn(*mut c_void, usize),
-    );
     fn web_internals_pump_gamepad_events(window: *mut c_void);
     safe fn web_internals_begin_rendering_trace();
     fn web_internals_take_rendering_trace() -> usize;
@@ -657,38 +643,22 @@ fn with_json_clone_steps<R>(json: &Json, run: impl FnOnce(*mut c_void, JsonClone
 }
 
 /// The text of the JSON value.
-fn json_text(json: &Json) -> Utf16String {
-    // SAFETY: The steps outlive the call, and C++ transfers a reference to the string.
-    with_json_clone_steps(json, |context, steps| unsafe {
-        Utf16String::from_raw_owned(web_internals_json_text(context, steps))
-    })
+fn json_text(json: Json) -> Utf16String {
+    Utf16String::from_utf8(&SerdeJsonValue::from(json).to_string())
 }
 
-/// The steps that list the prototype and the own properties of an object into the result given their context.
-type DevToolsPropertiesSteps = unsafe extern "C" fn(*mut c_void, &DebuggerObjectProperties) -> PropertiesError;
-
-/// What DevTools lists when an object is expanded, which the steps list into the result.
-fn properties_text<F: FnMut(&DebuggerObjectProperties) -> PropertiesError>(
-    mut steps: F,
-    with_prototype: bool,
+/// What DevTools lists when an object is expanded, or why it lists nothing.
+fn properties_text(
+    properties: Result<DebuggerObjectProperties, &'static str>,
+    list: impl FnOnce(DebuggerObjectProperties, SerdeJsonValue) -> SerdeJsonValue,
 ) -> Utf16String {
-    unsafe extern "C" fn run_steps<F: FnMut(&DebuggerObjectProperties) -> PropertiesError>(
-        context: *mut c_void,
-        result: &DebuggerObjectProperties,
-    ) -> PropertiesError {
-        // SAFETY: The context is the steps, which outlive the call.
-        let steps = unsafe { &mut *context.cast::<F>() };
-        steps(result)
-    }
-    let context = core::ptr::from_mut(&mut steps).cast();
-    // SAFETY: The steps outlive the call, and C++ transfers a reference to the string.
-    unsafe {
-        Utf16String::from_raw_owned(web_internals_devtools_properties_text(
-            context,
-            run_steps::<F>,
-            with_prototype,
-        ))
-    }
+    let text = properties.map(|mut properties| {
+        let names = properties.properties.drain(..);
+        let names = names.map(|property| Utf16String::from(property.name).to_utf8());
+        let names = names.map(SerdeJsonValue::from).collect();
+        list(properties, names).to_string()
+    });
+    Utf16String::from_utf8(text.as_deref().unwrap_or_else(|error| error))
 }
 
 /// The Window of the object, a WindowProxy or a Window, if it has one.
@@ -978,12 +948,6 @@ fn parsed_url(url: UsvString) -> Url {
 fn cpp_promise<'w>(cx: &BrandedCallContext<'w>, promise: *mut c_void) -> world::Promise<'w> {
     // SAFETY: C++ returns a live promise.
     cx.operation_promise(promise_object(unsafe { promise_from_abi(promise) }))
-}
-
-/// Appends a string that C++ gives up to a vector of strings.
-unsafe extern "C" fn append_string(strings: *mut c_void, string: usize) {
-    // SAFETY: The context is a vector of strings, and C++ gives up the string.
-    unsafe { (*strings.cast::<Vec<Utf16String>>()).push(Utf16String::from_raw_owned(string)) };
 }
 
 /// What was decided about an input event at one stage of its way, laid out as InternalsInputTraceRecord in
@@ -1367,7 +1331,7 @@ impl Internals {
         let vm = cx.vm();
         let devtools_objects = &self.devtools_objects;
         devtools_objects.object_table.clear();
-        Ok(json_text(&devtools_objects.object_table.grip(vm, value)))
+        Ok(json_text(devtools_objects.object_table.grip(vm, value)))
     }
 
     /// What DevTools lists when an object is expanded: the names of its own properties, and the class of its prototype.
@@ -1384,12 +1348,17 @@ impl Internals {
         let devtools_objects = &self.devtools_objects;
         devtools_objects.object_table.clear();
         Ok(properties_text(
-            |result| {
-                devtools_objects
-                    .object_table
-                    .properties_for_new_object(vm, object, result)
+            devtools_objects.object_table.properties_for_new_object(vm, object),
+            |properties, names| {
+                let mut result = serde_json::json!({ "properties": names });
+                // NB: The prototype of a proxy is not listed.
+                if let Some(prototype) = properties.prototype {
+                    let class = (prototype.r#type == DebuggerValueType::Object)
+                        .then(|| String::from_utf8_lossy(prototype.object_class.as_bytes()).into_owned());
+                    result["prototype"] = class.into();
+                }
+                result
             },
-            true,
         ))
     }
 
@@ -1405,7 +1374,7 @@ impl Internals {
         let grips = devtools_objects
             .logged_objects
             .serialize_message_arguments(vm, StoredValue::raw_values(&arguments.values()));
-        Ok(json_text(&Json::Array(grips)))
+        Ok(json_text(Json::Array(grips)))
     }
 
     /// The names of the own properties of a logged object, if it's still kept.
@@ -1420,13 +1389,8 @@ impl Internals {
             return Ok(Utf16String::from_utf8("not kept"));
         }
         Ok(properties_text(
-            |result| {
-                devtools_objects
-                    .logged_objects
-                    .properties_for_object(vm, object_id, result)
-                    .unwrap_or(PropertiesError::UnknownObject)
-            },
-            false,
+            devtools_objects.logged_objects.properties_for_object(vm, object_id),
+            |_, names| names,
         ))
     }
 
@@ -1442,7 +1406,7 @@ impl Internals {
         let arguments = devtools_objects
             .logged_objects
             .serialize_console_table_arguments(vm, table_data);
-        Ok(json_text(&Json::Array(arguments)))
+        Ok(json_text(Json::Array(arguments)))
     }
 
     /// A new RTCEncodedAudioFrame whose data is a new ArrayBuffer of the bytes, without a connection that sends it.
@@ -3661,12 +3625,11 @@ impl Internals {
         _: &BrandedCallContext<'_>,
         document: CppInterface,
     ) -> WebIdlResult<Vec<Utf16String>> {
-        let mut sources: Vec<Utf16String> = Vec::new();
-        // SAFETY: The document is live, and the sources are lent for the call.
-        unsafe {
-            web_internals_debugger_sources(document.cell().as_ptr(), (&raw mut sources).cast(), append_string);
-        }
-        Ok(sources)
+        // SAFETY: The document is live.
+        let document = unsafe { CppDocument::from_raw(document.cell().as_ptr()) };
+        let sources = document.script_sources();
+        let contents = (1..).map_while(|script_id| sources.content(script_id));
+        Ok(contents.map(|content| content.text.into()).collect())
     }
 
     pub(crate) fn has_html_parser_end_state(

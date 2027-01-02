@@ -51,7 +51,6 @@
 #include <LibWeb/HTML/NavigationSourceSnapshot.h>
 #include <LibWeb/HTML/PreparedNavigationDescriptor.h>
 #include <LibWeb/HTML/SameDocumentNavigationEntry.h>
-#include <LibWeb/HTML/Scripting/ScriptRegistry.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
 #include <LibWeb/HTML/TokenizedFeatures.h>
@@ -471,6 +470,7 @@ public:
     void stop_dimming_for_find_in_page();
 
     GC::Ref<GC::ForeignCell> state() const { return m_state; }
+    void did_lose_devtools_client();
 
     bool listen_for_dom_mutations() const { return m_listen_for_dom_mutations; }
     void set_listen_for_dom_mutations(bool);
@@ -646,12 +646,6 @@ public:
 
     virtual bool has_active_devtools_client() const { return false; }
 
-    // The output of the DevTools consoles of the page's documents, see HTML/Scripting/DevToolsConsole.h.
-    virtual void buffer_console_output(WebView::ConsoleOutput const&) { }
-    virtual bool devtools_takes_console_messages() const { return false; }
-    virtual bool devtools_takes_console_errors() const { return false; }
-    virtual void did_output_js_console_message(WebView::ConsoleOutput const&) { }
-
     virtual void request_navigation_start(HTML::LocalNavigable&, URL::URL const& url, Utf16String navigation_id, Optional<HTML::NavigationStartRequest>);
     virtual void request_navigation_of_navigable(HTML::Navigable&, HTML::Navigable&, DOM::Document const&, HTML::PreparedNavigationDescriptor) { VERIFY_NOT_REACHED(); }
     virtual void request_post_message_to_remote_navigable(HTML::RemoteNavigable&, HTML::PostedMessageDescriptor) { VERIFY_NOT_REACHED(); }
@@ -734,7 +728,6 @@ public:
     virtual void page_did_stop_middle_button_scroll(u64) { }
     virtual void page_did_change_picture_in_picture_player_controls_visibility(bool) { }
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) { }
-    virtual void page_did_change_active_document_in_child_navigable(Web::DOM::Document&) { }
     virtual void page_did_finish_loading(HTML::CrossProcessId, HTML::CrossProcessId) { }
     virtual void page_did_request_hyperlink_download(HTML::SerializedEnvironmentSettingsObject const&, URL::URL const&, Optional<ByteString> const&, ReferrerPolicy::ReferrerPolicy) { }
     // The node an assistive technology should treat as focused: the focused element, or the document element once
@@ -865,7 +858,6 @@ public:
     // A fetch whose client another process hosts violated the policy at policy_index in that client's CSP list.
     virtual void page_did_report_violation_of_remote_client([[maybe_unused]] u64 policy_index, [[maybe_unused]] String effective_directive, [[maybe_unused]] URL::URL resource) { }
     // A navigation whose source another process hosts violated the policy at policy_index in the source's CSP list.
-    virtual void page_did_register_javascript_source([[maybe_unused]] DOM::Document&, [[maybe_unused]] HTML::ScriptRegistry::Description const&) { }
     virtual void page_did_post_broadcast_channel_message([[maybe_unused]] HTML::PostedBroadcastChannelMessage const& message) { }
     virtual void page_did_issue_web_lock_command([[maybe_unused]] WebLocks::LockCommand const& command) { }
     virtual void page_did_close_shared_worker() { }

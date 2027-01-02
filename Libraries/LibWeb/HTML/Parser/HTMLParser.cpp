@@ -146,11 +146,6 @@ GC::Ref<HTMLParser> HTMLParser::create_with_uncertain_encoding(DOM::Document& do
     return *Parser::rust_html_parser_create_with_uncertain_encoding(document, input);
 }
 
-// Called by Rust/src/html/parser.rs.
-extern "C" {
-void web_html_parser_set_document_source(DOM::Document&, FlatPtr source);
-}
-
 // Called by Rust/src/html/xml_parser.rs.
 extern "C" void web_xml_parser_spin_the_event_loop_until_script_is_ready(DOM::Document&, DOM::Element& script);
 void web_xml_parser_spin_the_event_loop_until_script_is_ready(DOM::Document& document, DOM::Element& script)
@@ -159,11 +154,6 @@ void web_xml_parser_spin_the_event_loop_until_script_is_ready(DOM::Document& doc
         return document->active_parser_was_aborted()
             || (!DOM::RustFFI::rust_html_has_a_style_sheet_that_is_blocking_scripts(document.ptr()) && DOM::RustFFI::rust_html_script_element_is_ready_to_be_parser_executed(&script));
     }));
-}
-
-extern "C" void web_html_parser_set_document_source(DOM::Document& document, FlatPtr source)
-{
-    document.set_source(Utf16String::from_raw(source));
 }
 
 }

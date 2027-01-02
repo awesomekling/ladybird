@@ -53,7 +53,7 @@ use crate::html::window;
 use crate::html::{
     close_watcher, custom_element_registry, document_lifecycle, embedded_content, file_input, form_submission,
     html_image_element, html_link_element, html_media_element, html_script_element, microtask_queue, preload_entry,
-    shared_responses,
+    script_registry, shared_responses,
 };
 use crate::page;
 use crate::page::pointers;
@@ -221,6 +221,7 @@ pub extern "C" fn web_rust_create_agent_vm() {
         create_range: crate::dom::range::create_range,
         custom_elements: custom_element_registry::HOOKS,
         discard_speculative_preloads: preload_entry::discard_speculative_preloads,
+        set_document_source: script_registry::set_document_source,
         document_lifecycle: document_lifecycle::HOOKS,
         embedded_content: embedded_content::HOOKS,
         events: event_hooks::HOOKS,

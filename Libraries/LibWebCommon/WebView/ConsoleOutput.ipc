@@ -40,5 +40,5 @@ struct WebView::ConsoleGroupEnd {
 [ExistingCpp]
 struct WebView::ConsoleOutput {
     UnixDateTime timestamp;
-    Variant<WebView::ConsoleLog, WebView::ConsoleError, WebView::ConsoleTrace, WebView::ConsoleGroupEnd> output;
+    WebView::ConsoleMessage output;
 }

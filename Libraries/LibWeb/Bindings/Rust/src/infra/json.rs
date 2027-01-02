@@ -9,7 +9,7 @@
 use ak::{Span, Utf16FlyString, Utf16String};
 use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
 use libjs_rust::api::{Gc, Object, PropertyKey, Realm, Value, Vm, call};
-use serde_json::Value as SerdeJsonValue;
+pub(crate) use serde_json::Value as SerdeJsonValue;
 
 use crate::bindings::interface::with_temporary_execution_context;
 use crate::bindings::{Exception, WebIdlResult};

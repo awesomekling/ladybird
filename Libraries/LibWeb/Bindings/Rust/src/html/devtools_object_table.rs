@@ -7,23 +7,30 @@
 //! The values that DevTools shows, and the previews of the objects it refers to by ID, which this serializes. A table of
 //! the objects keeps them.
 
-use core::cell::{Cell, RefCell, UnsafeCell};
-use core::ffi::c_void;
-use core::marker::{PhantomData, PhantomPinned};
+use core::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use ak::{Span, Utf16String};
+use ak::Utf16String;
+use libipc_rust::wire::{Decode, Encode};
 use libjs_rust::api::{
     Array, Date, Error, FunctionObject, Gc, GcRefCell, Map, MarkedVec, NativeFunction, Object, PrintContext,
     PropertyKey, ProxyObject, RegExpObject, Set, Trace, Utf16View, Value, Vm, call, print,
 };
+use libweb_rust::dom::attributes::element_namespace;
+use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_class::NodeClassId;
+use libweb_rust::dom::node_directory::unique_id_of;
 
 use crate::bindings::dom_node::DomNode;
+use crate::bindings::world::on_main_thread;
 use crate::dom::collection::{is_html_collection, is_node_list};
-use crate::webdriver::json::{
-    ErrorSlot, Json, JsonBuilder, JsonCloneSteps, JsonNodeSteps, JsonObject, json_clone_steps,
+use crate::infra::json::JsonValue;
+use crate::ipc_types::{
+    WebView_DebuggerObjectProperties as DebuggerObjectProperties, WebView_DebuggerProperty as DebuggerProperty,
+    WebView_DebuggerValue as DebuggerValue,
 };
+use crate::trusted_types::trusted_type_policy_factory::HTML_NAMESPACE;
+use crate::webdriver::json::{Json, JsonObject};
 
 /// How many items, entries, or properties a preview lists, which is all a console shows of an object before it's
 /// expanded.
@@ -36,31 +43,11 @@ const MAX_PREVIEW_DEPTH: u8 = 1;
 /// How many rows of a console.table() message a client is given.
 const MAX_CONSOLE_TABLE_ROWS: u32 = 1000;
 
-/// A WebView::DebuggerValue of C++, which C++ lends for the call.
-#[repr(C)]
-pub(crate) struct DebuggerValue {
-    _opaque: UnsafeCell<[u8; 0]>,
-    _not_send_sync_or_unpin: PhantomData<(*const (), PhantomPinned)>,
-}
-
-/// A WebView::DebuggerProperty of C++, which C++ lends for the call.
-#[repr(C)]
-pub(crate) struct DebuggerProperty {
-    _opaque: UnsafeCell<[u8; 0]>,
-    _not_send_sync_or_unpin: PhantomData<(*const (), PhantomPinned)>,
-}
-
-/// A WebView::DebuggerObjectProperties of C++, which C++ lends for the call.
-#[repr(C)]
-pub(crate) struct DebuggerObjectProperties {
-    _opaque: UnsafeCell<[u8; 0]>,
-    _not_send_sync_or_unpin: PhantomData<(*const (), PhantomPinned)>,
-}
-
-/// WebView::DebuggerValueType in Libraries/LibWebCommon/WebView/Debugger.h.
+/// Laid out on the wire as WebView::DebuggerValueType.
 #[repr(u8)]
-#[derive(Clone, Copy)]
-enum DebuggerValueType {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Encode, Decode)]
+pub(crate) enum DebuggerValueType {
+    #[default]
     Undefined,
     Null,
     Boolean,
@@ -69,62 +56,6 @@ enum DebuggerValueType {
     BigInt,
     Object,
     Uninitialized,
-}
-
-/// Which value of a property C++ gives the slot of.
-#[repr(u8)]
-#[derive(Clone, Copy)]
-enum PropertyValue {
-    Value,
-    Getter,
-    Setter,
-}
-
-/// Why the properties of an object could not be listed.
-#[repr(u8)]
-#[derive(Clone, Copy)]
-pub(crate) enum PropertiesError {
-    None,
-    Prototype,
-    Properties,
-    Property,
-    /// The table has no object of the ID.
-    UnknownObject,
-}
-
-unsafe extern "C" {
-    /// Sets the value to the given parts, of which the text is a string that the call references if has_text is true,
-    /// and whose grip fields the steps append, if they are given.
-    fn web_devtools_set_value(
-        result: &DebuggerValue,
-        value_type: DebuggerValueType,
-        boolean_value: bool,
-        number_value: f64,
-        has_text: bool,
-        text: usize,
-        object_id: u64,
-        object_class: Span<'_, u8>,
-        context: *mut c_void,
-        grip_fields: Option<JsonCloneSteps>,
-    );
-
-    /// The prototype of the properties, which this sets to a new value.
-    fn web_devtools_set_prototype(result: &DebuggerObjectProperties) -> *const DebuggerValue;
-
-    /// A new property of the properties, with the name that the call references.
-    fn web_devtools_append_property(
-        result: &DebuggerObjectProperties,
-        name: usize,
-        writable: bool,
-        enumerable: bool,
-        configurable: bool,
-    ) -> *const DebuggerProperty;
-
-    /// The value, getter or setter of the property, which this sets to a new value.
-    fn web_devtools_set_property_value(property: &DebuggerProperty, which: PropertyValue) -> *const DebuggerValue;
-
-    /// Lends the grip fields of the node to the steps.
-    fn web_devtools_node_grip_fields(node: *mut c_void, context: *mut c_void, steps: JsonNodeSteps);
 }
 
 /// A value as DevTools shows it, a WebView::DebuggerValue.
@@ -138,7 +69,7 @@ enum Serialized {
     BigInt(Utf16String),
     Object {
         object_id: u64,
-        object_class: Vec<u8>,
+        object_class: &'static str,
         grip_fields: Option<JsonObject>,
     },
 }
@@ -171,17 +102,17 @@ fn is_proxy(object: Gc<Object>) -> bool {
 
 /// The class that a client shows for an object: the one JS knows it by, rather than the name of the engine's class for
 /// it.
-fn class_name_of(object: Gc<Object>) -> Vec<u8> {
+fn class_name_of(object: Gc<Object>) -> &'static str {
     if object.is_function() {
-        return b"Function".to_vec();
+        return "Function";
     }
 
     let class_name = object.class().class_name();
     if object.downcast::<RegExpObject>().is_some() {
-        return b"RegExp".to_vec();
+        return "RegExp";
     }
     if is_proxy(object) {
-        return b"Proxy".to_vec();
+        return "Proxy";
     }
     for wrapper in [
         "BigIntObject",
@@ -191,17 +122,17 @@ fn class_name_of(object: Gc<Object>) -> Vec<u8> {
         "SymbolObject",
     ] {
         if class_name == wrapper {
-            return class_name.as_bytes()[..class_name.len() - "Object".len()].to_vec();
+            return &class_name[..class_name.len() - "Object".len()];
         }
     }
     if class_name.ends_with("Prototype") {
         // Of the built-in prototypes, only Array.prototype is an array, and Function.prototype a function.
         if class_name == "ArrayPrototype" {
-            return b"Array".to_vec();
+            return "Array";
         }
-        return b"Object".to_vec();
+        return "Object";
     }
-    class_name.as_bytes().to_vec()
+    class_name
 }
 
 /// The value of a property as reading it produces, but without running any script: A getter written in script, or a
@@ -357,7 +288,7 @@ trait ObjectTable {
                     "objectId",
                     Json::Integer(i64::try_from(object_id).expect("an object ID fits in an i64")),
                 );
-                grip.set("class", Json::String(object_class));
+                grip.set("class", Json::string(object_class));
                 Json::Object(grip)
             }
         }
@@ -373,13 +304,7 @@ trait ObjectTable {
         let lists_contents = depth < MAX_PREVIEW_DEPTH;
 
         if let Some(node) = DomNode::of_wrapper(&object, NodeClassId::Node) {
-            let Json::Object(node_fields) = Json::lent_by_cpp(|context, steps| {
-                // SAFETY: The node is live, and the context outlives the call.
-                unsafe { web_devtools_node_grip_fields(node.as_ptr(), context, steps) };
-            }) else {
-                unreachable!("C++ lends the grip fields of a node as an object");
-            };
-            return node_fields;
+            return grip_fields_of_node(node);
         }
 
         if let Some(length) = array_like_length(vm, object) {
@@ -613,90 +538,110 @@ trait ObjectTable {
     }
 }
 
-fn set_value(result: &DebuggerValue, serialized: Serialized) {
-    let set = |value_type: DebuggerValueType,
-               boolean_value: bool,
-               number_value: f64,
-               text: Option<&Utf16String>,
-               object_id: u64,
-               object_class: &[u8],
-               grip_fields: Option<JsonObject>| {
-        let text_identity = text.map_or(0, Utf16String::raw_identity);
-        let has_grip_fields = grip_fields.is_some();
-        let mut grip_fields = grip_fields.map(Json::Object);
-        let mut append_grip_fields = |builder: &JsonBuilder, _: &ErrorSlot| {
-            if let Some(grip_fields) = grip_fields.take() {
-                grip_fields.append_to(builder);
-            }
-            true
-        };
-        let (context, steps) = json_clone_steps(&mut append_grip_fields);
-        // SAFETY: The value is live, the text and the class are lent for the call, and the steps outlive the call.
-        unsafe {
-            web_devtools_set_value(
-                result,
-                value_type,
-                boolean_value,
-                number_value,
-                text.is_some(),
-                text_identity,
-                object_id,
-                Span::new(object_class),
-                context,
-                has_grip_fields.then_some(steps),
-            );
+/// The grip fields of a node.
+fn grip_fields_of_node(node: DomNode) -> JsonObject {
+    let cx = on_main_thread(Vm::of_this_thread());
+    let cell = node.cell();
+    let text = |text: &Utf16String| preview_text(Utf16View::of_string(text));
+
+    let mut preview = JsonObject::default();
+    preview.set("kind", Json::string("DOMNode"));
+    preview.set("nodeType", Json::Integer(dom_bindings::node_type(cx, cell).into()));
+    preview.set("isConnected", Json::Boolean(dom_bindings::is_connected(cx, cell)));
+
+    let mut node_name = text(&dom_bindings::node_name(cx, cell));
+    let class = node.class_id();
+    if class.is_a(NodeClassId::Element) {
+        // The nodeName of an HTML element is its tag name in uppercase, but a console writes the tag the way the
+        // markup does.
+        if element_namespace(cx, cell).is_some_and(|namespace| Utf16View::of_fly_string(&namespace) == HTML_NAMESPACE) {
+            node_name.make_ascii_lowercase();
         }
-    };
-    match serialized {
-        Serialized::Undefined => set(DebuggerValueType::Undefined, false, 0.0, None, 0, &[], None),
-        Serialized::Null => set(DebuggerValueType::Null, false, 0.0, None, 0, &[], None),
-        Serialized::Uninitialized => set(DebuggerValueType::Uninitialized, false, 0.0, None, 0, &[], None),
-        Serialized::Boolean(boolean) => set(DebuggerValueType::Boolean, boolean, 0.0, None, 0, &[], None),
-        Serialized::Number(number) => set(DebuggerValueType::Number, false, number, None, 0, &[], None),
-        Serialized::String(text) => set(DebuggerValueType::String, false, 0.0, Some(&text), 0, &[], None),
-        Serialized::BigInt(text) => set(DebuggerValueType::BigInt, false, 0.0, Some(&text), 0, &[], None),
-        Serialized::Object {
-            object_id,
-            object_class,
-            grip_fields,
-        } => set(
-            DebuggerValueType::Object,
-            false,
-            0.0,
-            None,
-            object_id,
-            &object_class,
-            grip_fields,
-        ),
+
+        let attributes = dom_bindings::attribute_names_and_values(cx, cell);
+        let mut previewed_attributes = JsonObject::default();
+        for (name, value) in attributes.iter().take(PREVIEW_ITEM_COUNT) {
+            previewed_attributes.set_key(text(&name.into()), Json::String(text(value)));
+        }
+        preview.set("attributes", Json::Object(previewed_attributes));
+        preview.set("attributesLength", length_json(attributes.len()));
+    } else if class.is_a(NodeClassId::CharacterData) {
+        let data = dom_bindings::character_data_data(cx, cell);
+        preview.set("textContent", Json::String(text(&data)));
+    } else if class.is_a(NodeClassId::Document) {
+        preview.set("location", Json::string(dom_bindings::document_url(cx, cell).as_str()));
+    }
+    preview.set("nodeName", Json::String(node_name));
+
+    // The DevTools server completes this with the browsing context, so a client can select the node in its inspector.
+    let mut content_dom_reference = JsonObject::default();
+    content_dom_reference.set("id", Json::Integer(unique_id_of(cx, cell)));
+
+    let mut fields = JsonObject::default();
+    fields.set("contentDomReference", Json::Object(content_dom_reference));
+    fields.set("preview", Json::Object(preview));
+    fields
+}
+
+impl From<Serialized> for DebuggerValue {
+    fn from(serialized: Serialized) -> Self {
+        let mut value = Self::default();
+        value.r#type = match serialized {
+            Serialized::Undefined => DebuggerValueType::Undefined,
+            Serialized::Null => DebuggerValueType::Null,
+            Serialized::Uninitialized => DebuggerValueType::Uninitialized,
+            Serialized::Boolean(boolean) => {
+                value.boolean_value = boolean;
+                DebuggerValueType::Boolean
+            }
+            Serialized::Number(number) => {
+                value.number_value = number;
+                DebuggerValueType::Number
+            }
+            Serialized::String(text) => {
+                value.text = (&text).into();
+                DebuggerValueType::String
+            }
+            Serialized::BigInt(text) => {
+                value.text = (&text).into();
+                DebuggerValueType::BigInt
+            }
+            Serialized::Object {
+                object_id,
+                object_class,
+                grip_fields,
+            } => {
+                value.object_id = object_id;
+                value.object_class = object_class.into();
+                value.grip_fields = JsonValue(grip_fields.map_or(Json::Null, Json::Object).into());
+                DebuggerValueType::Object
+            }
+        };
+        value
     }
 }
 
-/// Lists the prototype and the own properties of the object, which the table keeps, into the result.
+/// The prototype and the own properties of the object, which the table keeps.
 fn properties_for_object(
     table: &impl ObjectTable,
     vm: &Vm,
     object: Gc<Object>,
-    result: &DebuggerObjectProperties,
-) -> PropertiesError {
+) -> Result<DebuggerObjectProperties, &'static str> {
     // Reading the prototype or the properties of a proxy runs its traps, which can be page script.
     if is_proxy(object) {
-        return PropertiesError::None;
+        return Ok(DebuggerObjectProperties::default());
     }
 
-    let Ok(prototype) = object.internal_get_prototype_of(vm) else {
-        return PropertiesError::Prototype;
-    };
-    let serialized_prototype = match prototype {
-        Some(prototype) => table.serialize_value(vm, Value::from_object(prototype), 0),
-        None => Serialized::Null,
-    };
-    // SAFETY: The result is live, and C++ gives a slot of it.
-    set_value(unsafe { &*web_devtools_set_prototype(result) }, serialized_prototype);
+    let serialize = |value: Value| DebuggerValue::from(table.serialize_value(vm, value, 0));
+    let prototype = object
+        .internal_get_prototype_of(vm)
+        .map_err(|_| "Unable to inspect object prototype")?;
+    let prototype = serialize(prototype.map_or(Value::NULL, Value::from_object));
 
-    let Ok(own_property_keys) = object.internal_own_property_keys(vm) else {
-        return PropertiesError::Properties;
-    };
-
+    let own_property_keys = object
+        .internal_own_property_keys(vm)
+        .map_err(|_| "Unable to inspect object properties")?;
+    let mut properties = Vec::new();
     for key in own_property_keys.values().iter().copied() {
         // FIXME: Expose symbol properties through a symbol iterator actor.
         if !key.is_string() {
@@ -704,53 +649,32 @@ fn properties_for_object(
         }
 
         let name = key.as_string().utf16_string();
-        let Ok(descriptor) = object.internal_get_own_property(vm, &PropertyKey::from(&name)) else {
-            return PropertiesError::Property;
-        };
-        let Some(property_descriptor) = descriptor else {
+        let descriptor = object
+            .internal_get_own_property(vm, &PropertyKey::from(&name))
+            .map_err(|_| "Unable to inspect object property")?;
+        let Some(descriptor) = descriptor else {
             continue;
         };
 
         let accessor = |function: Option<Option<Gc<FunctionObject>>>| {
-            function.map(|function| function.map_or(Value::UNDEFINED, Value::from_object))
+            function
+                .filter(|_| descriptor.value.is_none())
+                .map(|function| serialize(function.map_or(Value::UNDEFINED, Value::from_object)))
         };
-        let serialize = |value: Value| table.serialize_value(vm, value, 0);
-        let value = property_descriptor.value.map(serialize);
-        let (getter, setter) = if value.is_some() {
-            (None, None)
-        } else {
-            (
-                accessor(property_descriptor.get).map(serialize),
-                accessor(property_descriptor.set).map(serialize),
-            )
-        };
-
-        // SAFETY: The result is live, and the name is lent for the call.
-        let property = unsafe {
-            &*web_devtools_append_property(
-                result,
-                name.raw_identity(),
-                property_descriptor.writable.unwrap_or(false),
-                property_descriptor.enumerable.unwrap_or(false),
-                property_descriptor.configurable.unwrap_or(false),
-            )
-        };
-        for (which, serialized) in [
-            (PropertyValue::Value, value),
-            (PropertyValue::Getter, getter),
-            (PropertyValue::Setter, setter),
-        ] {
-            if let Some(serialized) = serialized {
-                // SAFETY: The property is live, and C++ gives a slot of it.
-                set_value(
-                    unsafe { &*web_devtools_set_property_value(property, which) },
-                    serialized,
-                );
-            }
-        }
+        properties.push(DebuggerProperty {
+            name: (&name).into(),
+            value: descriptor.value.map(serialize),
+            getter: accessor(descriptor.get),
+            setter: accessor(descriptor.set),
+            writable: descriptor.writable.unwrap_or(false),
+            enumerable: descriptor.enumerable.unwrap_or(false),
+            configurable: descriptor.configurable.unwrap_or(false),
+        });
     }
-
-    PropertiesError::None
+    Ok(DebuggerObjectProperties {
+        prototype: Some(prototype),
+        properties,
+    })
 }
 
 /// A table of the objects that DevTools refers to by ID, which the cell that holds it keeps alive.
@@ -799,32 +723,30 @@ impl OwnedObjectTable {
         self.grip_value(vm, value, 0)
     }
 
-    /// Lists the prototype and the own properties of the object into the result, which the table keeps from then on.
+    /// Lists the prototype and the own properties of the object, which the table keeps from then on.
     pub(crate) fn properties_for_new_object(
         &self,
         vm: &Vm,
         object: Gc<Object>,
-        result: &DebuggerObjectProperties,
-    ) -> PropertiesError {
+    ) -> Result<DebuggerObjectProperties, &'static str> {
         self.id_for_object(object);
-        properties_for_object(self, vm, object, result)
+        properties_for_object(self, vm, object)
     }
 
-    /// Serializes the value as DevTools shows it into the result.
-    pub(crate) fn serialize_value_into(&self, vm: &Vm, value: Value, result: &DebuggerValue) {
-        set_value(result, self.serialize_value(vm, value, 0));
+    /// The value as DevTools shows it.
+    pub(crate) fn serialize(&self, vm: &Vm, value: Value) -> DebuggerValue {
+        self.serialize_value(vm, value, 0).into()
     }
 
-    /// Lists the prototype and the own properties of the object of the ID into the result.
+    /// Lists the prototype and the own properties of the object of the ID.
     pub(crate) fn properties_for_object(
         &self,
         vm: &Vm,
         object_id: u64,
-        result: &DebuggerObjectProperties,
-    ) -> Option<PropertiesError> {
+    ) -> Result<DebuggerObjectProperties, &'static str> {
         // NB: Serializing the properties may add objects to the table.
-        let object = *self.objects.borrow().get(&object_id)?;
-        Some(properties_for_object(self, vm, object, result))
+        let object = self.objects.borrow().get(&object_id).copied();
+        properties_for_object(self, vm, object.ok_or("Unable to locate object")?)
     }
 }
 
@@ -888,12 +810,11 @@ impl LoggedObjects {
         &self,
         vm: &Vm,
         object_id: u64,
-        result: &DebuggerObjectProperties,
-    ) -> Option<PropertiesError> {
+    ) -> Result<DebuggerObjectProperties, &'static str> {
         if self.previous_table.contains(object_id) {
-            return self.previous_table.properties_for_object(vm, object_id, result);
+            return self.previous_table.properties_for_object(vm, object_id);
         }
-        self.current_table.properties_for_object(vm, object_id, result)
+        self.current_table.properties_for_object(vm, object_id)
     }
 
     pub(crate) fn clear(&self) {

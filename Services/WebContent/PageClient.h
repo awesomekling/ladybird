@@ -20,8 +20,6 @@
 #include <LibJS/Forward.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/SameDocumentNavigationEntry.h>
-#include <LibWeb/HTML/Scripting/ConsoleInputCompletion.h>
-#include <LibWeb/HTML/Scripting/ScriptRegistry.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWebCommon/ContentSecurityPolicy/Directives/Directive.h>
@@ -37,7 +35,6 @@
 #include <LibWebCommon/WebDriver/Capabilities.h>
 #include <LibWebCommon/WebDriver/Response.h>
 #include <LibWebCommon/WebDriver/UserPrompt.h>
-#include <LibWebCommon/WebView/ConsoleOutputBuffer.h>
 #include <LibWebCommon/WebView/Geolocation.h>
 #include <LibWebCommon/WebView/Mutation.h>
 #include <LibWebCommon/WebView/StorageSetResult.h>
@@ -110,23 +107,9 @@ public:
     static void update_keeps_long_stack_traces();
     bool has_devtools_client() const { return m_has_devtools_client; }
     virtual bool has_active_devtools_client() const override { return has_devtools_client(); }
-    void start_sending_console_output(bool messages, bool errors);
-    virtual void buffer_console_output(WebView::ConsoleOutput const&) override;
-    virtual bool devtools_takes_console_messages() const override { return m_devtools_takes_console_messages; }
-    virtual bool devtools_takes_console_errors() const override { return m_devtools_takes_console_errors; }
 
-    void for_each_document_with_devtools_console(Function<void(Web::DOM::Document&)> const&);
-    Optional<WebView::DebuggerValue> js_console_input(StringView js_source);
-    Optional<Web::HTML::ConsoleInputCompletion> complete_js_console_input(StringView input);
-    ErrorOr<WebView::DebuggerObjectProperties> console_object_properties(u64 object_id);
     void run_javascript(StringView js_source);
-    virtual void did_output_js_console_message(WebView::ConsoleOutput const&) override;
 
-    Vector<Web::HTML::ScriptRegistry::Description> list_devtools_sources() const;
-    Optional<Web::HTML::ScriptRegistry::Description> devtools_source_description_of_paused_frame(size_t frame) const;
-    Web::HTML::ScriptRegistry const* devtools_script_registry(Web::HTML::ScriptRegistry::Identifier const&) const;
-    Optional<Web::HTML::ScriptRegistry::Content> devtools_source_content(Web::HTML::ScriptRegistry::Identifier const&) const;
-    Vector<WebView::DebuggerSourcePosition> devtools_source_breakpoint_positions(Web::HTML::ScriptRegistry::Identifier const&) const;
 
     virtual double zoom_level() const override { return m_zoom_level; }
     virtual double device_pixel_ratio() const override { return m_device_pixel_ratio; }
@@ -260,7 +243,6 @@ private:
     virtual void page_did_request_image_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint, Web::HTML::PreparedNavigationDescriptor, String link_text, unsigned modifiers, bool image_can_be_copied, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<ByteString> link_download_filename, Optional<String> image_mime_type, Web::HTML::ResourceRequestSettings const&, String extension_options) override;
     virtual void page_did_request_media_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint, ByteString const& target, unsigned modifiers, Web::Page::MediaContextMenu const&, Optional<Web::HTML::PreparedNavigationDescriptor>, Web::HTML::ResourceRequestSettings const&, String extension_options) override;
     virtual void page_did_change_active_document_in_top_level_browsing_context(Web::DOM::Document&) override;
-    virtual void page_did_change_active_document_in_child_navigable(Web::DOM::Document&) override;
     virtual void page_did_finish_loading(Web::HTML::CrossProcessId, Web::HTML::CrossProcessId) override;
     virtual void page_did_request_hyperlink_download(Web::HTML::SerializedEnvironmentSettingsObject const&, URL::URL const&, Optional<ByteString> const& proposed_filename, Web::ReferrerPolicy::ReferrerPolicy) override;
     virtual void page_did_change_accessibility_focus(Web::UniqueNodeID) override;
@@ -349,7 +331,6 @@ private:
     virtual void page_did_receive_network_response_headers(u64 request_id, u32 status_code, Optional<String>, Vector<HTTP::Header> const&, Requests::CacheState) override;
     virtual void page_did_receive_network_response_body(u64 request_id, ReadonlyBytes) override;
     virtual void page_did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const&) override;
-    virtual void page_did_register_javascript_source(Web::DOM::Document&, Web::HTML::ScriptRegistry::Description const&) override;
     virtual void page_did_post_broadcast_channel_message(Web::HTML::PostedBroadcastChannelMessage const&) override;
     virtual void page_did_issue_web_lock_command(Web::WebLocks::LockCommand const&) override;
     virtual void page_did_schedule_service_worker_job(Web::ServiceWorker::ServiceWorkerJobRequest const&, Function<void(IPC::ReplyOr<Web::ServiceWorker::ServiceWorkerJobResult>)> on_reply) override;
@@ -407,7 +388,6 @@ private:
 
     // Weak, since the page can stop showing a document here without showing another, when another process hosts the
     // tab's next document.
-    GC::Weak<Web::DOM::Document> m_top_level_console_document;
 
     RefPtr<Core::Timer> m_frame_timer;
     FrameTimerPurpose m_frame_timer_purpose { FrameTimerPurpose::Inactive };
@@ -445,12 +425,6 @@ private:
 
     bool m_has_devtools_client { false };
     NonnullRefPtr<Web::Fetch::Engine::NetworkActivityObservers> m_network_activity_observers;
-    bool m_devtools_takes_console_messages { false };
-    bool m_devtools_takes_console_errors { false };
-
-    // The latest output of the document that the tab shows and of its iframes, which a DevTools client gets once it
-    // asks, so it sees what the page output before.
-    WebView::ConsoleOutputBuffer m_console_output_buffer;
 };
 
 }

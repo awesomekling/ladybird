@@ -42,7 +42,6 @@
 #include <LibWeb/HTML/DocumentReadyState.h>
 #include <LibWeb/HTML/PaintConfig.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
-#include <LibWeb/HTML/Scripting/ScriptRegistry.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Painting/DisplayListRecording.h>
@@ -253,15 +252,9 @@ public:
     // Whether the last layout committed a box whose `content-visibility` is `auto`.
     bool has_boxes_with_auto_content_visibility() const;
 
-    // NB: The script registry keeps the source as source code, which LibJS compresses while nothing reads it.
-    Utf16String source() const { return m_script_registry.document_source(); }
-    size_t source_length_in_code_units() const { return m_script_registry.document_source_length_in_code_units(); }
-    void set_source(Utf16String);
-
     HTML::EnvironmentSettingsObject& relevant_settings_object() const;
 
-    HTML::ScriptRegistry& script_registry() { return m_script_registry; }
-    HTML::ScriptRegistry const& script_registry() const { return m_script_registry; }
+    HTML::RustScriptSources*& script_sources() { return m_script_sources; }
 
     bool in_quirks_mode() const { return m_document_core.style_flags & RustFFI::DOCUMENT_STYLE_IN_QUIRKS_MODE; }
 
@@ -501,8 +494,8 @@ public:
     [[nodiscard]] bool is_pdf_viewer() const { return m_is_pdf_viewer; }
     void set_is_pdf_viewer() { m_is_pdf_viewer = true; }
 
-    // The DevTools console of the document, a cell of the Rust bindings (see HTML/Scripting/DevToolsConsole.h), or
-    // null until the document is first active.
+    // The DevTools console of the document, a cell of Bindings/Rust/src/html/devtools_console.rs, or null until the
+    // document is first active.
     GC::Ptr<GC::ForeignCell> devtools_console() const { return m_devtools_console; }
     void set_devtools_console(GC::Ref<GC::ForeignCell> devtools_console) { m_devtools_console = devtools_console; }
 
@@ -642,7 +635,8 @@ private:
     mutable OwnPtr<RenderingStats> m_rendering_stats;
 
 
-    HTML::ScriptRegistry m_script_registry;
+    // The source of the document and of its scripts, which Bindings/Rust/src/html/script_registry.rs makes on first use.
+    HTML::RustScriptSources* m_script_sources { nullptr };
 
     Optional<CSS::PreferredColorScheme> m_svg_image_color_scheme;
     bool m_decoded_svg_holds_foreign_content { false };

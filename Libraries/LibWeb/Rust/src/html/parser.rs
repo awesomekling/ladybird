@@ -14,6 +14,7 @@
 //! field of the state is a `Cell`, the tokenizer and the tree construction stage are only borrowed for as long as no
 //! call into C++ is made, and the functions here take `&self`.
 
+use crate::bindings_hooks::bindings_hooks;
 use crate::bindings_hooks::microtask_hooks;
 use crate::css::style::non_author_sheets::record_non_author_sheets;
 use crate::css::style::sheet_input::host_of;
@@ -176,12 +177,6 @@ pub enum ParserScriptingMode {
     /// Scripts are executed as soon as they are inserted into the document as part of a the HTML fragment parsing
     /// algorithm, ignoring async and defer attributes. This mode is used by createContextualFragment().
     Fragment,
-}
-
-unsafe extern "C" {
-    // None of these runs script, or updates style or layout.
-    /// Records `source`, the raw word of a live string, as the source of `document`.
-    fn web_html_parser_set_document_source(document: &NodeCell, source: usize);
 }
 
 script_calls! {
@@ -2245,8 +2240,7 @@ pub(crate) fn set_document_mode(main_thread: &mut MainThread<'_>, document: Node
 }
 
 pub(crate) fn set_document_source(document: NodeRef, source: &ak::Utf16String) {
-    // SAFETY: The document and the string are live.
-    unsafe { web_html_parser_set_document_source(document.cell(), source.raw_identity()) };
+    (bindings_hooks().set_document_source)(document.cell(), source);
 }
 
 fn scripting_mode_for(main_thread: &mut MainThread<'_>, document: NodeRef) -> ParserScriptingMode {

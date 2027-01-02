@@ -103,17 +103,12 @@ set(SOURCES
     HTML/RemoteNavigable.cpp
     HTML/Scripting/Agent.cpp
     HTML/Scripting/ClassicScript.cpp
-    HTML/Scripting/ConsoleInputCompletion.cpp
-    HTML/Scripting/DevToolsConsole.cpp
-    HTML/Scripting/DevToolsObjectTable.cpp
     HTML/Scripting/Environments.cpp
     HTML/Scripting/FetchClient.cpp
     HTML/Scripting/Fetching.cpp
     HTML/Scripting/ModuleScript.cpp
     HTML/Scripting/Script.cpp
     HTML/Scripting/ScriptAbortHandle.cpp
-    HTML/Scripting/ScriptDebugger.cpp
-    HTML/Scripting/ScriptRegistry.cpp
     HTML/Scripting/SimilarOriginWindowAgent.cpp
     HTML/Scripting/TemporaryExecutionContext.cpp
     HTML/Scripting/WindowEnvironmentSettingsObject.cpp

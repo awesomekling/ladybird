@@ -211,6 +211,8 @@ pub struct BindingsHooks {
     pub scripts: ScriptHooks,
     pub scrolling: ScrollHooks,
     pub security: SecurityHooks,
+    /// Records the text that the document was parsed from.
+    pub set_document_source: fn(document: &NodeCell, source: &Utf16String),
     /// Lets go of the responses that the requests of the document share while it loads, as its load has ended.
     pub stop_sharing_responses: fn(document: &NodeCell),
     pub windows: WindowHooks,

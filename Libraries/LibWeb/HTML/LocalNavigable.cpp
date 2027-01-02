@@ -555,10 +555,10 @@ void LocalNavigable::initialize_navigable(NonnullRefPtr<DocumentState> document_
     // 6. Set the initial visibility state of documentState's document to navigable's traversable navigable's system visibility state.
     document->set_initial_visibility_state(system_visibility_state);
 
-    // A child navigable's first document became active before it had a navigable, so the page client hears of it here,
-    // as it hears of each document that later becomes active in the navigable.
+    // A child navigable's first document became active before it had a navigable, so its console is attached here, as
+    // that of each document that later becomes active in the navigable.
     if (!is_top_level_traversable() && !is_stand_in)
-        page().client().page_did_change_active_document_in_child_navigable(document);
+        web_html_attach_devtools_console(document);
 }
 
 // AD-HOC: The debug settings and the compositor tree are per page, so a child navigable starts from its parent's. A

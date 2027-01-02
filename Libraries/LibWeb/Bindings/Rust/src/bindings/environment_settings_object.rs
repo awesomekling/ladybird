@@ -22,6 +22,7 @@ use libwebcommon_rust::high_resolution_time::clocks::{coarsen_time, unsafe_share
 
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::global_object::CppWindow;
+use crate::dom::document::CppDocument;
 use crate::html::environments::realm_execution_context;
 use crate::html::worker_global_scope::{WorkerGlobalScope, WorkerGlobalScopeRef};
 use crate::html::{window_environment_settings_object, worker_environment_settings_object};
@@ -120,12 +121,7 @@ impl CppEnvironmentSettingsObject {
     //         alive. So the bindings refuse to call into a realm whose global object is a Window whose associated
     //         Document isn't fully active. See https://github.com/whatwg/webidl/issues/993.
     pub(crate) fn is_of_inactive_window(&self) -> bool {
-        matches!(
-            self.core().algorithms(),
-            EnvironmentSettingsObjectAlgorithms::Window { .. }
-        ) && self
-            .window()
-            .associated_document_if_any()
+        self.responsible_document()
             .is_some_and(|document| !document.is_fully_active())
     }
 
@@ -156,6 +152,14 @@ impl CppEnvironmentSettingsObject {
     }
 
     /// https://w3c.github.io/hr-time/#dfn-current-high-resolution-time
+    /// https://html.spec.whatwg.org/multipage/webappapis.html#responsible-document
+    pub(crate) fn responsible_document(&self) -> Option<CppDocument> {
+        match self.core().algorithms() {
+            EnvironmentSettingsObjectAlgorithms::Window { .. } => self.window().associated_document_if_any(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn current_high_resolution_time(&self) -> f64 {
         // SAFETY: The settings object is live.
         unsafe { web_high_resolution_time_current_high_resolution_time(self.as_ptr()) }

@@ -8,7 +8,6 @@
 //! of the object that a chain of names and periods before it leads to. LibWeb's C++ asks for it through the export at
 //! the end of the module, for WebContent's console and for Internals.
 
-use core::ffi::c_void;
 use std::collections::HashSet;
 
 use ak::Utf16FlyString;
@@ -16,9 +15,6 @@ use libjs_rust::api::{
     Gc, NativeFunction, Object, PropertyKey, Realm, StringObject, Utf16View, Value, Vm, call, utf16_from_wtf8,
 };
 
-use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
-use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
-use crate::bindings::interface::with_temporary_execution_context;
 use crate::dom::collection::{is_html_collection, is_node_list};
 
 // Enough for any list someone reads through, and a bound on the work for an object with a huge number of properties.
@@ -252,7 +248,7 @@ impl Matches {
 /// The names that complete the input, in the order a console lists them, and the end of the input that each replaces.
 pub(crate) struct ConsoleInputCompletion {
     pub(crate) matches: Vec<Vec<u8>>,
-    match_prop: Vec<u8>,
+    pub(crate) match_prop: Vec<u8>,
 }
 
 pub(crate) fn complete_console_input(vm: &Vm, realm: Gc<Realm>, input: &[u8]) -> Option<ConsoleInputCompletion> {
@@ -414,35 +410,4 @@ pub(crate) fn complete_console_input(vm: &Vm, realm: Gc<Realm>, input: &[u8]) ->
     });
 
     Some(ConsoleInputCompletion { matches, match_prop })
-}
-
-/// Completes the console input, WTF-8 that `input` lends, in the realm of the settings object: calls `append_match` with
-/// each match and then `set_match_prop` with the end of the input that each replaces, both as WTF-8 that keeps lone
-/// surrogates and is lent for the call, and returns true, or returns false if the input ends in a way that nothing
-/// completes.
-///
-/// # Safety
-///
-/// The callbacks must accept `context`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_complete_console_input(
-    settings: &LentCppCell<cpp_class::EnvironmentSettingsObject>,
-    input: ak::Span<'_, u8>,
-    context: *mut c_void,
-    append_match: unsafe extern "C" fn(*mut c_void, ak::Span<'_, u8>),
-    set_match_prop: unsafe extern "C" fn(*mut c_void, ak::Span<'_, u8>),
-) -> bool {
-    let vm = Vm::of_this_thread();
-    let realm = CppEnvironmentSettingsObject::from_lent(settings).realm();
-    let input = input.as_slice();
-    let Some(completion) = with_temporary_execution_context(realm, || complete_console_input(vm, realm, input)) else {
-        return false;
-    };
-    for name in &completion.matches {
-        // SAFETY: Guaranteed by the caller, and the name outlives the call.
-        unsafe { append_match(context, ak::Span::new(name.as_slice())) };
-    }
-    // SAFETY: Guaranteed by the caller, and the name outlives the call.
-    unsafe { set_match_prop(context, ak::Span::new(completion.match_prop.as_slice())) };
-    true
 }

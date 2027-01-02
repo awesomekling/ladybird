@@ -83,7 +83,6 @@ set(SOURCES
     WebExtensions/MatchPatternSet.cpp
     WebView/AccessibilityNodeData.cpp
     WebAuthentication/AuthenticatorMessages.cpp
-    WebView/ConsoleOutputBuffer.cpp
     WebView/HostDisplay.cpp
     WebView/Utilities.cpp
 )

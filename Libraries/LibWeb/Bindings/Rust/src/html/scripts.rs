@@ -48,7 +48,6 @@ use crate::css::css_style_sheet::{CSSStyleSheet, CSSStyleSheetInit, MediaListOrD
 use crate::html::environments::is_scripting_disabled;
 use crate::html::script_compilation::ScriptCompilation;
 use crate::html::script_fetch_options::ScriptFetchOptions;
-use crate::html::script_registry::{ScriptSources, register_javascript_source as register_javascript_source_with};
 
 unsafe extern "C" {
     /// A new HTML::ClassicScript with the settings object, the base URL, the filename, which the caller lends, and the
@@ -73,21 +72,6 @@ unsafe extern "C" {
 
     /// Gives the HTML::Script the ScriptJavaScriptState cell, which it keeps alive from then on.
     fn web_html_script_set_javascript_state(script: *mut c_void, state: *mut c_void);
-
-    /// The slot of the sources of the script registry of the HTML::Script's responsible document, or null if it has
-    /// none.
-    fn web_html_script_sources_of_script(script: *mut c_void) -> *mut *mut c_void;
-
-    /// Describes the script that the source code of the HTML::Script's record is registered under with the script
-    /// registry of its responsible document, for DevTools.
-    fn web_html_did_register_javascript_source(
-        script: *mut c_void,
-        script_id: u64,
-        is_inline_source: bool,
-        source_line_number: usize,
-        source_length: usize,
-    );
-
 }
 
 /// What an HTML::Script holds of JavaScript.
@@ -241,35 +225,6 @@ fn syntax_error_for(vm: &Vm, realm: Gc<Realm>, parser_errors: &[ParserError]) ->
     )
 }
 
-/// Registers the source code of the script's record with the script registry of its responsible document, for
-/// DevTools.
-fn register_javascript_source(
-    script: NonNull<c_void>,
-    source_code: &std::rc::Rc<SourceCode>,
-    is_module: bool,
-    is_inline_source: bool,
-    source_line_number: usize,
-) {
-    // SAFETY: The script is live.
-    let slot = unsafe { web_html_script_sources_of_script(script.as_ptr()) }.cast::<*mut ScriptSources>();
-    if slot.is_null() {
-        // FIXME: Register worker sources once DevTools can target workers.
-        return;
-    }
-    // SAFETY: The slot is that of the live registry of the script's responsible document.
-    let script_id = unsafe { register_javascript_source_with(slot, source_code, is_module, source_line_number) };
-    // SAFETY: The script is live.
-    unsafe {
-        web_html_did_register_javascript_source(
-            script.as_ptr(),
-            script_id,
-            is_inline_source,
-            source_line_number,
-            source_code.length_in_code_units(),
-        );
-    }
-}
-
 /// A script that the steps here create.
 struct NewScript {
     script: CppCell,
@@ -279,6 +234,20 @@ struct NewScript {
 }
 
 impl NewScript {
+    /// Registers the source code of the script's record with its responsible document, for DevTools.
+    fn register_source(
+        &self,
+        source_code: &std::rc::Rc<SourceCode>,
+        program_type: ProgramType,
+        is_inline_source: bool,
+        source_line_number: usize,
+    ) {
+        // FIXME: Register worker sources once DevTools can target workers.
+        if let Some(document) = self.settings.responsible_document() {
+            document.register_script(source_code, program_type, is_inline_source, source_line_number);
+        }
+    }
+
     /// Steps 3 to 8 of https://html.spec.whatwg.org/multipage/webappapis.html#creating-a-classic-script
     fn classic(
         vm: &Vm,
@@ -381,10 +350,9 @@ fn set_classic_script_record(
         Ok(record) => {
             new_script.state().record.set(ScriptOrModule::Script(record));
             record.source_code().set_has_muted_errors(new_script.muted_errors);
-            register_javascript_source(
-                new_script.script.non_null(),
+            new_script.register_source(
                 record.source_code(),
-                false,
+                ProgramType::Script,
                 is_inline_source,
                 source_line_number,
             );
@@ -443,13 +411,7 @@ pub(crate) fn create_a_classic_script(
     if result.is_err() && Utf16View::of_string(&new_script.filename).starts_with(Utf16View::Ascii(b"moz-extension://"))
     {
         let source_code = SourceCode::create(new_script.filename.clone(), source);
-        register_javascript_source(
-            new_script.script.non_null(),
-            &source_code,
-            false,
-            is_inline_source,
-            source_line_number,
-        );
+        new_script.register_source(&source_code, ProgramType::Script, is_inline_source, source_line_number);
     }
 
     // NB: This runs steps 11 to 13.
@@ -485,7 +447,7 @@ pub(crate) fn create_a_classic_script_from_compilation(
     );
     if result.is_err() && Utf16View::of_string(&new_script.filename).starts_with(Utf16View::Ascii(b"moz-extension://"))
     {
-        register_javascript_source(new_script.script.non_null(), &source_code, false, false, 1);
+        new_script.register_source(&source_code, ProgramType::Script, false, 1);
     }
     set_classic_script_record(vm, new_script, result, false, 1)
 }
@@ -615,13 +577,7 @@ fn set_javascript_module_script_record(
                 .record
                 .set(ScriptOrModule::Module(record.upcast::<Module>()));
             if let Some(source_code) = record.top_level_source_code() {
-                register_javascript_source(
-                    new_script.script.non_null(),
-                    &source_code,
-                    true,
-                    is_inline_source,
-                    source_line_number,
-                );
+                new_script.register_source(&source_code, ProgramType::Module, is_inline_source, source_line_number);
             }
         }
     }

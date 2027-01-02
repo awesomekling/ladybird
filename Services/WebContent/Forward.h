@@ -9,7 +9,6 @@
 namespace WebContent {
 
 class ConnectionFromClient;
-class DevToolsDebugger;
 class PageHost;
 class PageClient;
 class TestConnection;

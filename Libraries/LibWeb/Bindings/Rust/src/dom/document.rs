@@ -582,12 +582,6 @@ impl CppDocument {
     }
 
     /// https://html.spec.whatwg.org/multipage/urls-and-fetching.html#document-base-url
-    /// The text that the document was parsed from.
-    pub(crate) fn source(&self) -> Utf16String {
-        // SAFETY: The document is live, and the callee gives up the string.
-        unsafe { Utf16String::from_raw_owned(web_dom_document_source(self.as_ptr())) }
-    }
-
     pub(crate) fn base_url(&self) -> Url {
         // SAFETY: A Document is only used on the main thread.
         dom_bindings::document_base_url(unsafe { OnMainThreadByContract::new() }, self.cell())
@@ -1128,8 +1122,6 @@ pub(crate) fn create_attribute_ns(
 
 unsafe extern "C" {
     fn web_dom_document_font_computer(document: *mut c_void) -> *mut c_void;
-    /// The caller takes the string.
-    fn web_dom_document_source(document: *mut c_void) -> usize;
     fn web_dom_document_entry_document() -> *mut c_void;
     fn web_dom_document_set_navigation_id_for_webdriver_bidi_for_open(document: *mut c_void);
 }

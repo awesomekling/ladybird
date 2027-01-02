@@ -181,6 +181,11 @@ Compositor::CompositorHost const& Page::compositor_host() const
     return *compositor_host;
 }
 
+void Page::did_lose_devtools_client()
+{
+    web_page_did_lose_devtools_client(m_state);
+}
+
 void Page::visit_edges(GC::Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);

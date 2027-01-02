@@ -309,19 +309,6 @@ static StringView context_menu_kind_to_string(Page::ContextMenuRequest::Kind kin
     VERIFY_NOT_REACHED();
 }
 
-// NB: Why the steps of the Rust bindings could not list the properties of an object, PropertiesError in
-//     Bindings/Rust/src/html/devtools_object_table.rs.
-enum class DevToolsPropertiesError : u8 {
-    None,
-    Prototype,
-    Properties,
-    Property,
-    UnknownObject,
-};
-
-// NB: The steps of the Rust bindings that list the prototype and the own properties of an object into the result.
-using DevToolsPropertiesSteps = DevToolsPropertiesError (*)(void* context, WebView::DebuggerObjectProperties&);
-
 // NB: Libraries/LibWeb/Bindings/Rust/src/internals/internals.rs declares and calls the functions from here on, so C++
 //     has no declaration of them.
 #if defined(AK_COMPILER_CLANG)
@@ -416,43 +403,6 @@ void web_internals_media_session_state(MediaSession::StateABI const* state, void
 void web_internals_now_playing_state_for_testing(HTML::Window& window, void* context, WebDriver::JSONNodeSteps steps)
 {
     WebDriver::lend_json_nodes(media_session_state_report(window.page().client().page_did_request_now_playing_state_for_testing()), context, steps);
-}
-
-// NB: The text of the JSON value that the steps of the Rust bindings append.
-FlatPtr web_internals_json_text(void* context, WebDriver::JSONCloneSteps steps)
-{
-    return Utf16String::from_utf8(WebDriver::json_clone(context, steps).release_value().serialized()).into_raw();
-}
-
-// NB: What DevTools lists when an object is expanded, which the steps of the Rust bindings list: the names of its own
-//     properties, and if asked for, the class of its prototype.
-FlatPtr web_internals_devtools_properties_text(void* context, DevToolsPropertiesSteps steps, bool with_prototype)
-{
-    WebView::DebuggerObjectProperties properties;
-    switch (steps(context, properties)) {
-    case DevToolsPropertiesError::None:
-        break;
-    case DevToolsPropertiesError::Prototype:
-        return "Unable to inspect object prototype"_utf16.into_raw();
-    case DevToolsPropertiesError::Properties:
-        return "Unable to inspect object properties"_utf16.into_raw();
-    case DevToolsPropertiesError::Property:
-        return "Unable to inspect object property"_utf16.into_raw();
-    case DevToolsPropertiesError::UnknownObject:
-        return "Unable to locate object"_utf16.into_raw();
-    }
-
-    JsonArray names;
-    for (auto const& property : properties.properties)
-        names.must_append(property.name.to_utf8());
-    if (!with_prototype)
-        return Utf16String::from_utf8(names.serialized()).into_raw();
-
-    JsonObject result;
-    result.set("properties"sv, move(names));
-    if (auto const& prototype = properties.prototype; prototype.has_value())
-        result.set("prototype"sv, prototype->type == WebView::DebuggerValueType::Object ? JsonValue { prototype->object_class } : JsonValue {});
-    return Utf16String::from_utf8(result.serialized()).into_raw();
 }
 
 void web_internals_pinch(HTML::Window& window, double x, double y, double scale_delta, WebIDL::UnsignedShort modifiers)
@@ -746,16 +696,6 @@ WebIDL::Promise* web_internals_flush_session_history_traversal_queue(HTML::Windo
             }),
         });
     return promise.ptr();
-}
-
-void web_internals_debugger_sources(GC::Cell& document, void* sources, void (*append)(void*, FlatPtr))
-{
-    auto const& registry = as<DOM::Document>(document).script_registry();
-    auto source = as<DOM::Document>(document).source();
-    for (auto const& entry : registry.scripts()) {
-        if (auto content = registry.script_content(entry.key, source.utf16_view()); content.has_value())
-            append(sources, move(content->text).into_raw());
-    }
 }
 
 void web_internals_pump_gamepad_events(HTML::Window& window)

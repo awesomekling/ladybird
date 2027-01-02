@@ -75,9 +75,11 @@ struct WEBCOMMON_API ConsoleTrace {
 struct WEBCOMMON_API ConsoleGroupEnd {
 };
 
+using ConsoleMessage = Variant<ConsoleLog, ConsoleError, ConsoleTrace, ConsoleGroupEnd>;
+
 struct WEBCOMMON_API ConsoleOutput {
     UnixDateTime timestamp;
-    Variant<ConsoleLog, ConsoleError, ConsoleTrace, ConsoleGroupEnd> output;
+    ConsoleMessage output;
 };
 
 }

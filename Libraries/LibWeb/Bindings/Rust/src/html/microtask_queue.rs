@@ -26,6 +26,7 @@ use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, settings_object_of_realm};
 use crate::bindings::realm_data::{host_realm_may_see_frames_of_realm, realm_data};
 use crate::bindings::world::{on_main_thread, run_in_world_of_realm};
+use crate::dom::document::CppDocument;
 use crate::dom::mutation_observer::notify_mutation_observers;
 use crate::html::async_wait_hooks::install_async_wait_hooks;
 use crate::html::diagnostic_hooks::install_diagnostic_hooks;
@@ -56,9 +57,6 @@ unsafe extern "C" {
 
     /// Flushes the rendering stats that the stats log keeps pending.
     fn web_html_flush_rendering_pending();
-
-    /// The responsible document of the settings object if it is a decoded SVG document, and otherwise null.
-    fn web_html_decoded_svg_responsible_document(settings_object: *mut c_void) -> *mut c_void;
 }
 
 /// What the microtask checkpoint reads and writes of the C++ event loop, HTML::MicrotaskCheckpointState, which shares
@@ -174,14 +172,13 @@ fn decoded_svg_document_of_realm(vm: &Vm, realm: Gc<Realm>) -> Option<CppCell> {
         return None;
     }
     let settings_object = settings_object_of_realm(vm, realm);
-    // SAFETY: The settings object is live, and LibWeb returns its live responsible document or null.
-    let document = unsafe { web_html_decoded_svg_responsible_document(settings_object.as_ptr()) };
-    if document.is_null() {
+    let document = settings_object
+        .responsible_document()
+        .filter(CppDocument::is_decoded_svg);
+    if document.is_none() {
         data.has_no_decoded_svg_documents.set(true);
-        return None;
     }
-    // SAFETY: As above.
-    Some(unsafe { CppCell::from_raw(document) })
+    document.map(|document| CppCell::of_node(document.cell()))
 }
 
 /// Has the next microtask checkpoint notify about rejected promises, after a promise was rejected without a handler.

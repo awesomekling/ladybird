@@ -201,28 +201,11 @@ private:
     virtual void request_accessibility_tree(Web::PageId page_id) override;
     virtual void get_node_id_at_position(Web::PageId page_id, Web::DevicePixelPoint position, IPC::Reply<Web::UniqueNodeID> reply) override;
 
-    virtual void list_devtools_sources(Web::PageId page_id, IPC::Reply<Vector<Web::HTML::ScriptRegistryDescription>> reply) override;
-    virtual void request_devtools_source(Web::PageId page_id, Web::HTML::ScriptRegistry::Identifier source_id, IPC::Reply<Optional<Web::HTML::ScriptRegistryContent>> reply) override;
-    virtual void attach_debugger(Web::PageId page_id) override;
-    virtual void configure_debugger(Web::PageId page_id, WebView::DebuggerConfiguration) override;
-    virtual void detach_debugger(Web::PageId page_id) override;
-    virtual void interrupt_debugger(Web::PageId page_id) override;
-    virtual void resume_debugger(Web::PageId page_id, WebView::DebuggerResumeMode) override;
-    virtual void update_debugger_blackboxing(Web::PageId page_id, Utf16String, Vector<WebView::DebuggerBlackboxRange>, WebView::DebuggerBlackboxingOperation) override;
-    virtual void set_debugger_breakpoint(Web::PageId page_id, WebView::DebuggerBreakpointLocation, WebView::DebuggerBreakpointOptions, IPC::Reply<bool> reply) override;
-    virtual void remove_debugger_breakpoint(Web::PageId page_id, WebView::DebuggerBreakpointLocation, IPC::Reply<bool> reply) override;
-    virtual void get_debugger_environments(Web::PageId page_id, u64 frame_id, IPC::Reply<Optional<String>, Vector<WebView::DebuggerEnvironment>> reply) override;
-    virtual void evaluate_javascript_in_debugger_frame(Web::PageId page_id, u64 frame_id, Utf16String source_text, IPC::Reply<Optional<String>, WebView::DebuggerEvaluationResult> reply) override;
-    virtual void get_debugger_object_properties(Web::PageId page_id, u64 object_id, WebView::DebuggerObjectScope scope, IPC::Reply<Optional<String>, WebView::DebuggerObjectProperties> reply) override;
-    virtual void get_debugger_source_positions(Web::PageId page_id, Web::HTML::ScriptRegistry::Identifier, IPC::Reply<Vector<WebView::DebuggerSourcePosition>> reply) override;
     virtual void resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply) override;
-    virtual void complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply) override;
 
     virtual void set_listen_for_dom_mutations(Web::PageId page_id, bool) override;
     virtual void set_has_devtools_client(Web::PageId page_id, bool has_devtools_client) override;
     virtual void save_session_history_entry_states(Web::PageId page_id, IPC::Reply<> reply) override;
-    virtual void start_sending_console_output(Web::PageId page_id, bool messages, bool errors) override;
-    virtual void log_console_warning(Web::PageId page_id, Web::HTML::CrossProcessId document_id, String message) override;
 
     virtual void set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites) override;
     virtual void set_content_blockers(Optional<IPC::File> compiled_rules, u64 compiled_rules_size) override;
@@ -264,7 +247,6 @@ private:
     virtual void set_browsing_context_group(Web::PageId page_id, u64 browsing_context_group_id) override;
     virtual void reset_zoom(Web::PageId page_id) override;
 
-    virtual void js_console_input(Web::PageId page_id, String, IPC::Reply<WebView::DebuggerValue> reply) override;
     virtual void run_javascript(Web::PageId page_id, String) override;
 
     virtual void did_open_dialog_in_another_process(Web::PageId page_id, Web::Page::PendingDialog dialog, Utf16String message) override;
@@ -317,7 +299,6 @@ private:
     i32 m_compositor_connection_id { 0 };
     bool m_gave_up_waiting_for_first_compositor_connection { false };
     NonnullOwnPtr<PageHost> m_page_host;
-    OwnPtr<DevToolsDebugger> m_devtools_debugger;
     RefPtr<Core::Timer> m_keepalive_fetches_timer;
 
     struct KeyboardScrollResult {

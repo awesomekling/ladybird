@@ -41,7 +41,6 @@
 #include <LibWeb/HTML/RemoteNavigable.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
 #include <LibWeb/HTML/Scripting/ClassicScript.h>
-#include <LibWeb/HTML/Scripting/DevToolsConsole.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/Window.h>
@@ -1107,21 +1106,6 @@ void PageClient::page_did_change_active_document_in_top_level_browsing_context(W
 
     if (m_web_ui && &m_web_ui->document() != &document)
         m_web_ui.clear();
-
-    // The output that DevTools gets once it asks belongs to the document that the tab shows.
-    if (m_top_level_console_document.ptr().ptr() != &document)
-        m_console_output_buffer = {};
-
-    if (Web::HTML::attach_devtools_console(document))
-        m_top_level_console_document = document;
-}
-
-void PageClient::page_did_change_active_document_in_child_navigable(Web::DOM::Document& document)
-{
-    // An iframe's document logs to the tab's console too.
-    // NB: Only an active document has its console read, so a document gets one when it becomes active, and the many
-    //     documents that never do (such as those DOMParser creates) never incur one.
-    (void)Web::HTML::attach_devtools_console(document);
 }
 
 void PageClient::page_did_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
@@ -2180,83 +2164,13 @@ void PageClient::set_has_devtools_client(bool has_devtools_client)
             active_document->clear_devtools_layout_inspection_data();
     }
 
-    // No client is left to take messages, or to expand the objects of those logged for the last one.
-    if (!has_devtools_client) {
-        m_devtools_takes_console_messages = false;
-        m_devtools_takes_console_errors = false;
-        for_each_document_with_devtools_console([](Web::DOM::Document& document) { Web::HTML::forget_devtools_console_logged_objects(document); });
-    }
-}
-
-// A DevTools client takes the console's messages, and its errors, each from the moment it asks for them: first those
-// the console output before, and then each new one as it comes.
-void PageClient::start_sending_console_output(bool messages, bool errors)
-{
-    auto new_messages = messages && !m_devtools_takes_console_messages;
-    auto new_errors = errors && !m_devtools_takes_console_errors;
-    m_devtools_takes_console_messages |= messages;
-    m_devtools_takes_console_errors |= errors;
-
-    if (!new_messages && !new_errors)
-        return;
-    m_console_output_buffer.for_each([&](WebView::ConsoleOutput const& console_output) {
-        auto is_error = console_output.output.has<WebView::ConsoleError>();
-        if (is_error ? new_errors : new_messages)
-            did_output_js_console_message(console_output);
-    });
-}
-
-void PageClient::buffer_console_output(WebView::ConsoleOutput const& console_output)
-{
-    m_console_output_buffer.append(console_output);
-}
-
-// The active documents with a DevTools console that the page shows: the top-level one and its iframes'.
-void PageClient::for_each_document_with_devtools_console(Function<void(Web::DOM::Document&)> const& callback)
-{
-    for (auto& navigable : Web::HTML::all_local_navigables()) {
-        if (&navigable.page() != &page())
-            continue;
-        auto active_document = navigable.active_document();
-        if (!active_document)
-            continue;
-        if (active_document->devtools_console())
-            callback(*active_document);
-    }
+    if (!has_devtools_client)
+        page().did_lose_devtools_client();
 }
 
 void PageClient::page_did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error)
 {
     client().async_did_finish_network_request(m_id, request_id, body_size, timing_info, network_error);
-}
-
-// An object of a console result is in the top-level document's console, but a logged one is in the console of whichever
-// document logged it.
-ErrorOr<WebView::DebuggerObjectProperties> PageClient::console_object_properties(u64 object_id)
-{
-    GC::Ptr<Web::DOM::Document> console_document;
-    for_each_document_with_devtools_console([&](Web::DOM::Document& document) {
-        if (!console_document && Web::HTML::devtools_console_has_object(document, object_id))
-            console_document = document;
-    });
-    if (!console_document)
-        return Error::from_string_literal("Unable to locate console object");
-    return Web::HTML::devtools_console_object_properties(*console_document, object_id);
-}
-
-Optional<WebView::DebuggerValue> PageClient::js_console_input(StringView js_source)
-{
-    if (auto document = m_top_level_console_document.ptr())
-        return Web::HTML::run_devtools_console_input(*document, js_source);
-    return {};
-}
-
-Optional<Web::HTML::ConsoleInputCompletion> PageClient::complete_js_console_input(StringView input)
-{
-    auto document = m_top_level_console_document.ptr();
-    if (!document)
-        return {};
-    return Web::HTML::complete_console_input(document->relevant_settings_object(), input);
 }
 
 void PageClient::run_javascript(StringView js_source)
@@ -2285,100 +2199,6 @@ void PageClient::run_javascript(StringView js_source)
 
     if (!completed_normally)
         dbgln("Exception :(");
-}
-
-void PageClient::did_output_js_console_message(WebView::ConsoleOutput const& console_output)
-{
-    client().async_did_output_js_console_message(m_id, console_output);
-}
-
-static Web::HTML::ScriptRegistry::Description exported_devtools_source_description(Web::DOM::Document const& document, Web::HTML::ScriptRegistry::Description description)
-{
-    description.id.document_id = document.unique_id();
-    return description;
-}
-
-// The sources of the documents this page hosts. The tab's other pages list their own.
-Vector<Web::HTML::ScriptRegistry::Description> PageClient::list_devtools_sources() const
-{
-    Vector<Web::HTML::ScriptRegistry::Description> results;
-    for (auto const& navigable : page().hosted_navigables()) {
-        auto document = navigable->active_document();
-        if (!document)
-            continue;
-        for (auto const& source : document->script_registry().scripts())
-            results.append(exported_devtools_source_description(*document, source.value));
-    }
-    return results;
-}
-
-Optional<Web::HTML::ScriptRegistry::Description> PageClient::devtools_source_description_of_paused_frame(size_t frame) const
-{
-    for (auto const& navigable : page().hosted_navigables()) {
-        auto document = navigable->active_document();
-        if (!document)
-            continue;
-        if (auto script = document->script_registry().script_for_paused_frame(frame); script.has_value())
-            return exported_devtools_source_description(*document, *script);
-    }
-    return {};
-}
-
-static Web::DOM::Document const* document_for_devtools_source(PageClient const& page_client, Web::HTML::ScriptRegistry::Identifier const& source_id)
-{
-    auto* node = Web::DOM::Node::from_unique_id(source_id.document_id);
-    auto* document = as_if<Web::DOM::Document>(node);
-    if (!document)
-        return nullptr;
-
-    auto navigable = document->navigable();
-    if (!navigable || &navigable->page() != &page_client.page())
-        return nullptr;
-
-    return document;
-}
-
-Web::HTML::ScriptRegistry const* PageClient::devtools_script_registry(Web::HTML::ScriptRegistry::Identifier const& source_id) const
-{
-    auto* document = document_for_devtools_source(*this, source_id);
-    if (!document)
-        return nullptr;
-
-    return &document->script_registry();
-}
-
-Optional<Web::HTML::ScriptRegistry::Content> PageClient::devtools_source_content(Web::HTML::ScriptRegistry::Identifier const& source_id) const
-{
-    auto* document = document_for_devtools_source(*this, source_id);
-    if (!document)
-        return {};
-
-    auto document_source = document->source();
-    return document->script_registry().script_content(source_id.script_id, document_source.utf16_view());
-}
-
-Vector<WebView::DebuggerSourcePosition> PageClient::devtools_source_breakpoint_positions(Web::HTML::ScriptRegistry::Identifier const& source_id) const
-{
-    auto* document = document_for_devtools_source(*this, source_id);
-    if (!document)
-        return {};
-
-    Vector<WebView::DebuggerSourcePosition> positions;
-    for (auto const& position : document->script_registry().breakpoint_positions(source_id.script_id)) {
-        positions.append({
-            .line = position.line,
-            .column = position.column > 0 ? position.column - 1 : 0,
-        });
-    }
-    return positions;
-}
-
-void PageClient::page_did_register_javascript_source(Web::DOM::Document& document, Web::HTML::ScriptRegistry::Description const& source)
-{
-    if (!has_devtools_client())
-        return;
-
-    client().async_did_add_devtools_source(m_id, exported_devtools_source_description(document, source));
 }
 
 void PageClient::ensure_compositor_host()

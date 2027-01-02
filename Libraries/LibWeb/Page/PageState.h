@@ -33,6 +33,13 @@ struct MediaContextMenuABI {
 extern "C" {
 // Defined in Bindings/Rust/src/page/state.rs.
 GC::ForeignCell* web_page_state_create(Page&, PageClient&);
+void web_page_did_lose_devtools_client(GC::ForeignCell&);
+
+// Defined in Bindings/Rust/src/html/devtools_console.rs.
+void web_html_attach_devtools_console(DOM::Document&);
+
+// Defined in Bindings/Rust/src/html/script_registry.rs.
+void web_html_destroy_script_sources(HTML::RustScriptSources*);
 
 // Defined in Bindings/Rust/src/page/fullscreen.rs.
 void web_page_request_fullscreen_for_webdriver(DOM::Node& element, WebIDL::Promise&);

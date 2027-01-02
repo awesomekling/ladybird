@@ -2,7 +2,6 @@ ladybird_test_suite(LibWebCommon)
 
 set(TEST_SOURCES
     TestCSSPixels.cpp
-    TestConsoleOutputBuffer.cpp
     TestDownloadFilename.cpp
     TestGamepadSharedState.cpp
     TestGamepadStateBuffer.cpp

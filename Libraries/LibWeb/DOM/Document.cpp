@@ -407,7 +407,11 @@ Document::Document(Page& page, TemporaryDocumentForFragmentParsing temporary_doc
 // NB: The collection state DocumentCore took in grows a document no more than the counts of valid collection caches it
 //     replaces did.
 
-Document::~Document() { }
+Document::~Document()
+{
+    if (m_script_sources)
+        web_html_destroy_script_sources(m_script_sources);
+}
 
 Layout::RustFFI::DocumentHost* Document::render_host() const
 {
@@ -716,15 +720,6 @@ bool Document::has_committed_viewport_box() const
     return is_rendered();
 }
 
-void Document::set_source(Utf16String source)
-{
-    if (source.is_empty()) {
-        m_script_registry.clear_document_source();
-        return;
-    }
-    m_script_registry.set_document_source(move(source));
-}
-
 // https://html.spec.whatwg.org/multipage/webappapis.html#relevant-settings-object
 HTML::EnvironmentSettingsObject& Document::relevant_settings_object() const
 {
@@ -978,8 +973,7 @@ void Document::run_lifecycle_operation(RustFFI::DocumentLifecycleOperation opera
     case TellBrowserDocumentIsActiveInNavigable:
         if (navigable()->is_top_level_traversable())
             page().client().page_did_change_active_document_in_top_level_browsing_context(*this);
-        else
-            page().client().page_did_change_active_document_in_child_navigable(*this);
+        web_html_attach_devtools_console(*this);
         return;
     case SetExecutionReadyFlag: {
         auto& settings = HTML::relevant_settings_object(*this);

@@ -6,286 +6,207 @@
 
 //! The JavaScript sources of the scripts that a document has run, which DevTools reads, finds the positions to set
 //! breakpoints at in, and sets breakpoints in, and the source of the document itself, which inline scripts are part of.
-//!
-//! C++ (HTML/Scripting/ScriptRegistry.cpp) keeps the descriptions of the scripts as typed data, and holds the sources
-//! here as an opaque ScriptSources, which it frees with the registry. Creating a script (scripts.rs) registers the
-//! source code of its record here, then hands C++ the identifier to describe the script under.
 
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::cell::{OnceCell, RefCell};
+use std::ffi::c_void;
 use std::rc::Rc;
 
 use ak::Utf16String;
-use libjs_rust::api::{ProgramType, SourceCode, breakpoint_positions_for_source};
+use libipc_rust::url::Url as WireUrl;
+use libjs_rust::api::{ProgramType, SourceCode, Vm, breakpoint_positions_for_source};
+use liburl_rust::{BasicParseOptions, basic_parse};
+use libweb_rust::dom::node::NodeCell;
+use libweb_rust::dom::node_directory::unique_id_of;
 
-use crate::bindings::lent_string::LentUtf16String;
+use crate::bindings::world::on_main_thread;
+use crate::dom::document::{CppDocument, document_of};
+use crate::ipc_types::web_content_client::messages::DidAddDevtoolsSource;
+use crate::ipc_types::{
+    Web_HTML_ScriptRegistryContent as ScriptContent, Web_HTML_ScriptRegistryDescription as ScriptDescription,
+    Web_HTML_ScriptRegistryIdentifier as ScriptIdentifier, WebView_DebuggerSourcePosition as SourcePosition,
+};
+use crate::page::state::PageState;
 
-/// A position that a breakpoint can be set at, with its line and its column counted from 1.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct ScriptRegistryBreakpointPosition {
-    pub line: u32,
-    pub column: u32,
+unsafe extern "C" {
+    /// The slot of the sources that the document owns, which are null until it has some.
+    fn web_dom_document_script_sources(document: *mut c_void) -> *mut *mut c_void;
 }
 
-struct JavaScriptSource {
+struct RegisteredScript {
     source_code: Rc<SourceCode>,
     program_type: ProgramType,
-    line_number_offset: usize,
+    /// Whether the script is part of the source of the document.
+    is_inline: bool,
+    first_line: usize,
     /// Found the first time that DevTools asks for them, see breakpoint_positions().
-    breakpoint_positions: OnceCell<Vec<ScriptRegistryBreakpointPosition>>,
+    breakpoint_positions: OnceCell<Vec<SourcePosition>>,
 }
 
-/// The sources that the script registry of a document holds.
+/// The sources of a document.
+#[derive(Default)]
 pub struct ScriptSources {
-    next_script_id: Cell<u64>,
-    sources: RefCell<HashMap<u64, JavaScriptSource>>,
+    /// The scripts, whose IDs count from 1 in this order.
+    scripts: RefCell<Vec<RegisteredScript>>,
+    /// The source of the document, as source code, which LibJS compresses while nothing reads it.
     document_source: RefCell<Option<Rc<SourceCode>>>,
 }
 
-impl ScriptSources {
-    fn new() -> Self {
-        Self {
-            next_script_id: Cell::new(1),
-            sources: RefCell::new(HashMap::new()),
-            document_source: RefCell::new(None),
-        }
-    }
-
-    /// Registers the source code, and returns the identifier of its script.
-    fn register(&self, source_code: Rc<SourceCode>, program_type: ProgramType, line_number_offset: usize) -> u64 {
-        // FIXME: Support WebAssembly sources once WebAssembly modules retain their original binary module bytes.
-        let script_id = self.next_script_id.get();
-        self.next_script_id.set(script_id + 1);
-        self.sources.borrow_mut().insert(
-            script_id,
-            JavaScriptSource {
-                source_code,
-                program_type,
-                line_number_offset,
-                breakpoint_positions: OnceCell::new(),
-            },
-        );
-        script_id
-    }
-}
-
-/// The sources that the slot of a script registry holds, which this creates if it holds none yet.
-///
-/// # Safety
-///
-/// The slot must be that of a live script registry.
-pub(crate) unsafe fn ensure_script_sources<'a>(slot: *mut *mut ScriptSources) -> &'a ScriptSources {
-    // SAFETY: The caller passes the slot of a live registry, which owns what the slot points to.
-    unsafe {
-        if (*slot).is_null() {
-            *slot = Box::into_raw(Box::new(ScriptSources::new()));
-        }
-        &**slot
-    }
-}
-
-/// Registers the source code of a script with the script registry whose slot this is, and returns the identifier of
-/// the script.
-///
-/// # Safety
-///
-/// As for ensure_script_sources().
-pub(crate) unsafe fn register_javascript_source(
-    slot: *mut *mut ScriptSources,
-    source_code: &Rc<SourceCode>,
-    is_module: bool,
-    source_line_number: usize,
-) -> u64 {
-    let program_type = if is_module {
-        ProgramType::Module
-    } else {
-        ProgramType::Script
-    };
-    // SAFETY: The caller passes the slot of a live registry.
-    unsafe { ensure_script_sources(slot) }.register(Rc::clone(source_code), program_type, source_line_number)
-}
-
-/// Frees the sources of a script registry.
-///
-/// # Safety
-///
-/// The sources must be ones that ensure_script_sources() created, which nothing uses after this.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_destroy_script_sources(sources: *mut ScriptSources) {
-    // SAFETY: The caller passes sources that ensure_script_sources() boxed, which it gives up.
-    drop(unsafe { Box::from_raw(sources) });
-}
-
-/// Sets the source of the document whose script registry has the slot, which the caller lends for the call.
-///
-/// # Safety
-///
-/// As for ensure_script_sources().
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_set_document_source(
-    slot: *mut *mut ScriptSources,
-    source: LentUtf16String,
-) {
-    // SAFETY: The caller passes the slot of a live registry.
-    let sources = unsafe { ensure_script_sources(slot) };
-    *sources.document_source.borrow_mut() = Some(SourceCode::create(Utf16String::default(), source.to_utf16_string()));
-}
-
-/// Forgets the source of the document, if it has any sources.
-///
-/// # Safety
-///
-/// The sources must be live, or null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_clear_document_source(sources: *const ScriptSources) {
-    // SAFETY: The caller passes live sources, or null.
-    if let Some(sources) = unsafe { sources.as_ref() } {
-        sources.document_source.borrow_mut().take();
-    }
-}
-
-/// The source of the document, as a string that the caller owns, which is empty if it has none.
-///
-/// # Safety
-///
-/// The sources must be live, or null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_document_source(sources: *const ScriptSources) -> usize {
-    // SAFETY: The caller passes live sources, or null.
-    let source = unsafe { sources.as_ref() }
-        .and_then(|sources| sources.document_source.borrow().as_ref().map(|source| source.code()))
-        .unwrap_or_default();
-    source.into_raw()
-}
-
-/// The length of the source of the document, in code units.
-///
-/// # Safety
-///
-/// The sources must be live, or null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_document_source_length(sources: *const ScriptSources) -> usize {
-    // SAFETY: The caller passes live sources, or null.
-    unsafe { sources.as_ref() }
-        .and_then(|sources| {
-            sources
-                .document_source
-                .borrow()
-                .as_ref()
-                .map(|source| source.length_in_code_units())
-        })
-        .unwrap_or(0)
-}
-
-/// Writes the text of the source code of the script, as a string that the caller owns, and returns true, or returns
-/// false if there is no such script.
-///
-/// # Safety
-///
-/// The sources must be live, or null, and the text must point to writable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_text(
-    sources: *const ScriptSources,
-    script_id: u64,
-    text: *mut usize,
-) -> bool {
-    // SAFETY: The caller passes live sources, or null.
-    let Some(sources) = (unsafe { sources.as_ref() }) else {
-        return false;
-    };
-    let Some(code) = sources
-        .sources
-        .borrow()
-        .get(&script_id)
-        .map(|source| source.source_code.code())
-    else {
-        return false;
-    };
-    // SAFETY: The caller passes writable memory for the text.
-    unsafe { text.write(code.into_raw()) };
-    true
-}
-
-/// The positions that a breakpoint can be set at in the script, sorted and without repeats, whose count this writes.
-/// They stay valid as long as the sources do.
-///
-/// # Safety
-///
-/// The sources must be live, or null, and the count must point to writable memory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_breakpoint_positions(
-    sources: *const ScriptSources,
-    script_id: u64,
-    count: *mut usize,
-) -> *const ScriptRegistryBreakpointPosition {
-    // SAFETY: The caller passes writable memory for the count.
-    unsafe { count.write(0) };
-    // SAFETY: The caller passes live sources, or null.
-    let Some(sources) = (unsafe { sources.as_ref() }) else {
-        return core::ptr::null();
-    };
-    let map = sources.sources.borrow();
-    let Some(source) = map.get(&script_id) else {
-        return core::ptr::null();
-    };
-    // NB: Function bodies are compiled lazily, so the live executables do not necessarily contain every breakpoint
-    //     position. This compiles a copy of the source that needs no VM, once, when DevTools first asks.
-    let positions = source.breakpoint_positions.get_or_init(|| {
-        breakpoint_positions_for_source(
-            &source.source_code.code(),
-            source.program_type,
-            source.line_number_offset,
-        )
-        .into_iter()
-        .map(|position| ScriptRegistryBreakpointPosition {
-            line: position.line,
-            column: position.column,
-        })
-        .collect()
-    });
-    // SAFETY: The caller passes writable memory for the count.
-    unsafe { count.write(positions.len()) };
-    // NB: The positions live on the heap of their vector, which keeps them where they are as long as the source is
-    //     registered, which it is for as long as the sources live.
-    positions.as_ptr()
+fn index_of_script(script_id: u64) -> Option<usize> {
+    usize::try_from(script_id).ok()?.checked_sub(1)
 }
 
 impl ScriptSources {
+    fn document_source(&self) -> Option<Rc<SourceCode>> {
+        self.document_source.borrow().clone()
+    }
+
     /// The source code of the script, if there is such a script.
     pub(crate) fn source_code(&self, script_id: u64) -> Option<Rc<SourceCode>> {
-        self.sources
-            .borrow()
-            .get(&script_id)
-            .map(|source| Rc::clone(&source.source_code))
+        let scripts = self.scripts.borrow();
+        Some(Rc::clone(&scripts.get(index_of_script(script_id)?)?.source_code))
     }
 
-    /// The identifier of the script whose source code this is, if there is such a script.
-    fn script_id_of_source_code(&self, source_code: &Rc<SourceCode>) -> Option<u64> {
-        self.sources
-            .borrow()
-            .iter()
-            .find(|(_, source)| Rc::ptr_eq(&source.source_code, source_code))
-            .map(|(script_id, _)| *script_id)
+    /// The source that holds the script, which is that of the document for an inline script.
+    pub(crate) fn content(&self, script_id: u64) -> Option<ScriptContent> {
+        let scripts = self.scripts.borrow();
+        let script = scripts.get(index_of_script(script_id)?)?;
+        let source = self
+            .document_source()
+            .filter(|_| script.is_inline)
+            .unwrap_or_else(|| Rc::clone(&script.source_code));
+        Some(ScriptContent {
+            content_type: script.content_type().into(),
+            text: (&source.code()).into(),
+        })
+    }
+
+    /// The positions that a breakpoint can be set at in the script, sorted and without repeats.
+    pub(crate) fn breakpoint_positions(&self, script_id: u64) -> Option<Vec<SourcePosition>> {
+        let scripts = self.scripts.borrow();
+        let script = scripts.get(index_of_script(script_id)?)?;
+        // NB: Function bodies are compiled lazily, so the live executables do not necessarily contain every breakpoint
+        //     position. This compiles a copy of the source that needs no VM, once, when DevTools first asks.
+        let positions = script.breakpoint_positions.get_or_init(|| {
+            breakpoint_positions_for_source(&script.source_code.code(), script.program_type, script.first_line)
+                .into_iter()
+                // NB: DevTools counts columns from 0.
+                .map(|position| SourcePosition {
+                    line: position.line,
+                    column: position.column.saturating_sub(1),
+                })
+                .collect()
+        });
+        Some(positions.clone())
     }
 }
 
-/// The identifier of the script that the frame of the stack where the debugger paused runs, or 0 if it runs none of the
-/// sources.
+impl RegisteredScript {
+    fn content_type(&self) -> &'static str {
+        if self.is_inline { "text/html" } else { "text/javascript" }
+    }
+
+    fn describe(&self, document: &CppDocument, index: usize) -> ScriptDescription {
+        let filename = self.source_code.filename();
+        let source_length = if self.is_inline {
+            let document_source = document.script_sources().document_source();
+            document_source.map_or(0, |source| source.length_in_code_units())
+        } else {
+            self.source_code.length_in_code_units()
+        };
+        ScriptDescription {
+            id: ScriptIdentifier {
+                document_id: unique_id_of(on_main_thread(Vm::of_this_thread()), document.cell()),
+                script_id: index as u64 + 1,
+            },
+            url: basic_parse(filename.as_units(), BasicParseOptions::new())
+                .map(|url| WireUrl::from_serialization(url.as_str())),
+            display_url: filename.into(),
+            introduction_type: "scriptElement".into(),
+            content_type: self.content_type().into(),
+            is_inline_source: self.is_inline,
+            source_start_line: self.first_line as u32,
+            source_start_column: 0,
+            source_length,
+        }
+    }
+}
+
+impl CppDocument {
+    pub(crate) fn script_sources(&self) -> &ScriptSources {
+        // SAFETY: The document is live, and owns the sources that its slot holds, which only this function sets, and
+        //         which it frees when it is destroyed.
+        unsafe {
+            let slot = web_dom_document_script_sources(self.as_ptr()).cast::<*mut ScriptSources>();
+            if (*slot).is_null() {
+                *slot = Box::into_raw(Box::default());
+            }
+            &**slot
+        }
+    }
+
+    /// The text that the document was parsed from.
+    pub(crate) fn source(&self) -> Utf16String {
+        let source = self.script_sources().document_source();
+        source.map_or_else(Utf16String::default, |source| source.code())
+    }
+
+    /// Registers the source code of a script that the document runs, for DevTools.
+    // FIXME: Support WebAssembly sources once WebAssembly modules retain their original binary module bytes.
+    pub(crate) fn register_script(
+        &self,
+        source_code: &Rc<SourceCode>,
+        program_type: ProgramType,
+        is_inline: bool,
+        first_line: usize,
+    ) {
+        let script = RegisteredScript {
+            source_code: Rc::clone(source_code),
+            program_type,
+            is_inline,
+            first_line,
+            breakpoint_positions: OnceCell::new(),
+        };
+        let scripts = &self.script_sources().scripts;
+        let client = &PageState::of_document(self).client;
+        if client.has_active_devtools_client() {
+            client.post_to_browser(DidAddDevtoolsSource {
+                page_id: client.id(),
+                source: script.describe(self, scripts.borrow().len()),
+            });
+        }
+        scripts.borrow_mut().push(script);
+    }
+
+    pub(crate) fn descriptions_of_scripts(&self) -> Vec<ScriptDescription> {
+        let scripts = self.script_sources().scripts.borrow();
+        let describe = |(index, script): (usize, &RegisteredScript)| script.describe(self, index);
+        scripts.iter().enumerate().map(describe).collect()
+    }
+
+    /// The script whose source code this is, if the document has such a script.
+    pub(crate) fn description_of_script(&self, source_code: &Rc<SourceCode>) -> Option<ScriptDescription> {
+        let scripts = self.script_sources().scripts.borrow();
+        let index = scripts
+            .iter()
+            .position(|script| Rc::ptr_eq(&script.source_code, source_code))?;
+        Some(scripts[index].describe(self, index))
+    }
+}
+
+/// Records the text that the document was parsed from.
+pub(crate) fn set_document_source(document: &NodeCell, source: &Utf16String) {
+    let document = document_of(Vm::of_this_thread(), document);
+    let source = (!source.is_empty()).then(|| SourceCode::create(Utf16String::default(), source.clone()));
+    *document.script_sources().document_source.borrow_mut() = source;
+}
+
+/// Frees the sources of a document.
 ///
 /// # Safety
 ///
-/// The sources must be live, or null.
+/// The sources must be ones that CppDocument::script_sources() made, which nothing uses after this.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_html_script_sources_script_id_of_paused_frame(
-    sources: *const ScriptSources,
-    frame: usize,
-) -> u64 {
-    // SAFETY: The caller passes live sources, or null.
-    let Some(sources) = (unsafe { sources.as_ref() }) else {
-        return 0;
-    };
-    crate::html::script_debugger::paused_frame_source_code(frame)
-        .and_then(|source_code| sources.script_id_of_source_code(&source_code))
-        .unwrap_or(0)
+pub unsafe extern "C" fn web_html_destroy_script_sources(sources: *mut ScriptSources) {
+    // SAFETY: The caller passes sources that were boxed, which it gives up.
+    drop(unsafe { Box::from_raw(sources) });
 }

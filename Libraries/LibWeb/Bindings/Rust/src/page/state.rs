@@ -15,6 +15,7 @@ use libcore_rust::anonymous_buffer::SharedMemoryMapping;
 use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, MarkedVec, Trace, Vm};
 use libwebcommon_rust::html::cross_process_id::CrossProcessId;
 
+use super::console::Console;
 use super::find_in_page::FindInPage;
 use super::fullscreen::Fullscreen;
 use super::geolocation::GeolocationRequests;
@@ -28,7 +29,10 @@ use super::translation::Translation;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::promise::OnceSteps;
-use crate::dom::document::CppDocument;
+use crate::bindings::world::on_main_thread;
+use crate::dom::document::{CppDocument, document_of};
+use crate::dom::inspector_edits::node_with_id;
+use crate::html::devtools_console::devtools_console_of;
 use crate::html::navigable::CppNavigable;
 use crate::ipc_types::web_content_client::messages::DidStartUsingGamepads;
 use crate::ipc_types::web_content_test_client::messages::ResetGamepadAccessForTesting;
@@ -55,6 +59,8 @@ pub(crate) struct PageState {
     pub(super) page: CppCell,
     pub(crate) active_media_session: ActiveMediaSession,
     pub(crate) client: CppPageClient,
+    #[gc(untraced)]
+    pub(super) console: Console,
     /// The versions of the cookies of each domain that a document of the tab read, see `document_cookie`.
     #[gc(untraced)]
     pub(super) cookie_versions: RefCell<Option<SharedMemoryMapping>>,
@@ -141,6 +147,14 @@ impl PageState {
         documents
     }
 
+    /// The node with the unique ID, if it is in a document of the page.
+    pub(super) fn node_with_id(&self, id: i64) -> Option<DomNode> {
+        let vm = Vm::of_this_thread();
+        let node = node_with_id(on_main_thread(vm), id)?;
+        let page_of_node = Self::of_document(&document_of(vm, node.cell()));
+        (page_of_node.page() == self.page()).then_some(node)
+    }
+
     pub(super) fn navigable_with_id(&self, id: CrossProcessId) -> Option<CppNavigable> {
         // SAFETY: The page is live.
         let navigable = NonNull::new(unsafe { web_page_navigable_with_id(self.page(), &id) })?;
@@ -176,6 +190,7 @@ pub extern "C" fn web_page_state_create(
         page: CppCell::from_lent(page),
         active_media_session: ActiveMediaSession::default(),
         client: CppPageClient::from_lent(client),
+        console: Console::default(),
         cookie_versions: RefCell::default(),
         did_start_using_gamepads: Cell::default(),
         find_in_page: GcRefCell::default(),
@@ -195,4 +210,15 @@ pub extern "C" fn web_page_state_create(
     });
     state.active_media_session.set_page(page.vm(), state);
     state.as_non_null().cast()
+}
+
+/// The page has no DevTools client left to take messages, or to expand the objects of those logged for the last one.
+#[unsafe(no_mangle)]
+pub extern "C" fn web_page_did_lose_devtools_client(page: PageStateRef) {
+    page.stop_sending_console_output();
+    for document in page.hosted_documents(Vm::of_this_thread()).values().iter() {
+        if let Some(console) = devtools_console_of(document) {
+            console.forget_logged_objects();
+        }
+    }
 }

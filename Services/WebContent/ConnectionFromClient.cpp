@@ -64,7 +64,6 @@
 #include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/HTML/RemoteNavigable.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
-#include <LibWeb/HTML/Scripting/DevToolsConsole.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
@@ -93,7 +92,6 @@
 #include <LibWebCommon/WebExtensions/MatchPatternSet.h>
 #include <LibWebCommon/WebView/AccessibilityNodeData.h>
 #include <WebContent/ConnectionFromClient.h>
-#include <WebContent/DevToolsDebugger.h>
 #include <WebContent/PageClient.h>
 #include <WebContent/PageHost.h>
 #include <WebContent/TestConnection.h>
@@ -1525,171 +1523,6 @@ void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, Web::Dev
     reply(page->page().node_id_at_position(position));
 }
 
-void ConnectionFromClient::list_devtools_sources(Web::PageId page_id, IPC::Reply<Vector<Web::HTML::ScriptRegistryDescription>> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    reply(page->list_devtools_sources());
-}
-
-void ConnectionFromClient::request_devtools_source(Web::PageId page_id, Web::HTML::ScriptRegistry::Identifier source_id, IPC::Reply<Optional<Web::HTML::ScriptRegistryContent>> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    reply(page->devtools_source_content(source_id));
-}
-
-void ConnectionFromClient::attach_debugger(Web::PageId page_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    if (!m_devtools_debugger)
-        m_devtools_debugger = make<DevToolsDebugger>(*this);
-    m_devtools_debugger->attach(*page);
-}
-
-void ConnectionFromClient::configure_debugger(Web::PageId page_id, WebView::DebuggerConfiguration configuration)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    if (!m_devtools_debugger)
-        m_devtools_debugger = make<DevToolsDebugger>(*this);
-    m_devtools_debugger->configure(*page, configuration);
-}
-
-void ConnectionFromClient::detach_debugger(Web::PageId page_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value() || !m_devtools_debugger)
-        return;
-    m_devtools_debugger->detach(*page);
-}
-
-void ConnectionFromClient::interrupt_debugger(Web::PageId page_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value() || !m_devtools_debugger)
-        return;
-    m_devtools_debugger->interrupt(*page);
-}
-
-void ConnectionFromClient::resume_debugger(Web::PageId page_id, WebView::DebuggerResumeMode mode)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value() || !m_devtools_debugger)
-        return;
-    m_devtools_debugger->resume(*page, mode);
-}
-
-void ConnectionFromClient::update_debugger_blackboxing(Web::PageId page_id, Utf16String url, Vector<WebView::DebuggerBlackboxRange> ranges, WebView::DebuggerBlackboxingOperation operation)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    if (!m_devtools_debugger)
-        m_devtools_debugger = make<DevToolsDebugger>(*this);
-    m_devtools_debugger->update_blackboxing(*page, move(url), move(ranges), operation);
-}
-
-void ConnectionFromClient::set_debugger_breakpoint(Web::PageId page_id, WebView::DebuggerBreakpointLocation location, WebView::DebuggerBreakpointOptions options, IPC::Reply<bool> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        reply(false);
-        return;
-    }
-
-    if (!m_devtools_debugger)
-        m_devtools_debugger = make<DevToolsDebugger>(*this);
-    reply(!m_devtools_debugger->set_breakpoint(*page, move(location), move(options)).is_error());
-}
-
-void ConnectionFromClient::remove_debugger_breakpoint(Web::PageId page_id, WebView::DebuggerBreakpointLocation location, IPC::Reply<bool> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value() || !m_devtools_debugger) {
-        reply(true);
-        return;
-    }
-
-    reply(!m_devtools_debugger->remove_breakpoint(*page, location).is_error());
-}
-
-void ConnectionFromClient::get_debugger_source_positions(Web::PageId page_id, Web::HTML::ScriptRegistry::Identifier source_id, IPC::Reply<Vector<WebView::DebuggerSourcePosition>> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        reply({});
-        return;
-    }
-    reply(page->devtools_source_breakpoint_positions(source_id));
-}
-
-void ConnectionFromClient::get_debugger_environments(Web::PageId page_id, u64 frame_id, IPC::Reply<Optional<String>, Vector<WebView::DebuggerEnvironment>> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        reply("Unable to locate page"_string, {});
-        return;
-    }
-    if (!m_devtools_debugger) {
-        reply("No debugger client is attached"_string, {});
-        return;
-    }
-    reply({}, m_devtools_debugger->environments_for_frame(*page, frame_id));
-}
-
-void ConnectionFromClient::evaluate_javascript_in_debugger_frame(Web::PageId page_id, u64 frame_id, Utf16String source_text, IPC::Reply<Optional<String>, WebView::DebuggerEvaluationResult> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        reply("Unable to locate page"_string, {});
-        return;
-    }
-    if (!m_devtools_debugger) {
-        reply("No debugger client is attached"_string, {});
-        return;
-    }
-
-    auto result = m_devtools_debugger->evaluate_in_frame(*page, frame_id, source_text);
-    if (result.is_error()) {
-        reply(MUST(String::from_utf8(result.release_error().string_literal())), {});
-        return;
-    }
-    reply({}, result.release_value());
-}
-
-void ConnectionFromClient::get_debugger_object_properties(Web::PageId page_id, u64 object_id, WebView::DebuggerObjectScope scope, IPC::Reply<Optional<String>, WebView::DebuggerObjectProperties> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        reply("Unable to locate page"_string, {});
-        return;
-    }
-    if (scope == WebView::DebuggerObjectScope::Pause && !m_devtools_debugger) {
-        reply("No debugger client is attached"_string, {});
-        return;
-    }
-
-    auto properties = scope == WebView::DebuggerObjectScope::Console
-        ? page->console_object_properties(object_id)
-        : m_devtools_debugger->properties_for_object(*page, object_id);
-    if (properties.is_error()) {
-        reply(MUST(String::from_utf8(properties.release_error().string_literal())), {});
-        return;
-    }
-    reply({}, properties.release_value());
-}
-
 void ConnectionFromClient::resolve_dom_node_url(Web::PageId page_id, Optional<Web::UniqueNodeID> node_id, String url, IPC::Reply<String> reply)
 {
     auto page = this->page(page_id);
@@ -1752,22 +1585,6 @@ void ConnectionFromClient::save_session_history_entry_states(Web::PageId page_id
             async_did_save_session_history_entry_state(page_id, navigable->id(), persisted_state.release_value());
     }
     reply();
-}
-
-void ConnectionFromClient::start_sending_console_output(Web::PageId page_id, bool messages, bool errors)
-{
-    if (auto page = this->page(page_id); page.has_value())
-        page->start_sending_console_output(messages, errors);
-}
-
-void ConnectionFromClient::log_console_warning(Web::PageId page_id, Web::HTML::CrossProcessId document_id, String message)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value() || !page->page().has_local_traversable())
-        return;
-    auto document = page->page().local_traversable()->active_document();
-    if (document && document->id() == document_id)
-        Web::HTML::log_console_warning(*document, move(message));
 }
 
 void ConnectionFromClient::take_document_screenshot(Web::PageId page_id, Compositing::ScreenshotRequestId request_id, bool from_the_viewport)
@@ -2428,28 +2245,6 @@ void ConnectionFromClient::reset_zoom(Web::PageId page_id)
 {
     if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
         page->page().local_traversable()->reset_zoom();
-}
-
-void ConnectionFromClient::js_console_input(Web::PageId page_id, String js_source, IPC::Reply<WebView::DebuggerValue> reply)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value())
-        return;
-
-    if (auto result = page->js_console_input(js_source); result.has_value())
-        reply(*result);
-}
-
-void ConnectionFromClient::complete_js_console_input(Web::PageId page_id, String input, IPC::Reply<Optional<Vector<String>>, String> reply)
-{
-    auto page = this->page(page_id);
-    auto completion = page.has_value() ? page->complete_js_console_input(input) : OptionalNone {};
-    if (!completion.has_value()) {
-        reply(OptionalNone {}, String {});
-        return;
-    }
-
-    reply(move(completion->matches), move(completion->match_prop));
 }
 
 void ConnectionFromClient::run_javascript(Web::PageId page_id, String js_source)

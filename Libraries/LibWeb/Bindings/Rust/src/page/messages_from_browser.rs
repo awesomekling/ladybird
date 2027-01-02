@@ -6,11 +6,11 @@
 
 //! What the Browser tells a page or asks of it, in the messages of WebContentServer that name Rust as their receiver.
 
-use ak::{Utf16FlyString, Utf16String};
+use ak::{Span, Utf16FlyString, Utf16String};
 use libipc_rust::Reply;
 use libipc_rust::cpp_connection::RawMessage;
 use libipc_rust::wire::{self, ByteString, Misbehavior, Utf8String};
-use libjs_rust::api::Vm;
+use libjs_rust::api::{ConsoleLogLevel, Vm};
 use libweb_rust::dom::bindings::{self as dom_bindings, AccessibilityReport, accessibility_report};
 use libweb_rust::dom::devtools_tree::inspect_dom_tree;
 use libweb_rust::dom::fullscreen::fully_exit_fullscreen_of_document;
@@ -21,23 +21,28 @@ use libweb_rust::html::key_input::ClipboardAction;
 use libweb_rust::html::media_controls;
 use serde_json::json;
 
+use super::console::{ConsoleMessage, Destination, ObjectScope};
 use super::editing_commands::{self, web_page_update_input_method_state};
 use super::find_in_page::{self, Query, SearchDirection};
 use super::pickers::{self, ColorPickerUpdateState};
 use super::state::{PageState, PageStateRef};
-use super::{dictionary_lookup, fullscreen, geolocation, inspector, media_context_menu, text_services, translation};
-use crate::bindings::dom_node::DomNode;
-use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
+use super::{
+    console, debugger, dictionary_lookup, fullscreen, geolocation, inspector, media_context_menu, text_services,
+    translation,
+};
+use crate::bindings::interface::{with_temporary_execution_context, with_temporary_execution_context_and_callbacks};
 use crate::bindings::world::on_main_thread;
 use crate::clipboard::clipboard_actions::ContentToPaste;
 use crate::cookie_store::cookie_store::CookieStore;
 use crate::dom::document::{CppDocument, document_of};
 use crate::dom::inspector_edits;
 use crate::geolocation::geolocation_position_error_code::GeolocationPositionErrorCode;
+use crate::html::console_input_completion::complete_console_input;
+use crate::html::devtools_console::devtools_console_of;
 use crate::html::storage::inspect_storage;
 use crate::html::window::{NotifyPageClient, Window};
 use crate::indexed_db::devtools::{InspectionRequest, answer_devtools};
-use crate::infra::json::JsonValue;
+use crate::infra::json::{JsonValue, utf16_string_of_utf8};
 use crate::ipc_types::web_content_client::messages::DidGetHighlightedSource;
 use crate::ipc_types::web_content_server::messages::{self, *};
 use crate::ipc_types::{WebView_Attribute as Attribute, web_content_server};
@@ -68,14 +73,6 @@ fn attributes(attributes: Vec<Attribute>) -> Vec<(Utf16FlyString, Utf16String)> 
         .collect()
 }
 
-/// The node with the ID, if it is in a document of the page.
-fn node_of_page(page: PageStateRef, id: i64) -> Option<DomNode> {
-    let vm = Vm::of_this_thread();
-    let node = inspector_edits::node_with_id(on_main_thread(vm), id)?;
-    let page_of_node = PageState::of_document(&document_of(vm, node.cell()));
-    (page_of_node.as_non_null() == page.as_non_null()).then_some(node)
-}
-
 impl web_content_server::Stub for PageStateRef {
     fn cookies_changed(&mut self, message: CookiesChanged) -> Handled {
         let vm = Vm::of_this_thread();
@@ -87,6 +84,171 @@ impl web_content_server::Stub for PageStateRef {
         {
             CookieStore::process_cookie_changes(CookieStore::of_window(vm, &window), vm, message.cookies);
         }
+        Ok(())
+    }
+
+    fn js_console_input(&mut self, message: JsConsoleInput, reply: Reply<JsConsoleInputResponse>) -> Handled {
+        let vm = Vm::of_this_thread();
+        let source = message.js_source.into();
+        let document = self.top_level_document(vm);
+        if let Some(console) = document.and_then(|document| devtools_console_of(&document))
+            && let Some(result) = console.run_input(vm, source)
+        {
+            reply.send(JsConsoleInputResponse { result });
+        }
+        Ok(())
+    }
+
+    fn complete_js_console_input(
+        &mut self,
+        message: CompleteJsConsoleInput,
+        reply: Reply<CompleteJsConsoleInputResponse>,
+    ) -> Handled {
+        let vm = Vm::of_this_thread();
+        let completion = self.top_level_document(vm).and_then(|document| {
+            let realm = document.relevant_settings_object().realm();
+            with_temporary_execution_context(realm, || complete_console_input(vm, realm, message.input.as_bytes()))
+        });
+        let text = |text: &Vec<u8>| Utf8String::from(&utf16_string_of_utf8(Span::new(text)));
+        reply.send(CompleteJsConsoleInputResponse {
+            match_prop: completion
+                .as_ref()
+                .map(|completion| text(&completion.match_prop))
+                .unwrap_or_default(),
+            matches: completion.map(|completion| completion.matches.iter().map(text).collect()),
+        });
+        Ok(())
+    }
+
+    fn start_sending_console_output(&mut self, message: StartSendingConsoleOutput) -> Handled {
+        PageState::start_sending_console_output(self, message.messages, message.errors);
+        Ok(())
+    }
+
+    fn log_console_warning(&mut self, message: LogConsoleWarning) -> Handled {
+        let text = JsonValue(utf8(message.message)?.into());
+        let document = self.top_level_document(Vm::of_this_thread());
+        if document.is_some_and(|document| document.cross_process_id() == message.document_id) {
+            let warning = ConsoleMessage::log(ConsoleLogLevel::Warn, vec![text], None);
+            self.put_out_console_message(warning, Destination::BufferAndClient);
+        }
+        Ok(())
+    }
+
+    fn list_devtools_sources(&mut self, _: ListDevtoolsSources, reply: Reply<ListDevtoolsSourcesResponse>) -> Handled {
+        let sources = debugger::sources(self);
+        reply.send(ListDevtoolsSourcesResponse { sources });
+        Ok(())
+    }
+
+    fn request_devtools_source(
+        &mut self,
+        message: RequestDevtoolsSource,
+        reply: Reply<RequestDevtoolsSourceResponse>,
+    ) -> Handled {
+        let source = debugger::content_of_source(*self, &message.source_id);
+        reply.send(RequestDevtoolsSourceResponse { source });
+        Ok(())
+    }
+
+    fn get_debugger_source_positions(
+        &mut self,
+        message: GetDebuggerSourcePositions,
+        reply: Reply<GetDebuggerSourcePositionsResponse>,
+    ) -> Handled {
+        let positions = debugger::breakpoint_positions_of_source(*self, &message.source_id);
+        reply.send(GetDebuggerSourcePositionsResponse { positions });
+        Ok(())
+    }
+
+    fn attach_debugger(&mut self, _: AttachDebugger) -> Handled {
+        debugger::attach(self);
+        Ok(())
+    }
+
+    fn configure_debugger(&mut self, message: ConfigureDebugger) -> Handled {
+        debugger::configure(self, message.configuration);
+        Ok(())
+    }
+
+    fn detach_debugger(&mut self, _: DetachDebugger) -> Handled {
+        debugger::detach(self);
+        Ok(())
+    }
+
+    fn interrupt_debugger(&mut self, _: InterruptDebugger) -> Handled {
+        debugger::interrupt(self);
+        Ok(())
+    }
+
+    fn resume_debugger(&mut self, message: ResumeDebugger) -> Handled {
+        debugger::resume(self, message.mode);
+        Ok(())
+    }
+
+    fn update_debugger_blackboxing(&mut self, message: UpdateDebuggerBlackboxing) -> Handled {
+        debugger::update_blackboxing(self, message.url, message.ranges, message.operation);
+        Ok(())
+    }
+
+    fn set_debugger_breakpoint(
+        &mut self,
+        message: SetDebuggerBreakpoint,
+        reply: Reply<SetDebuggerBreakpointResponse>,
+    ) -> Handled {
+        let success = debugger::set_breakpoint(*self, message.location, message.options).is_ok();
+        reply.send(SetDebuggerBreakpointResponse { success });
+        Ok(())
+    }
+
+    fn remove_debugger_breakpoint(
+        &mut self,
+        message: RemoveDebuggerBreakpoint,
+        reply: Reply<RemoveDebuggerBreakpointResponse>,
+    ) -> Handled {
+        let success = debugger::remove_breakpoint(self, &message.location).is_ok();
+        reply.send(RemoveDebuggerBreakpointResponse { success });
+        Ok(())
+    }
+
+    fn get_debugger_environments(
+        &mut self,
+        message: GetDebuggerEnvironments,
+        reply: Reply<GetDebuggerEnvironmentsResponse>,
+    ) -> Handled {
+        reply.send(GetDebuggerEnvironmentsResponse {
+            error: None,
+            environments: debugger::environments_of_frame(self, message.frame_id),
+        });
+        Ok(())
+    }
+
+    fn evaluate_javascript_in_debugger_frame(
+        &mut self,
+        message: EvaluateJavascriptInDebuggerFrame,
+        reply: Reply<EvaluateJavascriptInDebuggerFrameResponse>,
+    ) -> Handled {
+        let result = debugger::evaluate_in_frame(self, message.frame_id, &message.source_text.into());
+        reply.send(EvaluateJavascriptInDebuggerFrameResponse {
+            error: result.as_ref().err().copied().map(Into::into),
+            result: result.unwrap_or_default(),
+        });
+        Ok(())
+    }
+
+    fn get_debugger_object_properties(
+        &mut self,
+        message: GetDebuggerObjectProperties,
+        reply: Reply<GetDebuggerObjectPropertiesResponse>,
+    ) -> Handled {
+        let properties = match message.scope {
+            ObjectScope::Pause => debugger::properties_of_object(self, message.object_id),
+            ObjectScope::Console => console::properties_of_object(self, message.object_id),
+        };
+        reply.send(GetDebuggerObjectPropertiesResponse {
+            error: properties.as_ref().err().copied().map(Into::into),
+            properties: properties.unwrap_or_default(),
+        });
         Ok(())
     }
 
@@ -393,7 +555,8 @@ impl web_content_server::Stub for PageStateRef {
         reply: Reply<PerformAccessibilityPressResponse>,
     ) -> Handled {
         let vm = Vm::of_this_thread();
-        let element = node_of_page(*self, message.node_id)
+        let element = self
+            .node_with_id(message.node_id)
             .and_then(|node| dom_bindings::element_for_accessibility_press(on_main_thread(vm), node.cell()));
         if let Some(element) = element {
             let document = document_of(vm, element.cell());
@@ -409,7 +572,7 @@ impl web_content_server::Stub for PageStateRef {
 
     fn perform_accessibility_action(&mut self, message: PerformAccessibilityAction) -> Handled {
         let action = utf8(message.action)?;
-        if let Some(node) = node_of_page(*self, message.node_id) {
+        if let Some(node) = self.node_with_id(message.node_id) {
             let cx = on_main_thread(Vm::of_this_thread());
             if dom_bindings::perform_accessibility_action(cx, node.cell(), &action, &message.value) {
                 self.client.did_perform_accessibility_action();

@@ -1791,7 +1791,11 @@ void web_html_run_microtask_steps(GC::Function<void()>&, DOM::Document const* de
 void web_html_notify_about_rejected_promises(EventLoop&);
 void web_html_notify_about_rejected_promises_of_settings_object(EnvironmentSettingsObject&);
 void web_html_flush_rendering_pending();
-DOM::Document* web_html_decoded_svg_responsible_document(EnvironmentSettingsObject&);
+
+// Called by Bindings/Rust/src/page/debugger.rs.
+void web_html_pause_main_thread_event_loop_until(bool (*condition)());
+// Called by Bindings/Rust/src/html/debug_output.rs.
+void web_html_write_debug_line(u8 const* line, size_t length);
 }
 
 static_assert(sizeof(MicrotaskCheckpointState) == 48);
@@ -1833,10 +1837,15 @@ void web_html_flush_rendering_pending()
     flush_rendering_pending();
 }
 
-DOM::Document* web_html_decoded_svg_responsible_document(EnvironmentSettingsObject& settings_object)
+void web_html_pause_main_thread_event_loop_until(bool (*condition)())
 {
-    auto document = settings_object.responsible_document();
-    return document && document->is_decoded_svg() ? document.ptr() : nullptr;
+    auto pause_handle = main_thread_event_loop().pause();
+    Core::EventLoop::current().spin_until([condition] { return condition(); });
+}
+
+void web_html_write_debug_line(u8 const* line, size_t length)
+{
+    dbgln("{}", StringView { line, length });
 }
 
 // Step 4 of https://html.spec.whatwg.org/multipage/webappapis.html#perform-a-microtask-checkpoint

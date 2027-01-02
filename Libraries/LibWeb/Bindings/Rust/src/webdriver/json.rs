@@ -33,7 +33,7 @@ use crate::dom::dom_token_list::DOMTokenList;
 use crate::file_api::file_list::FileList;
 use crate::html::html_all_collection::HTMLAllCollection;
 use crate::html::navigable::CppBrowsingContext;
-use crate::infra::json::utf16_string_of_utf8;
+use crate::infra::json::{SerdeJsonValue, utf16_string_of_utf8};
 use crate::webdriver::commands::active_document;
 use crate::webdriver::element_references::{
     SHADOW_ROOT_IDENTIFIER, WEB_ELEMENT_IDENTIFIER, get_a_known_element, get_a_known_shadow_root, is_detached,
@@ -928,6 +928,28 @@ impl JsonObject {
         match self.get(key) {
             Some(Json::Object(object)) => Some(object),
             _ => None,
+        }
+    }
+}
+
+impl From<Json> for SerdeJsonValue {
+    /// A string or a key with a lone surrogate gets a replacement character for it, and NaN and the infinities are null.
+    fn from(json: Json) -> Self {
+        let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+        if let Some(integer) = json.as_integer() {
+            return integer.into();
+        }
+        match json {
+            Json::Null => Self::Null,
+            Json::Boolean(boolean) => boolean.into(),
+            Json::Integer(integer) => integer.into(),
+            Json::Number(number) => number.into(),
+            Json::String(string) => text(string).into(),
+            Json::Array(items) => items.into_iter().map(Self::from).collect(),
+            Json::Object(JsonObject(members)) => {
+                let members = members.into_iter();
+                members.map(|(key, value)| (text(key), Self::from(value))).collect()
+            }
         }
     }
 }

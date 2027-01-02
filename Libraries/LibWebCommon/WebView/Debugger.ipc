@@ -10,7 +10,7 @@ struct WebView::DebuggerConfiguration {
     bool skip_breakpoints;
 }
 
-[ExistingCpp]
+[ExistingCpp, RustDerive=Default]
 struct WebView::DebuggerValue {
     WebView::DebuggerValueType type;
     bool boolean_value;
@@ -39,13 +39,13 @@ struct WebView::DebuggerProperty {
     bool configurable;
 }
 
-[ExistingCpp]
+[ExistingCpp, RustDerive=Default]
 struct WebView::DebuggerObjectProperties {
     Optional<WebView::DebuggerValue> prototype;
     Vector<WebView::DebuggerProperty> properties;
 }
 
-[ExistingCpp]
+[ExistingCpp, RustDerive=Default]
 struct WebView::DebuggerEvaluationResult {
     WebView::DebuggerValue value;
     bool is_throw;
