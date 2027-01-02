@@ -1,0 +1,13 @@
+Harness status: OK
+
+Found 8 tests
+
+8 Pass
+Pass	importScripts with TrustedScriptURL works in shared worker
+Pass	importScripts with untrusted URLs throws in shared worker
+Pass	null is not a trusted script URL throws in shared worker
+Pass	importScripts with two URLs, both trusted, in shared worker
+Pass	importScripts with two URLs, both strings, in shared worker
+Pass	importScripts with two URLs, one trusted, in shared worker
+Pass	importScripts with untrusted URLs and default policy works in shared worker
+Pass	importScripts with one trusted and one untrusted URLs and default policy works in shared worker

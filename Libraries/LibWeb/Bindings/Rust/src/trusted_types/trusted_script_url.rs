@@ -18,6 +18,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::trusted_types::trusted_type_policy::{TrustedType, TrustedTypeOrString};
 
 /// (TrustedScriptURL or USVString), the script URL that the Worker constructor takes.
+#[derive(Clone, Trace)]
 pub(crate) enum TrustedScriptURLOrUSVString {
     TrustedScriptURL(Ref<TrustedScriptURL>),
     USVString(UsvString),

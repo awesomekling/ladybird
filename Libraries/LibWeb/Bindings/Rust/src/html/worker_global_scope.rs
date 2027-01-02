@@ -15,7 +15,7 @@ use core::ffi::c_void;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
-use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, RecordedCell, Trace, Value, Vm};
+use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, MarkedVec, RecordedCell, Trace, Value, Vm};
 use liburl_rust::origin::{OpaqueOriginKind, Origin};
 use liburl_rust::{FfiOrigin, RustUrl, Url};
 use libweb_rust::dom::event_target::{
@@ -23,7 +23,6 @@ use libweb_rust::dom::event_target::{
 };
 use libweb_rust::html::worker_global_scope::WorkerGlobalScopeCore;
 
-use crate::bindings::conversions::UsvString;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::dom_event_target::DomEventTarget;
 use crate::bindings::environment_settings_object::{
@@ -55,7 +54,7 @@ pub(crate) use crate::html::window_or_worker_global_scope::{
     structured_clone_member as structured_clone, trusted_types_member as trusted_types,
 };
 use crate::html::window_or_worker_global_scope::{
-    global_scope_cell, relevant_settings_object_of, wrapped_global_scope_object,
+    global_object_of, global_scope_cell, relevant_settings_object_of, wrapped_global_scope_object,
 };
 use crate::html::worker::WorkerType;
 use crate::html::worker_location::WorkerLocation;
@@ -63,6 +62,10 @@ use crate::html::worker_navigator::WorkerNavigator;
 use crate::page::page::CppPage;
 use crate::service_worker::service_worker_global_scope::{
     create_import_scripts_perform_the_fetch_hook, service_worker_global_scope,
+};
+use crate::trusted_types::trusted_script_url::TrustedScriptURLOrUSVString;
+use crate::trusted_types::trusted_type_policy::{
+    SCRIPT_SINK_GROUP, TrustedTypeName, TrustedTypeOrString, get_trusted_type_compliant_string,
 };
 
 // https://html.spec.whatwg.org/multipage/workers.html#the-workerglobalscope-common-interface
@@ -278,7 +281,7 @@ impl WorkerGlobalScope {
     }
 
     // https://html.spec.whatwg.org/multipage/workers.html#import-scripts-into-worker-global-scope
-    fn import_scripts(&self, vm: &Vm, urls: &[UsvString], perform_fetch: Option<&CppCell>) -> WebIdlResult<()> {
+    fn import_scripts(&self, vm: &Vm, urls: &[Utf16String], perform_fetch: Option<&CppCell>) -> WebIdlResult<()> {
         // The algorithm may optionally be customized by supplying custom perform the fetch hooks,
         // which if provided will be used when invoking fetch a classic worker-imported script.
         // NOTE: Service Workers is an example of a specification that runs this algorithm with its own options for the perform the fetch hook.
@@ -304,7 +307,7 @@ impl WorkerGlobalScope {
         // 5. For each url of urls:
         for url in urls {
             // 1. Let urlRecord be the result of encoding-parsing a URL given url, relative to settings object.
-            let url_record = settings_object.encoding_parse_url(url.as_utf16_string());
+            let url_record = settings_object.encoding_parse_url(url);
 
             // 2. If urlRecord is failure, then throw a "SyntaxError" DOMException.
             let Some(url_record) = url_record else {
@@ -442,18 +445,30 @@ pub(crate) fn navigator(this: &DomEventTarget, cx: &BrandedCallContext<'_>) -> W
 pub(crate) fn import_scripts(
     this: &DomEventTarget,
     cx: &BrandedCallContext<'_>,
-    urls: Vec<UsvString>,
+    urls: MarkedVec<'_, TrustedScriptURLOrUSVString>,
 ) -> WebIdlResult<()> {
-    // FIXME: 1. Let urlStrings be « ».
-    // FIXME: 2. For each url of urls:
-    //           1. Append the result of invoking the get trusted type compliant string algorithm with TrustedScriptURL,
-    //              this's relevant global object, url, "WorkerGlobalScope importScripts", and "script" to urlStrings.
+    // 1. Let urlStrings be « ».
+    let mut url_strings = Vec::with_capacity(urls.len());
+
+    // 2. For each url of urls:
+    for url in urls.values().iter() {
+        // 1. Append the result of invoking the get trusted type compliant string algorithm with TrustedScriptURL,
+        //    this's relevant global object, url, "WorkerGlobalScope importScripts", and "script" to urlStrings.
+        url_strings.push(get_trusted_type_compliant_string(
+            cx.vm(),
+            TrustedTypeName::TrustedScriptURL,
+            global_object_of(this),
+            &TrustedTypeOrString::from(url.clone()),
+            &Utf16String::from_utf8("WorkerGlobalScope importScripts"),
+            &Utf16String::from_utf8(SCRIPT_SINK_GROUP),
+        )?);
+    }
 
     // 3. Import scripts into worker global scope given this and urlStrings.
     let perform_fetch = this
         .has_flag(EVENT_TARGET_IS_SERVICE_WORKER_GLOBAL_SCOPE)
         .then(|| create_import_scripts_perform_the_fetch_hook(service_worker_global_scope(this)));
-    worker_global_scope(this).import_scripts(cx.vm(), &urls, perform_fetch.as_ref())
+    worker_global_scope(this).import_scripts(cx.vm(), &url_strings, perform_fetch.as_ref())
 }
 
 /// https://drafts.csswg.org/css-font-loading/#dom-fontfacesource-fonts

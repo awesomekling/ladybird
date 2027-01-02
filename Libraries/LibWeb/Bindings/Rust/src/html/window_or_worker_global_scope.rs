@@ -405,7 +405,7 @@ pub(crate) fn atob(
 }
 
 /// The global object of the global scope, a Window or a WorkerGlobalScope: its wrapper in the main world.
-fn global_object_of(this: &DomEventTarget) -> Gc<Object> {
+pub(crate) fn global_object_of(this: &DomEventTarget) -> Gc<Object> {
     // SAFETY: The global scope is a live Bindings::Wrappable.
     unsafe { main_world_wrapper(NonNull::from(this.cell()).cast()) }
         .expect("a global scope has its wrapper in the main world")
