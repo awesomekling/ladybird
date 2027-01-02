@@ -1634,12 +1634,16 @@ intrinsics! {
     /// `Map.prototype.has`.
     MapPrototypeHas: like(MapLookup);
     /// `Map.prototype.set`.
-    MapPrototypeSet: helper(Value; [Value, Value] => Value, reads(COLLECTIONS), writes(COLLECTIONS));
+    MapPrototypeSet: helper(
+        Value; [Value, Value] => Value, reads(COLLECTIONS), writes(COLLECTIONS), facts(declines_for_whole_kinds)
+    );
     /// `Map.prototype.delete`.
     // NB: Like the lookups, these decline for receivers of other
     //     kinds, and the setters of weak collections also for keys
     //     that cannot be held weakly, which the builtins throw for.
-    MapPrototypeDelete: helper(Value; [Value] => Value, reads(COLLECTIONS), writes(COLLECTIONS));
+    MapPrototypeDelete: helper(
+        Value; [Value] => Value, reads(COLLECTIONS), writes(COLLECTIONS), facts(declines_for_whole_kinds)
+    );
     /// `Set.prototype.has`.
     SetPrototypeHas: helper(Value; [Value] => Lookup, reads(COLLECTIONS));
     /// `Set.prototype.add`.

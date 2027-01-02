@@ -1,6 +1,6 @@
 // The methods of Set, WeakMap and WeakSet that look up, add and remove entries, and Map.prototype.delete, become
 // calls of their runtime helpers where the call sites saw only them, like Map.prototype.get and has. The helpers
-// decline (with the empty value) for receivers the builtins throw for, so that the slow path calls the builtin.
+// exit where the builtin would throw for the receiver or for a key that cannot be held weakly.
 
 function toggle(set, key) {
     return set.has(key) ? set.delete(key) : set.add(key) === set;
@@ -15,9 +15,13 @@ jit.compile(toggle);
 // CHECK: [[HAS:v[0-9]+]] = CallIntrinsic SetPrototypeHas ([[SET:v[0-9]+]], [[KEY:v[0-9]+]])
 // CHECK-NEXT: BranchTaggedEquals ([[HAS]], #empty)
 // CHECK: [[DELETE:v[0-9]+]] = CallIntrinsic SetPrototypeDelete ([[SET]], [[KEY]])
-// CHECK-NEXT: BranchTaggedEquals ([[DELETE]], #empty)
+// CHECK-NEXT: BranchTaggedEquals ([[DELETE]], #empty) -> [[DELETE_COLD:b[0-9]+]], {{b[0-9]+}}
+// CHECK: [[DELETE_COLD]] <- {{b[0-9]+}} cold:
+// CHECK-NEXT: Exit SlowPath
 // CHECK: [[ADD:v[0-9]+]] = CallIntrinsic SetPrototypeAdd ([[SET]], [[KEY]])
-// CHECK-NEXT: BranchTaggedEquals ([[ADD]], #empty)
+// CHECK-NEXT: BranchTaggedEquals ([[ADD]], #empty) -> [[ADD_COLD:b[0-9]+]], {{b[0-9]+}}
+// CHECK: [[ADD_COLD]] <- {{b[0-9]+}} cold:
+// CHECK-NEXT: Exit SlowPath
 
 function remember(weakMap, weakSet, map, key) {
     if (!weakSet.has(key)) weakSet.add(key);
