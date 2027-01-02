@@ -181,7 +181,7 @@ impl<'w> Dominators<'w> {
             if let Some(first) = predecessors.next() {
                 let mut common = Some(first);
                 for predecessor in predecessors {
-                    common = intersect(&self.idom, rank, common, Some(predecessor));
+                    common = intersect(&self.idom, rank, common, predecessor);
                 }
                 self.set_dominator(index, common);
             } else if self.reachable[index] {
@@ -202,7 +202,7 @@ impl<'w> Dominators<'w> {
                     continue;
                 }
                 let parent = self.idom[index];
-                if !self.reachable[index] || intersect(&self.idom, rank, parent, Some(source)) != parent {
+                if !self.reachable[index] || intersect(&self.idom, rank, parent, source) != parent {
                     return false;
                 }
             }
@@ -250,7 +250,7 @@ impl<'w> Dominators<'w> {
                 .filter(|predecessor| ranks[predecessor.index()] != 0);
             let mut common = Some(*candidates.next()?);
             for predecessor in candidates {
-                common = intersect(idom, |block| ranks[block.index()], common, Some(*predecessor));
+                common = intersect(idom, |block| ranks[block.index()], common, *predecessor);
             }
             common
         };
@@ -429,22 +429,23 @@ impl<'w> Dominators<'w> {
 }
 
 /// The nearest common dominator of two blocks, `None` standing for the
-/// virtual root above every entry.
+/// virtual root above every entry. Once either walk reaches the root,
+/// it is the only dominator the two blocks can have in common.
 fn intersect(
     idom: &[Option<BlockId>],
     block_rank: impl Fn(BlockId) -> u32,
-    mut a: Option<BlockId>,
-    mut b: Option<BlockId>,
+    a: Option<BlockId>,
+    mut b: BlockId,
 ) -> Option<BlockId> {
-    let rank = |block: Option<BlockId>| block.map_or(0, &block_rank);
+    let mut a = a?;
     while a != b {
-        if rank(a) > rank(b) {
-            a = a.and_then(|block| idom[block.index()]);
+        if block_rank(a) > block_rank(b) {
+            a = idom[a.index()]?;
         } else {
-            b = b.and_then(|block| idom[block.index()]);
+            b = idom[b.index()]?;
         }
     }
-    a
+    Some(a)
 }
 
 #[cfg(test)]
