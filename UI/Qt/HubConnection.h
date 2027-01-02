@@ -258,6 +258,7 @@ private:
     virtual void view_restore_window(u64 view_id) override;
     virtual void view_reposition_window(u64 view_id, Gfx::IntPoint position) override;
     virtual void view_resize_window(u64 view_id, Gfx::IntSize size) override;
+    virtual void view_popup_window_resize(u64 view_id, Gfx::IntSize size, bool by_size) override;
     virtual void view_maximize_window(u64 view_id) override;
     virtual void view_minimize_window(u64 view_id) override;
     virtual void view_fullscreen_window(u64 view_id) override;

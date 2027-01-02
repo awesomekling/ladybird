@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 1 tests
+
+1 Pass
+Pass	
+View transitions: Resizing viewport before animating rejects the ready promise.

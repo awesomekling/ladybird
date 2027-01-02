@@ -17,6 +17,7 @@ use std::rc::Rc;
 
 use ak::{Utf16FlyString, Utf16String};
 use indexmap::IndexSet;
+use libgfx_rust::IntSize;
 use libipc_rust::wire::{Decode, Encode};
 use libjs_rust::api::{
     EmbedderCell, EmbedderClass, EmbedderValue, Gc, GcRefCell, GcWeak, MarkedVec, PropertyDescriptor, PropertyKey,
@@ -1310,28 +1311,45 @@ pub(crate) fn move_by(_: &DomEventTarget, _: &BrandedCallContext<'_>, _x: i32, _
 }
 
 /// https://drafts.csswg.org/cssom-view/#dom-window-resizeto
-pub(crate) fn resize_to(_: &DomEventTarget, _: &BrandedCallContext<'_>, _width: i32, _height: i32) -> WebIdlResult<()> {
-    // 1. Optionally, return.
-    // NB: For now, the other steps are unimplemented because we always return in step 1.
-    // FIXME: Implement these for popup windows?
-    // 2. Let target be this's relevant global object's browsing context.
-    // 3. If target is not an auxiliary browsing context that was created by a script (as opposed to by an action of the user), then return.
-    // 4. Optionally, clamp width and height in a user-agent-defined manner so that the window does not get too small or bigger than the available space.
-    // 5. Resize target’s window by moving its right and bottom edges such that the distance between the left and right edges of the viewport are width CSS pixels of target and the distance between the top and bottom edges of the viewport are height CSS pixels of target.
-    // 6. Optionally, move target’s window in a user-agent-defined manner so that it does not grow outside the available space.
+pub(crate) fn resize_to(
+    this: &DomEventTarget,
+    _: &BrandedCallContext<'_>,
+    width: i32,
+    height: i32,
+) -> WebIdlResult<()> {
+    request_popup_window_resize(this, IntSize { width, height }, false);
     Ok(())
 }
 
-/// https://drafts.csswg.org/cssom-view/#dom-window-resizeby
-pub(crate) fn resize_by(_: &DomEventTarget, _: &BrandedCallContext<'_>, _x: i32, _y: i32) -> WebIdlResult<()> {
+/// The steps that resizeTo() and resizeBy() share: asks for the client window of `this` to take the outer size
+/// `size`, or to grow by it if `by_size`.
+fn request_popup_window_resize(this: &DomEventTarget, size: IntSize, by_size: bool) {
+    let window = &window_state(this).window;
     // 1. Optionally, return.
-    // NB: For now, the other steps are unimplemented because we always return in step 1.
-    // FIXME: Implement these for popup windows?
     // 2. Let target be this's relevant global object's browsing context.
     // 3. If target is not an auxiliary browsing context that was created by a script (as opposed to by an action of the user), then return.
-    // 4. Optionally, clamp x and y in a user-agent-defined manner so that the window does not get too small or bigger than the available space.
-    // 5. Resize target’s window by moving its right edge x CSS pixels of target rightward and its bottom edge y CSS pixels of target downward.
+    // NB: The browser process knows which windows are popups, and leaves any other window as it is.
+    let is_top_level = window.browsing_context().is_some_and(|browsing_context| {
+        let browsing_context = browsing_context.as_browsing_context_ref();
+        browsing_context.top_level_browsing_context() == Some(browsing_context)
+    });
+    if !is_top_level {
+        return;
+    }
+
+    // 4. Optionally, clamp width and height in a user-agent-defined manner so that the window does not get too small or bigger than the available space.
+    // 5. Resize target’s window by moving its right and bottom edges such that the distance between the left and right edges of the viewport are width CSS pixels of target and the distance between the top and bottom edges of the viewport are height CSS pixels of target.
+    // INTEROP: Other engines take the size for that of the whole window, as outerWidth and outerHeight give it.
     // 6. Optionally, move target’s window in a user-agent-defined manner so that it does not grow outside the available space.
+    window.page().request_popup_window_resize(size, by_size);
+}
+
+/// https://drafts.csswg.org/cssom-view/#dom-window-resizeby
+pub(crate) fn resize_by(this: &DomEventTarget, _: &BrandedCallContext<'_>, x: i32, y: i32) -> WebIdlResult<()> {
+    // NB: The other steps are those of resizeTo().
+    // 5. Resize target’s window by moving its right edge x CSS pixels of target rightward and its bottom edge y CSS pixels of target downward.
+    // NB: The browser adds to the size that the window has once it gets there, which an earlier call may still change.
+    request_popup_window_resize(this, IntSize { width: x, height: y }, true);
     Ok(())
 }
 

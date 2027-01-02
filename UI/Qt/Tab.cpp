@@ -494,6 +494,12 @@ void Tab::initialize(Optional<u64> hub_view_id, InitialTabState state)
         m_window->resize(size.width(), size.height());
     };
 
+    view().on_popup_window_resize = [this](auto const& size, bool by_size) {
+        // NB: The page of a tab that the user closed may have asked just before.
+        if (m_window->tab_index(this) != -1)
+            m_window->resize_popup_window({ size.width(), size.height() }, by_size);
+    };
+
     view().on_maximize_window = [this]() {
         m_window->showMaximized();
     };

@@ -317,6 +317,7 @@ public:
     // The display that a window was on may be gone, so this moves the rect to a screen that is there.
     static QRect rect_fitted_into_its_screen(QRect);
     void place_popup_window(Web::HTML::WebViewHints const&, QScreen const& opener_screen);
+    void resize_popup_window(QSize, bool by_size);
     bool close_tab_for_extension(int index);
     // Opens the window that a page asked for with window.open(), for the view of the page in it.
     static BrowserWindow& open_popup_window(Web::HTML::WebViewHints const&, WebView::IsPrivate, u64 hub_view_id, QScreen const& opener_screen);

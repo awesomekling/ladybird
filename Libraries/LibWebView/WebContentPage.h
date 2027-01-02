@@ -388,6 +388,7 @@ private:
     virtual void did_request_restore_window() override;
     virtual void did_request_reposition_window(Gfx::IntPoint position, IPC::Reply<> reply) override;
     virtual void did_request_resize_window(Gfx::IntSize size, IPC::Reply<> reply) override;
+    virtual void did_request_popup_window_resize(Gfx::IntSize size, bool by_size) override;
     virtual void did_request_maximize_window(IPC::Reply<> reply) override;
     virtual void did_request_minimize_window() override;
     virtual void did_request_fullscreen_window() override;

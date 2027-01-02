@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    const outerSize = target => `${target.outerWidth}x${target.outerHeight}`;
+    // NB: A new window also resizes from nothing to its first size, and one that two calls resize can do so in two steps.
+    const resized = async (target, size, resize) => {
+        resize();
+        await waitForCondition(() => outerSize(target) === size);
+        return outerSize(target);
+    };
+
+    asyncTest(async done => {
+        const sizeOfThisWindow = outerSize(window);
+        resizeTo(300, 200);
+
+        const tab = open("about:blank");
+        tab.resizeTo(300, 200);
+
+        const popup = open("about:blank", "", "popup");
+        println(`resizeTo(300, 200): ${await resized(popup, "300x200", () => popup.resizeTo(300, 200))}`);
+        println(`resizeBy(20, -30), twice: ${await resized(popup, "340x140", () => {
+            popup.resizeBy(20, -30);
+            popup.resizeBy(20, -30);
+        })}`);
+
+        // The window in an iframe is not the one that resizes, so only the second call has an effect.
+        const iframe = popup.document.createElement("iframe");
+        popup.document.body.append(iframe);
+        println(`resizeTo(400, 400) in an iframe, and resizeBy(10, 10): ${await resized(popup, "350x150", () => {
+            iframe.contentWindow.resizeTo(400, 400);
+            popup.resizeBy(10, 10);
+        })}`);
+        println(`resizeTo(-1, -1): ${await resized(popup, "100x100", () => popup.resizeTo(-1, -1))}`);
+
+        println(`A window that is no popup keeps its size: ${outerSize(window) === sizeOfThisWindow}`);
+        println(`A tab keeps its size: ${outerSize(tab) === sizeOfThisWindow}`);
+        tab.close();
+        popup.close();
+        done();
+    });
+</script>

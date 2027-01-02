@@ -108,6 +108,14 @@ HeadlessWebView::HeadlessWebView(Core::AnonymousBuffer theme, Web::DevicePixelSi
         handle_resize();
     };
 
+    on_popup_window_resize = [this](auto size, bool by_size) {
+        static constexpr int MINIMUM_SIZE = 100;
+        if (by_size)
+            size += m_viewport_size.to_type<int>();
+        auto available_size = screen_rect.size().to_type<int>();
+        on_resize_window({ clamp(size.width(), MINIMUM_SIZE, available_size.width()), clamp(size.height(), MINIMUM_SIZE, available_size.height()) });
+    };
+
     on_restore_window = [this]() {
         set_system_visibility_state(Web::HTML::VisibilityState::Visible);
     };

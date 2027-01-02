@@ -242,6 +242,7 @@ private:
     [[noreturn]] virtual void page_could_not_load_saved_page(String why) override;
     virtual void page_did_request_certificate_warning(Web::HTML::CrossProcessId document_state_id) override;
     virtual void page_did_request_resize_window(Gfx::IntSize, Function<void()> on_complete) override;
+    virtual void page_did_request_popup_window_resize(Gfx::IntSize, bool by_size) override;
     virtual void page_did_request_reposition_window(Gfx::IntPoint, Function<void()> on_complete) override;
     virtual void page_did_request_restore_window() override;
     virtual void page_did_request_maximize_window(Function<void()> on_complete) override;

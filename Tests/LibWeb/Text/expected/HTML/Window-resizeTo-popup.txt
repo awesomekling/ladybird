@@ -1,0 +1,6 @@
+resizeTo(300, 200): 300x200
+resizeBy(20, -30), twice: 340x140
+resizeTo(400, 400) in an iframe, and resizeBy(10, 10): 350x150
+resizeTo(-1, -1): 100x100
+A window that is no popup keeps its size: true
+A tab keeps its size: true

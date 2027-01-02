@@ -1458,6 +1458,12 @@ void HubConnection::view_resize_window(u64 view_id, Gfx::IntSize size)
         view->on_resize_window(move(size));
 }
 
+void HubConnection::view_popup_window_resize(u64 view_id, Gfx::IntSize size, bool by_size)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_popup_window_resize)
+        view->on_popup_window_resize(move(size), by_size);
+}
+
 void HubConnection::view_maximize_window(u64 view_id)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_maximize_window)

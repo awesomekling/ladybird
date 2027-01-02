@@ -1605,6 +1605,21 @@ void WebContentPage::did_request_resize_window(Gfx::IntSize size, IPC::Reply<> r
     reply();
 }
 
+void WebContentPage::did_request_popup_window_resize(Gfx::IntSize size, bool by_size)
+{
+    // NB: Any page may ask, as it does not know whether its window is a popup. Only the page that the window shows can
+    //     resize it, and not one in an iframe.
+    if (!view().is_popup_window() || !hosts_active_document_of(traversable()))
+        return;
+
+    // NB: This is more than any screen has, and can be added to any size that a window has.
+    static constexpr int MAXIMUM_LENGTH = 1'000'000;
+    size = { clamp(size.width(), -MAXIMUM_LENGTH, MAXIMUM_LENGTH), clamp(size.height(), -MAXIMUM_LENGTH, MAXIMUM_LENGTH) };
+
+    if (view().on_popup_window_resize)
+        view().on_popup_window_resize(size, by_size);
+}
+
 void WebContentPage::did_request_maximize_window(IPC::Reply<> reply)
 {
     if (!may_change_window(*this, "did_request_maximize_window"sv))
@@ -4998,6 +5013,7 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
         CanonicalTraversable::remove_from_user_agent_top_level_traversable_set(traversable);
         return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, move(window_handle) };
     }
+    traversable.view()->set_is_popup_window(hints.popup);
     traversable.represent_group_everywhere();
     ExtensionTabs::view_did_open_from(view(), *traversable.view());
     if (auto source = hosted_navigable(current_navigable_id); source.has_value() && !picture_in_picture_navigable.has_value())

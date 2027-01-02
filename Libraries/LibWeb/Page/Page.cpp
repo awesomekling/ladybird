@@ -1800,6 +1800,7 @@ bool web_page_had_system_focus_when_frozen(Page const&);
 void web_page_set_had_system_focus_when_frozen(Page&, bool had_system_focus);
 void web_page_window_position(Page const&, Gfx::IntPoint&);
 void web_page_window_size(Page const&, Gfx::IntSize&);
+void web_page_request_popup_window_resize(Page&, Gfx::IntSize const&, bool by_size);
 void web_page_prepare_canvas_contexts_for_compositing(Page&);
 
 // Called by Bindings/Rust/src/page/page_client.rs.
@@ -1899,6 +1900,11 @@ void web_page_window_position(Page const& page, Gfx::IntPoint& position)
 void web_page_window_size(Page const& page, Gfx::IntSize& size)
 {
     size = page.window_size().to_type<int>();
+}
+
+void web_page_request_popup_window_resize(Page& page, Gfx::IntSize const& size, bool by_size)
+{
+    page.client().page_did_request_popup_window_resize(size, by_size);
 }
 
 void web_page_prepare_canvas_contexts_for_compositing(Page& page)

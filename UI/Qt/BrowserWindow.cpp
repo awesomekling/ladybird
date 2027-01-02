@@ -2641,6 +2641,28 @@ void BrowserWindow::place_popup_window(Web::HTML::WebViewHints const& hints, QSc
     move(rect_fitted_into({ position, frameGeometry().size() }, available_geometry).topLeft());
 }
 
+// The page in a popup window asks for a size for the window, or for what to grow it by.
+void BrowserWindow::resize_popup_window(QSize window_size, bool by_size)
+{
+    // NB: A window with other tabs is no longer the page's own, and the user chose the size of a maximized one. The user
+    //     can also have moved the page to another window.
+    if (m_is_popup_window == IsPopupWindow::No || tab_count() != 1 || isMaximized() || isFullScreen())
+        return;
+
+    if (by_size)
+        window_size += size();
+
+    // NB: The tab bar and toolbar take part of the window, which must not leave nothing of the page.
+    static constexpr int MINIMUM_VIEWPORT_SIZE = 100;
+    auto size_around_viewport = size() - view().size();
+    window_size = window_size.expandedTo(size_around_viewport + QSize { MINIMUM_VIEWPORT_SIZE, MINIMUM_VIEWPORT_SIZE });
+
+    auto available_geometry = screen()->availableGeometry();
+    auto frame_size = frameGeometry().size() - size();
+    resize(window_size.boundedTo(available_geometry.size() - frame_size));
+    move(rect_fitted_into({ pos(), size() + frame_size }, available_geometry).topLeft());
+}
+
 void BrowserWindow::enter_fullscreen()
 {
     m_tabs_container->set_tab_bar_visible(false);

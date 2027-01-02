@@ -512,6 +512,7 @@ void View::forward_callbacks_to_ui(bool is_tab)
     on_restore_window = forward_event<Messages::HubClient::ViewRestoreWindow>(*this);
     on_reposition_window = forward_event<Messages::HubClient::ViewRepositionWindow>(*this);
     on_resize_window = forward_event<Messages::HubClient::ViewResizeWindow>(*this);
+    on_popup_window_resize = forward_event<Messages::HubClient::ViewPopupWindowResize>(*this);
     on_maximize_window = forward_event<Messages::HubClient::ViewMaximizeWindow>(*this);
     on_minimize_window = forward_event<Messages::HubClient::ViewMinimizeWindow>(*this);
     on_fullscreen_window = forward_event<Messages::HubClient::ViewFullscreenWindow>(*this);

@@ -746,6 +746,7 @@ public:
     [[noreturn]] virtual void page_could_not_load_saved_page(String) { VERIFY_NOT_REACHED(); }
     virtual void page_did_request_certificate_warning(HTML::CrossProcessId) { }
     virtual void page_did_request_resize_window(Gfx::IntSize, Function<void()>) { }
+    virtual void page_did_request_popup_window_resize(Gfx::IntSize, [[maybe_unused]] bool by_size) { }
     virtual void page_did_request_reposition_window(Gfx::IntPoint, Function<void()>) { }
     virtual void page_did_request_restore_window() { }
     virtual void page_did_request_maximize_window(Function<void()>) { }

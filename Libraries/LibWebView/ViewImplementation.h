@@ -302,6 +302,11 @@ public:
 
     void set_window_position(Gfx::IntPoint);
     void set_window_size(Gfx::IntSize);
+
+    // Whether a page opened this view as a popup window, which the page in it may resize.
+    bool is_popup_window() const { return m_is_popup_window; }
+    void set_is_popup_window(bool is_popup_window) { m_is_popup_window = is_popup_window; }
+
     void set_system_visibility_state(Web::HTML::VisibilityState);
 
     // A tab that the user doesn't see may be discarded: its pages close, so that the processes hosting them can let go
@@ -924,6 +929,9 @@ public:
     Function<void()> on_restore_window;
     Function<void(Gfx::IntPoint)> on_reposition_window;
     Function<void(Gfx::IntSize)> on_resize_window;
+    // Gives the window the size, or grows it by that if `by_size`. The window stays large enough for the user to see and
+    // to get hold of.
+    Function<void(Gfx::IntSize, bool by_size)> on_popup_window_resize;
     Function<void()> on_maximize_window;
     Function<void()> on_minimize_window;
     Function<void()> on_fullscreen_window;
@@ -1473,6 +1481,7 @@ protected:
     // outerHeight, screenX and screenY like the pages before it.
     Optional<Gfx::IntPoint> m_window_position;
     Optional<Gfx::IntSize> m_window_size;
+    bool m_is_popup_window { false };
 
     HistoryVisitTransition m_history_visit_transition_for_current_load { HistoryVisitTransition::Link };
     HistoryVisitTransition m_history_visit_transition_for_next_load { HistoryVisitTransition::Link };

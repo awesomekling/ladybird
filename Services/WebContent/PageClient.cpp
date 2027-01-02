@@ -1050,6 +1050,11 @@ void PageClient::page_did_request_resize_window(Gfx::IntSize size, Function<void
     }));
 }
 
+void PageClient::page_did_request_popup_window_resize(Gfx::IntSize size, bool by_size)
+{
+    client().async_did_request_popup_window_resize(m_id, size, by_size);
+}
+
 void PageClient::page_did_request_reposition_window(Gfx::IntPoint position, Function<void()> on_complete)
 {
     client().async_did_request_reposition_window(m_id, position, m_requests.track([on_complete = move(on_complete)](IPC::ReplyOr<void>) {
