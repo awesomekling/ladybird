@@ -148,7 +148,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     [RustSender] did_request_before_unload(Web::PageId page_id, Web::HTML::CrossProcessId check_id, String source) => async (bool accepted)
     [RustSender] did_request_confirm(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Utf16String message) => async (bool accepted)
     [RustSender] did_request_prompt(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Utf16String message, Utf16String default_) => async (Optional<Utf16String> response)
-    did_request_set_prompt_text(Web::PageId page_id, Utf16String message) =|
+    [RustSender] did_request_set_prompt_text(Web::PageId page_id, Utf16String message) =|
     [RustSender] did_request_accept_dialog(Web::PageId page_id) =|
     [RustSender] did_request_dismiss_dialog(Web::PageId page_id) =|
     did_get_highlighted_source(Web::PageId page_id, String html) =|
