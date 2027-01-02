@@ -304,7 +304,7 @@ pub(crate) fn check_if_a_text_directive_can_be_scrolled(
 }
 
 /// Sets the text directive user activation of `document` to false, and answers what it was.
-fn take_text_directive_user_activation(document: NodeRef) -> bool {
+pub(crate) fn take_text_directive_user_activation(document: NodeRef) -> bool {
     document_fragment(document).is_some_and(|fragment| fragment.text_directive_user_activation.replace(false))
 }
 
@@ -878,10 +878,4 @@ pub(crate) fn set_text_directive_user_activation(main_thread: &mut MainThread<'_
     ensure_document_fragment(main_thread, document)
         .text_directive_user_activation
         .set(true);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_take_text_directive_user_activation(document: EntryNode<'_>) -> bool {
-    let (_, document) = document.enter();
-    take_text_directive_user_activation(document)
 }

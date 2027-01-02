@@ -1128,6 +1128,11 @@ pub fn scroll_to_the_fragment(cx: impl OnMainThread, document: &NodeCell, allow_
     fragment_scrolling::scroll_to_the_fragment(&mut main_thread, document, allow_text_directive_scroll);
 }
 
+/// Sets the text directive user activation of `document` to false, and answers what it was.
+pub fn take_text_directive_user_activation(cx: impl OnMainThread, document: &NodeCell) -> bool {
+    fragment_scrolling::take_text_directive_user_activation(node(cx, document))
+}
+
 pub fn has_text_fragment_ranges(cx: impl OnMainThread, document: &NodeCell) -> bool {
     fragment_scrolling::has_text_fragment_ranges(node(cx, document))
 }
