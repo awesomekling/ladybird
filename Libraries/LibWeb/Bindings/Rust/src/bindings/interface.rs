@@ -346,13 +346,25 @@ fn let_event_target_know_its_owner<T: Interface>(object: Ref<T>) {
     }
 }
 
+/// Where the cell of an object keeps its wrapper. This makes no reference to the implementation, which an object of a
+/// page that is being loaded does not have yet.
+fn main_world_wrapper_field<T: Interface>(object: &Ref<T>) -> &RecordedCell<Option<Gc<HostObject>>> {
+    let cell = object.as_non_null().cast::<u8>();
+    // SAFETY: The cell lives for as long as the reference to it, and has a wrapper or none from the start.
+    unsafe {
+        cell.add(Wrapped::<T>::MAIN_WORLD_WRAPPER_OFFSET_IN_CELL)
+            .cast()
+            .as_ref()
+    }
+}
+
 /// Gives an object its value that had none when wrap_object_without_value() was called.
 ///
 /// # Safety
 ///
 /// The object must come from RealmLoader::allocate_embedder_cell(), and have no value yet.
 pub(crate) unsafe fn fill_object_without_value<T: Interface>(object: Ref<T>, implementation: T) {
-    let main_world_wrapper = object.main_world_wrapper.get();
+    let main_world_wrapper = main_world_wrapper_field(&object).get();
     let value = Wrapped {
         main_world_wrapper: RecordedCell::new(main_world_wrapper),
         implementation,
@@ -651,7 +663,7 @@ impl<'a> ObjectToWrap<'a> {
         Self {
             // SAFETY: The object is a live cell.
             cell: unsafe { Gc::from_non_null(object.as_non_null().cast()) },
-            main_world_wrapper: &object.main_world_wrapper,
+            main_world_wrapper: main_world_wrapper_field(object),
             cpp_parent: event_target,
             interface_name: T::INTERFACE_NAME,
             unforgeable_members_interface: T::UNFORGEABLE_MEMBERS_INTERFACE,
